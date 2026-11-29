@@ -1,6 +1,7 @@
 // The one context menu. Only one can be open at a time. It opens from a right-click, the menu key, Shift+F10 or a
 // long press on a touch screen, and works with the arrow keys, Home, End, Enter and Escape.
 import { clamp, css, h, on } from '../core/dom.ts';
+import { toolIcon } from './toolicons.ts';
 
 export interface MenuItem {
   label?: string;
@@ -12,6 +13,8 @@ export interface MenuItem {
   danger?: boolean;
   /** Shown at the right, e.g. "Ctrl+C". */
   hint?: string;
+  /** A pencil at the far right that changes this item (F2 on the row does the same). */
+  edit?: { label: string; action: () => void };
 }
 
 export class MenuLayer {
@@ -94,6 +97,18 @@ export class MenuLayer {
         h('span', { class: 'menu-label' }, item.label ?? ''),
         h('span', { class: 'menu-hint' }, item.submenu ? '▸' : (item.hint ?? '')),
       );
+      if (item.edit && !item.submenu) {
+        const edit = item.edit;
+        const pen = h('button', { type: 'button', class: 'menu-edit', tabindex: -1, 'aria-label': edit.label, title: edit.label }, toolIcon('pencil'));
+        pen.addEventListener('click', event => {
+          event.stopPropagation();
+          const returnFocus = state.returnFocus;
+          this.close(false);
+          returnFocus?.focus({ preventScroll: true });
+          edit.action();
+        });
+        row.append(pen);
+      }
       const activate = () => {
         if (item.disabled) return;
         if (item.submenu) {
@@ -150,6 +165,14 @@ export class MenuLayer {
       case 'ArrowDown': stop(); this.move(menu, 1); break;
       case 'ArrowUp': stop(); this.move(menu, -1); break;
       case 'Home': stop(); rows[0]?.focus(); break;
+      case 'F2': {
+        const pen = (document.activeElement as HTMLElement | null)?.querySelector<HTMLElement>(':scope > .menu-edit');
+        if (pen) {
+          stop();
+          pen.click();
+        }
+        break;
+      }
       case 'End': stop(); rows[rows.length - 1]?.focus(); break;
       case 'Enter':
       case ' ':

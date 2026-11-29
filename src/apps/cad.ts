@@ -16,12 +16,12 @@ import { APPS } from './catalog.ts';
 import { classicBar, type BarItem, type BarMenu, type ClassicBar, type ToolButton, type ToolEntry } from '../shell/menubar.ts';
 import { toolIcon } from '../shell/toolicons.ts';
 import { boxOfShapes, chainFrom, distToShape, inWindow, itemsNear, moveShape, toUnits, touchesBox, unitPlaces } from './cad/edit.ts';
-import { P, add, dist, mul, normAngle, sub, unit, type Pt } from './cad/geom.ts';
+import { P, add, dist, mul, normAngle, sub, unit, type Box, type Pt } from './cad/geom.ts';
 import { cadIcon, type CadIcon } from './cad/icons.ts';
 import { ICON_STYLES, ICON_STYLE_NAMES, WORKSHOP_FOR_DESKTOP, readIconStyle, workshopIcon, type DesktopIcon, type IconStyle } from './cad/workshop-icons.ts';
 import { decimalComma, parseNumber, parsePoint, parseSize } from './cad/input.ts';
 import {
-  COLOUR_NAMES, CONSTRUCTION, DIMENSIONS, TEXT, isNote, CadProblem, LAYER_COLOURS, LINE_TYPES, TYPE_NAMES, colourName, describe, hasOwnLayers, type LineType, fmt, newDrawing, readTcad, tooBigToSave, writeTcad, type Drawing, type Ent, type Layer, type Shape, type Units,
+  COLOUR_NAMES, CONSTRUCTION, DIMENSIONS, TEXT, isNote, CadProblem, LAYER_COLOURS, LINE_TYPES, TYPE_NAMES, changePreset, colourName, describe, fitWorkpiece, hasOwnLayers, keepPreset, outsideWorkpiece, presetName, readPresets, readWorkpiece, MAX_PRESETS, MAX_WORKPIECE, type WorkpiecePreset, type LineType, type Workpiece, fmt, newDrawing, readTcad, tooBigToSave, writeTcad, type Drawing, type Ent, type Layer, type Shape, type Units,
 } from './cad/model.ts';
 import { SNAP_NAMES, SNAP_ORDER, findSnaps, type Snap, type SnapMode } from './cad/snap.ts';
 import { PARTS_FOLDER, PART_EXT, layerFor, partList, partNameProblem, placePart, readPart, unitFactor, writePart, type Part } from './cad/parts.ts';
@@ -86,6 +86,10 @@ interface Settings {
   iconStyle: IconStyle;
   /** Basic (no layer menus: everything goes on the usual layers) or Advanced (View > Layout). */
   layout: Layout;
+  /** The workpiece last set (in its units): a new drawing starts on it. */
+  workpiece: (Workpiece & { units: Units }) | null;
+  /** Workpieces kept to use again (Utils > Workpiece), newest first. */
+  workpiecePresets: WorkpiecePreset[];
 }
 
 type Layout = 'basic' | 'advanced';
@@ -152,6 +156,7 @@ interface Snapshot {
   photo: Photo | null;
   units: Units;
   style: Drawing['style'];
+  workpiece: Workpiece | null;
   version: number;
 }
 
@@ -163,7 +168,7 @@ export const cadApp: AppDef = {
     app.root.classList.add('cad');
 
     // ---- Settings kept between windows -----------------------------------------------------------------------------
-    const settings: Settings = { snaps: [...DEFAULT_SNAPS], arrows: false, white: false, large: false, ortho: false, gridOn: false, gridSnap: false, dxfTextAsLines: false, dxfConstruction: false, dxfHidden: false, exportFormat: DEFAULT_DXF_VERSION, recent: [], print: readPrintSettings(null), autosave: true, toolbars: null, iconStyle: 'workshop', layout: 'basic' };
+    const settings: Settings = { snaps: [...DEFAULT_SNAPS], arrows: false, white: false, large: false, ortho: false, gridOn: false, gridSnap: false, dxfTextAsLines: false, dxfConstruction: false, dxfHidden: false, exportFormat: DEFAULT_DXF_VERSION, recent: [], print: readPrintSettings(null), autosave: true, toolbars: null, iconStyle: 'workshop', layout: 'basic', workpiece: null, workpiecePresets: [] };
     try {
       const saved = JSON.parse(await shell.fs.readText(SETTINGS)) as Partial<Settings>;
       if (Array.isArray(saved.snaps)) settings.snaps = saved.snaps.filter((s): s is SnapMode => SNAP_ORDER.includes(s as SnapMode));
@@ -174,6 +179,9 @@ export const cadApp: AppDef = {
       if (saved.toolbars !== undefined) settings.toolbars = saved.toolbars;
       settings.iconStyle = readIconStyle(saved.iconStyle);
       if (saved.layout === 'advanced' || saved.layout === 'basic') settings.layout = saved.layout;
+      const lastWp = readWorkpiece(saved.workpiece);
+      settings.workpiecePresets = readPresets(saved.workpiecePresets);
+      if (lastWp) settings.workpiece = { ...lastWp, units: (saved.workpiece as { units?: unknown }).units === 'inch' ? 'inch' : 'mm' };
     } catch {
       // Nothing kept yet: the usual settings.
     }
@@ -328,7 +336,7 @@ export const cadApp: AppDef = {
     const f = (v: number) => fmt(v, drawing.units);
 
     // ---- Changes and undo ------------------------------------------------------------------------------------------
-    const snap = (): Snapshot => ({ ents: drawing.ents, layers: drawing.layers.map(l => ({ ...l })), current: drawing.current, photo: drawing.photo, units: drawing.units, style: drawing.style, version });
+    const snap = (): Snapshot => ({ ents: drawing.ents, layers: drawing.layers.map(l => ({ ...l })), current: drawing.current, photo: drawing.photo, units: drawing.units, style: drawing.style, workpiece: drawing.workpiece, version });
     /** What Undo leaves as it is: layers shown and locked, the layer drawn on, how the photo shows. */
     const lookOf = (layers: Layer[], current: string, photo: Photo | null) => JSON.stringify([layers.map(l => [l.name, l.on, l.locked]), current, photo ? [photo.on, photo.opacity] : null]);
     function commit(apply: () => void): void {
@@ -352,6 +360,7 @@ export const cadApp: AppDef = {
       if (drawing.units !== s.units) gridSpacing = s.units === 'mm' ? 10 : 0.5;
       drawing.units = s.units;
       drawing.style = s.style;
+      drawing.workpiece = s.workpiece;
       // Back to the saved shapes with a different look kept is still a change from the file.
       version = lookOf(drawing.layers, drawing.current, drawing.photo) === lookOf(s.layers, s.current, s.photo) ? s.version : ++stamp;
       for (const id of [...selected]) if (!drawing.ents.some(e => e.id === id)) selected.delete(id);
@@ -425,11 +434,19 @@ export const cadApp: AppDef = {
       });
     }
 
+    // A new drawing starts on the workpiece last set (in this drawing's units).
+    if (!arg && settings.workpiece) {
+      const k = settings.workpiece.units === drawing.units ? 1 : drawing.units === 'mm' ? 25.4 : 1 / 25.4;
+      drawing.workpiece = { w: settings.workpiece.w * k, h: settings.workpiece.h * k };
+    }
+
     // ---- The layout: Basic keeps layers out of sight; Advanced shows the Layer menu and everything about layers ----
     // A drawing with layers of its own shows them in this window whatever the kept choice (which stays as it is).
     const switchedForLayers = settings.layout === 'basic' && hasOwnLayers(drawing);
     let layoutHere: Layout = switchedForLayers ? 'advanced' : settings.layout;
     const layersShown = () => layoutHere === 'advanced';
+    /** The items reaching outside the workpiece (worked out again with the status bar). */
+    let outsideIds: Set<number> = new Set();
 
     // ---- Messages: the newest one on a line above the command line, and the status bar -------------------------
     // Only the newest message shows (the style sheet hides the ones before it), so the window is not a list of
@@ -2049,12 +2066,118 @@ export const cadApp: AppDef = {
         // Dimensions keep their fineness: one decimal place more in inches, one fewer in millimetres (cad/edit.ts).
         if (convert.checked) drawing.ents = drawing.ents.map(e => ({ ...toUnits(e, k), id: e.id, layer: e.layer }) as Ent);
         if (convert.checked && drawing.photo) drawing.photo = { ...drawing.photo, at: mul(drawing.photo.at, k), u: mul(drawing.photo.u, k) };
+        if (convert.checked && drawing.workpiece) drawing.workpiece = { w: drawing.workpiece.w * k, h: drawing.workpiece.h * k };
         drawing.style = convert.checked ? { ...drawing.style, textH: drawing.style.textH * k, dimH: drawing.style.dimH * k, arrow: drawing.style.arrow * k, dp: unitPlaces(drawing.style.dp, k) } : defaultStyle(units === 'inch');
         drawing.units = units;
       });
       if (convert.checked) setView({ cx: view.cx * k, cy: view.cy * k, scale: view.scale / k }, false);
       gridSpacing = units === 'mm' ? 10 : 0.5;
       say(convert.checked ? `Now in ${units === 'mm' ? 'millimetres' : 'inches'}; the sizes were changed to match.` : `Now in ${units === 'mm' ? 'millimetres' : 'inches'}; the numbers were kept as they were.`);
+    }
+    /** Utils > Workpiece: the size of the material or machine table, from 0,0 up and to the right; or none. */
+    // ---- The workpiece (CAD > Workpiece): New..., the presets (a pencil changes one), No workpiece ----------------
+    /** A preset's size in this drawing's units. */
+    const presetHere = (q: WorkpiecePreset): Workpiece => {
+      const k = q.units === drawing.units ? 1 : drawing.units === 'mm' ? 25.4 : 1 / 25.4;
+      return { w: q.w * k, h: q.h * k };
+    };
+    const sameSize = (a: Workpiece | null, b: Workpiece | null) => !!a && !!b && Math.abs(a.w - b.w) < 1e-6 && Math.abs(a.h - b.h) < 1e-6;
+    /** The drawing's workpiece set (one step of undo), kept for new drawings, and shown whole. */
+    function setWorkpiece(next: Workpiece | null, name?: string): void {
+      if (JSON.stringify(next) !== JSON.stringify(drawing.workpiece)) commit(() => {
+        drawing.workpiece = next;
+      });
+      settings.workpiece = next ? { ...next, units: drawing.units } : null;
+      keepSettings();
+      if (next) zoomFit();
+      const out = outsideIds.size ? ` ${outsideIds.size} item${outsideIds.size === 1 ? ' reaches' : 's reach'} outside it (in yellow).` : '';
+      say(next ? `Workpiece ${f(next.w)} x ${f(next.h)} ${unitWord()}, from 0,0${name ? ` (${name})` : ''}.${out}` : 'No workpiece.');
+    }
+    /** The window for a new workpiece, or for changing a preset (with its details filled in). */
+    async function workpieceForm(title: string, start: { name: string; wp: Workpiece }, canDelete: boolean): Promise<{ wp: Workpiece; name: string } | { del: true } | null> {
+      const nameIn = h('input', { type: 'text', class: 'field', 'aria-label': 'Name (optional)', maxlength: '80', autocomplete: 'off', value: start.name });
+      const width = numberRow(`Width, across (${unitWord()})`, Number(f(start.wp.w)));
+      const height = numberRow(`Height, up (${unitWord()})`, Number(f(start.wp.h)));
+      const fitBtn = h('button', { type: 'button', class: 'btn' }, 'Fit round the drawing');
+      const del = h('input', { type: 'checkbox' });
+      const sizes = () => ({ w: parseNumber(width.input.value), h: parseNumber(height.input.value) });
+      const sync = () => {
+        const z = sizes();
+        nameIn.placeholder = z.w !== null && z.h !== null && z.w > 0 && z.h > 0 ? presetName(z.w, z.h, drawing.units) : '';
+      };
+      for (const el of [width.input, height.input]) on(el, 'input', sync, signal);
+      on(fitBtn, 'click', () => {
+        const fit = fitWorkpiece(drawing.ents, drawing.units);
+        if (!fit) return;
+        width.input.value = f(fit.w);
+        height.input.value = f(fit.h);
+        sync();
+      }, signal);
+      sync();
+      const rows = [
+        h('label', { class: 'cad-row' }, h('span', {}, 'Name (optional)'), nameIn),
+        width.row, height.row,
+        h('div', { class: 'cad-row' }, h('span', {}, 'The size of everything drawn so far, from 0,0'), fitBtn),
+        ...(canDelete ? [h('label', { class: 'cad-check' }, del, ' Delete this preset')] : []),
+        h('p', { class: 'dialog-detail' }, `The workpiece is the material or the machine table, at its true size: from 0,0 at its bottom-left corner to the width across and the height up. Zoom fit shows all of it, and it cannot be panned out of sight. Parts may still go outside it: they are shown in yellow. It is kept as a preset in CAD > Workpiece (up to ${MAX_PRESETS}), and new drawings start on the last one used.`),
+      ];
+      // (A string from the check is a problem to show, so deleting is an object.)
+      return askForm<{ wp: Workpiece; name: string } | { del: true }>(title, rows, () => {
+        if (del.checked) return { del: true };
+        const z = sizes();
+        const most = drawing.units === 'mm' ? MAX_WORKPIECE : MAX_WORKPIECE / 25.4;
+        if (z.w === null || !(z.w > 0) || z.w > most) return `The width: a number above 0 and at most ${f(most)}.`;
+        if (z.h === null || !(z.h > 0) || z.h > most) return `The height: a number above 0 and at most ${f(most)}.`;
+        return { wp: { w: z.w, h: z.h }, name: nameIn.value.trim() || presetName(z.w, z.h, drawing.units) };
+      });
+    }
+    /** CAD > Workpiece > New: a new preset, used at once. */
+    async function newWorkpiece(): Promise<void> {
+      const answer = await workpieceForm('New workpiece', { name: '', wp: drawing.workpiece ?? (drawing.units === 'mm' ? { w: 1000, h: 1000 } : { w: 40, h: 40 }) }, false);
+      if (!answer || 'del' in answer) return;
+      settings.workpiecePresets = keepPreset(settings.workpiecePresets, { ...answer.wp, name: answer.name, units: drawing.units });
+      setWorkpiece(answer.wp, answer.name);
+    }
+    /** CAD > Workpiece > a preset: the drawing goes on it. */
+    function usePreset(at: number): void {
+      const q = settings.workpiecePresets[at];
+      if (q) setWorkpiece(presetHere(q), q.name);
+    }
+    /** The pencil beside a preset: the same window with its details filled in; a drawing on it follows the change. */
+    async function editPreset(at: number): Promise<void> {
+      const q = settings.workpiecePresets[at];
+      if (!q) return;
+      const was = presetHere(q);
+      const answer = await workpieceForm('Change the workpiece preset', { name: q.name, wp: was }, true);
+      if (!answer) return;
+      const onIt = sameSize(drawing.workpiece, was);
+      if ('del' in answer) {
+        settings.workpiecePresets = settings.workpiecePresets.filter((_, i) => i !== at);
+        keepSettings();
+        return say(`Preset ${q.name} deleted${onIt ? ' (this drawing keeps its workpiece)' : ''}.`);
+      }
+      settings.workpiecePresets = changePreset(settings.workpiecePresets, at, { ...answer.wp, name: answer.name, units: drawing.units });
+      keepSettings();
+      if (onIt) setWorkpiece(answer.wp, answer.name);
+      else say(`Preset ${answer.name} changed: ${f(answer.wp.w)} x ${f(answer.wp.h)} ${unitWord()}.`);
+    }
+    const workpieceMenu = (): MenuItem[] => [
+      { label: 'New...', action: () => void newWorkpiece() },
+      ...(settings.workpiecePresets.length ? [{ separator: true } as MenuItem] : []),
+      ...settings.workpiecePresets.map((q, i): MenuItem => {
+        const z = presetHere(q);
+        return {
+          label: q.name, hint: `${f(z.w)} x ${f(z.h)} ${unitWord()}`, checked: sameSize(drawing.workpiece, z),
+          action: () => usePreset(i), edit: { label: `Change ${q.name}`, action: () => void editPreset(i) },
+        };
+      }),
+      { separator: true },
+      { label: 'No workpiece', checked: !drawing.workpiece, action: () => setWorkpiece(null) },
+    ];
+    /** The status bar's count: the preset the drawing is on, to change it; else a new one. */
+    function workpieceFromStatus(): void {
+      const at = settings.workpiecePresets.findIndex(q => sameSize(drawing.workpiece, presetHere(q)));
+      void (at >= 0 ? editPreset(at) : newWorkpiece());
     }
     function showHelp(): void {
       void shell.dialogs.alert('What CAD Draft does', [
@@ -2064,6 +2187,7 @@ export const cadApp: AppDef = {
         'Typed points: X and Y in their boxes (an empty box is 0), or in the X box x,y   @dx,dy (from the last point)   @length<angle. Numbers may be sums, such as 600/2+15.',
         'CAD menu: trim, extend, break (at a point or between two), fillet and chamfer (two lines or arcs, one corner of a polyline, or every corner), offset (lines, arcs, circles and polylines of them; not ellipses or curves), join lines and arcs into closed geometries, close, set the start point, reverse, explode, and arrows showing which way each runs.',
         'Utils: measure a distance or an angle, area and perimeter, list an item, information about the drawing.',
+        'Workpiece (CAD > Workpiece): the material or machine table at its true size, from 0,0 to the width across and the height up. New... sets one and keeps it as a preset (up to ten, named or called Preset width x height); choose a preset to use it, or its pencil (or F2) to change or delete it. Zoom fit shows all of it and it cannot be panned out of sight; parts reaching outside it are shown in yellow and counted in the status bar. New drawings start on the last one used; its size goes into a DXF as the drawing limits.',
         'Layout (View > Layout): Basic keeps layers out of the way, so everything goes on the usual layers. Advanced shows the Layer menu, the layer in the status bar and the layer items in Edit: show, hide, lock, rename, colour, line type, delete, move items onto a layer. A drawing that has layers of its own opens in Advanced by itself.',
         'Text (Geometry > Text): one window for the words in CAD Draft’s own single-line letters, with a preview beside them. They sit on a point (any angle), on a line you pick (its left end, middle or right end), round an arc or circle (outside or inside it), or fill a box you drag; any of them can be upside down, and bent by a Warp (arch, arcs, bulge, pinch, wave, flag, rise, perspective). Change text (or a double-click) opens the same window for a text there already. A text box is stretched by its square handles (Shift keeps its proportions), turned by the round one and moved by dragging inside it, and Edit the shape by hand gives its top and bottom curves handles to drag. Stretched or bent text goes into a DXF, SVG or DWG as lines. CAD > Explode turns text into lines a cutter can follow.',
         'Dimensions (Utils > Dimensions): linear (across or up), horizontal, vertical, aligned, radius, diameter, angle and leader notes, on the Dimensions layer. They measure their own points: move or scale one and its number follows (they are not tied to the shapes they measure). Double-click text or a dimension to change it.',
@@ -2180,16 +2304,26 @@ export const cadApp: AppDef = {
     const canvasWrap = h('div', { class: 'cad-canvas-wrap' }, canvas);
     const canvasW = () => canvasWrap.clientWidth || 800;
     const canvasH = () => canvasWrap.clientHeight || 500;
+    /** A view kept on the workpiece: its middle never leaves the workpiece, so the workpiece cannot be panned out of sight. */
+    function onWorkpiece(v: View): View {
+      const wp = drawing.workpiece;
+      if (!wp) return v;
+      return { ...v, cx: Math.max(0, Math.min(wp.w, v.cx)), cy: Math.max(0, Math.min(wp.h, v.cy)) };
+    }
     function setView(v: View, remember = true): void {
       if (remember) {
         viewBefore.push(view);
         if (viewBefore.length > 50) viewBefore.shift();
       }
-      view = { ...v, scale: Math.max(MIN_SCALE, Math.min(MAX_SCALE, v.scale)) };
+      view = onWorkpiece({ ...v, scale: Math.max(MIN_SCALE, Math.min(MAX_SCALE, v.scale)) });
       updatePointer();
       paint();
     }
+    const workpieceBox = (): Box | null => (drawing.workpiece ? { x0: 0, y0: 0, x1: drawing.workpiece.w, y1: drawing.workpiece.h } : null);
     function zoomFit(): void {
+      // With a workpiece, the whole workpiece, at the size the window allows.
+      const wpBox = workpieceBox();
+      if (wpBox) return setView(fitView(wpBox, canvasW(), canvasH()));
       const shown = drawing.ents.filter(e => layerOf(e.layer)?.on);
       let b = boxOfShapes(shown);
       if (drawing.photo?.on) {
@@ -2217,7 +2351,7 @@ export const cadApp: AppDef = {
     function zoomPrevious(): void {
       const v = viewBefore.pop();
       if (!v) return say('There is no earlier view.');
-      view = v;
+      view = onWorkpiece(v);
       updatePointer();
       paint();
     }
@@ -2252,6 +2386,7 @@ export const cadApp: AppDef = {
           frame: frameScene(),
           ents: drawing.ents, layers: layerMap(), selected, hover, preview, snap: snaps.length && pointerIn ? snaps[snapAt % snaps.length] : null,
           box, grid: gridSpacing, gridOn: settings.gridOn, white: settings.white, units: drawing.units, arrows: settings.arrows, photo: photoScene(),
+          workpiece: drawing.workpiece, outside: outsideIds,
         });
       });
     }
@@ -2314,7 +2449,7 @@ export const cadApp: AppDef = {
       const midPt = P((a.x + b.x) / 2, (a.y + b.y) / 2);
       const scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, (pinch.view.scale * Math.max(1, dist(a, b))) / pinch.gap));
       // The drawing point first between the fingers stays between them.
-      view = { cx: pinch.world.x - (midPt.x - canvasW() / 2) / scale, cy: pinch.world.y + (midPt.y - canvasH() / 2) / scale, scale };
+      view = onWorkpiece({ cx: pinch.world.x - (midPt.x - canvasW() / 2) / scale, cy: pinch.world.y + (midPt.y - canvasH() / 2) / scale, scale });
       if (dist(midPt, pinch.mid) > 2 || Math.abs(scale / pinch.view.scale - 1) > 0.01) pinch.moved = true;
       cursor = toWorld(view, canvasW(), canvasH(), midPt);
       refreshXY();
@@ -2401,7 +2536,7 @@ export const cadApp: AppDef = {
       lastScreen = s;
       cursor = toWorld(view, canvasW(), canvasH(), s);
       if (panning) {
-        view = { ...panning.view, cx: panning.view.cx - (s.x - panning.x) / view.scale, cy: panning.view.cy + (s.y - panning.y) / view.scale };
+        view = onWorkpiece({ ...panning.view, cx: panning.view.cx - (s.x - panning.x) / view.scale, cy: panning.view.cy + (s.y - panning.y) / view.scale });
         cursor = toWorld(view, canvasW(), canvasH(), s);
         refreshXY();
         paint();
@@ -2765,7 +2900,9 @@ export const cadApp: AppDef = {
     const orthoCell = h('button', { type: 'button', class: 'cad-cell cad-cell-btn cad-toggle', title: 'Ortho: straight across or up only (F8)' }, 'ORTHO');
     const xCell = h('span', { class: 'cad-cell cad-xy' }, 'X 0');
     const yCell = h('span', { class: 'cad-cell cad-xy' }, 'Y 0');
-    const status = h('div', { class: 'cad-status' }, msgCell, layerCell, unitsCell, snapCell, gridCell, orthoCell, xCell, yCell);
+    const outsideCell = h('button', { type: 'button', class: 'cad-cell cad-cell-btn cad-outside', hidden: true, title: 'Items reaching outside the workpiece, shown in yellow (click to change the workpiece)' });
+    const status = h('div', { class: 'cad-status' }, msgCell, outsideCell, layerCell, unitsCell, snapCell, gridCell, orthoCell, xCell, yCell);
+    on(outsideCell, 'click', workpieceFromStatus, signal);
     on(snapCell, 'click', () => toggleAllSnaps(), signal);
     on(gridCell, 'click', () => toggleGrid(), signal);
     on(orthoCell, 'click', () => toggleOrtho(), signal);
@@ -2788,6 +2925,10 @@ export const cadApp: AppDef = {
     }
     function refreshStatus(): void {
       layerCell.hidden = !layersShown();
+      const wp = drawing.workpiece;
+      outsideIds = new Set(wp ? drawing.ents.filter(e => outsideWorkpiece(e, wp)).map(e => e.id) : []);
+      outsideCell.hidden = !outsideIds.size;
+      outsideCell.textContent = `${outsideIds.size.toLocaleString('en-GB')} outside the workpiece`;
       layerCell.textContent = `Layer: ${drawing.current}`;
       unitsCell.textContent = drawing.units === 'mm' ? 'mm' : 'inch';
       snapCell.setAttribute('aria-pressed', String(!snapsOff));
@@ -2908,6 +3049,8 @@ export const cadApp: AppDef = {
       { label: 'Explode (polylines, text, dimensions)', disabled: !selected.size, action: explodeChosen },
       item('close'), item('start'), item('reverse'),
       { label: 'Show direction', checked: settings.arrows, action: () => setArrows(!settings.arrows) },
+      { separator: true },
+      sub_('Workpiece', workpieceMenu()),
     ];
     const viewMenu = (): MenuItem[] => [
       { label: 'Zoom fit', action: zoomFit },
@@ -2983,7 +3126,7 @@ export const cadApp: AppDef = {
     ];
     /** The menus as the menu bar has them (each is made afresh as it opens). */
     const barItems = (items: MenuItem[]): BarItem[] => items.map(i => (i.separator ? { separator: true } : {
-      label: i.label, shortcut: i.hint, danger: i.danger, action: i.action,
+      label: i.label, shortcut: i.hint, danger: i.danger, action: i.action, edit: i.edit,
       enabled: i.disabled ? () => false : undefined,
       checked: i.checked === undefined ? undefined : () => !!i.checked,
       submenu: i.submenu ? barItems(i.submenu) : undefined,
@@ -3212,7 +3355,7 @@ export const cadApp: AppDef = {
     const resize = new ResizeObserver(() => {
       if (!fitted && canvasWrap.clientWidth > 0) {
         fitted = true;
-        view = fitView(drawing.ents.length ? boxOfShapes(drawing.ents) : null, canvasW(), canvasH());
+        view = fitView(workpieceBox() ?? (drawing.ents.length ? boxOfShapes(drawing.ents) : null), canvasW(), canvasH());
       }
       paint();
     });

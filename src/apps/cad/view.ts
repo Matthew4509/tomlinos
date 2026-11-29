@@ -3,7 +3,7 @@
 // the shape a tool would make, the snap mark with its name, and the selection box.
 import { P, angleOf, at, type Box, type Piece, type Pt } from './geom.ts';
 import { directionMarks } from './modify.ts';
-import { outlineOf, shapeBox, type Ent, type Layer, type LineType, type Shape, type Units } from './model.ts';
+import { outlineOf, shapeBox, type Ent, type Layer, type LineType, type Shape, type Units, type Workpiece } from './model.ts';
 import { photoOnPage, pixelMatrix, type Photo } from './photo.ts';
 import { SNAP_NAMES, type Snap } from './snap.ts';
 
@@ -60,6 +60,9 @@ export interface Scene {
   arrows: boolean;
   /** The photo under the drawing (when it is showing and its pixels are ready). */
   photo: { ph: Photo; img: CanvasImageSource } | null;
+  /** The workpiece (from 0,0), and the items reaching outside it (shown in yellow). */
+  workpiece?: Workpiece | null;
+  outside?: ReadonlySet<number>;
   /** A chosen text box's frame: its outline, guide lines (dashed) and handles (square, or round for turning and bending). */
   frame?: { outline: Pt[][]; guides: Pt[][]; handles: Array<{ p: Pt; round: boolean }> } | null;
 }
@@ -88,6 +91,16 @@ export function render(c: CanvasRenderingContext2D, w: number, h: number, v: Vie
   c.fillStyle = bg;
   c.fillRect(0, 0, w, h);
   const scr = (p: Pt) => toScreen(v, w, h, p);
+  // Round the workpiece the drawing area is shaded, so the workpiece stands out at its true size.
+  const wp = s.workpiece ?? null;
+  const wpA = wp ? scr(P(0, wp.h)) : null;
+  const wpB = wp ? scr(P(wp.w, 0)) : null;
+  if (wpA && wpB) {
+    c.fillStyle = s.white ? '#dcdcdc' : '#14166a';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = bg;
+    c.fillRect(wpA.x, wpA.y, wpB.x - wpA.x, wpB.y - wpA.y);
+  }
   const tl = toWorld(v, w, h, P(0, 0));
   const br = toWorld(v, w, h, P(w, h));
 
@@ -156,6 +169,31 @@ export function render(c: CanvasRenderingContext2D, w: number, h: number, v: Vie
     const b = shapeBox(e);
     return !!b && (b.x1 < tl.x - edge || b.x0 > br.x + edge || b.y1 < br.y - edge || b.y0 > tl.y + edge);
   };
+
+  // The workpiece's edge.
+  if (wpA && wpB) {
+    c.strokeStyle = s.white ? '#606060' : '#9aa0ff';
+    c.lineWidth = 1.5;
+    c.setLineDash([]);
+    c.strokeRect(wpA.x, wpA.y, wpB.x - wpA.x, wpB.y - wpA.y);
+  }
+
+  // Items reaching outside the workpiece: a broad yellow band under them.
+  if (s.outside?.size) {
+    c.save();
+    c.strokeStyle = s.white ? 'rgba(230, 170, 0, 0.55)' : 'rgba(255, 225, 0, 0.5)';
+    c.lineWidth = 7;
+    c.lineJoin = 'round';
+    c.lineCap = 'round';
+    c.setLineDash([]);
+    for (const e of s.ents) {
+      if (!s.outside.has(e.id)) continue;
+      const layer = s.layers.get(e.layer);
+      if (!layer || !layer.on || offArea(e)) continue;
+      stroke(c, e, v, w, h);
+    }
+    c.restore();
+  }
 
   // Items, layer by layer colour; chosen ones dashed and brighter.
   for (const e of s.ents) {

@@ -57,6 +57,14 @@ export interface Drawing {
   style: NoteStyle;
   /** A photo under the drawing, to trace over (never written to a DXF). */
   photo: Photo | null;
+  /** The workpiece: from 0,0 to w across and h up; none when left out. */
+  workpiece: Workpiece | null;
+}
+
+/** The material or machine table drawn on, from 0,0 to w across and h up. */
+export interface Workpiece {
+  w: number;
+  h: number;
 }
 
 /**
@@ -84,6 +92,7 @@ export function newDrawing(units: Units = 'mm'): Drawing {
     ents: [],
     style: defaultStyle(units === 'inch'),
     photo: null,
+    workpiece: null,
   };
 }
 
@@ -233,6 +242,88 @@ export function shapeBox(s: Shape): Box | null {
   else for (const p of outlineOf(s)) box = joinBoxes(box, pieceBox(p));
   boxes.set(s, box);
   return box;
+}
+
+/** The largest side a workpiece may have (a kilometre in millimetres). */
+export const MAX_WORKPIECE = 1e6;
+
+/** Reads a workpiece from a .tcad file; anything missing or impossible is no workpiece. */
+export function readWorkpiece(v: unknown): Workpiece | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const ok = (x: unknown) => typeof x === 'number' && Number.isFinite(x) && x > 0 && x <= MAX_WORKPIECE;
+  return ok(o.w) && ok(o.h) ? { w: o.w as number, h: o.h as number } : null;
+}
+
+/** Does an item reach outside the workpiece (touching its edge is inside)? Construction lines never count. */
+export function outsideWorkpiece(e: Shape, wp: Workpiece): boolean {
+  if (e.type === 'xline') return false;
+  const b = shapeBox(e);
+  if (!b) return false;
+  const tol = 1e-9 * Math.max(wp.w, wp.h, 1);
+  return b.x0 < -tol || b.y0 < -tol || b.x1 > wp.w + tol || b.y1 > wp.h + tol;
+}
+
+/**
+ * The workpiece that fits round what is drawn: from 0,0 to past the furthest item up and to the right, rounded up
+ * (to a whole millimetre, or a quarter of an inch); null when nothing reaches up and right of 0,0.
+ */
+export function fitWorkpiece(ents: Shape[], u: Units): Workpiece | null {
+  let x = 0;
+  let y = 0;
+  for (const e of ents) {
+    if (e.type === 'xline') continue;
+    const b = shapeBox(e);
+    if (!b) continue;
+    x = Math.max(x, b.x1);
+    y = Math.max(y, b.y1);
+  }
+  if (!(x > 0) || !(y > 0)) return null;
+  const step = u === 'mm' ? 1 : 0.25;
+  const up = (v: number) => Math.min(MAX_WORKPIECE, Math.ceil(v / step - 1e-9) * step);
+  return { w: up(x), h: up(y) };
+}
+
+/** A workpiece kept to use again, with its name and the units it was set in. */
+export interface WorkpiecePreset extends Workpiece {
+  name: string;
+  units: Units;
+}
+
+/** How many workpiece presets are kept. */
+export const MAX_PRESETS = 10;
+
+/** The name a preset gets when none is typed: Preset 1000 x 500. */
+export const presetName = (w: number, h: number, u: Units): string => `Preset ${fmt(w, u)} x ${fmt(h, u)}`;
+
+/**
+ * The presets with one more kept, each in its place: a preset of the same name, or else of the same size, is replaced
+ * where it is; a new one goes last, and past the tenth the oldest (the first) goes.
+ */
+export function keepPreset(list: WorkpiecePreset[], p: WorkpiecePreset): WorkpiecePreset[] {
+  const same = (q: WorkpiecePreset) => q.units === p.units && Math.abs(q.w - p.w) < 1e-9 && Math.abs(q.h - p.h) < 1e-9;
+  const byName = list.findIndex(q => q.name === p.name);
+  const at = byName >= 0 ? byName : list.findIndex(same);
+  if (at >= 0) return list.map((q, i) => (i === at ? p : q));
+  return [...list, p].slice(-MAX_PRESETS);
+}
+
+/** The presets with the one at `at` changed in its place (any other of the same name goes). */
+export function changePreset(list: WorkpiecePreset[], at: number, p: WorkpiecePreset): WorkpiecePreset[] {
+  return list.map((q, i) => (i === at ? p : q)).filter((q, i) => i === at || q.name !== p.name);
+}
+
+/** Reads the kept presets; anything damaged is left out. */
+export function readPresets(v: unknown): WorkpiecePreset[] {
+  if (!Array.isArray(v)) return [];
+  const out: WorkpiecePreset[] = [];
+  for (const x of v) {
+    const wp = readWorkpiece(x);
+    const o = x as Record<string, unknown>;
+    if (!wp || typeof o.name !== 'string' || !o.name.trim() || o.name.length > 80) continue;
+    out.push({ ...wp, name: o.name, units: o.units === 'inch' ? 'inch' : 'mm' });
+  }
+  return out.slice(0, MAX_PRESETS);
 }
 
 /** The two ends of an open item (for following a chain), or null for closed or endless ones. */
@@ -420,7 +511,7 @@ export function tooBigToSave(d: Drawing): string | null {
 /** The drawing as a .tcad file; `extra` adds notes of the window's own (a recovery copy's file name). */
 export function writeTcad(d: Drawing, extra: Record<string, unknown> = {}): string {
   const items = d.ents.map(({ id: _id, ...rest }) => rest);
-  return JSON.stringify({ tomlinCad: 1, units: d.units, current: d.current, layers: d.layers, style: d.style, items, ...(d.photo ? { photo: d.photo } : {}), ...extra });
+  return JSON.stringify({ tomlinCad: 1, units: d.units, current: d.current, layers: d.layers, style: d.style, items, ...(d.photo ? { photo: d.photo } : {}), ...(d.workpiece ? { workpiece: d.workpiece } : {}), ...extra });
 }
 
 const num = (v: unknown): number => {
@@ -592,7 +683,7 @@ export function readTcad(text: string): { drawing: Drawing; skipped: number; dam
     }
     if (typeof st.dp === 'number' && Number.isInteger(st.dp) && st.dp >= 0 && st.dp <= 8) style.dp = st.dp;
   }
-  return { drawing: { units, layers, current, ents, style, photo: readPhoto(o.photo) }, skipped, damaged, why };
+  return { drawing: { units, layers, current, ents, style, photo: readPhoto(o.photo), workpiece: readWorkpiece(o.workpiece) }, skipped, damaged, why };
 }
 
 export const centreOfBox = (b: Box): Pt => P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);

@@ -61,6 +61,8 @@ export interface BarItem {
   separator?: boolean;
   submenu?: BarItem[] | (() => BarItem[]);
   action?: () => void;
+  /** A pencil at the far right of the item that changes it. */
+  edit?: { label: string; action: () => void };
 }
 
 export interface BarMenu {
@@ -254,6 +256,7 @@ export function toMenuItems(items: BarItem[], wrap: (action: () => void) => () =
       danger: item.danger,
       submenu: sub && sub.length ? sub : undefined,
       action: item.action && !sub ? wrap(item.action) : undefined,
+      edit: item.edit && !sub ? { label: item.edit.label, action: wrap(item.edit.action) } : undefined,
     });
   }
   while (out.length && out[out.length - 1].separator) out.pop();

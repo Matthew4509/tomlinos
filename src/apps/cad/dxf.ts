@@ -973,12 +973,14 @@ function buildDxf(d: Drawing, o: DxfOptions, version: DxfVersion, ascii: boolean
   tag(10, ext.x1);
   tag(20, ext.y1);
   tag(30, 0);
+  // The drawing limits are the workpiece when there is one, else what is drawn.
+  const lim = d.workpiece ? { x0: 0, y0: 0, x1: d.workpiece.w, y1: d.workpiece.h } : ext;
   tag(9, '$LIMMIN');
-  tag(10, ext.x0);
-  tag(20, ext.y0);
+  tag(10, lim.x0);
+  tag(20, lim.y0);
   tag(9, '$LIMMAX');
-  tag(10, ext.x1);
-  tag(20, ext.y1);
+  tag(10, lim.x1);
+  tag(20, lim.y1);
   tag(9, '$TEXTSTYLE');
   tag(7, styleName);
   tag(9, '$CLAYER');
