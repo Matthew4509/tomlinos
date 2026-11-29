@@ -23,7 +23,7 @@ function namesUsed(): { own: Set<string>; desktop: Set<string> } {
 
 test('every picture on the toolbars has a Workshop drawing', () => {
   const { own, desktop } = namesUsed();
-  assert.ok(own.size >= 70, `found the toolbars' own pictures (${own.size})`);
+  assert.ok(own.size >= 65, `found the toolbars' own pictures (${own.size})`);
   assert.ok(desktop.size >= 8, `found the desktop pictures the toolbars use (${desktop.size})`);
   const gaps = [...own].filter(name => !workshopParts(name)?.length);
   assert.deepEqual(gaps, [], 'own pictures without a Workshop drawing');

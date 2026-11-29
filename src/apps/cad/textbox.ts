@@ -175,7 +175,7 @@ export function worldToBox(t: TextShape, q: Pt): Pt {
 }
 
 /** Cuts each span of a stroke into steps at most `step` long. */
-function subdivide(s: Pt[], step: number): Pt[] {
+export function subdivide(s: Pt[], step: number): Pt[] {
   if (s.length < 2) return s;
   const out: Pt[] = [s[0]];
   for (let i = 1; i < s.length; i++) {

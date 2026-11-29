@@ -5,9 +5,8 @@ import {
   P, add, angleOf, arcThrough, ccwArc, circleTTR, circleTTT, circumcircle, dist, dot, lineLine, mid, mul, normAngle, polar, rotatePt, sub,
   tangentLines, tangentPoints, unit, type Piece, type Pt,
 } from './geom.ts';
-import type { Align } from './font.ts';
 import { angleArms, dimLabel, type DimShape, type NoteStyle, type TextShape } from './notes.ts';
-import { fitHeight, withWords } from './textbox.ts';
+import { arcAnchor, formOf, textAtPoint, textInBox, textOnCircle, textOnLine, withForm, type TextForm } from './textform.ts';
 import { boxOfShapes, chainFrom, mirrorShape, moveShape, pieceNear, rotateShape, scaleShape } from './edit.ts';
 import { CONSTRUCTION, ellipse, isNote, pieceLength, piecesOf, polygon, rectangle, slot, type Ent, type Shape, type Units } from './model.ts';
 import { placePart, type Part } from './parts.ts';
@@ -31,26 +30,26 @@ export interface PolarAnswer {
   rotate: boolean;
 }
 
-/** What the text box asks: the words, their height, and (unless plain) their turn and lining up, or for text round an arc which way it reads. */
+/** What the small words box asks (a leader's note): the words and their height. */
 export interface TextAsk {
   title: string;
   text: string;
   h: number;
-  angle?: number;
-  align?: Align;
-  arc?: boolean;
-  cw?: boolean;
-  plain?: boolean;
-  /** Words for a text box: no height or turn asked (the box gives them), only how the lines line up. */
-  box?: boolean;
 }
 
 export interface TextAnswer {
   text: string;
   h: number;
-  angle: number;
-  align: Align;
-  cw: boolean;
+}
+
+/** What the Text window is opened with: its title, the answers it starts from, and (Change text) the text's own circle. */
+export interface TextFormAsk {
+  title: string;
+  form: TextForm;
+  /** Changing a text there already: what it sits on stays as it is. */
+  change?: boolean;
+  /** The radius of the circle a text is on already (for the preview). */
+  r?: number;
 }
 
 export interface ToolCtx {
@@ -71,10 +70,10 @@ export interface ToolCtx {
   list(e: Ent): void;
   zoomTo(a: Pt, b: Pt): void;
   askPolar(): Promise<PolarAnswer | null>;
-  /** The text box (words, height, turn, lining up). */
+  /** The small words box (a leader's note). */
   askText(o: TextAsk): Promise<TextAnswer | null>;
-  /** The Warp box for one text, which changes it when answered (a plain text becomes a text box). */
-  askWarp?(e: Ent & TextShape): Promise<void>;
+  /** The Text window: everything about a text, with a preview. */
+  askTextForm(o: TextFormAsk): Promise<TextForm | null>;
   /** Shows the envelope of a text's bend with handles to drag (a plain text becomes a text box first). */
   bendByHand?(e: Ent & TextShape): void;
   /** A dimension's own words, the height of its number and its decimal places. */
@@ -83,7 +82,7 @@ export interface ToolCtx {
   style(): NoteStyle;
   /** The layer new text or dimensions go on (Text or Dimensions while there is one to draw on, else the current one). */
   noteLayer(kind: 'text' | 'dim'): string;
-  /** A tool that finished on its own (after a box was answered) tells the window here. */
+  /** A tool that finished or moved on by itself (after a box was answered) tells the window here. */
   finished(): void;
   /** The photo under the drawing, if there is one. */
   photo(): Photo | null;
@@ -1253,120 +1252,102 @@ function areaTool(ctx: ToolCtx): Tool {
 /** A text or dimension (notes), or not. */
 const noteOnly = (e: Ent) => isNote(e);
 
+/** A new text's answers before the window is opened: plain words on a point. */
+const newTextForm = (h: number): TextForm => ({ text: '', h, on: 'point', align: 'left', angle: 0, upside: false, inside: false });
+
+/** A straight piece to sit text on (a line, or a straight side of a polyline). */
+const hasStraight = (e: Ent) => e.type === 'line' || (e.type === 'poly' && e.bulges.some(v => v === 0));
+const hasRound = (e: Ent) => e.type === 'arc' || e.type === 'circle' || (e.type === 'poly' && e.bulges.some(v => v !== 0));
+
+/**
+ * Text: the one Text window first (the words, what they sit on, where from, upside down, round a circle outside or
+ * inside, a bend, all shown in its preview), then the place: a point, a line or a circle to pick, or a box to drag.
+ */
 function textTool(ctx: ToolCtx): Tool {
-  let waiting = false;
-  let at: Pt | null = null;
+  let form: TextForm | null = null;
+  let waiting = true;
+  let first: Pt | null = null;
+  let round: Extract<Piece, { k: 'arc' }> | null = null;
+  const made = (shape: Shape, choose = false) => {
+    t.done = true;
+    const ids = ctx.add([shape], ctx.noteLayer('text'));
+    // A box is chosen as it is made, so its handles show straight away.
+    if (choose && ids && ids.length) ctx.select(ids);
+  };
   const t: Tool = {
     title: 'Text',
     done: false,
-    prompt: () => (waiting ? 'Type the words in the box' : 'Where the text starts (its foot)'),
-    want: () => (waiting ? {} : { point: true }),
-    base: () => at,
-    point(p) {
-      if (waiting) return;
-      at = p;
-      waiting = true;
-      const st = ctx.style();
-      void ctx.askText({ title: 'Text', text: '', h: st.textH, angle: 0, align: 'left' }).then(answer => {
-        waiting = false;
-        t.done = true;
-        if (answer && at) ctx.add([{ type: 'text', p: at, text: answer.text, h: answer.h, angle: answer.angle, align: answer.align }], ctx.noteLayer('text'));
-        ctx.finished();
-      });
+    prompt: () => {
+      if (waiting || !form) return 'Type the words in the box';
+      if (form.on === 'point') return 'Where the text goes';
+      if (form.on === 'line') return 'Pick the line the text sits on';
+      if (form.on === 'circle') return round ? 'Click where on the circle the text goes' : 'Pick the arc or circle the text follows';
+      return first ? 'Other corner of the box' : 'First corner of the box';
     },
-    enter: () => false,
-    preview: () => [],
-  };
-  return t;
-}
-
-/** A text box: two corners, then the words, which fill the box. */
-function textBoxTool(ctx: ToolCtx): Tool {
-  let waiting = false;
-  let first: Pt | null = null;
-  const t: Tool = {
-    title: 'Text box',
-    done: false,
-    prompt: () => (waiting ? 'Type the words in the box' : first ? 'Other corner of the box' : 'First corner of the box'),
-    want: () => (waiting ? {} : { point: true }),
-    base: () => first,
+    want: () => (waiting || !form ? {} : form.on === 'line' || (form.on === 'circle' && !round) ? { pick: true } : { point: true }),
+    base: () => first ?? round?.c ?? null,
+    pickFilter: e => !!form && (form.on === 'line' ? hasStraight(e) : hasRound(e)),
+    pick(e, p) {
+      if (waiting || !form) return;
+      const piece = pieceNear(e, p);
+      if (form.on === 'line') {
+        if (!piece || piece.k !== 'seg') return ctx.problem('Pick a straight part (a line, or a straight side of a polyline).');
+        return made(textOnLine(form, piece.a, piece.b));
+      }
+      if (!piece || piece.k !== 'arc') return ctx.problem('Pick a round part (an arc, a circle, or a rounded side of a polyline).');
+      // An open arc gives the place by itself (its start, middle or end); a whole circle is clicked.
+      const anchor = arcAnchor(form, piece);
+      if (anchor) made(textOnCircle(form, piece.c, piece.r, anchor));
+      else round = piece;
+    },
     point(p) {
-      if (waiting) return;
+      if (waiting || !form) return;
+      if (form.on === 'point') return made(textAtPoint(form, p));
+      if (form.on === 'circle') {
+        if (round) made(textOnCircle(form, round.c, round.r, p));
+        return;
+      }
+      if (form.on !== 'box') return;
       if (!first) {
         first = p;
         return;
       }
-      const a = first;
-      const w = Math.abs(p.x - a.x);
-      const hgt = Math.abs(p.y - a.y);
+      const w = Math.abs(p.x - first.x);
+      const hgt = Math.abs(p.y - first.y);
       if (!(w > 1e-9) || !(hgt > 1e-9)) return ctx.problem('The box needs a width and a height: put the other corner across and up (or down) from the first.');
-      const corner = P(Math.min(a.x, p.x), Math.min(a.y, p.y));
-      waiting = true;
-      void ctx.askText({ title: 'Text box', text: '', h: ctx.style().textH, align: 'left', box: true }).then(answer => {
-        waiting = false;
-        t.done = true;
-        if (answer) {
-          // The new box is chosen, so its handles show straight away.
-          const ids = ctx.add([{ type: 'text', p: corner, text: answer.text, h: fitHeight(answer.text, answer.align, hgt), angle: 0, align: answer.align, box: { w, h: hgt } }], ctx.noteLayer('text'));
-          if (ids && ids.length) ctx.select(ids);
-        }
-        ctx.finished();
-      });
+      made(textInBox(form, P(Math.min(first.x, p.x), Math.min(first.y, p.y)), w, hgt), true);
     },
     enter: () => false,
-    preview: c => (first && !waiting ? [{ type: 'poly', pts: [first, P(c.x, first.y), c, P(first.x, c.y)], bulges: [0, 0, 0, 0], closed: true }] : []),
+    preview(c) {
+      if (waiting || !form) return [];
+      if (form.on === 'point') return [textAtPoint(form, c)];
+      if (form.on === 'circle' && round) return [textOnCircle(form, round.c, round.r, c)];
+      if (form.on === 'box' && first) return [{ type: 'poly', pts: [first, P(c.x, first.y), c, P(first.x, c.y)], bulges: [0, 0, 0, 0], closed: true }];
+      return [];
+    },
   };
+  void ctx.askTextForm({ title: 'Text', form: newTextForm(ctx.style().textH) }).then(answer => {
+    waiting = false;
+    if (answer) form = answer;
+    else t.done = true;
+    ctx.finished();
+  });
   return t;
 }
 
-/** Picks a text, then opens the Warp box or the handles for bending it by hand. */
-function textShapeTool(ctx: ToolCtx, byHand: boolean): Tool {
+/** Picks a text, then shows the handles for bending it by hand. */
+function textBendTool(ctx: ToolCtx): Tool {
   const t: Tool = {
-    title: byHand ? 'Bend text by hand' : 'Warp text',
+    title: 'Bend text by hand',
     done: false,
-    prompt: () => 'Pick the text to bend (not text round an arc)',
+    prompt: () => 'Pick the text to bend (not text round a circle)',
     want: () => ({ pick: true }),
     base: () => null,
     pickFilter: e => e.type === 'text' && !e.arc,
     pick(e) {
       if (e.type !== 'text' || e.arc) return;
       t.done = true;
-      if (byHand) ctx.bendByHand?.(e);
-      else void ctx.askWarp?.(e);
-    },
-    enter: () => false,
-    preview: () => [],
-  };
-  return t;
-}
-
-function textArcTool(ctx: ToolCtx): Tool {
-  let waiting = false;
-  let round: Extract<Piece, { k: 'arc' }> | null = null;
-  const t: Tool = {
-    title: 'Text round an arc',
-    done: false,
-    prompt: () => (waiting ? 'Type the words in the box' : round ? 'Click where the middle of the text goes' : 'Pick the arc or circle the text follows'),
-    want: () => (waiting ? {} : round ? { point: true } : { pick: true }),
-    base: () => round?.c ?? null,
-    pickFilter: e => round === null && (e.type === 'arc' || e.type === 'circle' || (e.type === 'poly' && e.bulges.some(b => b !== 0))),
-    pick(e, p) {
-      round = arcPieceOf(e, p);
-      if (!round) ctx.problem('Pick a round part (an arc, a circle, or a rounded side of a polyline).');
-    },
-    point(p) {
-      if (waiting || !round) return;
-      const r = round;
-      const on = polar(r.c, r.r, angleOf(sub(p, r.c)));
-      waiting = true;
-      const st = ctx.style();
-      // Above the centre the text reads clockwise round the outside; below it, anticlockwise along the inside.
-      void ctx.askText({ title: 'Text round an arc', text: '', h: st.textH, align: 'centre', arc: true, cw: p.y >= r.c.y }).then(answer => {
-        waiting = false;
-        t.done = true;
-        if (answer) ctx.add([{ type: 'text', p: on, text: answer.text.replace(/\n/g, ' '), h: answer.h, angle: 0, align: answer.align, arc: { c: r.c, r: r.r, cw: answer.cw } }], ctx.noteLayer('text'));
-        ctx.finished();
-      });
+      ctx.bendByHand?.(e);
     },
     enter: () => false,
     preview: () => [],
@@ -1391,20 +1372,11 @@ function editNoteTool(ctx: ToolCtx): Tool {
         t.done = true;
         ctx.finished();
       };
-      if (e.type === 'text' && e.box && !e.arc) {
-        void ctx.askText({ title: 'Change the text box', text: e.text, h: e.h, align: e.align, box: true }).then(a => {
-          if (a) {
-            const { id: _id, layer: _layer, ...shape } = e;
-            ctx.change([{ id: e.id, shape: withWords(shape, a.text, a.align) }], []);
-          }
-          done();
-        });
-      } else if (e.type === 'text') {
-        void ctx.askText({ title: 'Change text', text: e.text, h: e.h, angle: e.angle, align: e.align, arc: !!e.arc, cw: e.arc?.cw }).then(a => {
-          if (a) {
-            const { id: _id, layer: _layer, ...shape } = e;
-            ctx.change([{ id: e.id, shape: { ...shape, text: e.arc ? a.text.replace(/\n/g, ' ') : a.text, h: a.h, angle: e.arc ? e.angle : a.angle, align: a.align, ...(e.arc ? { arc: { ...e.arc, cw: a.cw } } : {}) } }], []);
-          }
+      if (e.type === 'text') {
+        // The same window that made it, filled in with what it is now.
+        const { id: _id, layer: _layer, ...shape } = e;
+        void ctx.askTextForm({ title: 'Change text', form: formOf(shape), change: true, r: e.arc?.r }).then(a => {
+          if (a) ctx.change([{ id: e.id, shape: withForm(shape, a) }], []);
           done();
         });
       } else if (e.type === 'dim') {
@@ -1563,7 +1535,7 @@ function leaderTool(ctx: ToolCtx): Tool {
     }
     waiting = true;
     const st = ctx.style();
-    void ctx.askText({ title: 'Leader note', text: '', h: st.dimH, plain: true }).then(answer => {
+    void ctx.askText({ title: 'Leader note', text: '', h: st.dimH }).then(answer => {
       waiting = false;
       t.done = true;
       if (answer) ctx.add([{ type: 'dim', kind: 'leader', pts: [...pts], dir: 0, h: answer.h, arrow: st.arrow, dp: st.dp, text: answer.text }], ctx.noteLayer('dim'));
@@ -1867,10 +1839,7 @@ export const TOOLS = {
   area: { name: 'Area and perimeter', make: areaTool },
   'zoom-window': { name: 'Zoom to a window', make: zoomWindowTool },
   text: { name: 'Text', make: textTool },
-  'text-arc': { name: 'Text round an arc', make: textArcTool },
-  'text-box': { name: 'Text box (words fill a box you drag)', make: textBoxTool },
-  'text-warp': { name: 'Warp text...', make: (c: ToolCtx) => textShapeTool(c, false) },
-  'text-bend': { name: 'Edit the shape by hand', make: (c: ToolCtx) => textShapeTool(c, true) },
+  'text-bend': { name: 'Edit the shape by hand', make: textBendTool },
   'text-edit': { name: 'Change text or a dimension', make: editNoteTool },
   'dim-linear': { name: 'Dimension: linear (across or up)', make: (c: ToolCtx) => dimLinearTool(c, 'linear') },
   'dim-horizontal': { name: 'Dimension: horizontal', make: (c: ToolCtx) => dimLinearTool(c, 'horizontal') },
@@ -1898,7 +1867,7 @@ export const COMMAND_WORDS: Record<string, ToolId> = {
   scale: 'scale', sc: 'scale', measure: 'measure', dist: 'measure', di: 'measure', list: 'list', li: 'list', zoom: 'zoom-window', z: 'zoom-window',
   trim: 'trim', tr: 'trim', extend: 'extend', ex: 'extend', break: 'break-point', br: 'break-point', fillet: 'fillet', f: 'fillet',
   chamfer: 'chamfer', cha: 'chamfer', offset: 'offset', o: 'offset', area: 'area', angle: 'measure-angle',
-  text: 'text', dtext: 'text', dt: 'text', t: 'text', textbox: 'text-box', tb: 'text-box', warp: 'text-warp', bend: 'text-bend', ed: 'text-edit', dim: 'dim-linear', dli: 'dim-linear', dimlinear: 'dim-linear',
+  text: 'text', dtext: 'text', dt: 'text', t: 'text', textbox: 'text', tb: 'text', warp: 'text-edit', bend: 'text-bend', ed: 'text-edit', dim: 'dim-linear', dli: 'dim-linear', dimlinear: 'dim-linear',
   dal: 'dim-aligned', dimaligned: 'dim-aligned', dra: 'dim-radius', dimradius: 'dim-radius', ddi: 'dim-diameter', dimdiameter: 'dim-diameter',
   dan: 'dim-angle', dimangular: 'dim-angle', le: 'leader', leader: 'leader',
 };

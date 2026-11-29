@@ -104,7 +104,7 @@ function stand(selection: Ent[] = []) {
   const ctx = {
     units: () => 'mm' as const, ents: () => [], visible: () => [], selection: () => selection, select() {}, add() {}, change() {},
     say() {}, problem: (t: string) => void problems.push(t), fmt: (v: number) => String(v),
-    list() {}, zoomTo() {}, askPolar: async () => null, askText: async () => null, askDim: async () => null,
+    list() {}, zoomTo() {}, askPolar: async () => null, askText: async () => null, askTextForm: async () => null, askDim: async () => null,
     style: () => ({ textH: 5, dimH: 3.5, arrow: 3, dp: 1 }), noteLayer: () => 'Text', finished() {},
     photo: () => null, setPhoto() {}, straightenPhoto() {},
     placePart: (part: Part, at: Pt, angle: number) => void placed.push({ part: part.name, at, angle }),

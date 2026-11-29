@@ -68,6 +68,18 @@ async function openCad() {
   await W().locator('.cad-canvas').waitFor();
   await page.waitForTimeout(500);
   await putAsideOffer();
+  await advancedLayout();
+}
+/**
+ * These steps use layers: a window in the Basic layout is put in Advanced (View > Layout > Advanced), which is kept for
+ * the windows after it.
+ */
+async function advancedLayout() {
+  if (await W().locator('.cbar-title[data-menu="Layer"]').isVisible()) return;
+  await W().locator('.cbar-title[data-menu="View"]').click();
+  await page.locator('.menu').first().locator('.menu-item', { has: page.locator('.menu-label', { hasText: /^Layout$/ }) }).hover();
+  await page.locator('.menu').nth(1).locator('.menu-item', { has: page.locator('.menu-label', { hasText: /^Advanced$/ }) }).click();
+  await W().locator('.cbar-title[data-menu="Layer"]').waitFor();
 }
 async function closeAll() {
   for (let i = 0; i < 30; i++) {
@@ -293,11 +305,14 @@ await step('CAD-P1-2 and CAD-P1-6: drawing on a hidden layer says so and offers 
 
 await step('CD-13: Escape during a text-box handle drag puts the box back', async () => {
   await openCad();
-  await cmd('tb', '0,0', '100,40');
+  // The Text window first (words in a box you drag), then the box's two corners.
+  await cmd('tb');
   const ask = page.locator('.dialog', { has: page.locator('textarea.cad-words') });
   await ask.waitFor({ timeout: 4000 });
   await ask.locator('textarea.cad-words').fill('Hello');
+  await ask.getByLabel('Sits on').selectOption('box');
   await ask.getByRole('button', { name: 'OK' }).click();
+  await cmd('0,0', '100,40');
   await page.waitForTimeout(300);
   await menu('View', 'Zoom fit');
   await page.waitForTimeout(300);

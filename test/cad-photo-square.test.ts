@@ -185,7 +185,7 @@ test('the straighten tool: four corners and a size; corners across the shape sta
   const ctx = {
     units: () => 'mm' as const, ents: () => [], visible: () => [], selection: () => [], select() {}, add() {}, change() {},
     say() {}, problem: (t: string) => void problems.push(t), fmt: (v: number) => String(v),
-    list() {}, zoomTo() {}, askPolar: async () => null, askText: async () => null, askDim: async () => null,
+    list() {}, zoomTo() {}, askPolar: async () => null, askText: async () => null, askTextForm: async () => null, askDim: async () => null,
     style: () => ({ textH: 5, dimH: 3.5, arrow: 3, dp: 1 }), noteLayer: () => 'Text', finished() {},
     photo: () => ph, setPhoto() {}, straightenPhoto: (corners: Pt[], w: number, h: number) => void asked.push({ corners, w, h }), placePart() {}, savePart() {},
   };

@@ -26,6 +26,8 @@ export interface DwgOutput {
   problem: (text: string) => void;
   /** Save as chose the file already: only the options are asked, and the toast says the drawing itself is not saved. */
   to?: { path: string; replace: boolean };
+  /** False in the Basic layout: nothing about layers is asked. */
+  layers?: boolean;
 }
 
 /** Asks how, then where, and writes the drawing as an AutoCAD 2004 DWG. True when a file was written. */
@@ -38,7 +40,8 @@ export async function outputDwgFile(o: DwgOutput): Promise<boolean> {
     h('p', {}, 'Writes an AutoCAD 2004 DWG, which AutoCAD 2004 and later, and other CAD programs, open. Ellipses and curves go as true ellipses and splines; dimensions as plain lines and text. Your drawing is not changed (Save keeps everything as .tcad).'),
     h('label', { class: 'cad-check' }, asLines, ' Text as lines in CAD Draft’s letters (exactly as on screen; for engraving). Off: as text the other program draws in its own letters.'),
     h('label', { class: 'cad-check' }, xlines, ' Construction lines (as endless construction lines)'),
-    h('label', { class: 'cad-check' }, hidden, ' Items on hidden layers'));
+    // The Basic layout does not speak of layers (and has none hidden).
+    ...(o.layers === false ? [] : [h('label', { class: 'cad-check' }, hidden, ' Items on hidden layers')]));
   const ok = await shell.dialogs.ask<boolean>({ title: o.to ? 'Save a DWG copy' : 'Output a DWG', body, buttons: [{ label: o.to ? 'Save' : 'Choose where...', value: true, primary: true }, { label: 'Cancel', value: false }], cancel: false });
   if (!ok) return false;
   settings.dxfTextAsLines = asLines.checked;

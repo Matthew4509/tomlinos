@@ -61,6 +61,18 @@ async function openCad() {
   await canvas().waitFor();
   await W().getByRole('button', { name: 'Maximise' }).click();
   await page.waitForTimeout(300);
+  await advancedLayout();
+}
+/**
+ * These steps use layers: a window in the Basic layout is put in Advanced (View > Layout > Advanced), which is kept for
+ * the windows after it.
+ */
+async function advancedLayout() {
+  if (await W().locator('.cbar-title[data-menu="Layer"]').isVisible()) return;
+  await W().locator('.cbar-title[data-menu="View"]').click();
+  await page.locator('.menu').first().locator('.menu-item', { has: page.locator('.menu-label', { hasText: /^Layout$/ }) }).hover();
+  await page.locator('.menu').nth(1).locator('.menu-item', { has: page.locator('.menu-label', { hasText: /^Advanced$/ }) }).click();
+  await W().locator('.cbar-title[data-menu="Layer"]').waitFor();
 }
 async function mapper() {
   const box = await canvas().boundingBox();

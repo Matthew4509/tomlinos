@@ -10,7 +10,7 @@ import { parseNumber, parsePoint, parseSize } from '../src/apps/cad/input.ts';
 import { CadProblem, ellipse, newDrawing, piecesOf, polygon, readTcad, rectangle, slot, snapPoints, writeTcad, type Ent, type Shape } from '../src/apps/cad/model.ts';
 import { chainFrom, distToShape, inWindow, itemsNear, mirrorShape, rotateShape, scaleShape, touchesBox } from '../src/apps/cad/edit.ts';
 import { findSnaps, type SnapMode } from '../src/apps/cad/snap.ts';
-import { TOOLS, type PolarAnswer, type ToolCtx } from '../src/apps/cad/tools.ts';
+import { TOOLS, type PolarAnswer, type TextFormAsk, type ToolCtx } from '../src/apps/cad/tools.ts';
 import { render } from '../src/apps/cad/view.ts';
 import { defaultStyle, dimLabel, type DimShape, type TextShape } from '../src/apps/cad/notes.ts';
 import type { Photo } from '../src/apps/cad/photo.ts';
@@ -326,7 +326,8 @@ function fakeCtx(): ToolCtx & { items: Ent[]; said: string[]; problems: string[]
     list: () => {},
     zoomTo: () => {},
     askPolar: async (): Promise<PolarAnswer | null> => ({ count: 8, angle: 360, rotate: true }),
-    askText: async () => ({ text: 'HELLO', h: 5, angle: 0, align: 'left' as const, cw: true }),
+    askText: async () => ({ text: 'HELLO', h: 5 }),
+    askTextForm: async (o: TextFormAsk) => ({ ...o.form, text: 'HELLO' }),
     askDim: async () => ({ text: 'about <>', h: 4, dp: 1 }),
     style: () => defaultStyle(false),
     noteLayer: (k: 'text' | 'dim') => (k === 'text' ? 'Text' : 'Dimensions'),
@@ -504,12 +505,16 @@ test('magnetic snaps: on a side anywhere near its middle, the middle is taken; o
 test('text and dimension tools through their steps (session 7)', async () => {
   const ctx = fakeCtx();
   const tick = () => new Promise(r => setTimeout(r, 0));
-  // Text: a click, then the words from the box, on the Text layer.
+  // Text: the words from the Text window, then a click, on the Text layer.
   const t = TOOLS.text.make(ctx);
-  t.point!(P(10, 20));
+  assert.deepEqual(t.want(), {}, 'nothing is asked in the drawing until the window is answered');
   await tick();
+  assert.deepEqual(t.want(), { point: true });
+  assert.equal((t.preview(P(1, 2))[0] as TextShape).text, 'HELLO', 'the words follow the pointer');
+  t.point!(P(10, 20));
   const words = ctx.items.at(-1)! as TextShape & Ent;
   assert.equal(words.text, 'HELLO');
+  assert.deepEqual(words.p, P(10, 20));
   assert.equal(words.layer, 'Text');
   assert.ok(t.done);
   // A linear dimension put below two points measures across; put to their side, it measures up.

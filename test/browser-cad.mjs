@@ -104,6 +104,18 @@ async function openCad() {
   await canvas().waitFor();
   await W().getByRole('button', { name: 'Maximise' }).click();
   await page.waitForTimeout(300);
+  await advancedLayout();
+}
+/**
+ * These steps use layers: a window in the Basic layout is put in Advanced (View > Layout > Advanced), which is kept for
+ * the windows after it.
+ */
+async function advancedLayout() {
+  if (await W().locator('.cbar-title[data-menu="Layer"]').isVisible()) return;
+  await W().locator('.cbar-title[data-menu="View"]').click();
+  await page.locator('.menu').first().locator('.menu-item', { has: page.locator('.menu-label', { hasText: /^Layout$/ }) }).hover();
+  await page.locator('.menu').nth(1).locator('.menu-item', { has: page.locator('.menu-label', { hasText: /^Advanced$/ }) }).click();
+  await W().locator('.cbar-title[data-menu="Layer"]').waitFor();
 }
 async function closeAll() {
   for (let i = 0; i < 6; i++) {
@@ -219,7 +231,8 @@ await step('snapping by pointer, not by aim: corner to corner, then middle of a 
   await page.mouse.click(p.x, p.y);
   await W().locator('.cad-done').click();
   await cmd('list');
-  p = at(100, 150);
+  // On the new rectangle's top side, clear of the upper square (whose left side crosses it at 100,150).
+  p = at(50, 150);
   await page.mouse.click(p.x, p.y);
   ok((await D().innerText()).includes('4 points, closed'), 'the third rectangle: ' + (await D().innerText()));
   await D().getByRole('button').first().click();
@@ -467,11 +480,11 @@ await step('session 7: text, text round an arc, dimensions (linear, diameter, an
   await page.keyboard.press('Escape');
   await cmd('circle', '300,200', '50');
   await page.keyboard.press('Escape');
-  // Text: a point, then the words in the box (two lines), on the Text layer.
+  // Text: the words in the Text window (two lines), then the point, on the Text layer.
   await W().locator('.cbar-tool[aria-label="Text"]').click();
-  await cmd('100,450');
   await D().locator('textarea').fill('FRONT PANEL\nOak 18');
   await D().getByRole('button', { name: 'OK' }).click();
+  await cmd('100,450');
   eq(await count('Text'), 1, 'the text on the Text layer');
   // A linear dimension measures across when put below, up when put to the side.
   await W().getByRole('button', { name: 'Dimension: linear (across or up)' }).click();
@@ -505,13 +518,14 @@ await step('session 7: text, text round an arc, dimensions (linear, diameter, an
   await D().locator('textarea').fill('Ø100 HOLE');
   await D().getByRole('button', { name: 'OK' }).click();
   eq(await count('Dimensions'), 5, 'four dimensions and a leader on Dimensions');
-  // Text round the circle, over the top.
-  await W().getByRole('button', { name: 'Text round an arc' }).click();
+  // Text round the circle, over the top: the Text window (sits on a circle), then the circle, then where on it.
+  await W().locator('.cbar-tool[aria-label="Text"]').click();
+  await D().locator('textarea').fill('TOP SIDE');
+  await D().getByLabel('Sits on').selectOption('circle');
+  await D().getByRole('button', { name: 'OK' }).click();
   p = at(300, 250);
   await page.mouse.click(p.x, p.y);
   await cmd('300,260');
-  await D().locator('input[aria-label="Words"]').fill('TOP SIDE');
-  await D().getByRole('button', { name: 'OK' }).click();
   eq(await count('Text'), 2, 'the arc text');
   await shot('cad-text-dimensions');
   // Double-click the across dimension's number: change its words (<> keeps the size).
@@ -1253,9 +1267,9 @@ await step('the question being asked is told to a screen reader with the boxes; 
   await closeAll();
   await openCad();
   await W().locator('.cbar-tool[aria-label="Text"]').click();
-  await cmd('0,0');
   await D().locator('textarea').fill('annulled');
   await D().getByRole('button', { name: 'OK' }).click();
+  await cmd('0,0');
   await canvas().focus();
   await page.keyboard.press('Control+a');
   await cmd('move');

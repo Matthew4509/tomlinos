@@ -12,7 +12,7 @@ import { DXF_LINE_TYPES, type DxfOptions } from '../dxf.ts';
 import { textStrokes } from '../font.ts';
 import { P, TAU, curveThrough, isFull, normAngle, rotatePt, type Box, type Pt } from '../geom.ts';
 import { shapeBox, type Drawing, type LineType } from '../model.ts';
-import { arcLetters, dimParts, textShapeStrokes, type NoteText } from '../notes.ts';
+import { arcGoesAsLines, arcLetters, dimParts, textShapeStrokes, type NoteText } from '../notes.ts';
 import { boxAsText, boxGoesAsLines } from '../textbox.ts';
 
 /** AutoCAD's colour numbers for CAD Draft's named layer colours (as the DXF output uses). */
@@ -449,9 +449,9 @@ export function writeDwg(d: Drawing, o: DwgWriteOptions): DwgWritten {
         });
         break;
       case 'text':
-        if (e.box && !e.arc) {
-          // A box only made bigger stays text; stretched or bent, its letters go out as the lines they are drawn with.
-          const plain = boxAsText(e);
+        if ((e.box && !e.arc) || arcGoesAsLines(e)) {
+          // A box only made bigger stays text; stretched or bent (or bent round a circle), its letters go out as the lines they are drawn with.
+          const plain = e.arc ? null : boxAsText(e);
           if (plain) text(layer, plain);
           else for (const s of textShapeStrokes(e)) {
             if (s.length === 2) line(layer, s[0], s[1]);
@@ -810,7 +810,7 @@ export function writeDwg(d: Drawing, o: DwgWriteOptions): DwgWritten {
   if (d.ents.some(e => e.type === 'dim')) notes.push('Dimensions are written as plain lines and text.');
   if (d.ents.some(e => e.type === 'text') && !o.textAsLines) notes.push('Text is written as text: the other program draws it in its own letters, so its width may differ a little.');
   if (splitTexts) notes.push(`${splitTexts} text${splitTexts === 1 ? '' : 's'} of more than one line ${splitTexts === 1 ? 'is' : 'are'} written as one text a line (a DWG from CAD Draft has no paragraph text yet), so ${splitTexts === 1 ? 'it opens' : 'they open'} again as separate texts. A DXF 2000 or later keeps ${splitTexts === 1 ? 'it' : 'them'} whole.`);
-  const bent = ents.filter(e => e.type === 'text' && boxGoesAsLines(e)).length;
+  const bent = ents.filter(e => e.type === 'text' && (boxGoesAsLines(e) || arcGoesAsLines(e))).length;
   if (bent && !o.textAsLines) notes.push(`${bent} stretched or bent text box${bent === 1 ? ' is' : 'es are'} written as polylines in CAD Draft's own letters (the other program's letters could not follow a stretch or a bend).`);
   if (leftHidden) notes.push(`${leftHidden} item${leftHidden === 1 ? '' : 's'} on hidden layers left out.`);
   if (leftXlines) notes.push(`${leftXlines} construction line${leftXlines === 1 ? '' : 's'} left out.`);

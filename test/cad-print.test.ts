@@ -230,7 +230,7 @@ test('photo tools through their steps', async () => {
   const ctx = {
     units: () => 'mm' as const, ents: () => [], visible: () => [], selection: () => [], select() {}, add() {}, change() {},
     say: (t: string) => void said.push(t), problem: (t: string) => void problems.push(t), fmt: (v: number) => String(Math.round(v * 1000) / 1000),
-    list() {}, zoomTo() {}, askPolar: async () => null, askText: async () => null, askDim: async () => null,
+    list() {}, zoomTo() {}, askPolar: async () => null, askText: async () => null, askTextForm: async () => null, askDim: async () => null,
     style: () => ({ textH: 5, dimH: 3.5, arrow: 3, dp: 1 }), noteLayer: () => 'Text', finished() {},
     photo: () => ph, setPhoto(p: Photo, t: string) {
       ph = p;

@@ -2605,7 +2605,8 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .cad-canvas.panning { cursor: grabbing; }
 .cad-canvas:focus-visible { outline: 2px solid #ffd040; outline-offset: -2px; }
 .cad-command { flex: none; border-top: 1px solid #808080; background: #fff; }
-.cad-history { height: 50px; overflow: auto; padding: 1px 6px; color: #303030; font: 12px Consolas, "Courier New", monospace; line-height: 16px; }
+.cad-history { min-height: 16px; max-height: 48px; overflow: hidden; padding: 1px 6px; color: #303030; font: 12px Consolas, "Courier New", monospace; line-height: 16px; }
+.cad-history .cad-said:not(:last-child) { display: none; }
 .cad-problem { color: #a00000; }
 .cad-command-line { display: flex; align-items: center; gap: 6px; padding: 2px 6px; border-top: 1px solid #d4d0c8; }
 .cad-prompt { flex: none; max-width: 70%; color: #000; font: 12px Consolas, "Courier New", monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2626,6 +2627,15 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .cad-row-top { align-items: flex-start; }
 .cad-row textarea.field, .cad-row select.field, .cad-row input[type="text"].field:not(.cad-num) { width: 260px; max-width: 55vw; }
 .cad-words { min-height: 4.5em; resize: vertical; font: 13px Consolas, "Courier New", monospace; }
+/* The Text window: everything about the words on the left, their preview on the right (under them when there is no room). */
+.dialog:has(.cad-text-all) { width: min(780px, 100%); }
+.cad-text-all { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+.cad-text-form { flex: 1 1 330px; min-width: 0; }
+.cad-text-form [hidden] { display: none !important; }
+.cad-text-form .cad-row textarea.field, .cad-text-form .cad-row select.field { width: 215px; max-width: 55vw; }
+.cad-text-form input[type="range"] { flex: none; width: 150px; }
+.cad-text-side { flex: 0 1 340px; min-width: 0; }
+.cad-text-side canvas { display: block; max-width: 100%; background: #ffffff; border: 1px solid #808080; }
 
 /* CAD Draft's print box: the settings beside a preview of each page; printing uses the sheet's print holder with pages of their own size. */
 .cad-print { flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
@@ -2673,7 +2683,7 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
   .cad .cbar-dock-top .cbar-band { flex: none; flex-wrap: nowrap; max-width: none; }
   .cad .cbar-dock-top .cbar-tool { flex: none; }
   .cad-body { position: relative; }
-  .cad-history { height: 34px; }
+  .cad-history { max-height: 32px; }
   .cad-command-line { flex-wrap: wrap; }
   .cad-prompt { flex: 1 1 100%; max-width: 100%; min-height: 32px; white-space: normal; }
   .cad-input { flex: 1 1 0; min-width: 0; }
@@ -2695,4 +2705,6 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .cad-axis { font: 700 12px Tahoma, "Segoe UI", sans-serif; color: #000; }
 .cad-coord { width: 110px; height: 20px; padding: 0 4px; font: 13px Consolas, "Courier New", monospace; color: #000; background: #fff; border: 1px solid #7f9db9; border-radius: 0; }
 .cad-coord:focus { outline: 2px solid #ffd040; outline-offset: 0; }
+.cad-coord::placeholder { color: #000; opacity: 1; }
+.cad-coord.cad-locked { color: #404040; background: #d4d0c8; }
 .cad-done { margin-left: auto; }

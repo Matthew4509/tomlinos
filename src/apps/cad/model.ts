@@ -5,7 +5,7 @@ import {
   P, TAU, add, angleOf, at, boxOf, bulgeArc, curveThrough, dist, domain, ellN, isFull, joinBoxes, mid, mul, normAngle, pieceBox, polar, sub,
   type Box, type Piece, type Pt,
 } from './geom.ts';
-import { defaultStyle, dimLabel, notePieces, type DimShape, type NoteStyle, type TextShape } from './notes.ts';
+import { arcGoesAsLines, arcInside, defaultStyle, dimLabel, notePieces, type DimShape, type NoteStyle, type TextShape } from './notes.ts';
 import { readPhoto, type Photo } from './photo.ts';
 import { WARP_NAMES, isFlat, readBox } from './textbox.ts';
 
@@ -85,6 +85,15 @@ export function newDrawing(units: Units = 'mm'): Drawing {
     style: defaultStyle(units === 'inch'),
     photo: null,
   };
+}
+
+/**
+ * Has the drawing layers of its own to look after: more than one besides the three CAD Draft keeps for construction
+ * lines, dimensions and text, or any layer hidden or locked (which only the layer menus can show or unlock)?
+ */
+export function hasOwnLayers(d: Drawing): boolean {
+  const kept = new Set([CONSTRUCTION, DIMENSIONS, TEXT]);
+  return d.layers.filter(l => !kept.has(l.name)).length > 1 || d.layers.some(l => !l.on || l.locked);
 }
 
 /** Colours given to new layers in turn: each clear on the dark blue. */
@@ -333,9 +342,10 @@ export const DIM_NAMES: Record<DimShape['kind'], string> = {
   linear: 'Linear dimension', aligned: 'Aligned dimension', radius: 'Radius dimension', diameter: 'Diameter dimension', angle: 'Angle dimension', leader: 'Leader note',
 };
 
-export function describe(e: Ent, u: Units): string[] {
+/** What List says of an item; `withLayer` off leaves its layer out (the Basic layout does not speak of layers). */
+export function describe(e: Ent, u: Units, withLayer = true): string[] {
   const unitName = u === 'mm' ? 'mm' : 'in';
-  const lines = [`${TYPE_NAMES[e.type]} on layer ${e.layer}`];
+  const lines = [withLayer ? `${TYPE_NAMES[e.type]} on layer ${e.layer}` : TYPE_NAMES[e.type]];
   const length = () => piecesOf(e).reduce((t, p) => t + pieceLength(p), 0);
   switch (e.type) {
     case 'line':
@@ -371,7 +381,7 @@ export function describe(e: Ent, u: Units): string[] {
       const where = e.box && !e.arc
         ? `in a box ${fmt(e.box.w, u)} x ${fmt(e.box.h, u)} ${unitName} from its bottom-left corner, turned ${deg(normAngle(e.angle))}${isFlat(e.box.warp) ? '' : `, bent: ${WARP_NAMES[e.box.warp!.preset]}${e.box.warp!.preset === 'custom' ? '' : ` ${e.box.warp!.strength}`}`}`
         : e.arc
-        ? `round a circle of radius ${fmt(e.arc.r, u)} centred ${fmtPt(e.arc.c, u)}, reading ${e.arc.cw ? 'clockwise along the outside' : 'anticlockwise along the inside'}`
+        ? `round a circle of radius ${fmt(e.arc.r, u)} centred ${fmtPt(e.arc.c, u)}, ${arcInside(e.arc) ? 'inside' : 'outside'} it, reading ${e.arc.cw ? 'clockwise' : 'anticlockwise'}${arcGoesAsLines(e) ? `, bent: ${WARP_NAMES[e.arc.warp!.preset]}${e.arc.warp!.preset === 'custom' ? '' : ` ${e.arc.warp!.strength}`}` : ''}`
         : `turned ${deg(normAngle(e.angle))}, lined up ${e.align === 'centre' ? 'on its middle' : `on its ${e.align} end`}`;
       lines.push(`“${e.text.replace(/\n/g, ' / ')}”`, `At ${fmtPt(e.p, u)}, ${fmt(e.h, u)} ${unitName} high, ${where}`);
       break;
@@ -529,6 +539,13 @@ export function readTcad(text: string): { drawing: Drawing; skipped: number; dam
               const a = r.arc as Record<string, unknown>;
               if (!(num(a.r) > 0)) throw new CadProblem('a text round a circle in it has no radius');
               t.arc = { c: pt(a.c), r: num(a.r), cw: a.cw !== false };
+              if (a.side === 'in' || a.side === 'out') t.arc.side = a.side;
+              if (a.warp !== undefined) {
+                // The bend of a text round a circle is kept as a box's is.
+                const bent = readBox({ w: 1, h: 1, warp: a.warp });
+                if (typeof bent === 'string') throw new CadProblem(bent);
+                if (bent?.warp) t.arc.warp = bent.warp;
+              }
             } else if (r.box !== undefined) {
               // Words that fill a box (and may be bent): a drawing from before boxes has none and opens as it was.
               const box = readBox(r.box);

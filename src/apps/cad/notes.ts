@@ -3,14 +3,18 @@
 // the drawing, not part of the shape: snaps, trim, extend and offset leave them alone.
 import { lineWidth, letterAdvances, letterStrokes, textStrokes, LINE_SPACING, type Align } from './font.ts';
 import { P, TAU, add, angleOf, dirOf, dist, dot, mid, mul, normAngle, perp, polar, rotatePt, sub, unit, type Piece, type Pt } from './geom.ts';
-import { boxStrokes, distToBoxText, type TextBox } from './textbox.ts';
+import { boxStrokes, distToBoxText, envelopeAt, isFlat, naturalBox, subdivide, type TextBox, type Warp } from './textbox.ts';
 
 export type DimKind = 'linear' | 'aligned' | 'radius' | 'diameter' | 'angle' | 'leader';
 
 /**
  * A text: its first line's foot at p (left end, middle or right end, by `align`), h high (the capitals), turned by
- * `angle`. With `arc`, its letters follow a circle round c instead: centred, started or ended at p, reading
- * clockwise along the outside (cw) or anticlockwise along the inside. With `box` (and no arc), the words fill a box:
+ * `angle`. With `arc`, its letters follow a circle round c instead: centred, started or ended at p. `cw`: the tops of
+ * the letters point away from the centre and the words read clockwise (the right way up over the top of the circle);
+ * otherwise the tops point at the centre and the words read anticlockwise (the right way up under the bottom).
+ * `side`: the letters stand outside the circle or inside it (a drawing from before `side` has clockwise text outside
+ * and anticlockwise text inside, feet on the circle either way). `warp` bends the words as it does a box's, before
+ * they are carried round the circle. With `box` (and no arc), the words fill a box:
  * p is its bottom-left corner, `angle` its turn, h the capital height that fills its height (worked out again when
  * the box changes), and `align` how the lines line up inside it; the box may be bent (textbox.ts).
  */
@@ -21,8 +25,16 @@ export interface TextShape {
   h: number;
   angle: number;
   align: Align;
-  arc?: { c: Pt; r: number; cw: boolean };
+  arc?: TextArc;
   box?: TextBox;
+}
+
+export interface TextArc {
+  c: Pt;
+  r: number;
+  cw: boolean;
+  side?: 'in' | 'out';
+  warp?: Warp;
 }
 
 /**
@@ -71,10 +83,46 @@ export function readable(angle: number): number {
 
 // ---- Text --------------------------------------------------------------------------------------------------------
 
+/** Do the letters of a text round a circle stand inside it? */
+export const arcInside = (a: TextArc): boolean => (a.side ? a.side === 'in' : !a.cw);
+
+/**
+ * The radius the feet of the letters stand on: the circle itself when the feet touch it, else a letter's height
+ * further out (tops at the centre, outside) or further in (tops away from the centre, inside), so the tops touch it.
+ */
+export function arcFootRadius(a: TextArc, h: number): number {
+  const inside = arcInside(a);
+  if (a.cw) return inside ? Math.max(a.r - h, a.r * 1e-3) : a.r;
+  return inside ? a.r : a.r + h;
+}
+
+/** Is this text round a circle bent as well (so an export writes it as lines)? */
+export const arcGoesAsLines = (t: TextShape): boolean => !!t.arc && !!t.arc.warp && !isFlat(t.arc.warp);
+
+/** The strokes of a bent text round a circle: the words bent on the flat, then carried round the circle. */
+function arcWarpStrokes(t: TextShape): Pt[][] {
+  const arc = t.arc!;
+  const line = t.text.replace(/\n/g, ' ');
+  const nb = naturalBox(line, 'left');
+  const w = nb.x1 - nb.x0;
+  const hgt = nb.y1 - nb.y0;
+  const total = w * t.h;
+  const start = t.align === 'left' ? 0 : t.align === 'centre' ? -total / 2 : -total;
+  const rb = arcFootRadius(arc, t.h);
+  const a0 = angleOf(sub(t.p, arc.c));
+  return textStrokes(line, P(0, 0), 1, 0, 'left').map(s => subdivide(s, 0.12).map(q => {
+    const e = envelopeAt(arc.warp, (q.x - nb.x0) / w, (q.y - nb.y0) / hgt);
+    const along = start + e.x * total;
+    const up = (nb.y0 + e.y * hgt) * t.h;
+    return polar(arc.c, Math.max(0, arc.cw ? rb + up : rb - up), arc.cw ? a0 - along / rb : a0 + along / rb);
+  }));
+}
+
 /** Each letter of a text that follows an arc: the letter, its foot-left corner and its turn. */
 export function arcLetters(t: TextShape): Array<{ ch: string; at: Pt; angle: number }> {
   if (!t.arc) return [];
-  const { c, r, cw } = t.arc;
+  const { c, cw } = t.arc;
+  const r = arcFootRadius(t.arc, t.h);
   const line = t.text.replace(/\n/g, ' ');
   const adv = letterAdvances(line, t.h);
   const total = lineWidth(line, t.h);
@@ -109,6 +157,7 @@ function strokesToPieces(strokes: Pt[][]): Piece[] {
 export function textShapeStrokes(t: TextShape): Pt[][] {
   if (t.box && !t.arc) return boxStrokes(t);
   if (!t.arc) return textStrokes(t.text, t.p, t.h, t.angle, t.align);
+  if (arcGoesAsLines(t)) return arcWarpStrokes(t);
   return arcLetters(t).flatMap(l => letterStrokes(l.ch, l.at, t.h, l.angle));
 }
 

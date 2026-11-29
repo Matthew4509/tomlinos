@@ -21,11 +21,12 @@ import { cadIcon, type CadIcon } from './cad/icons.ts';
 import { ICON_STYLES, ICON_STYLE_NAMES, WORKSHOP_FOR_DESKTOP, readIconStyle, workshopIcon, type DesktopIcon, type IconStyle } from './cad/workshop-icons.ts';
 import { decimalComma, parseNumber, parsePoint, parseSize } from './cad/input.ts';
 import {
-  COLOUR_NAMES, CONSTRUCTION, DIMENSIONS, TEXT, isNote, CadProblem, LAYER_COLOURS, LINE_TYPES, TYPE_NAMES, colourName, describe, type LineType, fmt, newDrawing, readTcad, tooBigToSave, writeTcad, type Drawing, type Ent, type Layer, type Shape, type Units,
+  COLOUR_NAMES, CONSTRUCTION, DIMENSIONS, TEXT, isNote, CadProblem, LAYER_COLOURS, LINE_TYPES, TYPE_NAMES, colourName, describe, hasOwnLayers, type LineType, fmt, newDrawing, readTcad, tooBigToSave, writeTcad, type Drawing, type Ent, type Layer, type Shape, type Units,
 } from './cad/model.ts';
 import { SNAP_NAMES, SNAP_ORDER, findSnaps, type Snap, type SnapMode } from './cad/snap.ts';
 import { PARTS_FOLDER, PART_EXT, layerFor, partList, partNameProblem, placePart, readPart, unitFactor, writePart, type Part } from './cad/parts.ts';
-import { COMMAND_WORDS, TOOLS, partPlaceTool, type PolarAnswer, type TextAnswer, type TextAsk, type Tool, type ToolCtx, type ToolId } from './cad/tools.ts';
+import { COMMAND_WORDS, TOOLS, partPlaceTool, type PolarAnswer, type TextAnswer, type TextAsk, type TextFormAsk, type Tool, type ToolCtx, type ToolId } from './cad/tools.ts';
+import { POSITION_NAMES, TEXT_ON_NAMES, previewOf, type TextForm, type TextOn } from './cad/textform.ts';
 import { explode, join } from './cad/modify.ts';
 import { DEFAULT_DXF_VERSION, DXF_VERSIONS, DXF_VERSION_LIST, allFinite, decodeText, isDxfVersion, readDxf, withExtension, writeDxf, type DxfVersion } from './cad/dxf.ts';
 import { writeSvg } from './cad/svg.ts';
@@ -83,7 +84,11 @@ interface Settings {
   toolbars: unknown;
   /** Which set of toolbar pictures: Standard or Workshop (View > Icon style). */
   iconStyle: IconStyle;
+  /** Basic (no layer menus: everything goes on the usual layers) or Advanced (View > Layout). */
+  layout: Layout;
 }
+
+type Layout = 'basic' | 'advanced';
 
 const DEFAULT_SNAPS: SnapMode[] = ['end', 'mid', 'centre', 'intersection', 'quadrant'];
 const RECENT_MAX = 8;
@@ -158,7 +163,7 @@ export const cadApp: AppDef = {
     app.root.classList.add('cad');
 
     // ---- Settings kept between windows -----------------------------------------------------------------------------
-    const settings: Settings = { snaps: [...DEFAULT_SNAPS], arrows: false, white: false, large: false, ortho: false, gridOn: false, gridSnap: false, dxfTextAsLines: false, dxfConstruction: false, dxfHidden: false, exportFormat: DEFAULT_DXF_VERSION, recent: [], print: readPrintSettings(null), autosave: true, toolbars: null, iconStyle: 'workshop' };
+    const settings: Settings = { snaps: [...DEFAULT_SNAPS], arrows: false, white: false, large: false, ortho: false, gridOn: false, gridSnap: false, dxfTextAsLines: false, dxfConstruction: false, dxfHidden: false, exportFormat: DEFAULT_DXF_VERSION, recent: [], print: readPrintSettings(null), autosave: true, toolbars: null, iconStyle: 'workshop', layout: 'basic' };
     try {
       const saved = JSON.parse(await shell.fs.readText(SETTINGS)) as Partial<Settings>;
       if (Array.isArray(saved.snaps)) settings.snaps = saved.snaps.filter((s): s is SnapMode => SNAP_ORDER.includes(s as SnapMode));
@@ -168,6 +173,7 @@ export const cadApp: AppDef = {
       settings.print = readPrintSettings(saved.print);
       if (saved.toolbars !== undefined) settings.toolbars = saved.toolbars;
       settings.iconStyle = readIconStyle(saved.iconStyle);
+      if (saved.layout === 'advanced' || saved.layout === 'basic') settings.layout = saved.layout;
     } catch {
       // Nothing kept yet: the usual settings.
     }
@@ -419,7 +425,15 @@ export const cadApp: AppDef = {
       });
     }
 
-    // ---- Messages: the command history and the status bar ------------------------------------------------------
+    // ---- The layout: Basic keeps layers out of sight; Advanced shows the Layer menu and everything about layers ----
+    // A drawing with layers of its own shows them in this window whatever the kept choice (which stays as it is).
+    const switchedForLayers = settings.layout === 'basic' && hasOwnLayers(drawing);
+    let layoutHere: Layout = switchedForLayers ? 'advanced' : settings.layout;
+    const layersShown = () => layoutHere === 'advanced';
+
+    // ---- Messages: the newest one on a line above the command line, and the status bar -------------------------
+    // Only the newest message shows (the style sheet hides the ones before it), so the window is not a list of
+    // everything done.
     const history = h('div', { class: 'cad-history', 'aria-live': 'polite' });
     function say(text: string, problem = false): void {
       history.append(h('div', { class: problem ? 'cad-said cad-problem' : 'cad-said' }, problem ? `Cannot: ${text}` : text));
@@ -463,14 +477,14 @@ export const cadApp: AppDef = {
       problem,
       fmt: f,
       list(e) {
-        void shell.dialogs.alert(TYPE_NAMES[e.type], describe(e, drawing.units).join('\n'));
+        void shell.dialogs.alert(TYPE_NAMES[e.type], describe(e, drawing.units, layersShown()).join('\n'));
       },
       zoomTo(a, b) {
         setView(fitView({ x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) }, canvasW(), canvasH()));
       },
       askPolar,
       askText,
-      askWarp,
+      askTextForm,
       bendByHand,
       askDim,
       style: () => drawing.style,
@@ -480,7 +494,8 @@ export const cadApp: AppDef = {
         return l && l.on && !l.locked ? name : drawing.current;
       },
       finished() {
-        if (tool?.done) endTool(true);
+        // Ended, or on to its next question (the Text window was answered): the prompt and the boxes follow.
+        afterInput();
       },
       photo: () => drawing.photo,
       setPhoto(ph, said) {
@@ -536,6 +551,7 @@ export const cadApp: AppDef = {
       tool = null;
       toolId = null;
       snaps = [];
+      clearEntry();
       syncToolButtons();
       refreshPrompt();
       paint();
@@ -551,6 +567,7 @@ export const cadApp: AppDef = {
       else afterInput();
     }
     function afterInput(): void {
+      clearEntry();
       if (tool?.done) endTool(true);
       else {
         refreshPrompt();
@@ -779,13 +796,12 @@ export const cadApp: AppDef = {
       say(`${removed.length} items joined into ${made.length} geometr${made.length === 1 ? 'y' : 'ies'} (${closed} closed)${leftOut ? `; ${leftOut} left as they were (ellipses, curves, circles or closed shapes are not joined)` : ''}.`);
     }
     /** Warp or bend the one chosen text (not one round an arc); with none chosen, a tool asks for it. */
-    function warpChosen(byHand: boolean): void {
+    function bendChosen(): void {
       const sel = chosenEnts();
       const t = sel.length === 1 && sel[0].type === 'text' && !sel[0].arc ? sel[0] : null;
-      if (!t) return startTool(byHand ? 'text-bend' : 'text-warp');
+      if (!t) return startTool('text-bend');
       if (tool) endTool();
-      if (byHand) bendByHand(t);
-      else void askWarp(t);
+      bendByHand(t);
     }
     function explodeChosen(): void {
       const picks = chosenEnts().filter(e => e.type === 'poly' || isNote(e));
@@ -845,7 +861,7 @@ export const cadApp: AppDef = {
         `File: ${path ?? 'not saved yet'}`,
         `Units: ${drawing.units === 'mm' ? 'millimetres' : 'inches'}`,
         `Items: ${drawing.ents.length}${byType.size ? ` (${[...byType].map(([k, n]) => `${n} ${k.toLowerCase()}${n === 1 ? '' : 's'}`).join(', ')})` : ''}`,
-        `Layers: ${drawing.layers.length} (${drawing.layers.map(l => `${l.name}: ${colourName(l.colour).toLowerCase()}, ${l.on ? 'showing' : 'hidden'}${l.locked ? ', locked' : ''}`).join('; ')})`,
+        ...(layersShown() ? [`Layers: ${drawing.layers.length} (${drawing.layers.map(l => `${l.name}: ${colourName(l.colour).toLowerCase()}, ${l.on ? 'showing' : 'hidden'}${l.locked ? ', locked' : ''}`).join('; ')})`] : []),
         box ? `Extents: from ${f(box.x0)}, ${f(box.y0)} to ${f(box.x1)}, ${f(box.y1)} (${f(box.x1 - box.x0)} x ${f(box.y1 - box.y0)} ${unitWord()})` : 'Extents: nothing drawn yet (construction lines have no ends)',
         `Chosen now: ${selected.size}`,
         drawing.photo
@@ -978,47 +994,164 @@ export const cadApp: AppDef = {
         return { count: n, angle: a, rotate: rotate.checked };
       });
     }
+    /** The small words box (a leader's note): the words and their height. */
     async function askText(o: TextAsk): Promise<TextAnswer | null> {
-      const words = o.arc
-        ? h('input', { type: 'text', class: 'field', value: o.text, 'aria-label': 'Words', autocomplete: 'off' })
-        : h('textarea', { class: 'field cad-words', rows: '3', 'aria-label': 'Words', spellcheck: 'false' });
-      if (!o.arc) words.value = o.text;
+      const words = h('textarea', { class: 'field cad-words', rows: '3', 'aria-label': 'Words', spellcheck: 'false' });
+      words.value = o.text;
       const height = numberRow(`Height of the capitals (${unitWord()})`, Number(f(o.h)));
-      const rows: HTMLElement[] = [h('label', { class: 'cad-row cad-row-top' }, h('span', {}, 'Words'), words)];
-      // A text box's letters are as high as the box makes them.
-      if (!o.box) rows.push(height.row);
-      let angle: { input: HTMLInputElement; row: HTMLElement } | null = null;
-      const alignSel = h('select', { class: 'field', 'aria-label': 'Line up' },
-        h('option', { value: 'left' }, o.box ? 'Lines to the left' : o.arc ? 'Starts at the point' : 'Left end at the point'),
-        h('option', { value: 'centre' }, o.box ? 'Lines in the middle' : 'Middle at the point'),
-        h('option', { value: 'right' }, o.box ? 'Lines to the right' : o.arc ? 'Ends at the point' : 'Right end at the point'));
-      alignSel.value = o.align ?? 'left';
-      const readSel = h('select', { class: 'field', 'aria-label': 'Reads' },
-        h('option', { value: 'cw' }, 'Clockwise, round the outside (over the top)'),
-        h('option', { value: 'ccw' }, 'Anticlockwise, along the inside (under the bottom)'));
-      readSel.value = o.cw === false ? 'ccw' : 'cw';
-      if (!o.plain) {
-        if (!o.arc && !o.box) {
-          angle = numberRow('Angle (degrees, anticlockwise)', Number(f(((o.angle ?? 0) * 180) / Math.PI)));
-          rows.push(angle.row);
-        }
-        rows.push(h('label', { class: 'cad-row' }, h('span', {}, 'Line up'), alignSel));
-        if (o.arc) rows.push(h('label', { class: 'cad-row' }, h('span', {}, 'Reads'), readSel));
-      }
-      if (o.box) rows.push(h('p', { class: 'dialog-detail' }, 'The words fill the box. Choose the box, then drag its square handles to stretch it (Shift keeps its proportions), the round one above it to turn it, or inside it to move it.'));
+      const rows: HTMLElement[] = [h('label', { class: 'cad-row cad-row-top' }, h('span', {}, 'Words'), words), height.row];
       rows.push(h('p', { class: 'dialog-detail' }, 'Drawn in CAD Draft’s own single-line letters (each letter one stroke wide, as an engraving cutter follows it). Type %%d for °, %%c for Ø, %%p for ±.'));
       return askForm<TextAnswer>(o.title, rows, () => {
         const t = decodeText(words.value.replace(/\r/g, '').replace(/\s+$/, ''));
         if (!t.trim()) return 'Type some words.';
         if (t.length > 10000) return 'At most 10,000 letters.';
-        const hv = o.box ? o.h : parseNumber(height.input.value);
+        const hv = parseNumber(height.input.value);
         if (hv === null || !(hv > 0)) return 'The height must be a number above 0.';
-        const av = angle ? parseNumber(angle.input.value) : 0;
-        if (av === null) return 'The angle must be a number of degrees.';
-        return { text: t, h: hv, angle: angle ? normAngle((av * Math.PI) / 180) : o.angle ?? 0, align: (o.plain ? 'left' : alignSel.value) as Align, cw: readSel.value === 'cw' };
+        return { text: t, h: hv };
       });
     }
-    // ---- Text boxes: their frame and handles, the Warp box, bending by hand --------------------------------------
+    /**
+     * The Text window: the words and everything about them on the left (what they sit on, where they are placed from,
+     * upside down, outside or inside a circle, a bend), and on the right a preview that follows every change.
+     */
+    async function askTextForm(o: TextFormAsk): Promise<TextForm | null> {
+      const start = o.form;
+      const words = h('textarea', { class: 'field cad-words', rows: '3', 'aria-label': 'Words', spellcheck: 'false' });
+      words.value = start.text;
+      const height = numberRow(`Height of the capitals (${unitWord()})`, Number(f(start.h)));
+      const onSel = h('select', { class: 'field', 'aria-label': 'Sits on' }, ...(Object.keys(TEXT_ON_NAMES) as TextOn[]).map(k => h('option', { value: k }, TEXT_ON_NAMES[k])));
+      onSel.value = start.on;
+      // A text there already stays on what it is on.
+      onSel.disabled = !!o.change;
+      const angle = numberRow('Angle (degrees, anticlockwise)', Number(f((start.angle * 180) / Math.PI)));
+      const posSel = h('select', { class: 'field', 'aria-label': 'Position from' }, h('option', { value: 'left' }), h('option', { value: 'centre' }), h('option', { value: 'right' }));
+      posSel.value = start.align;
+      const wrapSel = h('select', { class: 'field', 'aria-label': 'Wrap' }, h('option', { value: 'out' }, 'Outside the circle'), h('option', { value: 'in' }, 'Inside the circle'));
+      wrapSel.value = start.inside ? 'in' : 'out';
+      const upside = h('input', { type: 'checkbox' });
+      upside.checked = start.upside;
+      const cur = start.warp;
+      const presets: WarpPreset[] = cur?.preset === 'custom' ? [...WARP_PRESETS, 'custom'] : WARP_PRESETS;
+      const presetSel = h('select', { class: 'field', 'aria-label': 'Warp' }, ...presets.map(k => h('option', { value: k }, WARP_NAMES[k])));
+      presetSel.value = cur?.preset ?? 'none';
+      const strength = h('input', { type: 'range', min: '-100', max: '100', step: '1', value: String(cur && cur.preset !== 'custom' && cur.preset !== 'none' ? cur.strength : 50), 'aria-label': 'Strength' });
+      const shownValue = h('span', { class: 'cad-warp-value' });
+      const preview = h('canvas', { width: '340', height: '260', 'aria-label': 'Preview of the text' });
+      const posRow = h('label', { class: 'cad-row' }, h('span', {}, 'Position from'), posSel);
+      const wrapRow = h('label', { class: 'cad-row' }, h('span', {}, 'Wrap'), wrapSel);
+      const note = h('p', { class: 'dialog-detail' });
+      const warpNow = (): Warp | undefined => {
+        const k = presetSel.value as WarpPreset;
+        if (k === 'custom') return cur;
+        return k === 'none' ? undefined : presetWarp(k, Number(strength.value));
+      };
+      /** The answers as they stand, for the preview (a number not typed yet keeps what was there). */
+      const now = (): TextForm => {
+        const on = onSel.value as TextOn;
+        const hv = parseNumber(height.input.value);
+        const av = parseNumber(angle.input.value);
+        return {
+          text: decodeText(words.value.replace(/\r/g, '').replace(/\s+$/, '')), h: hv !== null && hv > 0 ? hv : start.h, on, align: posSel.value as Align,
+          angle: on === 'point' && av !== null ? normAngle((av * Math.PI) / 180) : 0, upside: upside.checked, inside: wrapSel.value === 'in', warp: warpNow(),
+        };
+      };
+      const draw = () => {
+        const c = preview.getContext('2d');
+        if (!c) return;
+        const pv = previewOf(now(), o.r);
+        const strokes = textShapeStrokes(pv.shape);
+        let x0 = Infinity;
+        let x1 = -Infinity;
+        let y0 = Infinity;
+        let y1 = -Infinity;
+        // The view is fitted to the words (and their point): a circle or a long line runs off the edges.
+        for (const q of [...strokes.flat(), ...(pv.anchor ? [pv.anchor] : []), ...(pv.shape.box ? pv.guides.flat() : [])]) {
+          x0 = Math.min(x0, q.x);
+          x1 = Math.max(x1, q.x);
+          y0 = Math.min(y0, q.y);
+          y1 = Math.max(y1, q.y);
+        }
+        const W = preview.width;
+        const H = preview.height;
+        const k = Math.min((W - 44) / Math.max(x1 - x0, 1e-9), (H - 44) / Math.max(y1 - y0, 1e-9));
+        const ox = (W - (x1 - x0) * k) / 2;
+        const oy = (H - (y1 - y0) * k) / 2;
+        const at = (q: Pt) => P(ox + (q.x - x0) * k, H - oy - (q.y - y0) * k);
+        const trace = (pts: Pt[]) => pts.forEach((q, i) => {
+          const s2 = at(q);
+          if (i) c.lineTo(s2.x, s2.y);
+          else c.moveTo(s2.x, s2.y);
+        });
+        c.fillStyle = '#ffffff';
+        c.fillRect(0, 0, W, H);
+        c.strokeStyle = '#a0a0a0';
+        c.lineWidth = 1;
+        c.setLineDash([4, 3]);
+        c.beginPath();
+        for (const g of pv.guides) trace(g);
+        c.stroke();
+        c.setLineDash([]);
+        c.strokeStyle = '#1d4fb8';
+        c.lineWidth = 1.2;
+        c.beginPath();
+        for (const st of strokes) trace(st);
+        c.stroke();
+        if (pv.anchor) {
+          const a = at(pv.anchor);
+          c.fillStyle = '#c00000';
+          c.beginPath();
+          c.arc(a.x, a.y, 3.5, 0, Math.PI * 2);
+          c.fill();
+        }
+      };
+      const sync = () => {
+        const on = onSel.value as TextOn;
+        height.row.hidden = on === 'box';
+        angle.row.hidden = on !== 'point';
+        wrapRow.hidden = on !== 'circle';
+        const names = POSITION_NAMES[on];
+        [...posSel.options].forEach((op, i) => {
+          op.textContent = names[i];
+        });
+        const k = presetSel.value;
+        strength.disabled = k === 'none' || k === 'custom';
+        shownValue.textContent = strength.disabled ? '' : ` ${strength.value}`;
+        note.textContent = o.change
+          ? on === 'box' ? 'The words fill their box, which stays where it is. Its handles stretch, turn and move it.' : 'The text stays where it is.'
+          : on === 'point' ? 'After OK, click where the text goes.'
+          : on === 'line' ? 'After OK, pick the line: the words take its slope and sit on its left end, its middle or its right end.'
+          : on === 'circle' ? 'After OK, pick the arc or circle. On a whole circle, click the point the words go from; an open arc uses its own start, middle or end.'
+          : 'After OK, drag the box: the words fill it. Its handles then stretch, turn and move it.';
+        draw();
+      };
+      for (const el of [words, height.input, angle.input, strength]) on(el, 'input', sync, signal);
+      for (const el of [onSel, posSel, wrapSel, presetSel, upside]) on(el, 'change', sync, signal);
+      const form = h('div', { class: 'cad-dialog cad-text-form' },
+        h('label', { class: 'cad-row cad-row-top' }, h('span', {}, 'Words'), words),
+        height.row,
+        h('label', { class: 'cad-row' }, h('span', {}, 'Sits on'), onSel),
+        angle.row,
+        posRow,
+        wrapRow,
+        h('label', { class: 'cad-check' }, upside, ' Upside down'),
+        h('label', { class: 'cad-row' }, h('span', {}, 'Warp'), presetSel),
+        h('label', { class: 'cad-row' }, h('span', {}, 'Strength'), strength, shownValue),
+        note,
+        h('p', { class: 'dialog-detail' }, 'Drawn in CAD Draft’s own single-line letters (each letter one stroke wide, as an engraving cutter follows it). Type %%d for °, %%c for Ø, %%p for ±.'));
+      sync();
+      return askForm<TextForm>(o.title, [h('div', { class: 'cad-text-all' }, form, h('div', { class: 'cad-text-side' }, preview))], () => {
+        const t = decodeText(words.value.replace(/\r/g, '').replace(/\s+$/, ''));
+        if (!t.trim()) return 'Type some words.';
+        if (t.length > 10000) return 'At most 10,000 letters.';
+        const on = onSel.value as TextOn;
+        const hv = on === 'box' ? start.h : parseNumber(height.input.value);
+        if (hv === null || !(hv > 0)) return 'The height must be a number above 0.';
+        const av = on === 'point' ? parseNumber(angle.input.value) : 0;
+        if (av === null) return 'The angle must be a number of degrees.';
+        return { text: on === 'circle' ? t.replace(/\n/g, ' ') : t, h: hv, on, align: posSel.value as Align, angle: normAngle((av * Math.PI) / 180), upside: upside.checked, inside: wrapSel.value === 'in', warp: warpNow() };
+      });
+    }
+    // ---- Text boxes: their frame and handles, bending by hand ------------------------------------------------------
     /** The one chosen item when it is a text box that can be changed (no tool running): it shows its frame and handles. */
     function framedText(): (Ent & TextShape) | null {
       if (tool || selected.size !== 1) {
@@ -1050,7 +1183,7 @@ export const cadApp: AppDef = {
     }
     /** Starts bending a text by hand: a plain text becomes a text box first, with its letters where they were. */
     function bendByHand(e: Ent & TextShape): void {
-      if (e.arc) return problem('Text round an arc cannot be bent: use a plain text or a text box.');
+      if (e.arc) return problem('Text round a circle cannot be shaped by hand: choose a Warp for it in Change text.');
       if (!e.box) {
         const { id: _id, layer: _layer, ...shape } = e;
         ctx.change([{ id: e.id, shape: asBox(shape) }], []);
@@ -1062,103 +1195,6 @@ export const cadApp: AppDef = {
       say('Bend by hand: drag the round handles (four along the bottom curve, four along the top); the letters follow. Esc ends.');
       paint();
     }
-    async function askWarp(e: Ent & TextShape): Promise<void> {
-      if (e.arc) return problem('Text round an arc cannot be warped: use a plain text or a text box.');
-      const { id: _id, layer: _layer, ...shape } = e;
-      const base = asBox(shape);
-      const cur = base.box!.warp;
-      const presets: WarpPreset[] = cur?.preset === 'custom' ? [...WARP_PRESETS, 'custom'] : WARP_PRESETS;
-      const presetSel = h('select', { class: 'field', 'aria-label': 'Shape' }, ...presets.map(p => h('option', { value: p }, WARP_NAMES[p])));
-      presetSel.value = cur?.preset ?? 'none';
-      const strength = h('input', { type: 'range', min: '-100', max: '100', step: '1', value: String(cur && cur.preset !== 'custom' && cur.preset !== 'none' ? cur.strength : 50), 'aria-label': 'Strength' });
-      const shownValue = h('span', { class: 'cad-warp-value' });
-      const preview = h('canvas', { width: '320', height: '150', 'aria-label': 'Preview of the bent words' });
-      css(preview, { display: 'block', maxWidth: '100%', background: '#ffffff', border: '1px solid #808080' });
-      const warpNow = (): Warp | undefined => {
-        const p = presetSel.value as WarpPreset;
-        if (p === 'custom') return cur;
-        return p === 'none' ? undefined : presetWarp(p, Number(strength.value));
-      };
-      const draw = () => {
-        const p = presetSel.value;
-        strength.disabled = p === 'none' || p === 'custom';
-        shownValue.textContent = strength.disabled ? '' : ` ${strength.value}`;
-        const c = preview.getContext('2d');
-        if (!c) return;
-        const warp = warpNow();
-        const { warp: _w, ...flatBox } = base.box!;
-        const t: TextShape = { ...base, p: P(0, 0), angle: 0, box: warp ? { ...flatBox, warp } : flatBox };
-        const strokes = textShapeStrokes(t);
-        const edge = envelopeOutline(t);
-        let x0 = Infinity;
-        let x1 = -Infinity;
-        let y0 = Infinity;
-        let y1 = -Infinity;
-        for (const q of [...edge, ...strokes.flat()]) {
-          x0 = Math.min(x0, q.x);
-          x1 = Math.max(x1, q.x);
-          y0 = Math.min(y0, q.y);
-          y1 = Math.max(y1, q.y);
-        }
-        const W = preview.width;
-        const H = preview.height;
-        const k = Math.min((W - 20) / Math.max(x1 - x0, 1e-9), (H - 20) / Math.max(y1 - y0, 1e-9));
-        const ox = (W - (x1 - x0) * k) / 2;
-        const oy = (H - (y1 - y0) * k) / 2;
-        const at = (q: Pt) => P(ox + (q.x - x0) * k, H - oy - (q.y - y0) * k);
-        const trace = (pts: Pt[]) => pts.forEach((q, i) => {
-          const s2 = at(q);
-          if (i) c.lineTo(s2.x, s2.y);
-          else c.moveTo(s2.x, s2.y);
-        });
-        c.fillStyle = '#ffffff';
-        c.fillRect(0, 0, W, H);
-        c.strokeStyle = '#a0a0a0';
-        c.lineWidth = 1;
-        c.setLineDash([4, 3]);
-        c.beginPath();
-        trace(edge);
-        c.closePath();
-        c.stroke();
-        c.setLineDash([]);
-        c.strokeStyle = '#1d4fb8';
-        c.lineWidth = 1.2;
-        c.beginPath();
-        for (const st of strokes) trace(st);
-        c.stroke();
-      };
-      on(presetSel, 'change', draw, signal);
-      on(strength, 'input', draw, signal);
-      const body = h('div', { class: 'cad-dialog' },
-        h('label', { class: 'cad-row' }, h('span', {}, 'Shape'), presetSel),
-        h('label', { class: 'cad-row' }, h('span', {}, 'Strength (-100 to 100)'), strength, shownValue),
-        preview,
-        h('p', { class: 'dialog-detail' }, 'The words bend inside their box. Shape by hand shows the top and bottom curves with handles to drag, starting from the shape chosen here.'));
-      draw();
-      let answer: 'ok' | 'hand' | false;
-      try {
-        answer = await shell.dialogs.ask<'ok' | 'hand' | false>({ title: 'Warp text', body, buttons: [{ label: 'OK', value: 'ok', primary: true }, { label: 'Shape by hand', value: 'hand' }, { label: 'Cancel', value: false }], cancel: false, focus: () => presetSel });
-      } finally {
-        setTimeout(keyboardBack, 0);
-      }
-      if (!answer) return;
-      // The text may have gone while the box was open (Undo, another window's change).
-      const still = drawing.ents.find(x => x.id === e.id);
-      if (!still || still.type !== 'text' || still.arc) return;
-      const warp = warpNow();
-      const { warp: _old, ...plainBox } = base.box!;
-      const next: TextShape = { ...base, box: warp && !isFlat(warp) ? { ...plainBox, warp } : plainBox };
-      ctx.change([{ id: e.id, shape: next }], []);
-      selected.clear();
-      selected.add(e.id);
-      refreshStatus();
-      if (answer === 'hand') {
-        const now = drawing.ents.find(x => x.id === e.id);
-        if (now && now.type === 'text') bendByHand(now);
-      } else say(warp && !isFlat(warp) ? `Text bent: ${WARP_NAMES[warp.preset]}${warp.preset === 'custom' ? '' : ` ${warp.strength}`}.` : 'Text is flat again (still a text box).');
-      paint();
-    }
-
     async function askDim(d: DimShape): Promise<{ text: string; h: number; dp: number } | null> {
       const leader = d.kind === 'leader';
       const words = h('input', { type: 'text', class: 'field', value: d.text, 'aria-label': 'Words', autocomplete: 'off' });
@@ -1222,7 +1258,7 @@ export const cadApp: AppDef = {
           : v === 'R12'
             ? 'Writes an AutoCAD R12 DXF: the plainest kind, which CAM programs old and new read. Ellipses and curves go as polylines of arcs; dimensions as plain lines and text. Your drawing is not changed (Save keeps everything as .tcad).'
             : `Writes an AutoCAD ${v} DXF: true ellipses and curves, light polylines and paragraph text${Number(v) >= 2007 ? ', letters in UTF-8' : ''}; dimensions as plain lines and text. Your drawing is not changed (Save keeps everything as .tcad).`;
-        hiddenRow.hidden = v === 'svg';
+        hiddenRow.hidden = v === 'svg' || !layersShown();
         sheetRow.hidden = v !== 'svg';
       };
       explain();
@@ -1682,7 +1718,7 @@ export const cadApp: AppDef = {
         const box = h('input', { type: 'checkbox', checked: on1 });
         return { box, row: h('label', { class: 'cad-check' }, box, ` ${text}`) };
       };
-      const colour = tick('Each layer in its own colour (off: everything in black)', st.colour);
+      const colour = tick(layersShown() ? 'Each layer in its own colour (off: everything in black)' : 'In colour (off: everything in black)', st.colour);
       const titleBlock = tick('Title block along the bottom (with a 50 mm bar to check the scale)', st.titleBlock);
       const photoTick = tick(drawing.photo?.on === false ? 'The photo under the drawing (hidden now: show it first, View > Photo to trace > Show the photo)' : 'The photo under the drawing', st.photo && drawing.photo?.on !== false);
       photoTick.box.disabled = drawing.photo?.on === false;
@@ -2027,8 +2063,9 @@ export const cadApp: AppDef = {
         'Edits (Edit menu): choose by clicking, by a window (drag to the right: wholly inside) or a crossing box (drag to the left: touching), a chain, a layer or a colour; move, copy, rotate, mirror, scale; arrays in rows and columns, round a centre, or along a line; delete.',
         'Typed points: X and Y in their boxes (an empty box is 0), or in the X box x,y   @dx,dy (from the last point)   @length<angle. Numbers may be sums, such as 600/2+15.',
         'CAD menu: trim, extend, break (at a point or between two), fillet and chamfer (two lines or arcs, one corner of a polyline, or every corner), offset (lines, arcs, circles and polylines of them; not ellipses or curves), join lines and arcs into closed geometries, close, set the start point, reverse, explode, and arrows showing which way each runs.',
-        'Layers: show, hide, lock, rename, colour, line type, delete, move items onto a layer. Utils: measure a distance or an angle, area and perimeter, list an item, information about the drawing.',
-        'Text (Geometry > Text): words in CAD Draft’s own single-line letters, any height and angle, lined up left, middle or right, several lines, or round an arc or circle. A text box (Geometry > Text > Text box, or type tb): drag a box and the words fill it; choose it to stretch it by its square handles (Shift keeps its proportions), turn it by the round one, or drag inside to move it. Warp text bends the words (arch, arcs, bulge, pinch, wave, flag, rise, perspective), and Edit the shape by hand gives the top and bottom curves handles to drag. A stretched or bent box goes into a DXF, SVG or DWG as lines. CAD > Explode turns text into lines a cutter can follow.',
+        'Utils: measure a distance or an angle, area and perimeter, list an item, information about the drawing.',
+        'Layout (View > Layout): Basic keeps layers out of the way, so everything goes on the usual layers. Advanced shows the Layer menu, the layer in the status bar and the layer items in Edit: show, hide, lock, rename, colour, line type, delete, move items onto a layer. A drawing that has layers of its own opens in Advanced by itself.',
+        'Text (Geometry > Text): one window for the words in CAD Draft’s own single-line letters, with a preview beside them. They sit on a point (any angle), on a line you pick (its left end, middle or right end), round an arc or circle (outside or inside it), or fill a box you drag; any of them can be upside down, and bent by a Warp (arch, arcs, bulge, pinch, wave, flag, rise, perspective). Change text (or a double-click) opens the same window for a text there already. A text box is stretched by its square handles (Shift keeps its proportions), turned by the round one and moved by dragging inside it, and Edit the shape by hand gives its top and bottom curves handles to drag. Stretched or bent text goes into a DXF, SVG or DWG as lines. CAD > Explode turns text into lines a cutter can follow.',
         'Dimensions (Utils > Dimensions): linear (across or up), horizontal, vertical, aligned, radius, diameter, angle and leader notes, on the Dimensions layer. They measure their own points: move or scale one and its number follows (they are not tied to the shapes they measure). Double-click text or a dimension to change it.',
         'DXF: File > Open reads DXF of any release saved as text (from CAM programs, AutoCAD and others); File > Output > CAD > DXF writes a DXF for the CAM program (R12, 2000, 2004, 2007, 2010, 2013 or 2018; the last one chosen is offered next time) or an SVG at full size, a group per layer, for laser and vinyl cutters and Inkscape. What a DXF holds that CAD Draft does not draw (hatches, pictures, 3D) is listed when it opens.',
         'Photo to trace (View > Photo to trace, or the photo button): open a phone photo under the drawing, scale it by clicking two marks a known distance apart (a tape measure in the photo) and typing that distance, line up an edge that should run straight, move it, and draw over it. It stays in the .tcad, can be hidden or made fainter, and never goes into a DXF. A photo taken at a slant: Straighten a slanted photo, then click the four corners of something rectangular lying flat in it (a benchtop, a door, a sheet of A4 at 297 x 210 mm) in order round its edge and type its real width and height; it is redrawn square and to scale. Only what lies flat on that surface comes out true: anything standing up from it (a splashback, a tap) leans.',
@@ -2093,7 +2130,7 @@ export const cadApp: AppDef = {
       if (!chosen) return false;
       const copyKind = /\.(dxf|svg|dwg)$/i.exec(chosen.path)?.[1].toLowerCase();
       if (copyKind === 'dwg') {
-        await outputDwgFile({ shell, drawing, settings, keepSettings, folder, label, source: lossyDxf, say, problem, to: chosen });
+        await outputDwgFile({ shell, drawing, settings, keepSettings, layers: layersShown(), folder, label, source: lossyDxf, say, problem, to: chosen });
         setTimeout(keyboardBack, 0);
         return false;
       }
@@ -2594,7 +2631,7 @@ export const cadApp: AppDef = {
         toolBtn('polygon', 'polygon-in'), toolBtn('slot', 'slot'), toolBtn('spline', 'spline'), toolBtn('point', 'point'),
       ] },
       { id: 'notes', name: 'Text and dimensions', tools: [
-        toolBtn('text', 'text'), toolBtn('textArc', 'text-arc'), toolBtn('textBox', 'text-box'), btn('textWarp', 'Warp text...', () => warpChosen(false)), toolBtn('dimLinear', 'dim-linear'), toolBtn('dimAligned', 'dim-aligned'), toolBtn('dimRadius', 'dim-radius'),
+        toolBtn('text', 'text'), toolBtn('dimLinear', 'dim-linear'), toolBtn('dimAligned', 'dim-aligned'), toolBtn('dimRadius', 'dim-radius'),
         toolBtn('dimDiameter', 'dim-diameter'), toolBtn('dimAngle', 'dim-angle'), toolBtn('leader', 'leader'), toolBtn('textEdit', 'text-edit'),
       ] },
       { id: 'modify', name: 'Modify', tools: [
@@ -2664,15 +2701,27 @@ export const cadApp: AppDef = {
     const promptId = `cad-prompt-${++promptIds}`;
     const promptEl = h('span', { class: 'cad-prompt', id: promptId });
     const input = h('input', { type: 'text', class: 'cad-input', 'aria-label': 'Command line', 'aria-describedby': promptId, autocomplete: 'off', spellcheck: 'false' });
-    // A point is typed as X, Enter, Y, Enter (an empty box counts as 0); a size as width and height.
-    const xIn = h('input', { type: 'text', class: 'cad-coord', 'aria-label': 'X', 'aria-describedby': promptId, inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false' });
-    const yIn = h('input', { type: 'text', class: 'cad-coord', 'aria-label': 'Y', 'aria-describedby': promptId, inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false' });
+    // A point is typed as X, Enter, Y, Enter; a size as width and height. Each box shows 0 until a number is typed
+    // (an empty box counts as 0). Enter in the first box locks its number in (it stays on show, greyed) and goes to the
+    // second; Backspace in the empty second box goes back to it.
+    const xIn = h('input', { type: 'text', class: 'cad-coord', placeholder: '0', 'aria-label': 'X', 'aria-describedby': promptId, inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false' });
+    const yIn = h('input', { type: 'text', class: 'cad-coord', placeholder: '0', 'aria-label': 'Y', 'aria-describedby': promptId, inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false' });
     const xName = h('span', { class: 'cad-axis', 'aria-hidden': 'true' }, 'X');
     const yName = h('span', { class: 'cad-axis', 'aria-hidden': 'true' }, 'Y');
     const xyGroup = h('span', { class: 'cad-xyin', hidden: true }, xName, xIn, yName, yIn);
     const doneBtn = h('button', { type: 'button', class: 'cad-mini cad-done', hidden: true, title: 'Finish this tool (a right-click in the drawing does the same)' }, 'Done');
     const commandRow = h('div', { class: 'cad-command' }, history, h('div', { class: 'cad-command-line' }, promptEl, input, xyGroup, doneBtn));
     let entry: 'one' | 'xy' | 'wh' = 'one';
+    /** Empties the two boxes (they show 0 again) and opens the first. */
+    function clearEntry(): void {
+      xIn.value = yIn.value = '';
+      xIn.classList.remove('cad-locked');
+    }
+    // Going back into the first box opens it, with its number chosen so that typing replaces it.
+    on(xIn, 'focus', () => {
+      xIn.classList.remove('cad-locked');
+      xIn.select();
+    }, signal);
     const entryMode = (): 'one' | 'xy' | 'wh' => {
       if (!tool) return 'one';
       const w = tool.want();
@@ -2681,10 +2730,7 @@ export const cadApp: AppDef = {
     /** Shows the boxes the question needs; a different kind of question starts with empty boxes. */
     function syncEntry(): void {
       const next = entryMode();
-      if (next !== entry) {
-        xIn.value = '';
-        yIn.value = '';
-      }
+      if (next !== entry) clearEntry();
       entry = next;
       input.hidden = entry !== 'one';
       xyGroup.hidden = entry === 'one';
@@ -2741,6 +2787,7 @@ export const cadApp: AppDef = {
       canvas.classList.toggle('pan-mode', panMode);
     }
     function refreshStatus(): void {
+      layerCell.hidden = !layersShown();
       layerCell.textContent = `Layer: ${drawing.current}`;
       unitsCell.textContent = drawing.units === 'mm' ? 'mm' : 'inch';
       snapCell.setAttribute('aria-pressed', String(!snapsOff));
@@ -2833,8 +2880,7 @@ export const cadApp: AppDef = {
       { label: 'Select all', hint: 'Ctrl+A', action: selectAll },
       sub_('Select', [
         item('chain'),
-        { label: 'By layer...', action: () => void selectByLayer() },
-        { label: 'By colour...', action: () => void selectByColour() },
+        ...(layersShown() ? [{ label: 'By layer...', action: () => void selectByLayer() }, { label: 'By colour...', action: () => void selectByColour() }] : []),
         { label: 'Invert the choice', action: invertSelection },
         { label: 'Clear the choice', hint: 'Esc', disabled: !selected.size, action: () => ctx.select([]) },
       ]),
@@ -2846,11 +2892,9 @@ export const cadApp: AppDef = {
         item('array-line'),
       ]),
       { separator: true },
-      { label: 'Move to a layer...', disabled: !selected.size, action: () => void moveToLayer() },
-      { separator: true },
+      ...(layersShown() ? [{ label: 'Move to a layer...', disabled: !selected.size, action: () => void moveToLayer() }, { separator: true } as MenuItem] : []),
       { label: 'Delete', hint: 'Del', disabled: !selected.size, action: deleteSelected },
-      { label: 'Delete a layer’s items...', action: () => void deleteLayerItems() },
-      { label: 'Delete empty layers', action: deleteEmptyLayers },
+      ...(layersShown() ? [{ label: 'Delete a layer’s items...', action: () => void deleteLayerItems() }, { label: 'Delete empty layers', action: deleteEmptyLayers }] : []),
     ];
     const cadMenu = (): MenuItem[] => [
       item('trim'), item('extend'),
@@ -2882,6 +2926,10 @@ export const cadApp: AppDef = {
       { label: 'Large icons', checked: app.root.classList.contains('cad-large'), action: () => setLarge(!app.root.classList.contains('cad-large')) },
       sub_('Icon style', ICON_STYLES.map(s => ({ label: ICON_STYLE_NAMES[s], checked: settings.iconStyle === s, action: () => setIconStyle(s) }))),
       { label: 'Show direction', checked: settings.arrows, action: () => setArrows(!settings.arrows) },
+      sub_('Layout', [
+        { label: 'Basic', checked: !layersShown(), action: () => setLayout('basic') },
+        { label: 'Advanced', checked: layersShown(), action: () => setLayout('advanced') },
+      ]),
       { separator: true },
       sub_('Photo to trace', photoMenu()),
     ];
@@ -2896,10 +2944,9 @@ export const cadApp: AppDef = {
       item('slot'), item('spline'), item('point'),
       { separator: true },
       sub_('Text', [
-        item('text'), item('text-arc'), item('text-box'), item('text-edit'),
+        item('text'), item('text-edit'),
         { separator: true },
-        { label: 'Warp text...', action: () => warpChosen(false) },
-        { label: 'Edit the shape by hand', checked: bendId !== null, action: () => warpChosen(true) },
+        { label: 'Edit the shape by hand', checked: bendId !== null, action: bendChosen },
       ]),
       { separator: true },
       sub_('Construction lines', [item('xline-h'), item('xline-v'), item('xline-angle'), item('xline-2p'), item('xline-offset')]),
@@ -2945,7 +2992,7 @@ export const cadApp: AppDef = {
         { label: 'File', items: () => barItems(fileMenu()) },
         { label: 'Edit', items: () => barItems(editMenu()) },
         { label: 'View', items: () => barItems(viewMenu()) },
-        { label: 'Layer', items: () => barItems(layerMenuItems()) },
+        { label: 'Layer', items: () => barItems(layerMenuItems()), shown: layersShown },
         { label: 'Geometry', items: () => barItems(geometryMenu()) },
         { label: 'CAD', items: () => barItems(cadMenu()) },
         { label: 'Utils', items: () => barItems(utilsMenu()) },
@@ -2962,6 +3009,15 @@ export const cadApp: AppDef = {
     /** Every toolbar button's picture by its id, so a change of set draws them all again at once. */
     const pictureOf = new Map<string, () => Element>();
     for (const t of toolbars) for (const e of t.tools) if (e !== '|' && 'action' in e && e.id && e.picture) pictureOf.set(e.id, e.picture);
+    function setLayout(l: Layout): void {
+      // The choice is kept for the next window; this window follows it.
+      layoutHere = l;
+      settings.layout = l;
+      keepSettings();
+      refreshStatus();
+      bar.refresh();
+      say(l === 'advanced' ? 'Advanced layout: the Layer menu, the layer in the status bar and the layer items in Edit are shown.' : 'Basic layout: layers are out of the way (View > Layout > Advanced shows them).');
+    }
     function setIconStyle(s: IconStyle): void {
       if (settings.iconStyle === s) return;
       settings.iconStyle = s;
@@ -3014,7 +3070,8 @@ export const cadApp: AppDef = {
       e.preventDefault();
       e.stopPropagation();
       if (input.value || xIn.value || yIn.value) {
-        input.value = xIn.value = yIn.value = '';
+        input.value = '';
+        clearEntry();
         firstField().focus({ preventScroll: true });
         return;
       }
@@ -3038,10 +3095,12 @@ export const cadApp: AppDef = {
         const v = xIn.value.trim();
         // A whole point (600,400 or @600,0 or @100<45) or a word (C, U, a command) is taken as it is.
         if (/[,@<]/.test(v) || /^[a-z]+$/i.test(v)) {
-          xIn.value = yIn.value = '';
+          clearEntry();
           submit(v);
           return keyboardBack();
         }
+        if (!v) xIn.value = '0';
+        xIn.classList.add('cad-locked');
         yIn.focus({ preventScroll: true });
         yIn.select();
       } else if (e.key === 'Escape') escapeEntry(e);
@@ -3052,9 +3111,13 @@ export const cadApp: AppDef = {
         e.stopPropagation();
         const x = xIn.value.trim() || '0';
         const y = yIn.value.trim() || '0';
-        xIn.value = yIn.value = '';
+        clearEntry();
         submit(`${x},${y}`);
         keyboardBack();
+      } else if (e.key === 'Backspace' && !yIn.value) {
+        e.preventDefault();
+        e.stopPropagation();
+        xIn.focus({ preventScroll: true });
       } else if (e.key === 'Escape') escapeEntry(e);
     }, signal);
     on(app.root, 'keyup', (e: KeyboardEvent) => {
@@ -3179,7 +3242,7 @@ export const cadApp: AppDef = {
     });
     // ---- DWG output (File > Output > CAD > DWG 2004): the dialog and saving are in cad/dwg/app.ts ----------------
     async function outputDwg(): Promise<void> {
-      await outputDwgFile({ shell, drawing, settings, keepSettings, folder: path ? parentPath(path) : folderHint ?? '/Documents', label, source: lossyDxf, say, problem });
+      await outputDwgFile({ shell, drawing, settings, keepSettings, layers: layersShown(), folder: path ? parentPath(path) : folderHint ?? '/Documents', label, source: lossyDxf, say, problem });
       setTimeout(keyboardBack, 0);
     }
     if (recovered) say(`Recovered ${label}: a copy kept before it was saved. Save it to keep it (Save asks where).`);
@@ -3198,6 +3261,7 @@ export const cadApp: AppDef = {
       }
       if (dxfReport.leftOut || dxfReport.changed || big) void shell.dialogs.alert(`Opened ${label}`, [...dxfReport.lines, ...(big ? [`It cannot be saved as a CAD Draft drawing as it is, and no recovery copies are kept of it. ${big}`] : [])].join('\n\n'));
     } else say(path ? `Opened ${label}.` : 'A new drawing, in millimetres. Choose a tool, or type one such as line.');
+    if (switchedForLayers) say('This drawing has layers, switching to advanced layout.');
     canvas.focus({ preventScroll: true });
     paint();
     if (!recovered) void offerRecovery(false);
