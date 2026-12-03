@@ -32,6 +32,11 @@ final class AuthError extends RuntimeException
     }
 }
 
+/** A data file that is there but could not be read for a moment. Never a sign that it is empty: answer "try again". */
+final class AuthFileUnreadable extends RuntimeException
+{
+}
+
 // ---- Storage ----------------------------------------------------------------------------------------------------------
 
 function auth_dir(string $dataDir): string
@@ -74,6 +79,14 @@ function auth_read_json(string $path, mixed $default): mixed
 {
     $raw = @file_get_contents($path);
     if ($raw === false) {
+        // Only a file that is not there is "nothing yet". One that is there but cannot be read just now (held open by
+        // another program, wrong owner after a restore, out of file handles) must never read as empty: the caller
+        // would then sign people out, report links removed, or write the file back holding only its own entry.
+        clearstatcache(true, $path);
+        if (file_exists($path)) {
+            throw new AuthFileUnreadable('an accounts file cannot be read just now (' . basename($path) . ')');
+        }
+
         return $default;
     }
     $value = json_decode($raw, true);
@@ -386,6 +399,8 @@ function auth_session_load(string $dataDir, string $token): ?array
     $path = auth_session_path($dataDir, $token);
     try {
         $session = auth_read_json($path, null);
+    } catch (AuthFileUnreadable $busy) {
+        throw $busy; // held for a moment, not damaged: keep the session
     } catch (RuntimeException) {
         @unlink($path);
 

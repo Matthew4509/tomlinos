@@ -110,7 +110,7 @@ echo json_encode(['res' => $res, 'index' => models_index_read($m), 'folder' => i
   }
 });
 
-test('AM-P1-1: a damaged models.json is not written over, losing the other saved models\' lines', { skip: noPhp, todo: 'P1' }, async () => {
+test('AM-P1-1: a damaged models.json is not written over, losing the other saved models\' lines', { skip: noPhp }, async () => {
   const dir = tempDir('tomlinos-audit-models-');
   mkdirSync(join(dir, 'models'), { recursive: true });
   // One saved model, and a stray character after it (a hand edit, or a cut-off write by another tool).

@@ -174,11 +174,26 @@ function models_plan_path(string $dataDir, string $id): string
     return $dataDir . '/models/' . $id . '.plan.json';
 }
 
-function models_index_read(string $modelsDir): array
+/** The list of saved models. With $strict (before writing it back), a file that is there but cannot be read, or is
+ *  damaged, throws instead of reading as empty, so the other models' lines are never written over. */
+function models_index_read(string $modelsDir, bool $strict = false): array
 {
-    $data = is_file($modelsDir . '/models.json') ? json_decode((string) file_get_contents($modelsDir . '/models.json'), true) : null;
+    $path = $modelsDir . '/models.json';
+    if (!is_file($path)) {
+        return ['models' => []];
+    }
+    $raw = @file_get_contents($path);
+    $data = $raw === false ? null : json_decode($raw, true);
+    if (is_array($data['models'] ?? null)) {
+        return $data;
+    }
+    if ($strict) {
+        throw new RuntimeException($raw === false
+            ? 'The list of saved models (models.json) could not be read just now. Try again in a moment.'
+            : 'The list of saved models (models.json) is damaged, so it was not written over. Put back a copy from a backup, or delete it and save the models again.');
+    }
 
-    return is_array($data['models'] ?? null) ? $data : ['models' => []];
+    return ['models' => []];
 }
 
 function models_write_atomic(string $path, string $text): void
@@ -212,7 +227,7 @@ function models_index_change(string $modelsDir, callable $fn): void
         throw new RuntimeException('The list of saved models is busy. Try again in a moment.');
     }
     try {
-        models_index_write($modelsDir, $fn(models_index_read($modelsDir)));
+        models_index_write($modelsDir, $fn(models_index_read($modelsDir, true)));
     } finally {
         flock($lock, LOCK_UN);
         fclose($lock);

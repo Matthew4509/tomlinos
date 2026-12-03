@@ -528,6 +528,10 @@ try {
     }
 
     api_fail(400, 'Chat does not know that request.');
+} catch (AuthFileUnreadable $busy) {
+    error_log('chat.php: ' . $busy->getMessage());
+    header('Retry-After: 5');
+    api_fail(503, 'The server could not read its files just now. Try again in a moment; nothing was changed.');
 } catch (Throwable $error) {
     error_log('chat.php: ' . $error->getMessage());
     api_fail(500, 'Chat could not finish (the reason is in the server error log). Nothing was lost; try again.');

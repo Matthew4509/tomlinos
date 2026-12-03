@@ -26,7 +26,9 @@ export function crc32(data: Uint8Array): number {
 }
 
 function dosTime(ms: number): { time: number; date: number } {
-  const d = new Date(Math.max(ms, Date.UTC(1980, 0, 2)));
+  // A zip date holds 1980 to 2107 (seven bits of year): anything later is kept as the last moment it can hold, not
+  // let wrap round to the 1980s.
+  const d = new Date(Math.min(Math.max(ms, Date.UTC(1980, 0, 2)), new Date(2107, 11, 31, 23, 59, 58).getTime()));
   return {
     time: (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1),
     date: ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate(),

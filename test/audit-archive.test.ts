@@ -179,7 +179,7 @@ test('AR-P1-12: files keep the date stored in the zip (the reader gives none, so
   assert.equal((e as unknown as { modified?: number }).modified, when);
 });
 
-test('AR-P1-13: the zip writer does not wrap a date after 2107 round to 1982', { todo: 'P1' }, () => {
+test('AR-P1-13: the zip writer does not wrap a date after 2107 round to 1982', () => {
   const zip = zipStore([{ name: 'f.txt', data: new Uint8Array([1]), modified: Date.UTC(2110, 5, 1) }]);
   const year = 1980 + (new DataView(zip.buffer).getUint16(12, true) >> 9);
   assert.ok(year >= 2107, `stored year ${year}`);

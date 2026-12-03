@@ -981,6 +981,10 @@ try {
     api_fail(404, 'The accounts service has no operation by that name.');
 } catch (InvalidArgumentException $bad) {
     api_fail(400, 'The desktop sent a request the server could not read: ' . $bad->getMessage() . '.');
+} catch (AuthFileUnreadable $busy) {
+    error_log('auth.php: ' . $busy->getMessage());
+    header('Retry-After: 5');
+    api_fail(503, 'The server could not read its files just now. Try again in a moment; nothing was changed.');
 } catch (Throwable $error) {
     error_log('auth.php: ' . $error->getMessage());
     api_fail(500, 'The accounts service could not finish (the reason is in the server error log). Nothing was changed; try again.');
