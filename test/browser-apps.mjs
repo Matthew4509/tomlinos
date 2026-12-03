@@ -310,7 +310,7 @@ await step('Calculator sheet: saves as a .calc file in Documents and opens again
 
 await step('Light Code: the editor loads styled (no style-rule errors), colours Markdown, previews it safely', async () => {
   await closeAll();
-  await openApp('notepad pro');
+  await openApp('light code');
   const w = page.locator('.win', { has: page.locator('.npp') });
   await w.locator('.cm-content').waitFor({ timeout: 15000 });
   eq(await w.locator('.cm-editor').evaluate(el => getComputedStyle(el).display), 'flex', 'CodeMirror styles applied');

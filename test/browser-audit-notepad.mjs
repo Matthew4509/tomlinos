@@ -71,7 +71,7 @@ async function openInNotepad(stem) {
 async function newNote() {
   const before = await page.locator('.win', { has: page.locator('.editor') }).count();
   if (!(await page.locator('.start-filter').isVisible())) await page.locator('.start-btn').click();
-  await page.locator('.start-filter').fill('quick notes');
+  await page.locator('.start-filter').fill('light notes');
   await page.locator('.start-menu [data-app="editor"]').first().click();
   await page.locator('.win', { has: page.locator('.editor') }).nth(before).waitFor();
   const n = pad();

@@ -87,7 +87,7 @@ const titles = () => QN().locator('.win-title-text').allInnerTexts();
 async function openQN() {
   if (!(await page.locator('.start-filter').isVisible())) await page.locator('.start-btn').click();
   await page.locator('.start-filter').fill('Light Notes');
-  await page.locator('.start-menu [data-label="quick notes"]').first().click();
+  await page.locator('.start-menu [data-label="light notes"]').first().click();
   await box().waitFor();
 }
 async function closeAll() {

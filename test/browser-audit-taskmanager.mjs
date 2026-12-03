@@ -73,7 +73,7 @@ async function openTm() {
   await tmWin().locator('.tm-list').waitFor();
 }
 async function dirtyNotes(text) {
-  await openApp('quick notes');
+  await openApp('light notes');
   const win = page.locator('.win', { has: page.locator('.editor') }).last();
   await win.locator('textarea.editor-text').fill(text);
   return win;
@@ -106,7 +106,7 @@ await step('baseline: the list shows every other window, and a dirty one as "Not
 await step('TM-P0-keys: the window list can be used from the keyboard (arrow picks a row, Enter switches, Delete ends)', async () => {
   await closeAll();
   await openApp('calculator');
-  await openApp('quick notes');
+  await openApp('light notes');
   await openTm();
   await tmWin().locator('.tm-list').focus();
   await page.keyboard.press('ArrowDown');

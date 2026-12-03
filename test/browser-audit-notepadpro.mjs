@@ -183,8 +183,8 @@ await step('at a small window size the toolbar stays inside and the text keeps r
   await closeAll();
   await page.setViewportSize({ width: 480, height: 600 });
   await page.locator('.start-btn').click();
-  await page.locator('.start-filter').fill('notepad pro');
-  await page.locator('.start-menu [data-label="notepad pro"]').first().click();
+  await page.locator('.start-filter').fill('light code');
+  await page.locator('.start-menu [data-label="light code"]').first().click();
   const w = npp();
   await w.locator('.cm-content').waitFor({ timeout: 15000 });
   await shot('npp-small');
@@ -205,8 +205,8 @@ await step('the open tab can be reached with the keyboard (one tab in the Tab or
 await step('NP-P1-7: the New and Close shortcuts shown are ones the browser lets through (Alt+N, Alt+W), and they work', async () => {
   await closeAll();
   await page.locator('.start-btn').click();
-  await page.locator('.start-filter').fill('notepad pro');
-  await page.locator('.start-menu [data-label="notepad pro"]').first().click();
+  await page.locator('.start-filter').fill('light code');
+  await page.locator('.start-menu [data-label="light code"]').first().click();
   const w = npp();
   await w.locator('.cm-content').waitFor({ timeout: 15000 });
   const tips = [await w.getByRole('button', { name: 'New tab', exact: true }).getAttribute('title'), await w.locator('.npp-tab-x').first().getAttribute('title')].join(' | ');

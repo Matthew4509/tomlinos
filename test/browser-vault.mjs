@@ -127,7 +127,7 @@ await step('set-up with "Encrypt my files": the recovery key is shown once, befo
 
 await step('a saved file is stored sealed: its words and its name are nowhere on the server\'s disk', async () => {
   // Notepad is Light Notes now; Save on a new note opens the shared Save window (File name box, Save).
-  await openApp('quick notes');
+  await openApp('light notes');
   const editor = page.locator('.win', { has: page.locator('.editor-text') });
   await editor.locator('.editor-text').fill(SECRET);
   await page.keyboard.press('Control+s');

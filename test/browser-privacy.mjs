@@ -108,7 +108,7 @@ const openApp = async (p, label) => {
 };
 const saveNote = async (p, text, name) => {
   // Notepad is Light Notes now; Save on a new note opens the shared Save window (File name box, Save).
-  await openApp(p, 'quick notes');
+  await openApp(p, 'light notes');
   const editor = p.locator('.win', { has: p.locator('.editor-text') }).last();
   await editor.locator('.editor-text').fill(text);
   await p.keyboard.press('Control+s');
