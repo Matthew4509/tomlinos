@@ -120,7 +120,8 @@ export function openRouterSection(api: ServiceApi | null, dialogs: DialogLayer, 
     if (!api) return false;
     tile.show(null, keyInput.value.trim() ? 'Checking the key with OpenRouter...' : 'Saving...');
     try {
-      await api.call('save', { body: { key: keyInput.value.trim(), model: modelSelect.value, cap: capInput.value } });
+      // Nothing chosen in the list (it could not be read, say) keeps the model saved before: "" would clear it.
+      await api.call('save', { body: { key: keyInput.value.trim(), model: modelSelect.value || current?.model || '', cap: capInput.value } });
       keyInput.value = '';
       formMsg.textContent = '';
       await refresh();
