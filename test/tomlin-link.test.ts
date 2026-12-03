@@ -7,7 +7,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HomeLink, HomeSaid, NO_ANSWER, NO_MODEL, fitTurns, type Door, type KeyStore, type LinkOptions } from '../src/apps/tomlin/link.ts';
@@ -459,6 +459,17 @@ test('B2: a call to the server that is never answered ends in time as "could not
   const began = Date.now();
   await assert.rejects(link.load(), (e: unknown) => (e as { status?: unknown }).status === 0 && /could not be reached/.test((e as Error).message));
   assert.ok(Date.now() - began < 2000, 'ended at the time limit');
+});
+
+test('B1: one damaged mailbox file does not break the list of links; it is set aside and the link carries on', { skip: noPhp }, async () => {
+  const { link } = await linked('none', '');
+  const box = join(data, 'tomlin', `box-${link.tokenHash}.json`);
+  writeFileSync(box, '{"web": 1, "requests": {');
+  const listed = (await door('links', {})).links as { tokenHash: string }[];
+  assert.ok(listed.some(l => l.tokenHash === link.tokenHash), 'the list still answers, with the link in it');
+  assert.ok(readdirSync(join(data, 'tomlin')).some(f => f.startsWith(`box-${link.tokenHash}.damaged-`)), 'the damaged file is kept aside');
+  // The mailbox starts empty, and a request goes through it.
+  assert.equal((await link.hello()).name, 'Workshop PC');
 });
 
 test('keys lost here (the file deleted): the dead link gives way to a new one on Connect', { skip: noPhp }, async () => {

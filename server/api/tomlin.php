@@ -134,7 +134,18 @@ function tomlin_mark_path(string $dir, string $hash): string
  */
 function tomlin_box(string $dir, string $hash): array
 {
-    $box = auth_read_json(tomlin_box_path($dir, $hash), ['web' => 0, 'requests' => []]);
+    $path = tomlin_box_path($dir, $hash);
+    try {
+        $box = auth_read_json($path, ['web' => 0, 'requests' => []]);
+    } catch (AuthFileUnreadable $e) {
+        // There but not readable just now: not damaged, so it is not set aside. The caller answers 503 "try again".
+        throw $e;
+    } catch (RuntimeException) {
+        // Damaged (half written, a disk fault): set aside for a look, and the mailbox starts empty. Only requests and
+        // answers in flight are lost; the link itself is in links.json.
+        @rename($path, "$dir/box-$hash.damaged-" . time() . '.json');
+        $box = ['web' => 0, 'requests' => []];
+    }
     $now = time();
     $kept = [];
     foreach ((array) ($box['requests'] ?? []) as $id => $r) {
@@ -336,11 +347,16 @@ try {
                     if ((string) $l['uid'] !== $uid || empty($l['live'])) {
                         continue;
                     }
-                    // The app is open: the home PC is told to look for requests more often.
-                    $box = tomlin_box($dir, (string) $hash);
-                    tomlin_web_seen($box);
-                    if ($box['changed']) {
-                        tomlin_box_write($dir, (string) $hash, $box);
+                    // The app is open: the home PC is told to look for requests more often. Only a nudge: a mailbox
+                    // that cannot be read just now never stops the list from answering.
+                    try {
+                        $box = tomlin_box($dir, (string) $hash);
+                        tomlin_web_seen($box);
+                        if ($box['changed']) {
+                            tomlin_box_write($dir, (string) $hash, $box);
+                        }
+                    } catch (RuntimeException) {
+                        // Left for the next call.
                     }
                     $out[] = ['tokenHash' => (string) $hash, 'name' => $l['name'], 'id' => $l['id'], 'made' => tomlin_iso((int) $l['made']),
                         'lastSeen' => empty($l['lastSeen']) ? null : tomlin_iso((int) $l['lastSeen']), 'version' => (string) ($l['version'] ?? '')];
