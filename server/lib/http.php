@@ -68,8 +68,11 @@ function api_is_local(): bool
     return PHP_SAPI === 'cli-server' && in_array((string) ($_SERVER['REMOTE_ADDR'] ?? ''), ['127.0.0.1', '::1'], true);
 }
 
-/** Refuses anything that is not the desktop's own page asking. */
-function api_guard(bool $updating = false): void
+/**
+ * Refuses anything that is not the desktop's own page asking. $page false is for the one door another program is
+ * meant to use (api/tomlin.php, a person's home PC): it cannot send the page's header, and is checked in every other way.
+ */
+function api_guard(bool $updating = false, bool $page = true): void
 {
     $config = api_config();
     // While System update replaces the site's files (update/operation.json, with its lock held), every other request waits:
@@ -117,7 +120,7 @@ function api_guard(bool $updating = false): void
     if (!api_is_local() && !api_https()) {
         api_fail(403, 'This desktop only answers over a secure connection. Open it with https:// at the start of the address.');
     }
-    if (($_SERVER['HTTP_X_DESKTOP_STORE'] ?? '') !== '1') {
+    if ($page && ($_SERVER['HTTP_X_DESKTOP_STORE'] ?? '') !== '1') {
         api_fail(400, 'This address is for the desktop itself, not for opening in a browser.');
     }
     $origin = $_SERVER['HTTP_ORIGIN'] ?? '';

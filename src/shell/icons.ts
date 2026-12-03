@@ -6,7 +6,7 @@ export type IconName =
   | 'folder' | 'file' | 'text' | 'image' | 'video' | 'music' | 'pdf'
   | 'trash' | 'trash-full' | 'files' | 'gear' | 'info' | 'app' | 'key' | 'pinpad' | 'phonecode'
   | 'editor' | 'photos' | 'player' | 'pdfviewer' | 'sheet' | 'archive' | 'code' | 'chip' | 'logo' | 'user' | 'lock'
-  | 'calendar' | 'contacts' | 'link' | 'keyboard' | 'terminal' | 'calculator' | 'photoedit' | 'mail' | 'planet' | 'assistant' | 'chat' | 'panel'
+  | 'calendar' | 'contacts' | 'link' | 'keyboard' | 'terminal' | 'calculator' | 'photoedit' | 'mail' | 'planet' | 'assistant' | 'chat' | 'panel' | 'homelink'
   | 'printer' | 'modelsearch' | 'book' | 'projects' | 'write' | 'cad'
   | 'folder-desktop' | 'folder-documents' | 'folder-pictures' | 'folder-videos' | 'folder-music';
 
@@ -219,6 +219,15 @@ const SHAPES: Record<IconName, Shape[]> = {
     ['path', { d: 'M6 9h24a3 3 0 0 1 3 3v13a3 3 0 0 1-3 3H15l-6 5v-5H6a3 3 0 0 1-3-3V12a3 3 0 0 1 3-3z', fill: 'url(#gi-blue)', stroke: '#2f5fa5', 'stroke-width': '1.5' }],
     ['path', { d: 'M20 21h22a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3h-2v5l-6-5H20a3 3 0 0 1-3-3V24a3 3 0 0 1 3-3z', fill: 'url(#gi-paper)', stroke: '#5f7290', 'stroke-width': '1.5' }],
     ['path', { d: 'M23 28h16M23 33h11', stroke: '#7d9cd0', 'stroke-width': '2.2', 'stroke-linecap': 'round', fill: 'none' }],
+  ],
+  // A house with a lit window, and a link reaching out from it to a small screen.
+  homelink: [
+    ['path', { d: 'M4 23L18 9l14 14v15a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z', fill: 'url(#gi-paper)', stroke: '#5f7290', 'stroke-width': '1.5', 'stroke-linejoin': 'round' }],
+    ['path', { d: 'M2 24L18 8l16 16', stroke: '#b3261e', 'stroke-width': '3', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', fill: 'none' }],
+    ['rect', { x: '12', y: '25', width: '12', height: '9', rx: '1', fill: 'url(#gi-blue)', stroke: '#2f5fa5', 'stroke-width': '1.2' }],
+    ['path', { d: 'M26 30c6 0 8-4 8-9', stroke: '#34c759', 'stroke-width': '2.4', 'stroke-linecap': 'round', 'stroke-dasharray': '2.5 3.5', fill: 'none' }],
+    ['rect', { x: '29', y: '6', width: '16', height: '12', rx: '2', fill: 'url(#gi-dark)', stroke: '#141b2e', 'stroke-width': '1.4' }],
+    ['path', { d: 'M33 12h8', stroke: '#34c759', 'stroke-width': '2', 'stroke-linecap': 'round', fill: 'none' }],
   ],
   // A dark console: a bar along the top, a rail down the left with one line lit, and panes to the right.
   panel: [

@@ -58,6 +58,11 @@ export interface AppDef {
   single?: boolean;
   /** The Start menu group for an app no group lists by name (store apps say theirs). */
   group?: string;
+  /**
+   * Built but not ready for people yet: Start shows it greyed out with these words, and it does not open. The desktop
+   * opened with `?preview=1` at the end of its address opens it, for testing.
+   */
+  preview?: string;
   launch(handle: AppHandle, arg?: string): void | Promise<void>;
 }
 
@@ -113,6 +118,8 @@ export interface Shell {
   setStoreApps(apps: import('../apps/storeapp.ts').StoreApp[]): void;
   /** Adds a store app on this server to this person's desktop, or takes it off (its windows close). */
   setInstalled(id: string, on: boolean): Promise<void>;
+  /** An app that is built but not ready (AppDef.preview) and this browser is not let in to test it: greyed, does not open. */
+  previewLocked(app: AppDef): boolean;
   openApp(id: string, arg?: string): Promise<void>;
   /** Opens a file or folder with whatever app handles it, or says why nothing does. */
   openPath(path: string): Promise<void>;

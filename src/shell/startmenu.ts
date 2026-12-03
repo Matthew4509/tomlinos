@@ -86,7 +86,12 @@ export class StartMenu {
       b.addEventListener('click', launch(run), { signal });
       return b;
     };
-    const appEntry = (a: AppDef) => entry(a.title, a.icon, () => void shell.openApp(a.id), a.id);
+    const appEntry = (a: AppDef) => {
+      if (!shell.previewLocked(a)) return entry(a.title, a.icon, () => void shell.openApp(a.id), a.id);
+      // Built but not ready: shown greyed with the reason, cannot be opened or pinned (no data-app, so no pin menu).
+      return h('button', { type: 'button', class: 'start-item start-item-preview', 'aria-disabled': 'true', title: a.preview!, 'data-label': a.title.toLowerCase() },
+        icon(a.icon, 24), h('span', {}, a.title, h('span', { class: 'start-item-note' }, a.preview!)));
+    };
     const placeEntry = (name: string) => entry(name, `folder-${name.toLowerCase()}` as IconName, () => void shell.openApp('explorer', `/${name}`));
     const note = (text: string) => h('p', { class: 'start-note' }, text);
 
@@ -98,7 +103,7 @@ export class StartMenu {
     let inPlace: Branch | null = null;
 
     const pinnedList = (): Node[] => {
-      const items = pinned().map(id => byId.get(id)).filter((a): a is AppDef => !!a).map(appEntry);
+      const items = pinned().map(id => byId.get(id)).filter((a): a is AppDef => !!a && !shell.previewLocked(a)).map(appEntry);
       return items.length ? items : [note(xfce ? 'No favourites yet. Right-click an app to add it.' : 'Nothing pinned. Right-click an app to pin it here.')];
     };
     const branchRow = (b: Branch) => {
@@ -185,7 +190,8 @@ export class StartMenu {
       if (q) {
         // Search: every app and folder whose name matches, each once; the foot's apps (About) too, though without the pin
         // menu, as they cannot be pinned.
-        const apps = all.filter(a => a.title.toLowerCase().includes(q)).sort((a, b) => a.title.localeCompare(b.title))
+        // An app not ready yet is left out of search, so Enter can never pick it.
+        const apps = all.filter(a => a.title.toLowerCase().includes(q) && !shell.previewLocked(a)).sort((a, b) => a.title.localeCompare(b.title))
           .map(a => (FOOT_APPS.includes(a.id) ? entry(a.title, a.icon, () => void shell.openApp(a.id)) : appEntry(a)));
         const places = PLACES.filter(p => p.toLowerCase().includes(q)).map(placeEntry);
         nodes = apps.length || places.length ? [...apps, ...places] : [note(`Nothing called “${filter.value.trim()}”.`)];

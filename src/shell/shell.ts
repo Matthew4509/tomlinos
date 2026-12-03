@@ -170,10 +170,20 @@ class DesktopShell implements Shell {
     return [...this.registry.values()];
   }
 
+  /** An app that is built but not ready (AppDef.preview), and this browser has not been let in to test it. */
+  previewLocked(app: AppDef): boolean {
+    return !!app.preview && !new URLSearchParams(location.search).has('preview');
+  }
+
   async openApp(id: string, arg?: string): Promise<void> {
     const app = this.registry.get(id);
     if (!app) {
       await this.dialogs.alert('That app is not installed', 'This desktop has no app by that name yet.');
+      return;
+    }
+    // A desktop shortcut, a file, the Terminal or a link can still ask for it: it stays shut the same way.
+    if (this.previewLocked(app)) {
+      await this.dialogs.alert(`${app.title} is not ready yet`, app.preview!);
       return;
     }
     // With no file, every call is a new window (File > New, the Start menu): an empty key would find a window that

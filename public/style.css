@@ -135,6 +135,10 @@ button, input, select { font: inherit; color: inherit; }
   display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 0; background: none; text-align: left; cursor: pointer; border-radius: 4px; min-height: 40px;
 }
 .start-item:hover, .start-item:focus-visible { background: var(--sel); color: #fff; }
+/* An app that is built but not ready: greyed, the reason under its name, no highlight and no pointer. */
+.start-item.start-item-preview { cursor: default; opacity: .55; }
+.start-item.start-item-preview:hover { background: none; color: inherit; }
+.start-item-note { display: block; font-size: 12px; }
 .start-foot { padding: 8px 12px; text-align: right; background: linear-gradient(to bottom, #3f8cf3, #1a55c8); }
 .start-menu { width: min(280px, 100vw); }
 .start-body { display: flex; flex-direction: column; overflow: hidden; }
@@ -2711,3 +2715,45 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .cad-coord::placeholder { color: #000; opacity: 1; }
 .cad-coord.cad-locked { color: #404040; background: #d4d0c8; }
 .cad-done { margin-left: auto; }
+
+/* Tomlin - connect to local LLM network (src/apps/tomlin.ts). Colours come from the theme, so the dark theme works. */
+.tomlin { display: flex; flex-direction: column; min-height: 0; background: var(--paper); color: var(--ink); }
+.tomlin-note { margin: 0; padding: 6px 16px; font-size: 13px; border-bottom: 1px solid var(--line); background: var(--sel-soft); }
+.tomlin-note.bad, .tomlin-tries.bad, .tomlin-facts.bad { color: var(--danger); }
+:root[data-theme="dark"] .tomlin-note.bad, :root[data-theme="dark"] .tomlin-tries.bad, :root[data-theme="dark"] .tomlin-facts.bad { color: #ff9d94; }
+.tomlin-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
+.tomlin-page { max-width: 520px; font-size: 14px; }
+.tomlin-h { margin: 4px 0 8px; font-size: 18px; }
+.tomlin-points { margin: 8px 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13px; }
+.tomlin-guide { margin-top: 14px; text-align: left; }
+.tomlin-sub { margin: 14px 0 4px; font-size: 14px; }
+.tomlin-install { margin: 8px 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 4px; font-size: 13px; }
+.tomlin-install summary { cursor: pointer; font-weight: 700; }
+.tomlin-install p { margin: 8px 0 4px; }
+.dialog .tomlin-guide { max-height: 55vh; overflow-y: auto; padding-right: 6px; }
+.tomlin-code { margin: 10px 0; font: 700 26px/1.3 ui-monospace, Consolas, monospace; letter-spacing: 1px; user-select: all; overflow-wrap: anywhere; }
+.tomlin-address { margin: 6px 0 10px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; font: 14px ui-monospace, Consolas, monospace; user-select: all; overflow-wrap: anywhere; }
+.tomlin-left { font-weight: 700; font-variant-numeric: tabular-nums; }
+.tomlin-pinrow { display: flex; gap: 8px; margin: 10px 0 6px; max-width: 340px; }
+.tomlin-pin { flex: 1; min-width: 0; }
+.tomlin-tries { min-height: 18px; margin: 4px 0; font-size: 13px; }
+.tomlin-homecode { flex: 1; min-width: 0; font: 15px ui-monospace, Consolas, monospace; text-transform: uppercase; }
+.tomlin-pad { display: grid; grid-template-columns: repeat(3, 56px); gap: 6px; margin: 8px 0; }
+.tomlin-key { min-height: 40px; padding: 0; font-size: 16px; }
+.tomlin-key[data-key="0"] { grid-column: 2; }
+.tomlin-key[data-key="back"] { grid-row: 4; grid-column: 3; }
+.tomlin-open { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tomlin-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.tomlin-facts { flex: 1 1 220px; margin: 0; }
+.tomlin-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.tomlin-model { width: auto; max-width: 240px; }
+.tomlin-log { flex: 1; min-height: 80px; overflow-y: auto; margin: 0; padding: 10px 12px; list-style: none; display: grid; gap: 10px; align-content: start; }
+.tomlin-turn { max-width: 92%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 14px; }
+.tomlin-turn.user { justify-self: end; background: var(--sel-soft); }
+.tomlin-turn.problem { border-color: var(--danger); }
+.tomlin-who { font-size: 12px; font-weight: 700; color: var(--ink-soft); }
+.tomlin-said { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tomlin-said.waiting::after { content: "Waiting for the home PC..."; color: var(--ink-soft); font-size: 13px; }
+.tomlin-compose { display: flex; gap: 8px; align-items: flex-end; padding: 8px 12px; border-top: 1px solid var(--line); }
+.tomlin-text { flex: 1; min-width: 0; resize: vertical; font: inherit; font-size: 14px; }
+.tomlin-sendrow { display: grid; gap: 6px; }
