@@ -179,7 +179,7 @@ test('AST-P1-4: ordinary sentences with "remember" are not stored as facts about
   }
 });
 
-test('AST-P1-5: an answer about role-play games or staying "in character" keeps those sentences', { todo: 'P1' }, () => {
+test('AST-P1-5: an answer about role-play games or staying "in character" keeps those sentences', () => {
   const answer = 'Great idea! A role-play game works best with three players. Keep each voice in character. Have fun.';
   assert.equal(inHerOwnWords(answer), answer);
 });

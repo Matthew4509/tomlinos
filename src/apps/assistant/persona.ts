@@ -256,8 +256,12 @@ export function recentTurns<T extends { content: string }>(turns: T[], maxChars 
 const OUT_OF_HER = [
   /\b(a|an|the|this|my)\s+(fake|fictional|pretend|simulated|virtual)\s+(personality|character|persona|girlfriend|companion|friend)\b/i,
   /\b(the|this|my)\s+(personality|character|persona)\s+(would|might|could|will)\b/i,
-  /\b(in|out of|breaking|break)\s+character\b/i,
-  /\brole-?\s?play(ing)?\b/i,
+  // Only about this chat (breaking character, "I'll stay in character", "this role-play"): an answer about role-play
+  // games, or a voice kept "in character" in a story, keeps those sentences (AST-P1-5).
+  /\b(out of|breaking|break|broke)\s+character\b/i,
+  /\b(i|i'll|i will|i'm|i am|i've)\s+(stay|staying|remain|remaining|keep|keeping|been|stayed)\s+in\s+character\b/i,
+  /\b(this|our|my)\s+role-?\s?play\b/i,
+  /\b(i am|i'm|i'll be|i was|we're|we are)\s+role-?\s?play(ing)?\b/i,
   /\bas\s+(a|an|the)\s+(ai|language model)\s+(playing|pretending|acting)\b/i,
   /\b(i am|i'm)\s+(playing|pretending|acting as)\b/i,
 ];
