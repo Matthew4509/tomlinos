@@ -20,7 +20,7 @@ import { joinPath } from '../../fs/names.ts';
 import { pickSave } from '../../shell/filepicker.ts';
 import type { DialogButton } from '../../shell/dialogs.ts';
 import type { AppHandle } from '../../shell/types.ts';
-import { checkDevice, fitText, isDownloadProblem, jobPrompt, modelLabel, modelName, probeSavedModel, startProblem, OnDevice, rememberModel, type ChatTurn, type StopReason } from '../assistant/engine.ts';
+import { checkDevice, fitText, isDownloadProblem, jobPrompt, modelLabel, modelName, probeSavedModel, startProblem, IN_ANOTHER_TAB, OnDevice, rememberModel, type ChatTurn, type StopReason } from '../assistant/engine.ts';
 import { inHerOwnWords, personaTurns } from '../assistant/persona.ts';
 import { listModels, withMyModels, type ModelInfo } from '../assistant/models.ts';
 import { IDLE_MINUTES, NO_PREFS, orderModels, readPrefs, withFavourite, writePrefs, type AiPrefs } from '../assistant/prefs.ts';
@@ -651,7 +651,9 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     // Short: the likely reason in a sentence or two; a start's full words stay under "Details".
     const what = t.kind === 'start'
       ? (/did not download/.test(t.words) ? 'A file of the model did not download, even after a few tries. The parts already downloaded are kept, so the next try carries on.'
-        : 'This PC may not have enough graphics memory for this model just now.')
+        // Running in another tab is not a memory problem: said as it is (GPU-P1-5).
+        : t.words === IN_ANOTHER_TAB ? 'The built-in AI is running in another TOMLIN OS tab or window of this browser, and only one can run it at a time. Disconnect it there, or close that tab, then press Start again here.'
+          : 'This PC may not have enough graphics memory for this model just now.')
       : t.kind === 'empty' ? 'No answer came back from the AI. A small model sometimes writes nothing for an unusual question.'
         : 'The AI stopped part-way through and was disconnected. This PC may be at its limit: Windows stops an older graphics chip when one piece of work runs too long, and a long question, a long chat or a large model makes that more likely.';
     const tips = h('ul', { class: 'dialog-list' },
