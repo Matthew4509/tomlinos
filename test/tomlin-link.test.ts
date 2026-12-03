@@ -386,6 +386,20 @@ test('ending a link: Remove here deletes the keys and the home PC is refused; re
   assert.equal(three.store.text, null);
 });
 
+test('A2: an answer to "links" that is not a list (a host page, a filter page) keeps the keys and says it could not check', { skip: noPhp }, async () => {
+  const { store, home } = await linked();
+  const kept = store.text;
+  // ServiceApi hands back {} for a 200 page that is not JSON; a damaged answer may carry anything else.
+  for (const answer of [{}, { links: 'maintenance' }, { links: null }] as Record<string, unknown>[]) {
+    const odd: Door = (op, body) => (op === 'links' ? Promise.resolve(answer) : door(op, body));
+    const link = new HomeLink(odd, store, QUICK);
+    await assert.rejects(link.load(), said('unchecked', /could not check/));
+    assert.equal(store.text, kept, 'the keys are still there');
+  }
+  // The real list still finds the link.
+  assert.equal((await new HomeLink(door, store, QUICK).load()).home?.name, home.name);
+});
+
 test('keys lost here (the file deleted): the dead link gives way to a new one on Connect', { skip: noPhp }, async () => {
   const { store, home } = await linked();
   store.text = null;

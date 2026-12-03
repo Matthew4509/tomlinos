@@ -227,8 +227,9 @@ export const tomlinApp: AppDef = {
           state.textContent = 'Waiting for the home PC. Type this desktop\'s address and code there now, if you have not yet.';
           const done = await link.awaitPairing(mine.signal);
           round.abort();
-          const loaded = await link.load();
-          home = loaded.home ?? { name: done.name, id: done.id, made: '', lastSeen: null, version: '' };
+          // Linked and kept: a list that cannot be checked just now only leaves the details from the linking itself.
+          const loaded = await link.load().catch(() => ({ home: null }));
+          home = loaded.home ??{ name: done.name, id: done.id, made: '', lastSeen: null, version: '' };
           await enter(`Linked to ${done.name}.`);
         } catch (e) {
           if (isAbort(e) || mine.signal.aborted || app.signal.aborted) return;

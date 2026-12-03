@@ -59,7 +59,8 @@ export interface ChatTurn {
 }
 
 /**
- * Something the person is told as it is. `code`: 'pin' (the app must be opened again: hello, then unlock), 'paused'
+ * Something the person is told as it is. `code`: 'pin' (the app must be opened again: hello, then unlock), 'unchecked' (the server's list of links was not
+ * a list: nothing was changed), 'paused'
  * (too many wrong tries: only the home PC can allow remote use again), 'silent' (the home PC did not answer), 'removed' (the link is gone).
  */
 export class HomeSaid extends Error {
@@ -73,6 +74,7 @@ export class HomeSaid extends Error {
 export const NO_ANSWER = 'The home PC did not answer. Check that it is switched on, that TOMLIN is running there, and that "Allow remote connections" is on.';
 export const NO_MODEL = 'No model is loaded on the home PC. Connect one in TOMLIN there first: nothing loads by itself.';
 const REMOVED = 'The home PC removed this link (or it was removed on another device), so its keys were deleted here too. Connect again to make a new one.';
+const NOT_CHECKED = 'The desktop\'s server could not check the link just now (its answer was not the list it should be). Nothing was changed. Try again in a moment.';
 const CODE_RAN_OUT = 'The codes ran out before the two were linked. A code lasts 10 minutes and works once: start again with new codes at both ends.';
 
 export interface LinkOptions {
@@ -169,7 +171,10 @@ export class HomeLink {
       }
     }
     const listed = (await this.door('links', {})).links;
-    const links = (Array.isArray(listed) ? listed : []) as Record<string, unknown>[];
+    // Only a real list can say a link is gone: a page that is not the door's answer (the host's maintenance page, a
+    // filter's page) leaves the keys alone.
+    if (!Array.isArray(listed)) throw new HomeSaid(NOT_CHECKED, 'unchecked');
+    const links = listed.filter(l => l !== null && typeof l === 'object') as Record<string, unknown>[];
     const mine = kept ? links.find(l => l.tokenHash === kept.tokenHash) : undefined;
     this.orphans = links.map(l => String(l.tokenHash)).filter(h => h !== kept?.tokenHash);
     if (kept && !mine) {
