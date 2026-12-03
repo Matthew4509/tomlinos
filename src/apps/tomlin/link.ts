@@ -209,7 +209,22 @@ export class HomeLink {
   async newWebCode(): Promise<{ shown: string; expires: number }> {
     if (this.kept) throw new HomeSaid('This desktop is linked to a home PC already. Remove that link first.');
     await this.cancelPairing();
-    // A link whose keys are gone can never be used again: it gives way to the new one.
+    // A link whose keys are gone can never be used again: it gives way to the new one. Looked at again now, not as it
+    // was when the window opened: one left by a lost confirm since then goes too, and one linked since in another
+    // window (its keys now in the file) is not taken for dead.
+    const listed = (await this.door('links', {})).links;
+    if (Array.isArray(listed)) {
+      let keptNow: unknown = null;
+      try {
+        const text = await this.store.read();
+        keptNow = text === null ? null : (JSON.parse(text) as { tokenHash?: unknown }).tokenHash;
+      } catch {
+        // Not a keys file: no link's keys.
+      }
+      const hashes = listed.map(l => String((l as { tokenHash?: unknown } | null)?.tokenHash ?? ''));
+      if (keptNow && hashes.includes(String(keptNow))) throw new HomeSaid('This desktop was linked to a home PC in another window. Close this window and open the app again.');
+      this.orphans = hashes.filter(h => /^[0-9a-f]{64}$/.test(h));
+    }
     for (const tokenHash of this.orphans.splice(0)) await this.door('remove', { tokenHash });
     this.web = { code: newCode(), expires: this.o.now() + 600_000 };
     return { shown: shownCode(this.web.code), expires: this.web.expires };
@@ -282,7 +297,10 @@ export class HomeLink {
         try {
           await this.door('confirm', { pairId, ok: true });
         } catch (e) {
-          await this.store.remove().catch(() => undefined);
+          // The confirm may have reached the server with only its reply lost: the link is taken off again there, so
+          // no live link is left whose keys are not kept here. If that fails too, Connect clears it (newWebCode).
+          await this.door('remove', { tokenHash: kept.tokenHash }).catch(() => undefined);
+          await this.forget(kept.tokenHash).catch(() => undefined);
           throw e;
         }
         this.kept = kept;

@@ -112,7 +112,7 @@ test('linking needs both codes: nothing is sent until the home PC\'s code is typ
   assert.match(web.shown, /^[2-9A-HJKMNP-Z]{4}(-[2-9A-HJKMNP-Z]{4}){3}$/);
   assert.ok(web.expires - Date.now() > 590_000 && web.expires - Date.now() < 610_000, 'ten minutes');
   assert.equal(link.hasCode, true);
-  assert.deepEqual(asked, ['links'], 'no "open" yet: the pair cannot be worked out from one code');
+  assert.deepEqual(asked, ['links', 'links'], 'only the lists of links (on opening, and again at Connect): no "open" yet: the pair cannot be worked out from one code');
   // The home PC typing this desktop's code first finds nothing, and keeps its own code.
   const homeShown = home.shownCode;
   assert.equal(await home.link(web.shown, 'pin', PIN), 'pair-ask 404');
@@ -121,7 +121,7 @@ test('linking needs both codes: nothing is sent until the home PC\'s code is typ
   // A home code that is not one is said so, and this desktop's code is still good.
   await assert.rejects(link.startPairing('Sam at example.com', 'ABCD-EFGH'), /16 letters and digits/);
   assert.equal(link.hasCode, true);
-  assert.deepEqual(asked, ['links']);
+  assert.deepEqual(asked, ['links', 'links']);
   // A home code mistyped opens a pair the home PC does not hold: still nothing found there.
   await link.startPairing('Sam at example.com', '2222-3333-4444-5555');
   const wrong = link.awaitPairing();
@@ -490,6 +490,39 @@ test('B4: a stumble from the server while waiting for the home PC (500, 503, 429
     assert.ok(stumbles < 0, 'the stumbles happened');
     await link.remove();
   }
+});
+
+test('B5: the confirm reaches the server but its reply is lost: the link is taken off again, and Connect in the same window clears any left', { skip: noPhp }, async () => {
+  forgetTries();
+  for (const l of (await door('links', {})).links as { tokenHash: string }[]) await door('remove', { tokenHash: l.tokenHash });
+  let lose = true;
+  const lossy: Door = async (op, body) => {
+    const r = await door(op, body);
+    if (op === 'confirm' && body.ok === true && lose) throw Object.assign(new Error('lost'), { status: 0, data: {} });
+    return r;
+  };
+  const store = files();
+  const link = new HomeLink(lossy, store, QUICK);
+  await link.load();
+  const home = new StandInHome(BASE);
+  homes.push(home);
+  const { shown } = await link.newWebCode();
+  await link.startPairing('Sam at example.com', home.shownCode);
+  const waiting = link.awaitPairing();
+  assert.equal(await home.link(shown, 'none', ''), '');
+  await assert.rejects(waiting);
+  assert.equal(store.text, null, 'no keys kept here');
+  assert.deepEqual((await door('links', {})).links, [], 'and no live link left on the server');
+  // Taking it off failed too (the server out of reach just then): Connect in this same window still clears it.
+  lose = false;
+  const half = new HomeLink(door, files(), QUICK);
+  await half.load();
+  forgetTries();
+  const again = await linked('none', '');
+  const leftOver = again.link.tokenHash;
+  again.store.text = null;
+  await half.newWebCode();
+  assert.ok(!((await door('links', {})).links as { tokenHash: string }[]).some(l => l.tokenHash === leftOver), 'Connect looked again and cleared it');
 });
 
 test('keys lost here (the file deleted): the dead link gives way to a new one on Connect', { skip: noPhp }, async () => {
