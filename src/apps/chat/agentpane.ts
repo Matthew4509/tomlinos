@@ -554,12 +554,15 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
         });
         answer = r.text;
         if (r.error) failed = r.error;
+        // Cut at the length limit: said, so a part answer is not taken for a whole one (CH-P1-4).
+        else if (r.done?.stop === 'max_tokens') setNote('The answer reached the length limit, so it ends part-way. Ask it to carry on, or ask for a shorter answer.');
       } else {
         // The built-in AI is Gemma, the same person everywhere (assistant/persona.ts).
         const r = await ai.ask(await personaTurns(shell.fs, shell.account?.user().display ?? '', turns), show, mode === 'short' ? SHORT_ANSWER : undefined);
         answer = inHerOwnWords(r.text);
         perSecond = r.perSecond;
         if (r.looped) setNote('The answer began repeating itself, so it was stopped there.');
+        else if (r.cut) setNote('The answer reached the length limit, so it ends part-way. Ask her to carry on, or ask for a shorter answer.');
       }
     } catch (error) {
       const words = error instanceof Error ? error.message : String(error);

@@ -472,7 +472,7 @@ export class OnDevice {
    * Streams an answer. `onText` gets the whole answer so far (thinking removed). Returns the finished answer;
    * `looped` when it was stopped for repeating itself. Waits while another app's answer is being written.
    */
-  ask(turns: ChatTurn[], onText: (text: string) => void, maxTokens = MAX_ANSWER): Promise<{ text: string; tokens: number; perSecond: number; looped: boolean }> {
+  ask(turns: ChatTurn[], onText: (text: string) => void, maxTokens = MAX_ANSWER): Promise<{ text: string; tokens: number; perSecond: number; looped: boolean; cut: boolean }> {
     page.asking++;
     used();
     const run = page.queue.then(() => this.write(turns, onText, maxTokens)).finally(() => {
@@ -483,7 +483,7 @@ export class OnDevice {
     return run;
   }
 
-  private async write(turns: ChatTurn[], onText: (text: string) => void, maxTokens: number): Promise<{ text: string; tokens: number; perSecond: number; looped: boolean }> {
+  private async write(turns: ChatTurn[], onText: (text: string) => void, maxTokens: number): Promise<{ text: string; tokens: number; perSecond: number; looped: boolean; cut: boolean }> {
     const engine = page.engine;
     if (!engine) throw new Error('The built-in AI is not started.');
     page.writer = this;
@@ -496,8 +496,11 @@ export class OnDevice {
       let raw = '';
       let usage: any = null;
       let kept: string | null = null;
+      // The engine stopped at the most it may write: the answer ends part-way, which the person is told (GPU-P1-3).
+      let cut = false;
       for await (const chunk of stream) {
         raw += chunk.choices?.[0]?.delta?.content ?? '';
+        if (chunk.choices?.[0]?.finish_reason === 'length') cut = true;
         if (chunk.usage) usage = chunk.usage;
         if (kept !== null) continue; // stopped for repeating: the rest of the stream is only the engine winding down
         const visible = visibleText(raw);
@@ -507,7 +510,7 @@ export class OnDevice {
           onText(kept);
         } else onText(visible);
       }
-      return { text: kept ?? visibleText(raw), tokens: usage?.completion_tokens ?? 0, perSecond: usage?.extra?.decode_tokens_per_s ?? 0, looped: kept !== null };
+      return { text: kept ?? visibleText(raw), tokens: usage?.completion_tokens ?? 0, perSecond: usage?.extra?.decode_tokens_per_s ?? 0, looped: kept !== null, cut: cut && kept === null };
     } finally {
       if (page.writer === this) page.writer = null;
     }
