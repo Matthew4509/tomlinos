@@ -593,7 +593,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       }
       const turn: AgentTurn = { role: 'assistant', by, text: answer, at: Date.now() };
       thread.turns.push(turn);
-      live.feet.set(turn, footWords(pending, turn.at, perSecond));
+      live.feet.set(turn, footWords(pending, turn.at, perSecond, stopped));
     } else {
       // An unanswered question is taken back (the next answer then follows the right question) and put back in the box.
       thread.turns.pop();

@@ -40,12 +40,14 @@ export function writingWords(p: Pending, now = Date.now()): string {
  * The line under a finished answer (this session only; the name of the AI is already above it): how long it took,
  * and for the built-in AI where it ran and how fast it wrote. `perSecond` is the engine's own measure, when it gives one.
  */
-export function footWords(p: Pending, now = Date.now(), perSecond = 0): string {
+export function footWords(p: Pending, now = Date.now(), perSecond = 0, stopped = false): string {
   const total = secs(now - p.started);
-  if (!p.device) return `Answered in ${total} s`;
+  // Stopped part-way (Stop pressed): it was not answered, so it does not say so.
+  const lead = stopped ? 'Stopped after' : 'Answered in';
+  if (!p.device) return `${lead} ${total} s`;
   const span = p.first === null ? 0 : (now - p.first) / 1000;
   const rate = perSecond > 0 ? perSecond : span >= 1 && p.pieces > 1 ? (p.pieces - 1) / span : 0;
-  return `Answered in ${total} s on this device${rate ? ` · ${rate.toFixed(1)} pieces a second` : ''}`;
+  return `${lead} ${total} s on this device${rate ? ` · ${rate.toFixed(1)} pieces a second` : ''}`;
 }
 
 const chats = new WeakMap<object, LiveChat>();

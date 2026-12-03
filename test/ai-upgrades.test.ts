@@ -134,6 +134,9 @@ test('the line under an answer: waiting, then speed and seconds; afterwards how 
   cloud.pieces = 30;
   assert.equal(writingWords(cloud, 4000), 'Writing... 4 s', 'no speed claimed for pieces that are not word-pieces');
   assert.equal(footWords(cloud, 4000), 'Answered in 4 s');
+  // GPU-P1-2: an answer stopped part-way does not say it was answered.
+  assert.equal(footWords(cloud, 4000, 0, true), 'Stopped after 4 s');
+  assert.equal(footWords(p, 10000, 4.8, true), 'Stopped after 10 s on this device · 4.8 pieces a second');
 });
 
 // ---- Good places to start ----
