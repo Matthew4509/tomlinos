@@ -173,7 +173,7 @@ test('engine control: one model started twice at once starts once; Disconnect fr
 
 // ---- P1: wrong results in the text helpers ----
 
-test('AST-P1-4: ordinary sentences with "remember" are not stored as facts about the person', { todo: 'P1' }, () => {
+test('AST-P1-4: ordinary sentences with "remember" are not stored as facts about the person', () => {
   for (const said of ['I can\'t remember my password', 'Remember Paris last year?', 'I don\'t remember the name of that film']) {
     assert.equal(rememberFrom(said), null, `"${said}" -> stored as "${rememberFrom(said)}"`);
   }

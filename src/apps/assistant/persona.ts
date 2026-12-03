@@ -168,7 +168,11 @@ export function isJobPrompt(content: string): boolean {
  * remember something, in her words about them. Null when the message asks nothing of the kind.
  */
 export function rememberFrom(message: string): string | null {
-  const m = /\bremember\s+(?:that\s+|this:?\s+)?(.{3,200}?)[.!]?\s*$/i.exec(message.trim());
+  const said = message.trim();
+  // Only "remember" asked of her (first in the message, perhaps after "please", "can you" or "I want you to"): never a
+  // question, nor "I can't remember my password", which says something else entirely (AST-P1-4).
+  if (/\?\s*$/.test(said)) return null;
+  const m = /^(?:(?:please|ok(?:ay)?|and|also|hey|hi)[,\s]+)*(?:(?:can|could|will|would)\s+you\s+(?:please\s+)?|i\s+(?:want|need)\s+you\s+to\s+)?remember\s+(?:that\s+|this:?\s+)?(.{3,200}?)[.!]?\s*$/i.exec(said);
   if (!m || /^(when|what|how|who|where|why|me|us|it)\b/i.test(m[1])) return null;
   const swaps: Array<[RegExp, string]> = [
     [/\bI am\b/gi, 'they are'], [/\bI'm\b/gi, "they're"], [/\bI was\b/gi, 'they were'], [/\bI've\b/gi, "they've"],
