@@ -1,4 +1,4 @@
-// Audit of Notepad Pro in a real Chrome: find in files on Windows (CRLF) files and on text with emoji, old Mac (CR)
+// Audit of Light Code in a real Chrome: find in files on Windows (CRLF) files and on text with emoji, old Mac (CR)
 // line endings, bookmarks after Replace in open files, a quick double save, and the window at its smallest. Needs the
 // dev server on a FRESH, EMPTY data folder (the first step sets up the owner), and `npm run build` done.
 //   node test/browser-audit-notepadpro.mjs [http://127.0.0.1:3103] [screenshot folder]
@@ -56,19 +56,19 @@ async function closeAll() {
   }
   throw new Error('windows would not close');
 }
-/** Opens a file in Documents with Notepad Pro, through Explorer's Open with. */
+/** Opens a file in Documents with Light Code, through Explorer's Open with. */
 async function openInPro(name) {
   await page.keyboard.press('Control+Alt+e');
   const w = front();
   if (!(await w.locator('.item', { hasText: name }).count())) await w.locator('.item', { hasText: 'Documents' }).first().dblclick();
   await w.locator('.item', { hasText: name }).first().click({ button: 'right' });
   await page.locator('.menu-item', { hasText: 'Open with' }).hover();
-  await page.locator('.menu-item', { hasText: 'Notepad Pro' }).click();
+  await page.locator('.menu-item', { hasText: 'Light Code' }).click();
   await npp().locator('.npp-tab-name', { hasText: name }).waitFor({ timeout: 15000 });
   await w.getByRole('button', { name: 'Close' }).click().catch(() => {});
 }
 
-console.log('Notepad Pro audit, against ' + BASE);
+console.log('Light Code audit, against ' + BASE);
 await page.goto(BASE);
 
 await step('set up the owner', async () => {

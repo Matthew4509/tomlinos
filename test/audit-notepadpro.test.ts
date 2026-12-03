@@ -1,4 +1,4 @@
-// Audit of Notepad Pro's helpers: find in files with patterns that can match nothing, the Markdown preview's code
+// Audit of Light Code's helpers: find in files with patterns that can match nothing, the Markdown preview's code
 // blocks and reference links, and which files find in files reads. Each test here failed when it was written.
 // Run: node --test test/audit-notepadpro.test.ts
 import { test } from 'node:test';
@@ -63,7 +63,7 @@ test('Markdown preview: reference links ([text][name] with a [name]: address lin
   assert.deepEqual(links, ['https://example.com']);
 });
 
-test('find in files reads every kind of file Notepad Pro colours by its extension', { todo: 'P1, waiting on direction' }, () => {
+test('find in files reads every kind of file Light Code colours by its extension', { todo: 'P1, waiting on direction' }, () => {
   const missing = LANGS.flatMap(l => l.exts).filter(ext => !isTextName(`file.${ext}`));
-  assert.deepEqual(missing, [], 'extensions Notepad Pro opens and colours, but find in files skips');
+  assert.deepEqual(missing, [], 'extensions Light Code opens and colours, but find in files skips');
 });

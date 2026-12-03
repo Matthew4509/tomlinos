@@ -139,8 +139,8 @@ await step('Start menu (Xfce by default): 2 pinned apps, then the groups (no Pla
   // No Places row: File Explorer has the folders (typing a folder's name in the search still finds it).
   eq(await page.locator('.start-list > .start-group', { hasText: 'Places' }).count(), 0, 'no Places row');
   // Search looks through everything, in the menu's own column.
-  await page.locator('.start-filter').fill('note');
-  eq((await pinnedNames()).map(t => t.trim()), ['Notepad Pro', 'Quick Notes'], 'search finds across groups (Notepad is Quick Notes now)');
+  await page.locator('.start-filter').fill('light');
+  eq((await pinnedNames()).map(t => t.trim()), ['Light Code', 'Light Notes'], 'search finds across groups');
   eq(await page.locator('.start-fly').count(), 0, 'no column while searching');
   await page.locator('.start-filter').fill('');
   // An app in a column opens and closes the whole menu.

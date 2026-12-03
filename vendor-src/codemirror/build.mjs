@@ -37,7 +37,7 @@ const result = await build({
   legalComments: 'none',
   metafile: true,
   outfile: join(out, 'codemirror.js'),
-  banner: { js: '/* CodeMirror 6 and Lezer (MIT licence; see codemirror-LICENSES.txt beside this file). Bundled for TOMLIN OS Notepad Pro. */' },
+  banner: { js: '/* CodeMirror 6 and Lezer (MIT licence; see codemirror-LICENSES.txt beside this file). Bundled for TOMLIN OS Light Code. */' },
 });
 
 // Every package that ended up in the bundle, with its version and licence text.

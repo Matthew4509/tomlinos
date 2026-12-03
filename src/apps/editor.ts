@@ -1,4 +1,4 @@
-// Quick Notes: plain text only. Opens a file (or starts an empty one), saves with Ctrl+S, and asks before losing changes.
+// Light Notes: plain text only. Opens a file (or starts an empty one), saves with Ctrl+S, and asks before losing changes.
 // File > Open and Save as use the desktop's own Open and Save windows.
 // Tab types a tab (Escape then Tab, or Shift+Tab, moves on). Find and Replace (Ctrl+F, Ctrl+H), Go to line (Ctrl+G), word wrap, zoom (Ctrl + and -), and a status bar with the
 // line, column and the file's line endings, which are kept on save. It never shows anything as a page, so a .html
@@ -19,7 +19,7 @@ import { classicBar } from '../shell/menubar.ts';
 import { describeError } from '../shell/dialogs.ts';
 import { helpMenu, textBoxEdits } from './classic-menus.ts';
 
-// One limit for opening and saving (the same as Notepad Pro's), so Quick Notes never saves a file it then refuses to open.
+// One limit for opening and saving (the same as Light Code's), so Light Notes never saves a file it then refuses to open.
 /** The file was not there (as against a read that failed). */
 class GoneError extends Error {}
 
@@ -32,7 +32,7 @@ const SAVE_TYPES: FileTypeChoice[] = [
   { label: 'CSV', ext: ['csv'] },
   { label: 'All files', ext: [] },
 ];
-// Open starts on All files: Quick Notes opens any text, .json, .ini, .ics and files with no ending among them.
+// Open starts on All files: Light Notes opens any text, .json, .ini, .ics and files with no ending among them.
 const OPEN_TYPES: FileTypeChoice[] = [{ label: 'All files', ext: [] }, { label: 'Text files', ext: ['txt', 'md', 'log', 'csv'] }, ...SAVE_TYPES.slice(0, -1)];
 const ZOOMS = [50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
 const EOL_SHORT: Record<Eol, string> = { '\r\n': 'CRLF', '\n': 'LF', '\r': 'CR' };
@@ -127,7 +127,7 @@ export const editorApp: AppDef = {
         ] },
         helpMenu(shell),
       ],
-    }, { layer: shell.menus, signal: app.signal, scope: app.root, doc: () => (findBar.contains(document.activeElement) ? null : area), label: 'Quick Notes menu bar' });
+    }, { layer: shell.menus, signal: app.signal, scope: app.root, doc: () => (findBar.contains(document.activeElement) ? null : area), label: 'Light Notes menu bar' });
     app.root.append(bar.el, findBar, area, status);
 
     const dirty = () => area.value !== saved || eol !== savedEol || !!mixed !== savedMixed;
@@ -179,7 +179,7 @@ export const editorApp: AppDef = {
         const entry = await shell.fs.stat(path);
         if (!entry || entry.kind !== 'file') throw new GoneError();
         if (entry.size > MAX_TEXT_BYTES) {
-          refused = `This file is ${formatSize(entry.size)}. Quick Notes opens text up to ${formatSize(MAX_TEXT_BYTES)}. It is safe where it is.`;
+          refused = `This file is ${formatSize(entry.size)}. Light Notes opens text up to ${formatSize(MAX_TEXT_BYTES)}. It is safe where it is.`;
         } else {
           const bytes = await shell.fs.readFile(path);
           const file = decodeFile(bytes);
@@ -264,10 +264,10 @@ export const editorApp: AppDef = {
     const save = () => (usable ? once(() => (path ? saveNow() : saveAsNow())) : Promise.resolve(false));
     app.onSave?.(save);
 
-    /** Says so, before anything is written or a name asked for, when the text is more than Quick Notes opens. */
+    /** Says so, before anything is written or a name asked for, when the text is more than Light Notes opens. */
     async function tooBig(bytes: number): Promise<boolean> {
       if (bytes <= MAX_TEXT_BYTES) return false;
-      await shell.dialogs.alert('Too big to save', `This text would make a file of ${formatSize(bytes)}. Quick Notes saves and opens text up to ${formatSize(MAX_TEXT_BYTES)}, so it was not saved. The text is still here: make it shorter, or split it into more than one file.`);
+      await shell.dialogs.alert('Too big to save', `This text would make a file of ${formatSize(bytes)}. Light Notes saves and opens text up to ${formatSize(MAX_TEXT_BYTES)}, so it was not saved. The text is still here: make it shorter, or split it into more than one file.`);
       return true;
     }
 

@@ -1,4 +1,4 @@
-// Which colouring Notepad Pro uses for which file, by extension. `make` builds the CodeMirror language from the
+// Which colouring Light Code uses for which file, by extension. `make` builds the CodeMirror language from the
 // bundle; the bundle has no type file, so it is passed in as a plain object.
 import { extensionOf } from '../../shell/filetypes.ts';
 

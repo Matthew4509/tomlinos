@@ -35,7 +35,7 @@ interface Section {
 
 /** The rail, in order. The Overview first, then the apps (the day's work first, settings last). */
 // Off the rail, as they would only repeat what is already on screen: Calendar opens from the Today tile, Terminal
-// from the rail's foot, the chat lives on the Overview, and a scratch pad opens full in Notepad Pro. To bring one
+// from the rail's foot, the chat lives on the Overview, and a scratch pad opens full in Light Code. To bring one
 // back, delete its `rail: false`.
 export const SECTIONS: Section[] = [
   { id: 'overview', label: 'OVERVIEW', icon: 'panel' },
@@ -302,7 +302,7 @@ export const panelApp: AppDef = {
 
     // ---- Scratch pad ----
     // padFile and padId: the file the pad came from and the copy read or last saved, so a save replaces only that copy
-    // and asks when Notepad Pro, another tab or another device saved it meanwhile. padGen changes whenever a different
+    // and asks when Light Code, another tab or another device saved it meanwhile. padGen changes whenever a different
     // pad is put in the box (New, or a pad opened), so a save or read that finishes later leaves the box alone.
     let padFile: string | null = null;
     let padId = '';
@@ -359,7 +359,7 @@ export const panelApp: AppDef = {
         await shell.report('Could not open that scratch pad', error);
       }
     }
-    // The open pad's file changed (Notepad Pro, another tab, another device): with no unsaved typing the pad shows the
+    // The open pad's file changed (Light Code, another tab, another device): with no unsaved typing the pad shows the
     // new text; with some, the typing stays and the next save asks before it replaces the newer copy.
     async function reloadPad(): Promise<void> {
       if (!padFile || padBusy) return;

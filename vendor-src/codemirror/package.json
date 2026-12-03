@@ -1,7 +1,7 @@
 {
   "name": "tomlinos-vendor-codemirror",
   "private": true,
-  "description": "Builds public/vendor/codemirror.js (one ES module) for Notepad Pro. Run: npm install && node build.mjs",
+  "description": "Builds public/vendor/codemirror.js (one ES module) for Light Code. Run: npm install && node build.mjs",
   "type": "module",
   "devDependencies": {
     "@codemirror/autocomplete": "^6",

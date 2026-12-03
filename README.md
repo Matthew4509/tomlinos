@@ -15,7 +15,7 @@ desktop: they are saved on your server.
 |---|---|
 | **Write**: documents, opens and saves Word files<br>![Write](docs/screenshots/write.png) | **Spreadsheet**: formulas, formats, charts<br>![Spreadsheet](docs/screenshots/spreadsheet.png) |
 | **CAD Draft**: 2D drawing with layers, opens and saves DXF and DWG<br>![CAD Draft](docs/screenshots/cad-draft.png) | **Photo Editor**: layers, selections, retouching, ten filters with a live preview<br>![Photo Editor](docs/screenshots/photo-editor.png) |
-| **Notepad Pro**: code with syntax colouring<br>![Notepad Pro](docs/screenshots/notepad-pro.png) | **Quick Notes**<br>![Quick Notes](docs/screenshots/quick-notes.png) |
+| **Light Code**: code with syntax colouring<br>![Light Code](docs/screenshots/notepad-pro.png) | **Light Notes**<br>![Light Notes](docs/screenshots/quick-notes.png) |
 | **File Explorer**<br>![File Explorer](docs/screenshots/file-explorer.png) | **Calendar**: .ics files, Google and Outlook calendars by link, public holidays<br>![Calendar](docs/screenshots/calendar.png) |
 | **Contacts**: groups, favourites, search over every field, standard .vcf<br>![Contacts](docs/screenshots/contacts.png) | **My Projects**<br>![My Projects](docs/screenshots/my-projects.png) |
 | **Panel**: today's events, focus projects, scratch pad<br>![Panel](docs/screenshots/panel.png) | **Mail**: your own mailbox over IMAP and SMTP<br>![Mail](docs/screenshots/mail.png) |
@@ -25,7 +25,7 @@ desktop: they are saved on your server.
 
 ## What's in it
 
-- **Files and documents:** Explorer, Quick Notes and Notepad Pro, an editor with syntax highlighting, a spreadsheet,
+- **Files and documents:** Explorer, Light Notes and Light Code, an editor with syntax highlighting, a spreadsheet,
   photos and a photo editor with layers (a light GIMP: selections, retouching, levels and curves, text layers, ten
   filters such as Gaussian blur, unsharp mask, high pass, noise and vignette with a live preview, OpenRaster .ora files),
   a PDF viewer, a media player, archives (zip), and a recycle bin.

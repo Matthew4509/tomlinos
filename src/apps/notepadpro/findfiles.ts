@@ -1,4 +1,4 @@
-// Find in files for Notepad Pro: searches every text file under a folder (and its folders), plain or as a pattern
+// Find in files for Light Code: searches every text file under a folder (and its folders), plain or as a pattern
 // (regular expression). Caps keep a huge folder from freezing the page: files over 2 MB, more than 2,000 files or
 // 1,000 matches stop the search and say so.
 import type { FileSystem } from '../../fs/fs.ts';

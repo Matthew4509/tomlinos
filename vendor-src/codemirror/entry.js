@@ -1,4 +1,4 @@
-// Everything Notepad Pro takes from CodeMirror 6 (MIT, Marijn Haverbeke and others), in one module.
+// Everything Light Code takes from CodeMirror 6 (MIT, Marijn Haverbeke and others), in one module.
 export { EditorState, Compartment, StateField, StateEffect, EditorSelection, RangeSet, RangeSetBuilder } from '@codemirror/state';
 export {
   EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, highlightWhitespace, highlightSpecialChars,

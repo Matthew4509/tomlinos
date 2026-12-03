@@ -67,7 +67,7 @@ async function openInNotepad(stem) {
   await pad().locator('.editor-status').filter({ hasText: /\S/ }).filter({ hasNotText: /^Opening\.\.\.$/ }).waitFor({ timeout: 10000 });
   return pad();
 }
-/** A new, empty Quick Notes window from the Start menu (Start always opens a new window). */
+/** A new, empty Light Notes window from the Start menu (Start always opens a new window). */
 async function newNote() {
   const before = await page.locator('.win', { has: page.locator('.editor') }).count();
   if (!(await page.locator('.start-filter').isVisible())) await page.locator('.start-btn').click();
@@ -124,7 +124,7 @@ await step('upload the test files into Documents', async () => {
   for (const n of Object.keys(files)) await w.locator('.item', { hasText: n.replace('.txt', '') }).first().waitFor({ timeout: 15000 });
 });
 
-await step('FAULT: a UTF-8 file with a BOM keeps it when Notepad saves (Notepad Pro does)', async () => {
+await step('FAULT: a UTF-8 file with a BOM keeps it when Notepad saves (Light Code does)', async () => {
   const n = await openInNotepad('bom');
   await n.locator('textarea').press('End');
   await n.locator('textarea').type('!');
@@ -258,7 +258,7 @@ await step('FAULT (P1): text Notepad saved over 2 MB can be opened again by Note
   await closeAll();
   const again = await openInNotepad('huge');
   const status = await again.locator('.editor-status').innerText();
-  ok(!status.includes('Quick Notes opens text up to'), 'reopening says: ' + status);
+  ok(!status.includes('Light Notes opens text up to'), 'reopening says: ' + status);
 });
 
 await step('N-P1-1: text over what Notepad can open again is refused before saving, and the text stays in the window', async () => {

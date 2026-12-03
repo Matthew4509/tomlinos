@@ -212,7 +212,7 @@ await step('the scratch pad saves under the day, and a named pad under its name'
   ok(t.includes('shopping: eggs'), 'the file holds the text: ' + t.slice(0, 200));
 });
 
-await step('FAULT (P0): edits made with Open full (Notepad Pro) are not overwritten by the Panel pad on its next save', async () => {
+await step('FAULT (P0): edits made with Open full (Light Code) are not overwritten by the Panel pad on its next save', async () => {
   const w = await openPanel();
   await padOpen('Shopping');
   await w.getByRole('button', { name: 'Open full' }).click();
@@ -220,14 +220,14 @@ await step('FAULT (P0): edits made with Open full (Notepad Pro) are not overwrit
   await npp.locator('.npp-tab-name', { hasText: 'Shopping' }).waitFor({ timeout: 15000 });
   await npp.locator('.cm-content').click();
   await page.keyboard.press('Control+End');
-  await page.keyboard.type('\nmilk (added in Notepad Pro)');
+  await page.keyboard.type('\nmilk (added in Light Code)');
   await page.keyboard.press('Control+s');
   await page.waitForTimeout(1500);
   await npp.locator('.win-close').first().click();
   await page.waitForTimeout(500);
   if (await D().count()) await D().getByRole('button').first().click();
-  ok((await fileText('/Documents/Scratch pad/Shopping.txt')).includes('milk (added in Notepad Pro)'), 'Notepad Pro did not save (test set-up)');
-  // Back in the Panel, still on the same pad: it should show the Notepad Pro line (or at least not throw it away).
+  ok((await fileText('/Documents/Scratch pad/Shopping.txt')).includes('milk (added in Light Code)'), 'Light Code did not save (test set-up)');
+  // Back in the Panel, still on the same pad: it should show the Light Code line (or at least not throw it away).
   const shown = await pad().locator('.pad-text').inputValue();
   console.log('       the Panel pad shows: ' + JSON.stringify(shown));
   await pad().locator('.pad-text').press('End');
@@ -235,7 +235,7 @@ await step('FAULT (P0): edits made with Open full (Notepad Pro) are not overwrit
   await pad().locator('.pad-text').press('Control+s');
   await pad().locator('.pad-state', { hasText: /^saved$/ }).waitFor({ timeout: 15000 });
   const t = await fileText('/Documents/Scratch pad/Shopping.txt');
-  ok(t.includes('milk (added in Notepad Pro)'), 'the line written in Notepad Pro was overwritten by the Panel pad. File now: ' + JSON.stringify(t.slice(0, 200)));
+  ok(t.includes('milk (added in Light Code)'), 'the line written in Light Code was overwritten by the Panel pad. File now: ' + JSON.stringify(t.slice(0, 200)));
 });
 
 await step('FAULT (P1): clicking the open pad in the list reads it again (it is the only way to see changes made elsewhere)', async () => {

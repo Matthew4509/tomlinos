@@ -100,7 +100,7 @@ await step('baseline: the list shows every other window, and a dirty one as "Not
   await openTm();
   eq(await tmRows().count(), 2, 'rows');
   const states = await tmRows().locator('.tm-state').allInnerTexts();
-  ok(states.includes('Not saved'), 'Quick Notes with typing shows Not saved: ' + states);
+  ok(states.includes('Not saved'), 'Light Notes with typing shows Not saved: ' + states);
 });
 
 await step('TM-P0-keys: the window list can be used from the keyboard (arrow picks a row, Enter switches, Delete ends)', async () => {
@@ -132,11 +132,11 @@ await step('TM-P1-4: Delete held down on a window with unsaved typing asks once,
   eq(await page.locator('.dialog').count(), 1, 'close questions open');
   await page.locator('.dialog').getByRole('button', { name: 'Keep it open' }).click();
   eq(await page.locator('.dialog').count(), 0, 'questions left after Keep it open');
-  eq(await page.locator('.win', { has: page.locator('.editor') }).count(), 1, 'Quick Notes windows still open');
+  eq(await page.locator('.win', { has: page.locator('.editor') }).count(), 1, 'Light Notes windows still open');
 });
 
 let manyOk = false;
-await step('setup: 120 small files opened in Quick Notes from the Terminal (120 windows)', async () => {
+await step('setup: 120 small files opened in Light Notes from the Terminal (120 windows)', async () => {
   await closeAll();
   await openApp('terminal');
   await termWin().locator('.term-in').waitFor();
@@ -148,7 +148,7 @@ await step('setup: 120 small files opened in Quick Notes from the Terminal (120 
   const t0 = Date.now();
   await term('open ' + names.join(' '));
   await page.waitForFunction(() => document.querySelectorAll('.win .editor').length >= 120, null, { timeout: 120000 });
-  console.log('       opened 120 Quick Notes windows in ' + (Date.now() - t0) + ' ms');
+  console.log('       opened 120 Light Notes windows in ' + (Date.now() - t0) + ' ms');
   manyOk = true;
   console.log('       page heap now ' + Math.round((await page.evaluate(() => performance.memory?.usedJSHeapSize ?? 0)) / 1048576) + ' MB');
 });

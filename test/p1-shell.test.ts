@@ -50,7 +50,7 @@ test('close with unsaved work: the shell offers Save when the app gives a save, 
   assert.match(read('src/shell/types.ts'), /onSave\?\(save: \(\) => Promise<boolean>\): void;/);
 });
 
-test('W-P1-5 / NP-P1-1 / N-P1-4 / PRJ: Write, Notepad, Notepad Pro and My Projects give the shell their save', () => {
+test('W-P1-5 / NP-P1-1 / N-P1-4 / PRJ: Write, Notepad, Light Code and My Projects give the shell their save', () => {
   for (const path of ['src/apps/write.ts', 'src/apps/editor.ts', 'src/apps/notepadpro.ts', 'src/apps/projects.ts']) {
     assert.match(read(path), /app\.onSave\?\.\(/, `${path} gives no save to the close question`);
   }

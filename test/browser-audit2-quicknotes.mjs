@@ -1,4 +1,4 @@
-// Round-2 audit of Quick Notes (app id "editor") in a real Chrome: faults found by trying to break it. Needs the dev
+// Round-2 audit of Light Notes (app id "editor") in a real Chrome: faults found by trying to break it. Needs the dev
 // server on a FRESH, EMPTY data folder (the first step sets up the owner) and a fresh build. A FAIL names a P0 still
 // open; an "info" line is a P1 seen (it does not fail the run).
 //   node test/browser-audit2-quicknotes.mjs [http://127.0.0.1:3511] [screenshot folder]
@@ -86,7 +86,7 @@ const D = () => page.locator('.dialog').last();
 const titles = () => QN().locator('.win-title-text').allInnerTexts();
 async function openQN() {
   if (!(await page.locator('.start-filter').isVisible())) await page.locator('.start-btn').click();
-  await page.locator('.start-filter').fill('Quick Notes');
+  await page.locator('.start-filter').fill('Light Notes');
   await page.locator('.start-menu [data-label="quick notes"]').first().click();
   await box().waitFor();
 }
@@ -106,7 +106,7 @@ async function closeAll() {
     await page.waitForTimeout(120);
   }
 }
-/** Opens a file through File > Open (Ctrl+O) in a fresh Quick Notes window; the start folder is Documents. */
+/** Opens a file through File > Open (Ctrl+O) in a fresh Light Notes window; the start folder is Documents. */
 async function openFile(name, { fresh = true } = {}) {
   if (fresh) {
     await closeAll();
@@ -130,7 +130,7 @@ const typeAtEnd = async s => {
   await page.keyboard.type(s);
 };
 
-console.log('Quick Notes round-2 audit, against ' + BASE);
+console.log('Light Notes round-2 audit, against ' + BASE);
 await page.goto(BASE);
 
 await step('set up the owner', async () => {
@@ -314,10 +314,10 @@ await step('QN-1: File › New (Alt+N) from a new note with text opens a second 
   await page.keyboard.type('first note');
   await page.keyboard.press('Alt+n');
   await page.waitForTimeout(600);
-  eq(await QN().count(), 2, 'Quick Notes windows after Alt+N');
+  eq(await QN().count(), 2, 'Light Notes windows after Alt+N');
 });
 
-await step('QN-1b: after a new note is saved as a file, Start › Quick Notes still gives a new empty note', async () => {
+await step('QN-1b: after a new note is saved as a file, Start › Light Notes still gives a new empty note', async () => {
   await closeAll();
   await openQN();
   await box().focus();
@@ -572,7 +572,7 @@ await step('QN-r3c: two quick Ctrl+S on a new note give one Save as box', async 
   await closeAll();
 });
 
-await step('QN-14 (P2): File › Open lists every file Quick Notes opens (a .json is hidden until "All files" is chosen)', async () => {
+await step('QN-14 (P2): File › Open lists every file Light Notes opens (a .json is hidden until "All files" is chosen)', async () => {
   await dev.write('/Documents/conf.json', utf8('{"a":1}'));
   await closeAll();
   await openQN();
@@ -715,7 +715,7 @@ await step('QN-13 (P1, ridiculous tier): Find next for the last word of one 4.9 
 });
 
 // ---- Rule 8: names ----
-await step('QN-r8: every name on screen says Quick Notes, never plain "Notepad"', async () => {
+await step('QN-r8: every name on screen says Light Notes, never plain "Notepad"', async () => {
   await closeAll();
   await openQN();
   for (const m of ['File', 'Edit', 'View', 'Format', 'Help']) {
@@ -731,7 +731,7 @@ await step('QN-r8: every name on screen says Quick Notes, never plain "Notepad"'
   const startText = await page.locator('.start-menu').evaluate(el => el.textContent);
   await page.keyboard.press('Escape');
   ok(!/Notepad(?! Pro)/.test(startText), 'Start menu shows Notepad');
-  ok(/Quick Notes/.test(startText), 'Start menu lacks Quick Notes');
+  ok(/Light Notes/.test(startText), 'Start menu lacks Light Notes');
 });
 
 // ---- Rule 9: keyboard and phone width ----

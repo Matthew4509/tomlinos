@@ -1,4 +1,4 @@
-// Notepad Pro: a Notepad++-style code editor. Tabs, colouring by language, Find/Replace with patterns (Ctrl+F, Ctrl+H),
+// Light Code: a Notepad++-style code editor. Tabs, colouring by language, Find/Replace with patterns (Ctrl+F, Ctrl+H),
 // Find in files across a folder and Replace in all open files (Ctrl+Shift+F), bookmarks (Ctrl+F2, F2, Shift+F2), show
 // spaces, word wrap, zoom, line endings kept on save, and a live Markdown preview. The editor is CodeMirror 6 (MIT),
 // bundled as public/vendor/codemirror.js by vendor-src/codemirror and loaded only when this window opens.
@@ -34,7 +34,7 @@ const CODE_TYPES: FileTypeChoice[] = [
 const ZOOMS = [60, 70, 80, 90, 100, 110, 125, 150, 175, 200];
 
 let loading: Promise<Bundle> | null = null;
-/** The CodeMirror bundle, loaded once for every Notepad Pro window. */
+/** The CodeMirror bundle, loaded once for every Light Code window. */
 export function loadCodeMirror(): Promise<Bundle> {
   loading ??= import(new URL('../../vendor/codemirror.js', import.meta.url).href) as Promise<Bundle>;
   return loading;
@@ -109,7 +109,7 @@ export const notepadProApp: AppDef = {
       cm = await loadCodeMirror();
     } catch (error) {
       loading = null;
-      app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, 'The editor could not be loaded. Check the connection to the server, then open Notepad Pro again.'));
+      app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, 'The editor could not be loaded. Check the connection to the server, then open Light Code again.'));
       console.error(error);
       return;
     }
@@ -303,7 +303,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       '|',
       { widget: langSelect },
     ],
-  }, { layer: shell.menus, signal: app.signal, scope: app.root, doc: () => (active && !host.hidden ? (view.contentDOM as HTMLElement) : null), label: 'Notepad Pro menu bar' });
+  }, { layer: shell.menus, signal: app.signal, scope: app.root, doc: () => (active && !host.hidden ? (view.contentDOM as HTMLElement) : null), label: 'Light Code menu bar' });
 
   app.root.replaceChildren(bar.el, tabs, h('div', { class: 'npp-main' }, host, previewPane), filesPanel, status);
 
@@ -375,10 +375,10 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     for (const doc of docs) doc.tab.classList.toggle('dirty', isDirty(doc));
     if (!d) {
       status.textContent = 'No file open. Press New or Open.';
-      app.setTitle('Notepad Pro');
+      app.setTitle('Light Code');
       return;
     }
-    app.setTitle(`${d.name}${isDirty(d) ? ' *' : ''} - Notepad Pro`);
+    app.setTitle(`${d.name}${isDirty(d) ? ' *' : ''} - Light Code`);
     const state = view.state;
     const sel = state.selection.main;
     const line = state.doc.lineAt(sel.head);
@@ -483,7 +483,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       const entry = await shell.fs.stat(path);
       if (!entry || entry.kind !== 'file') throw new Error('gone');
       if (entry.size > MAX_BYTES) {
-        await shell.dialogs.alert('Too big to open', `“${entry.name}” is ${formatSize(entry.size)}. Notepad Pro opens files up to ${formatSize(MAX_BYTES)}. It is safe where it is.`);
+        await shell.dialogs.alert('Too big to open', `“${entry.name}” is ${formatSize(entry.size)}. Light Code opens files up to ${formatSize(MAX_BYTES)}. It is safe where it is.`);
         return;
       }
       const bytes = await shell.fs.readFile(path);

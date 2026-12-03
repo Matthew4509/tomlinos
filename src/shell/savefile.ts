@@ -1,4 +1,4 @@
-// Saving over a file someone has open, shared by Notepad, Notepad Pro, Calculator, Spreadsheet, Photo Editor and the
+// Saving over a file someone has open, shared by Notepad, Light Code, Calculator, Spreadsheet, Photo Editor and the
 // RISC-V Studio (one check and one wording, not six copies). An app remembers the id of the copy it opened (every save
 // makes a new id, unlike a clock time, which can repeat). The save replaces only that copy; if another window or device
 // saved the file meanwhile, the person is asked before their copy replaces the newer one.

@@ -1,4 +1,4 @@
-// Markdown preview for Notepad Pro. The text is parsed by Lezer's CommonMark + GFM parser (from the CodeMirror
+// Markdown preview for Light Code. The text is parsed by Lezer's CommonMark + GFM parser (from the CodeMirror
 // bundle) and the tree is turned into plain element descriptions here, then into page elements with createElement and
 // textContent. No HTML string is ever built, so a file cannot put script, styles or frames into the page: HTML written
 // inside the markdown is shown as the letters it is. Links go only to http, https and mailto addresses; pictures are

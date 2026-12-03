@@ -1,4 +1,4 @@
-// Notepad Pro's markdown preview (with the real Lezer parser from the CodeMirror bundle) and find in files.
+// Light Code's markdown preview (with the real Lezer parser from the CodeMirror bundle) and find in files.
 // Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

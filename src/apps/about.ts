@@ -21,7 +21,7 @@ interface Credit {
 export const CREDITS: Credit[] = [
   {
     name: 'CodeMirror 6 and Lezer',
-    what: 'The text editor inside Notepad Pro, its colouring for each language, and the Markdown reader behind its preview.',
+    what: 'The text editor inside Light Code, its colouring for each language, and the Markdown reader behind its preview.',
     author: 'Marijn Haverbeke and contributors',
     licence: 'MIT',
     home: 'https://codemirror.net/',

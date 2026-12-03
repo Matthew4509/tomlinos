@@ -79,9 +79,9 @@ const pick = (page = p) => page.locator('.dialog:has(.pick)').last();
 const crumbs = async (page = p) => (await pick(page).locator('.crumb').allTextContents()).join(' > ');
 const rowNames = async (page = p) => pick(page).locator('.pick-row .pick-name').allTextContents();
 
-/** Quick Notes with some text and its Save as window open. */
+/** Light Notes with some text and its Save as window open. */
 async function quickNotesSaveAs(text = 'hello') {
-  const win = await openApp(p, 'Quick Notes');
+  const win = await openApp(p, 'Light Notes');
   await win.locator('textarea').fill(text);
   await p.keyboard.press('Control+Shift+S');
   await pick().waitFor();
@@ -330,7 +330,7 @@ try {
 
 // ---- FW-7 (P1): "Choose this folder" with a folder selected chooses the folder around it ---------------------------------
 try {
-  const win = await openApp(p, 'Notepad Pro');
+  const win = await openApp(p, 'Light Code');
   await p.keyboard.press('Control+Shift+F');
   await p.waitForTimeout(400);
   await win.locator('button', { hasText: 'Folder...' }).first().click();

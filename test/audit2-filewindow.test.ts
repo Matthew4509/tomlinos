@@ -27,7 +27,7 @@ function fakeShell(fs: FileSystem) {
   return { shell: shell as unknown as Shell & typeof shell, said };
 }
 
-// Quick Notes' Save as list, as editor.ts gives it.
+// Light Notes' Save as list, as editor.ts gives it.
 const NOTES = typeChoices([
   { label: 'Text document', ext: ['txt'] },
   { label: 'Markdown', ext: ['md'] },

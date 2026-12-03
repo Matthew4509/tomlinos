@@ -341,8 +341,8 @@ await step('E-P1-4: a folder found by search opens in this Explorer window, not 
 await step('E-P0-7: in the Open window, the arrow keys move through the list when it has focus', async () => {
   await page.keyboard.press('Escape');
   await page.locator('.start-btn').click();
-  await page.locator('.start-filter').fill('Notepad Pro');
-  await page.locator('.start-menu').getByText('Notepad Pro', { exact: true }).first().click();
+  await page.locator('.start-filter').fill('Light Code');
+  await page.locator('.start-menu').getByText('Light Code', { exact: true }).first().click();
   const np = page.locator('.win.active');
   await np.waitFor();
   await settle(500);

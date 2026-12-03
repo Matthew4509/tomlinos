@@ -727,7 +727,7 @@ async function makeFiles() {
   wav.write('RIFF', 0); wav.writeUInt32LE(36 + 1600, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
   wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28);
   wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write('data', 36); wav.writeUInt32LE(1600, 40);
-  // binary.txt: control bytes and a byte UTF-8 never has (it used to start FF FE, which Quick Notes now rightly reads as UTF-16 text).
+  // binary.txt: control bytes and a byte UTF-8 never has (it used to start FF FE, which Light Notes now rightly reads as UTF-16 text).
   return { 'report.pdf': pdf, 'blue.png': png, 'tone.wav': wav, 'notes.txt': Buffer.from('first line\nsecond line\n'), 'binary.txt': Buffer.from([0x00, 0x01, 0x02, 0xff, 0x80, 0xc3, 0x28]) };
 }
 

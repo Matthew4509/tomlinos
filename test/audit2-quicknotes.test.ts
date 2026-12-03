@@ -1,4 +1,4 @@
-// Round-2 audit of Quick Notes' text sums (src/apps/notepad/text.ts) and the Save as naming it uses. A failing test
+// Round-2 audit of Light Notes' text sums (src/apps/notepad/text.ts) and the Save as naming it uses. A failing test
 // names a P0 still open; P1 and P2 faults are marked todo. Run: node --test test/audit2-quicknotes.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,7 +50,7 @@ test('QN-5: a case-blind Find next in a 4.9 MB text answers within 300 ms', () =
   assert.ok(ms < 300, `took ${Math.round(ms)} ms`);
 });
 
-test('QN-4: Save as of a file Quick Notes opened keeps its name (conf.json, README), no ".txt" added', { todo: 'P1' }, () => {
+test('QN-4: Save as of a file Light Notes opened keeps its name (conf.json, README), no ".txt" added', { todo: 'P1' }, () => {
   for (const name of ['conf.json', 'README', 'notes.ini']) {
     const index = startingType(SAVE_TYPES, name);
     assert.equal(finalSaveName(name, SAVE_TYPES, index).name, name);
@@ -67,7 +67,7 @@ test('QN-16: a joined emoji and a letter with an accent mark are one column each
   assert.deepEqual(lineCol('ab\n😀😀', 7), { line: 2, col: 3 });
 });
 
-/** What Quick Notes writes for box text `box` of a file opened as `file` (editor.ts: lineEndings, keptEndings, withEndings). */
+/** What Light Notes writes for box text `box` of a file opened as `file` (editor.ts: lineEndings, keptEndings, withEndings). */
 const saveMixed = (file: string, box: string) => {
   const ends = lineEndings(file);
   assert.ok(ends, 'mixed endings noticed');

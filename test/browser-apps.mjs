@@ -308,7 +308,7 @@ await step('Calculator sheet: saves as a .calc file in Documents and opens again
   eq(await again.locator('[data-id="L1"] input').inputValue(), 'Rent', 'label');
 });
 
-await step('Notepad Pro: the editor loads styled (no style-rule errors), colours Markdown, previews it safely', async () => {
+await step('Light Code: the editor loads styled (no style-rule errors), colours Markdown, previews it safely', async () => {
   await closeAll();
   await openApp('notepad pro');
   const w = page.locator('.win', { has: page.locator('.npp') });
@@ -326,7 +326,7 @@ await step('Notepad Pro: the editor loads styled (no style-rule errors), colours
   await shot('npp-preview');
 });
 
-await step('Notepad Pro: Save as through the picker, tabs, bookmarks, Find in files, Replace in open files', async () => {
+await step('Light Code: Save as through the picker, tabs, bookmarks, Find in files, Replace in open files', async () => {
   const w = page.locator('.win', { has: page.locator('.npp') });
   await page.keyboard.press('Control+s');
   const dlg = page.locator('.dialog');
@@ -361,13 +361,13 @@ await step('Notepad Pro: Save as through the picker, tabs, bookmarks, Find in fi
   await shot('npp-files');
 });
 
-await step('Open with lists Notepad and Notepad Pro for a text file', async () => {
+await step('Open with lists Notepad and Light Code for a text file', async () => {
   await page.keyboard.press('Control+Alt+e');
   const w = front();
   if (!(await w.locator('.item', { hasText: 'windows' }).count())) await w.locator('.item', { hasText: 'Documents' }).first().dblclick();
   await w.locator('.item', { hasText: 'windows' }).first().click({ button: 'right' });
   await page.locator('.menu-item', { hasText: 'Open with' }).hover();
-  await page.locator('.menu-item', { hasText: 'Notepad Pro' }).click();
+  await page.locator('.menu-item', { hasText: 'Light Code' }).click();
   const n = page.locator('.win.active', { has: page.locator('.npp') });
   await n.locator('.npp-tab-name', { hasText: 'windows.txt' }).waitFor({ timeout: 15000 });
   ok((await n.locator('.npp-status').innerText()).includes('Windows (CRLF)'), 'line endings read');
@@ -989,7 +989,7 @@ await step('Panel: control-panel layout; Chat in the Overview sends and shows a 
   await openApp('panel');
   const w = front();
   await w.locator('.panel-nav-item', { hasText: 'OVERVIEW' }).waitFor();
-  // Calendar, Chat, Notepad Pro and Terminal came off the rail; the AI sits under Mail as CONNECT AI MODELS (the
+  // Calendar, Chat, Light Code and Terminal came off the rail; the AI sits under Mail as CONNECT AI MODELS (the
   // built-in models or Claude: not named after one model).
   await w.locator('.panel-nav-item', { hasText: 'CONNECT AI MODELS' }).waitFor({ timeout: 10000 });
   const names =(await w.locator('.panel-nav-item').allInnerTexts()).map(t => t.trim());
@@ -1029,7 +1029,7 @@ await step('Panel: control-panel layout; Chat in the Overview sends and shows a 
   // Opening reads the file: wait until the list marks it open, then look at the text.
   await pad.locator('.pad-item.on', { hasText: dayName }).waitFor({ timeout: 10000 });
   eq(await pad.locator('.pad-text').inputValue(), 'Ring the gardener about Friday', 'the saved pad reopens');
-  // Open full: Notepad Pro, with the pad's file.
+  // Open full: Light Code, with the pad's file.
   await w.getByRole('button', { name: 'Open full' }).click();
   await page.locator('.win', { has: page.locator('.win-title-text', { hasText: `${dayName}.txt` }) }).waitFor({ timeout: 15000 });
   await page.locator('.win.active .win-close').click();

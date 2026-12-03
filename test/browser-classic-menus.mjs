@@ -1,4 +1,4 @@
-// The classic menu bar in the apps that have it (Write, Spreadsheet, Notepad, Notepad Pro, File Explorer, Calculator,
+// The classic menu bar in the apps that have it (Write, Spreadsheet, Notepad, Light Code, File Explorer, Calculator,
 // Photo Editor), in a real Chrome: each opens in the Classic look with the shared menu bar, every menu opens, and checkShortcuts() finds no
 // item showing a key the browser keeps for itself (Ctrl+N, Ctrl+W, Ctrl+T...), submenus included.
 // Needs the dev server on a FRESH, EMPTY data folder (the first step sets up the owner), and `npm run build` done.
@@ -69,8 +69,8 @@ await step('set up the owner', async () => {
 const APPS = [
   { label: 'write', name: 'Write', root: '.write', menus: ['File', 'Edit', 'View', 'Insert', 'Format', 'Table', 'Tools', 'Help'], toolbar: true },
   { label: 'spreadsheet', name: 'Spreadsheet', root: '.sheet', menus: ['File', 'Edit', 'View', 'Insert', 'Format', 'Tools', 'Data', 'Help'], toolbar: false },
-  { label: 'notepad', name: 'Quick Notes', root: '.editor', menus: ['File', 'Edit', 'View', 'Format', 'Help'], toolbar: false },
-  { label: 'notepad pro', name: 'Notepad Pro', root: '.npp', menus: ['File', 'Edit', 'View', 'Search', 'Format', 'Help'], toolbar: true },
+  { label: 'notepad', name: 'Light Notes', root: '.editor', menus: ['File', 'Edit', 'View', 'Format', 'Help'], toolbar: false },
+  { label: 'notepad pro', name: 'Light Code', root: '.npp', menus: ['File', 'Edit', 'View', 'Search', 'Format', 'Help'], toolbar: true },
   { label: 'file explorer', name: 'File Explorer', root: '.explorer', menus: ['File', 'Edit', 'View', 'Go', 'Help'], toolbar: true },
   { label: 'calculator', name: 'Calculator', root: '.calc-app', menus: ['Edit', 'View', 'Help'], toolbar: false },
   // Named toolbars that can be moved and docked (shell/toolbars.ts) rather than the one row.
