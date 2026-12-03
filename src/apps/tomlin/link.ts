@@ -86,8 +86,12 @@ export interface LinkOptions {
   /** Once collected, this long with nothing arriving counts as not answered: quick doors (30 s) and a chat (3 minutes). */
   quietMs?: number;
   chatQuietMs?: number;
+  /** One call to the server's door with no answer after this long counts as the server not reached (20 s). */
+  callMs?: number;
   now?: () => number;
 }
+
+const UNREACHED = "The desktop's server could not be reached. Check the connection, then try again.";
 
 const statusOf = (e: unknown): number => (typeof (e as { status?: unknown })?.status === 'number' ? (e as { status: number }).status : -1);
 
@@ -129,9 +133,18 @@ export class HomeLink {
   private session: string | null = null;
 
   constructor(door: Door, store: KeyStore, options: LinkOptions = {}) {
-    this.door = door;
     this.store = store;
-    this.o = { pairEveryMs: 2000, answerEveryMs: 250, collectMs: 25_000, quietMs: 30_000, chatQuietMs: 180_000, now: Date.now, ...options };
+    this.o = { pairEveryMs: 2000, answerEveryMs: 250, collectMs: 25_000, quietMs: 30_000, chatQuietMs: 180_000, callMs: 20_000, now: Date.now, ...options };
+    // No call to the door is held by the server from this side, so one that is never answered (a dropped connection
+    // the browser has not noticed) is ended at the time limit and treated as the server not reached (status 0), which
+    // every caller here already knows: looked for again, or said as it is.
+    this.door = (op, body) => new Promise((done, fail) => {
+      const t = setTimeout(() => fail(Object.assign(new Error(UNREACHED), { status: 0, data: {} })), this.o.callMs);
+      door(op, body).then(
+        r => { clearTimeout(t); done(r); },
+        e => { clearTimeout(t); fail(e); },
+      );
+    });
   }
 
   get linked(): boolean {

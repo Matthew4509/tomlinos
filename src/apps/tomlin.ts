@@ -90,7 +90,9 @@ export const tomlinApp: AppDef = {
         if (await fs.exists(KEYS_PATH)) await fs.remove([KEYS_PATH]);
       },
     };
-    const link = new HomeLink((op, body) => api.call<Record<string, unknown>>(op, { body }), store);
+    // A call never answered is dropped just after HomeLink's own 20 s limit (ServiceApi turns the time-out into "could
+    // not be reached").
+    const link = new HomeLink((op, body) => api.call<Record<string, unknown>>(op, { body, signal: AbortSignal.timeout(21_000) }), store);
 
     // ---- What is on screen ----
     type View = 'loading' | 'connect' | 'code' | 'pin' | 'open';

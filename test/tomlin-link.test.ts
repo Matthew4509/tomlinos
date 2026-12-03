@@ -452,6 +452,15 @@ test('A4: a window open from before a Remove does not delete the new link\'s key
   assert.equal((await new HomeLink(door, store, QUICK).load()).home?.name, home.name);
 });
 
+test('B2: a call to the server that is never answered ends in time as "could not be reached", not a window that hangs', async () => {
+  const never: Door = () => new Promise(() => undefined);
+  const store = files();
+  const link = new HomeLink(never, store, { ...QUICK, callMs: 150 });
+  const began = Date.now();
+  await assert.rejects(link.load(), (e: unknown) => (e as { status?: unknown }).status === 0 && /could not be reached/.test((e as Error).message));
+  assert.ok(Date.now() - began < 2000, 'ended at the time limit');
+});
+
 test('keys lost here (the file deleted): the dead link gives way to a new one on Connect', { skip: noPhp }, async () => {
   const { store, home } = await linked();
   store.text = null;
