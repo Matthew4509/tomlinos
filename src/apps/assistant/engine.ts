@@ -425,6 +425,12 @@ export class OnDevice {
     }
     if (page.starting) await page.starting.done.catch(() => undefined);
     if (page.engine && page.model?.id === model.id) return;
+    if (page.engine && page.asking > 0) {
+      // An answer under way (in this view or another) is let finish before its model is replaced: stopped under it,
+      // it would end as "disposed", which reads as the graphics chip stopping (AST-P1-1). Then looked at again.
+      await page.queue;
+      return this.load(model, onProgress, forgetOld);
+    }
     if (page.engine) {
       page.forget ||= forgetOld;
       await stopEngine('replaced');
@@ -533,6 +539,9 @@ export class OnDevice {
     if (page.users > 0) return;
     if (page.starting) await page.starting.done.catch(() => undefined);
     if (page.users > 0) return; // another app opened while it was starting
+    // An answer still being written is let finish, not unloaded under it (AST-P1-3).
+    while (page.engine && page.asking > 0) await page.queue;
+    if (page.users > 0) return; // another app opened meanwhile
     if (page.engine) await stopEngine('closed');
     else page.forget = false;
   }

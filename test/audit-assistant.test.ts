@@ -108,7 +108,7 @@ const reset = () => {
   slow = 0;
 };
 
-test('AST-P1-1: another view starting a different model waits for the answer being written (it is not cut off)', { todo: 'P1' }, async () => {
+test('AST-P1-1: another view starting a different model waits for the answer being written (it is not cut off)', async () => {
   reset();
   const a = new OnDevice();
   const b = new OnDevice();
@@ -145,7 +145,7 @@ test('AST-P1-2: two views starting two different models at once: one runs, no "a
   }
 });
 
-test('AST-P1-3: the last window closing mid-answer lets the answer finish (or stops it on purpose), not unload under it', { todo: 'P1' }, async () => {
+test('AST-P1-3: the last window closing mid-answer lets the answer finish (or stops it on purpose), not unload under it', async () => {
   reset();
   const a = new OnDevice();
   await a.load(model('x3'), () => undefined);
