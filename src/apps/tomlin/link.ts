@@ -178,7 +178,7 @@ export class HomeLink {
     const mine = kept ? links.find(l => l.tokenHash === kept.tokenHash) : undefined;
     this.orphans = links.map(l => String(l.tokenHash)).filter(h => h !== kept?.tokenHash);
     if (kept && !mine) {
-      await this.store.remove();
+      await this.forget(kept.tokenHash);
       this.kept = null;
       return { home: null, note: REMOVED };
     }
@@ -300,9 +300,29 @@ export class HomeLink {
     const k = this.kept;
     this.session = null;
     if (!k) return;
-    await this.door('remove', { tokenHash: k.tokenHash });
-    await this.store.remove();
+    try {
+      await this.door('remove', { tokenHash: k.tokenHash });
+    } catch (e) {
+      // Removed already (in another window, or at the home PC): only the keys here are left to go.
+      if (!(statusOf(e) === 401 && (e as { data?: { link?: unknown } }).data?.link === 'gone')) throw e;
+    }
+    await this.forget(k.tokenHash);
     this.kept = null;
+  }
+
+  /**
+   * Deletes the keys file, but only while it still holds the link with this hash: a window open from before a Remove
+   * must not delete the keys of a link made since (in another window).
+   */
+  private async forget(tokenHash: string): Promise<void> {
+    const text = await this.store.read();
+    if (text === null) return;
+    try {
+      if ((JSON.parse(text) as { tokenHash?: unknown }).tokenHash !== tokenHash) return;
+    } catch {
+      // Not a keys file at all: no link's keys to keep, so it goes.
+    }
+    await this.store.remove();
   }
 
   // ---- Requests ----
@@ -332,7 +352,7 @@ export class HomeLink {
         // The link was removed (at the home PC, or on another device): its keys are no use any more.
         this.kept = null;
         this.session = null;
-        await this.store.remove().catch(() => undefined);
+        await this.forget(k.tokenHash).catch(() => undefined);
         throw new HomeSaid(REMOVED, 'removed');
       }
       throw e;

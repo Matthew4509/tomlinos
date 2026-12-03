@@ -423,6 +423,35 @@ test('A3: a 401 that is not the door\'s own "no such link" (a host or proxy aski
   assert.equal(store.text, null);
 });
 
+test('A4: a window open from before a Remove does not delete the new link\'s keys', { skip: noPhp }, async () => {
+  const { link: first, store } = await linked('none', '');
+  // A second window on the same files, opened while the first link was there.
+  const stale = new HomeLink(door, store, QUICK);
+  await stale.load();
+  assert.equal(stale.linked, true);
+  // Removed in the first window, and linked again to a new home PC in a third.
+  await first.remove();
+  const again = new HomeLink(door, store, QUICK);
+  await again.load();
+  const home = new StandInHome(BASE);
+  homes.push(home);
+  forgetTries();
+  const { shown } = await again.newWebCode();
+  await again.startPairing('Sam at example.com', home.shownCode);
+  const waiting = again.awaitPairing();
+  assert.equal(await home.link(shown, 'none', ''), '');
+  await waiting;
+  home.start();
+  const fresh = store.text;
+  assert.ok(fresh && JSON.parse(fresh).tokenHash === again.tokenHash);
+  // The stale window finds its link gone: it says so, and leaves the new keys alone.
+  await assert.rejects(stale.hello(), said('removed'));
+  assert.equal(store.text, fresh, 'the new link\'s keys are still there');
+  await stale.remove();
+  assert.equal(store.text, fresh, 'Remove in the stale window does not touch them either');
+  assert.equal((await new HomeLink(door, store, QUICK).load()).home?.name, home.name);
+});
+
 test('keys lost here (the file deleted): the dead link gives way to a new one on Connect', { skip: noPhp }, async () => {
   const { store, home } = await linked();
   store.text = null;
