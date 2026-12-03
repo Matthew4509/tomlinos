@@ -74,7 +74,7 @@ export class HomeSaid extends Error {
 export const NO_ANSWER = 'The home PC did not answer. Check that it is switched on, that TOMLIN is running there, and that "Allow remote connections" is on.';
 export const NO_MODEL = 'No model is loaded on the home PC. Connect one in TOMLIN there first: nothing loads by itself.';
 const REMOVED = 'The home PC removed this link (or it was removed on another device), so its keys were deleted here too. Connect again to make a new one.';
-const NOT_CHECKED = 'The desktop\'s server could not check the link just now (its answer was not the list it should be). Nothing was changed. Try again in a moment.';
+const NOT_CHECKED = 'The desktop\'s server could not check the link just now. Nothing was changed here. Try again in a moment.';
 const CODE_RAN_OUT = 'The codes ran out before the two were linked. A code lasts 10 minutes and works once: start again with new codes at both ends.';
 
 export interface LinkOptions {
@@ -318,7 +318,17 @@ export class HomeLink {
     const { id, box } = await sealRequest(keys, door, body, this.o.now());
     if (box.length > REQUEST_BOX_MOST) throw new HomeSaid('That is too long to send to the home PC in one go. Start a new chat, or send less.');
     const gone = async (e: unknown): Promise<never> => {
-      if (statusOf(e) === 401 && !(e as { data?: { auth?: unknown } }).data?.auth) {
+      // Only the door's own "no such link" (its mark), and only when its list agrees, means the link was removed: a 401
+      // from anything in front of the door, or a list that cannot be read, leaves the keys alone.
+      if (statusOf(e) === 401 && (e as { data?: { link?: unknown } }).data?.link === 'gone') {
+        let listed: unknown;
+        try {
+          listed = (await this.door('links', {})).links;
+        } catch {
+          throw new HomeSaid(NOT_CHECKED, 'unchecked');
+        }
+        if (!Array.isArray(listed)) throw new HomeSaid(NOT_CHECKED, 'unchecked');
+        if (listed.some(l => (l as { tokenHash?: unknown } | null)?.tokenHash === k.tokenHash)) throw new HomeSaid(NOT_CHECKED, 'unchecked');
         // The link was removed (at the home PC, or on another device): its keys are no use any more.
         this.kept = null;
         this.session = null;

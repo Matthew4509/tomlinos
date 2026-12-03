@@ -240,7 +240,8 @@ function tomlin_my_link(string $dir, array $body, string $uid): string
     }
     $link = auth_read_json("$dir/links.json", [])[$hash] ?? null;
     if ($link === null || (string) $link['uid'] !== $uid || empty($link['live'])) {
-        api_fail(401, 'No such link: it was removed, here or at the home PC.');
+        // The mark tells this answer apart from a 401 put in front of the door (a host or proxy asking for a login).
+        api_fail(401, 'No such link: it was removed, here or at the home PC.', ['link' => 'gone']);
     }
 
     return $hash;

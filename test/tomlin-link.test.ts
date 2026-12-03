@@ -400,6 +400,29 @@ test('A2: an answer to "links" that is not a list (a host page, a filter page) k
   assert.equal((await new HomeLink(door, store, QUICK).load()).home?.name, home.name);
 });
 
+test('A3: a 401 that is not the door\'s own "no such link" (a host or proxy asking for a login) keeps the keys', { skip: noPhp }, async () => {
+  const { link, store } = await linked('none', '');
+  const kept = store.text;
+  const host401 = () => Promise.reject(Object.assign(new Error('401'), { status: 401, data: {} }));
+  // Every call to the door answered by something in front of it that wants a login.
+  const proxied = new HomeLink((op, body) => (op === 'links' ? door(op, body) : host401()), store, QUICK);
+  await proxied.load();
+  await assert.rejects(proxied.hello(), (e: unknown) => !said('removed')(e));
+  assert.equal(store.text, kept, 'the keys are still there');
+  // The door's own 401 for a link it still lists (a mix-up somewhere in between): checked against the list, kept.
+  const mixed = new HomeLink((op, body) => (op === 'ask' ? Promise.reject(Object.assign(new Error('No such link'), { status: 401, data: { error: 'No such link: it was removed, here or at the home PC.', link: 'gone' } })) : door(op, body)), store, QUICK);
+  await mixed.load();
+  await assert.rejects(mixed.hello(), (e: unknown) => !said('removed')(e));
+  assert.equal(store.text, kept, 'still there');
+  // Removed for real: the door's 401 and the list agree, so the keys go.
+  await link.remove();
+  store.text = kept;
+  const real = new HomeLink(door, store, QUICK);
+  (real as unknown as { kept: unknown }).kept = JSON.parse(kept!);
+  await assert.rejects(real.hello(), said('removed'));
+  assert.equal(store.text, null);
+});
+
 test('keys lost here (the file deleted): the dead link gives way to a new one on Connect', { skip: noPhp }, async () => {
   const { store, home } = await linked();
   store.text = null;
