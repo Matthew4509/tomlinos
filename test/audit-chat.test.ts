@@ -193,7 +193,7 @@ test('CH-P0-1: a Claude answer cut off half way is booked at no less than the to
 
 // ---- OpenRouter's own figures, believed whatever they say -----------------------------------------------------------
 
-test('CH-P1-1: a negative cost from OpenRouter never lowers the month\'s spending', { skip, todo: 'P1' }, async () => {
+test('CH-P1-1: a negative cost from OpenRouter never lowers the month\'s spending', { skip }, async () => {
   const before = (await api('owner', 'openrouter', 'settings')).data.spent;
   orMode = 'negative-cost';
   const r = await ask('openrouter', 'hi');

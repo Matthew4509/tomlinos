@@ -254,7 +254,9 @@ function or_read_stream(Psr\Http\Message\StreamInterface $body, callable $onText
             if (is_array($j['usage'] ?? null)) {
                 $r['in'] = (int) ($j['usage']['prompt_tokens'] ?? 0);
                 $r['out'] = (int) ($j['usage']['completion_tokens'] ?? 0);
-                $r['cost'] = is_numeric($j['usage']['cost'] ?? null) ? (float) $j['usage']['cost'] : null;
+                // A cost below nothing (a refund, a fault at OpenRouter) is booked as nothing: it must never lower the
+                // month's spending and so lift the cap.
+                $r['cost'] = is_numeric($j['usage']['cost'] ?? null) ? max(0.0, (float) $j['usage']['cost']) : null;
             }
         }
     }
