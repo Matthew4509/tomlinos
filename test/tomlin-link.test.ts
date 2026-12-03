@@ -472,6 +472,26 @@ test('B1: one damaged mailbox file does not break the list of links; it is set a
   assert.equal((await link.hello()).name, 'Workshop PC');
 });
 
+test('B4: a stumble from the server while waiting for the home PC (500, 503, 429, 423) is looked past while the codes last', { skip: noPhp }, async () => {
+  for (const status of [500, 503, 429, 423]) {
+    forgetTries();
+    let stumbles = 2;
+    const shaky: Door = (op, body) => (op === 'pairing' && stumbles-- > 0 ? Promise.reject(Object.assign(new Error(String(status)), { status, data: {} })) : door(op, body));
+    const store = files();
+    const link = new HomeLink(shaky, store, QUICK);
+    await link.load();
+    const home = new StandInHome(BASE);
+    homes.push(home);
+    const { shown } = await link.newWebCode();
+    await link.startPairing('Sam at example.com', home.shownCode);
+    const waiting = link.awaitPairing();
+    assert.equal(await home.link(shown, 'none', ''), '', `${status}`);
+    assert.equal((await waiting).name, 'Workshop PC', `${status}: linked`);
+    assert.ok(stumbles < 0, 'the stumbles happened');
+    await link.remove();
+  }
+});
+
 test('keys lost here (the file deleted): the dead link gives way to a new one on Connect', { skip: noPhp }, async () => {
   const { store, home } = await linked();
   store.text = null;

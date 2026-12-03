@@ -253,8 +253,10 @@ export class HomeLink {
           answer = (await this.door('pairing', { pairId })).answer;
         } catch (e) {
           if (statusOf(e) === 404) throw new HomeSaid(CODE_RAN_OUT);
-          // The server could not be reached just now: looked for again, while the code lasts.
-          if (statusOf(e) === 0 && this.o.now() < p.expires) continue;
+          // The server could not be reached just now, stumbled (5xx), asked for a pause (429) or has the screen locked
+          // (423): looked for again while the code lasts. One stumble in some 300 looks must not spend both codes.
+          const s = statusOf(e);
+          if ((s === 0 || s === 423 || s === 429 || s >= 500) && this.o.now() < p.expires) continue;
           throw e;
         }
         if (answer === null || answer === undefined) {
