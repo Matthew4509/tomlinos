@@ -10,7 +10,7 @@ import { baseName, joinPath, parentPath, uniqueName } from '../fs/names.ts';
 import type { MenuItem } from '../shell/menu.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
 import { PDF_TYPES, pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
-import { heldInOtherTabs, holdCopy, releaseCopy } from '../shell/recovery.ts';
+import { createRecovery } from '../shell/recovery.ts';
 import { saveOver } from '../shell/savefile.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
@@ -40,7 +40,6 @@ import { MAX_SCALE, MIN_SCALE, fitView, render, toWorld, type View } from './cad
 import { OPACITIES, PHOTO_SIDE, photoBox, photoScale, pixelMatrix, placePhoto, planStraighten, warpPixels, type Photo } from './cad/photo.ts';
 import { CAD_PAPERS, CAD_SCALES, DEFAULT_SETUP, PT, drawCadPage, planPrint, scaleText, type CadPaper, type PageExtras, type PrintPlan, type PrintSetup } from './cad/print.ts';
 import { svg } from '../core/dom.ts';
-import type { Entry } from '../fs/fs.ts';
 import { SvgPainter, type Painter } from './sheet/paint.ts';
 import { isDwgFile, outputDwgFile, readDwg } from './cad/dwg/app.ts';
 import { PdfDocument, type PdfPage } from './sheet/pdf.ts';
@@ -97,26 +96,8 @@ type Layout = 'basic' | 'advanced';
 
 const DEFAULT_SNAPS: SnapMode[] = ['end', 'mid', 'centre', 'intersection', 'quadrant'];
 const RECENT_MAX = 8;
-/** Recovery copies of unsaved drawings: kept while a window works, removed once it is saved or closed. */
+/** Recovery copies of unsaved drawings (shell/recovery.ts): kept while a window works, removed once it is saved or closed. */
 const RECOVERY = '/System/cad-recovery';
-const AUTOSAVE_MS = 2 * 60 * 1000;
-/** A copy's note written more recently than this belongs to a window still open somewhere (as shell/recovery.ts has it). */
-const RECOVERY_IN_USE_MS = 5 * 60 * 1000;
-/** The recovery copies windows open now are keeping (in this page), which are not offered as left behind. Each is also
- *  told to shell/recovery.ts, so another tab that asks hears this page is keeping it. */
-const liveRecovery = new Set<string>();
-const holdRecovery = (p: string) => {
-  liveRecovery.add(p);
-  holdCopy(p);
-};
-const releaseRecovery = (p: string) => {
-  liveRecovery.delete(p);
-  releaseCopy(p);
-};
-/** The note beside a copy ("<id>.note.json" for "<id>.tcad"), refreshed while the copy is in use. */
-const recoveryNoteOf = (p: string) => p.replace(/\.tcad$/i, '') + '.note.json';
-/** The desktops (one per shell) that are showing CAD Draft's recovery offer now: two windows opened together offer once. */
-const offeringRecovery = new WeakMap<object, boolean>();
 /** Each window's question has its own id, so its boxes can say they are answering it. */
 let promptIds = 0;
 /** The photo made ready for paper: its JPEG (for a PDF) and an address for it (for the preview and printing). */
@@ -222,8 +203,8 @@ export const cadApp: AppDef = {
     let dxfReport: { lines: string[]; leftOut: number; changed: number } | null = null;
     /** The DXF this drawing was opened from, if what it holds was not all kept (so outputting over it asks first). */
     let lossyDxf: string | null = null;
-    /** This window's recovery copy (set once it has kept one, or when it opened one). */
-    let recoveryPath: string | null = null;
+    /** The recovery copy this window opened, if it opened one. */
+    let recoveredFrom: string | null = null;
     let recovered = false;
     /** What was left out when the drawing opened (it then opens as a copy). */
     let leftOutOnOpen = '';
@@ -254,11 +235,8 @@ export const cadApp: AppDef = {
           }
           label = typeof from.label === 'string' && from.label ? from.label : 'Drawing';
           folderHint = typeof from.path === 'string' ? parentPath(from.path) : null;
-          recoveryPath = arg;
-          holdRecovery(arg);
+          recoveredFrom = arg;
           recovered = true;
-          // Said to be in use from now on, so another window offered the same copy a moment later does not open it too.
-          void shell.fs.writeText(recoveryNoteOf(arg), JSON.stringify({ label, path: typeof from.path === 'string' ? from.path : null }), { hidden: true }).catch(() => {});
         } else {
         const read = readTcad(new TextDecoder().decode(raw));
         drawing = read.drawing;
@@ -289,7 +267,6 @@ export const cadApp: AppDef = {
     /** Version numbers only go up: a state reached after an Undo never takes the number of the saved one. */
     let stamp = version;
     let savedVersion = 0;
-    let autosavedVersion = recovered ? 1 : -1;
     let undoStack: Snapshot[] = [];
     let redoStack: Snapshot[] = [];
     const selected = new Set<number>();
@@ -1865,136 +1842,34 @@ export const cadApp: AppDef = {
       await shell.openApp('cad', p);
       if (untouched) app.close();
     }
-    /** When this window last wrote its copy's note (below). */
-    let recoveryNoted = 0;
     /** The drawing has been said to be too big for a recovery copy (said once, not every two minutes). */
     let toldNoRecovery = false;
     /**
-     * The note beside a copy, written every two minutes while the window is open, as shell/recovery.ts writes it: a fresh
-     * one tells another window (a second tab, another device) the copy is still in use, so it is not offered as left behind.
+     * A copy of a drawing with unsaved changes, kept every two minutes and when the page goes to the background, so a
+     * flat battery or a closed page loses two minutes at most. The copy is a whole .tcad with its name inside it.
      */
-    async function writeRecoveryNote(p: string): Promise<void> {
-      await shell.fs.writeText(recoveryNoteOf(p), JSON.stringify({ label, path }), { hidden: true });
-      recoveryNoted = Date.now();
-    }
-    /** Keeps a copy of a drawing with unsaved changes, so a flat battery or a closed page loses two minutes at most. */
-    async function autosave(): Promise<void> {
-      if (!settings.autosave || version === savedVersion) return;
-      const big = tooBigToSave(drawing);
-      if (big) {
+    const recovery = createRecovery(shell, signal, {
+      appId: 'cad', folder: RECOVERY, ext: '.tcad', appName: 'CAD Draft', one: 'drawing', many: 'drawings', untitled: 'Drawing',
+      unsaved: () => settings.autosave && version !== savedVersion,
+      token: () => version,
+      canKeep: () => {
+        const big = tooBigToSave(drawing);
         // A copy that could not be opened again is not kept: said once (and again if it fits for a while in between).
-        if (!toldNoRecovery) say(`No recovery copy can be kept of this drawing while it is this big, so only Save keeps it. ${big}`);
-        toldNoRecovery = true;
-        return;
-      }
-      toldNoRecovery = false;
-      const v = version;
-      try {
-        if (version === autosavedVersion) {
-          // Nothing new to keep: the note is written again instead (not more than every minute), to say the copy is in use.
-          if (recoveryPath && Date.now() - recoveryNoted >= AUTOSAVE_MS / 2) await writeRecoveryNote(recoveryPath);
-          return;
-        }
-        await shell.fs.ensureFolder(RECOVERY, { hidden: true });
-        recoveryPath ??= `${RECOVERY}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.tcad`;
-        const p = recoveryPath;
-        holdRecovery(p);
-        // The drawing first, the note after: a page that closes in between leaves a copy that is still offered (its name
-        // is inside the drawing too), where note-first could leave a note with no drawing.
-        await shell.fs.writeText(p, writeTcad(drawing, { recovery: { label, path } }), { hidden: true });
-        await writeRecoveryNote(p);
-        // Saved (or closed) while the copy was being written: the copy is not needed after all.
-        if (recoveryPath !== p || version === savedVersion) {
-          releaseRecovery(p);
-          if (recoveryPath === p) recoveryPath = null;
-          await shell.fs.remove([p, recoveryNoteOf(p)]).catch(() => {});
-          return;
-        }
-        autosavedVersion = v;
-      } catch {
-        // Not kept this time: it is tried again in two minutes.
-      }
-    }
-    /** The drawing was saved, or closed on purpose: its recovery copy is no longer needed. */
-    function dropRecovery(): void {
-      const p = recoveryPath;
-      recoveryPath = null;
-      autosavedVersion = -1;
-      if (!p) return;
-      releaseRecovery(p);
-      void shell.fs.remove([p, recoveryNoteOf(p)]).catch(() => {
-        // Left behind: it is offered the next time CAD Draft opens, and can be deleted there.
-      });
-    }
+        if (big && !toldNoRecovery) say(`No recovery copy can be kept of this drawing while it is this big, so only Save keeps it. ${big}`);
+        toldNoRecovery = !!big;
+        return !big;
+      },
+      snapshot: () => writeTcad(drawing, { recovery: { label, path } }),
+      note: () => ({ label, path }),
+    });
+    // Said to be in use from now on, so another window offered the same copy a moment later does not open it too.
+    if (recoveredFrom) void recovery.adopt(recoveredFrom);
+    const dropRecovery = () => recovery.drop();
     /** Copies kept by windows that stopped before their drawing was saved: offered to open (or delete). */
-    async function offerRecovery(asked: boolean): Promise<void> {
-      // Two windows started together would each offer the same copies: one offer at a time per desktop, as
-      // shell/recovery.ts does for the other programs.
-      if (offeringRecovery.get(shell)) return;
-      offeringRecovery.set(shell, true);
-      try {
-        await offerRecoveryNow(asked);
-      } finally {
-        offeringRecovery.delete(shell);
-      }
-    }
-    async function offerRecoveryNow(asked: boolean): Promise<void> {
-      let left: Entry[] = [];
-      let elsewhere = 0;
-      let recent = 0;
-      try {
-        const entries = await shell.fs.list(RECOVERY, true);
-        // A copy a window in another tab is keeping is not left behind, so it is not offered (opening it would make two
-        // windows write over each other; Delete would destroy it). As shell/recovery.ts does.
-        const copies = entries.filter(e => e.kind === 'file' && /\.tcad$/i.test(e.name) && !liveRecovery.has(`${RECOVERY}/${e.name}`));
-        const held = await heldInOtherTabs(copies.map(e => `${RECOVERY}/${e.name}`));
-        left = copies.filter(e => !held.has(`${RECOVERY}/${e.name}`));
-        elsewhere = copies.length - left.length;
-        // Another device cannot be asked: a copy whose note is recent is offered, saying it may be open there.
-        const noteWritten = new Map(entries.filter(e => e.name.endsWith('.note.json')).map(e => [e.name, e.modified]));
-        recent = left.filter(e => Date.now() - (noteWritten.get(recoveryNoteOf(e.name)) ?? 0) < RECOVERY_IN_USE_MS).length;
-      } catch {
-        // No recovery folder yet: nothing was left behind.
-      }
-      if (!left.length) {
-        if (asked && elsewhere) {
-          await shell.dialogs.alert('Open in another window', `${elsewhere === 1 ? 'A drawing with unsaved changes is' : `${elsewhere} drawings with unsaved changes are`} open in another window or tab (or on another device). Save there, or close that window, and the copy goes.`);
-        } else if (asked) {
-          await shell.dialogs.alert('Nothing to recover', 'Every drawing was saved or closed on purpose: there is no unsaved copy left behind.');
-        }
-        return;
-      }
-      left.sort((a, b) => b.modified - a.modified);
-      const lines: string[] = [];
-      for (const e of left) {
-        let name = 'Drawing';
-        try {
-          const r = (JSON.parse(await shell.fs.readText(`${RECOVERY}/${e.name}`)) as { recovery?: { label?: unknown } }).recovery;
-          if (typeof r?.label === 'string' && r.label) name = r.label;
-        } catch {
-          // Shown as "Drawing"; opening it says what is wrong.
-        }
-        lines.push(`${name}: kept ${new Date(e.modified).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`);
-      }
-      const one = left.length === 1;
-      const body = h('div', { class: 'cad-dialog' },
-        h('p', {}, `CAD Draft stopped before ${one ? 'this drawing was' : 'these drawings were'} saved (a flat battery, or the page was closed). The last copy kept of ${one ? 'it' : 'each'}:`),
-        h('ul', { class: 'cad-recover-list' }, ...lines.map(t => h('li', {}, t))),
-        h('p', { class: 'dialog-detail' }, `${one ? 'It opens' : 'Each opens'} as a drawing not saved yet: Save asks where to keep it.`),
-        recent ? h('p', { class: 'dialog-detail' }, `${one ? 'It was' : recent === 1 ? 'One of them was' : `${recent} of them were`} kept in the last few minutes. If ${recent === 1 ? 'it is' : 'they are'} still open on another device, choose Later: Delete would remove the copy that window is keeping.`) : null);
-      const answer = await shell.dialogs.ask<'open' | 'delete' | null>({
-        title: 'Drawings not saved', body,
-        buttons: [{ label: one ? 'Open it' : 'Open them', value: 'open', primary: true }, { label: one ? 'Delete it' : 'Delete them', value: 'delete', danger: true }, { label: 'Later', value: null }],
-        cancel: null,
-      });
-      if (answer === 'open') {
-        const untouched = !path && !drawing.ents.length && !undoStack.length && !drawing.photo;
-        for (const e of left) await shell.openApp('cad', `${RECOVERY}/${e.name}`);
-        if (untouched) app.close();
-      } else if (answer === 'delete') {
-        await shell.fs.remove(left.flatMap(e => [`${RECOVERY}/${e.name}`, recoveryNoteOf(`${RECOVERY}/${e.name}`)])).catch(error => shell.report('Could not delete them', error));
-      }
-    }
+    const offerRecovery = (asked: boolean) => recovery.offer(asked, {
+      untouched: () => !path && !drawing.ents.length && !undoStack.length && !drawing.photo,
+      close: () => app.close(),
+    });
     function setAutosave(on1: boolean): void {
       settings.autosave = on1;
       keepSettings();
@@ -3365,12 +3240,6 @@ export const cadApp: AppDef = {
     refreshTitle();
     refreshStatus();
     if (arg && !recovered) void remember(arg);
-    const autosaveTimer = window.setInterval(() => void autosave(), AUTOSAVE_MS);
-    signal.addEventListener('abort', () => clearInterval(autosaveTimer));
-    // The lid closing or the page going to the background keeps a copy at once.
-    on(document, 'visibilitychange', () => {
-      if (document.visibilityState === 'hidden') void autosave();
-    }, signal);
     app.onClose(async () => {
       // A polyline, curve or leader part-way is made first, so closing never drops it without the question below.
       if (tool && !tool.done) tool.keep?.();

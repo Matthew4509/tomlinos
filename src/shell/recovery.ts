@@ -54,7 +54,7 @@ export async function heldInOtherTabs(paths: string[]): Promise<Set<string>> {
   return held;
 }
 
-/** This page keeps (or no longer keeps) the copy at `path`, for another tab's question. CAD Draft calls these too. */
+/** This page keeps (or no longer keeps) the copy at `path`, for another tab's question. */
 export function holdCopy(path: string): void {
   tabs();
   live.add(path);
@@ -89,6 +89,10 @@ export interface RecoveryOptions {
   snapshot(): string | Uint8Array | Promise<string | Uint8Array>;
   /** Its name and where it came from, now. */
   note(): RecoveryNote;
+  /** False when no copy can be kept now (too big to open again, say): the app says why; a copy kept before stays. */
+  canKeep?(): boolean;
+  /** The name shown for a copy whose note cannot be read (default "Untitled"). */
+  untitled?: string;
 }
 
 export interface Recovery {
@@ -141,6 +145,7 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
         if (mine) drop();
         return;
       }
+      if (o.canKeep && !o.canKeep()) return;
       const token = o.token();
       if (Object.is(token, keptToken)) {
         // Nothing new to keep: the note is written again instead (not on every call, so a keep straight after a keep
@@ -153,9 +158,11 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
       const p = mine;
       holdCopy(p);
       const data = await o.snapshot();
-      await writeNote(p);
+      // The work first, the note after: a page that closes in between leaves a copy that is still offered (by the
+      // name "Untitled"), where note first could leave a note with no work beside it.
       if (typeof data === 'string') await shell.fs.writeText(p, data, { hidden: true });
       else await shell.fs.writeFile(p, data, { hidden: true });
+      await writeNote(p);
       // Saved, replaced or closed while the copy was being written: it is not needed after all.
       if (mine !== p || !o.unsaved()) {
         releaseCopy(p);
@@ -181,10 +188,11 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
   async function adopt(path: string): Promise<RecoveryNote> {
     mine = path;
     holdCopy(path);
-    let note: RecoveryNote = { label: 'Untitled', path: null };
+    const untitled = o.untitled ?? 'Untitled';
+    let note: RecoveryNote = { label: untitled, path: null };
     try {
       const n = JSON.parse(await shell.fs.readText(noteOf(path, o.ext))) as { label?: unknown; path?: unknown };
-      note = { label: typeof n.label === 'string' && n.label ? n.label : 'Untitled', path: typeof n.path === 'string' && n.path ? n.path : null };
+      note = { label: typeof n.label === 'string' && n.label ? n.label : untitled, path: typeof n.path === 'string' && n.path ? n.path : null };
     } catch {
       // Opened as "Untitled".
     }
@@ -240,7 +248,7 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
     left.sort((a, b) => b.modified - a.modified);
     const lines: string[] = [];
     for (const e of left) {
-      let name = 'Untitled';
+      let name = o.untitled ?? 'Untitled';
       try {
         const n = JSON.parse(await shell.fs.readText(noteOf(`${o.folder}/${e.name}`, o.ext))) as { label?: unknown };
         if (typeof n.label === 'string' && n.label) name = n.label;

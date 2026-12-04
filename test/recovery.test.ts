@@ -129,6 +129,37 @@ test('saving drops the copy; so does closing the window on purpose', async () =>
   assert.equal(files.size, 0, 'closed on purpose: gone');
 });
 
+test('the work is written before its note, and a copy too big to open again is not kept (the one kept before stays)', async () => {
+  const { shell, files, writes } = fakeShell();
+  const state = { unsaved: true, version: 1, text: 'small' };
+  let fits = true;
+  const life = new AbortController();
+  const r = createRecovery(shell, life.signal, app({ state, canKeep: () => fits }));
+  await r.keep();
+  const [copy] = copies(files);
+  assert.deepEqual(writes, [copy, copy.replace(/\.sheet$/, '.note.json')], 'work first, note after');
+  fits = false;
+  state.version = 2;
+  state.text = 'far too big';
+  await r.keep();
+  assert.equal(await shell.fs.readText(copy), 'small', 'the earlier copy was written over or removed');
+  fits = true;
+  await r.keep();
+  assert.equal(await shell.fs.readText(copy), 'far too big', 'kept again once it fits');
+  life.abort();
+});
+
+test('a copy whose note cannot be read is offered by the app’s own word for its work', async () => {
+  const { shell, files, folders, asked } = fakeShell({ answer: null });
+  folders.add('/System/sheet-recovery');
+  files.set('/System/sheet-recovery/old.sheet', { data: 'x', modified: Date.now() - 3600_000 });
+  const life = new AbortController();
+  const r = createRecovery(shell, life.signal, app({ state: { unsaved: false, version: 1, text: '' }, untitled: 'Drawing' }));
+  await withPage(() => r.offer(false));
+  assert.match(asked[0], /Drawing: kept/);
+  life.abort();
+});
+
 test('two keeps at once write one copy, one after the other', async () => {
   const { shell, files } = fakeShell();
   const state = { unsaved: true, version: 1, text: 'a' };
