@@ -1,4 +1,5 @@
 import type { VaultKeys, VaultState } from './vault.ts';
+import { AuthFailure, fetchJson } from '../net/fetchjson.ts';
 
 // The page's side of the accounts API (server/api/auth.php). Every call is on this site, carries the desktop's header
 // (which another site cannot send), and sends the session cookie; the cookie itself is HttpOnly, so no script sees it.
@@ -60,22 +61,7 @@ export interface HistoryRow {
   times?: number;
 }
 
-/** A refusal from the server, with its words (fault, reason, way out) and whether it means "signed out" or "locked". */
-export class AuthFailure extends Error {
-  readonly status: number;
-  readonly data: Record<string, unknown>;
-  constructor(status: number, message: string, data: Record<string, unknown>) {
-    super(message);
-    this.status = status;
-    this.data = data;
-  }
-  get signedOut(): boolean {
-    return this.data.auth === 'signin';
-  }
-  get locked(): boolean {
-    return this.data.auth === 'locked';
-  }
-}
+export { AuthFailure };
 
 export class AuthApi {
   readonly base: string;
@@ -84,30 +70,10 @@ export class AuthApi {
     this.base = base;
   }
 
-  private async call<T>(op: string, body?: Record<string, unknown>): Promise<T> {
-    let res: Response;
-    try {
-      res = await fetch(`${this.base}?op=${encodeURIComponent(op)}`, {
-        method: body ? 'POST' : 'GET',
-        cache: 'no-store',
-        credentials: 'same-origin',
-        headers: { 'X-Desktop-Store': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
-        body: body ? JSON.stringify(body) : undefined,
-      });
-    } catch {
-      throw new AuthFailure(0, "The desktop's server could not be reached. Check the connection, then try again.", {});
-    }
-    let data: Record<string, unknown> = {};
-    try {
-      data = await res.json();
-    } catch {
-      // Not JSON: the message below covers it.
-    }
-    if (!res.ok) {
-      const message = typeof data.error === 'string' ? data.error : `The server answered with an error (${res.status}). Try again; if it keeps happening, the server needs looking at.`;
-      throw new AuthFailure(res.status, message, data);
-    }
-    return data as T;
+  // A 200 that is not the server's JSON is refused, never read as {}: an empty `status` would read as "signed out" and
+  // the page would then forget this browser's kept file key.
+  private call<T>(op: string, body?: Record<string, unknown>): Promise<T> {
+    return fetchJson<T>(`${this.base}?op=${encodeURIComponent(op)}`, { body });
   }
 
   status = () => this.call<AuthStatus>('status');

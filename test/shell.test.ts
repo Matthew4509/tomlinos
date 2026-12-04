@@ -297,7 +297,7 @@ test('outside addresses appear only where declared, and fetch stays on this site
     if (/\bfetch\s*\(/.test(code)) {
       // assistant/engine.ts: the model's program, fetched to check its pinned checksum before it runs (its address is
       // this TOMLIN OS's models/ or the pinned GitHub address from the server's list or modellibs.ts, allowed in connect-src).
-      assert.ok(/main\.ts$|server-store\.ts$|auth[\\/]api\.ts$|core[\\/]local\.ts$|net[\\/]service\.ts$|assistant[\\/]engine\.ts$/.test(file), `${file} calls fetch; only main.ts, server-store.ts, auth/api.ts, net/service.ts (this site's API), core/local.ts (relative paths only) and assistant/engine.ts (the model's program, to check it) may`);
+      assert.ok(/main\.ts$|server-store\.ts$|net[\\/]fetchjson\.ts$|core[\\/]local\.ts$|assistant[\\/]engine\.ts$/.test(file), `${file} calls fetch; only main.ts, server-store.ts, net/fetchjson.ts (this site's API, for auth/api.ts and net/service.ts), core/local.ts (relative paths only) and assistant/engine.ts (the model's program, to check it) may`);
     }
   }
   assert.ok(seen >= 5, `the address check must actually see addresses (saw ${seen})`);
