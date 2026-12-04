@@ -19,7 +19,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const AKEY = 'sk-ant-api03-audit3-ai-stand-in-key-0000000000000000000000-qrst';
 const ORKEY = 'sk-or-v1-audit3-ai-stand-in-key-00000000000000000000000000-uvwx';
 // Scratch data goes in the audit's own temp folder when it exists, else the system temp folder.
-const TEMP_PARENT = existsSync('C:/Users/User/AppData/Local/Temp/tomlin-audit3/ai') ? 'C:/Users/User/AppData/Local/Temp/tomlin-audit3/ai' : tmpdir();
+const TEMP_PARENT = process.env.AUDIT_TMP ?? tmpdir();
 const root = mkdtempSync(join(TEMP_PARENT, 'audit3-ai-'));
 let php: ChildProcess | null = null;
 const servers: Server[] = [];

@@ -6,6 +6,7 @@
 import { chromium } from 'playwright-core';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { zipStore } from '../src/core/zip.ts';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:3501';
@@ -137,7 +138,7 @@ async function with503(fn) {
   }
 }
 
-const dir = mkdtempSync(join(process.env.AUDIT_TMP ?? 'C:/Users/User/AppData/Local/Temp/tomlin-audit3/files', 'b-'));
+const dir = mkdtempSync(join(process.env.AUDIT_TMP ?? tmpdir(), 'b-'));
 process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
 const file = (name, data) => {
   writeFileSync(join(dir, name), data);

@@ -1,7 +1,7 @@
 // Deep audit round 3 of Mail (MAI3) in a real Chrome, against the stand-in mail server (test/fake-mail.mjs) on this
 // unit's ports. Needs `npm run build` and a PHP server on a FRESH, EMPTY data folder, started with
 // DESKTOP_MAIL_ALLOW_HOSTS listing 127.0.0.1:3143 and 127.0.0.1:3587, and DESKTOP_MAIL_ALLOW_PLAIN=1 (the runner does it):
-//   PATH="/c/Users/User/tools/php:$PATH" SUITES="audit3-mail" TEST_PORT=3508 bash tools/run-browser-tests.sh <temp folder>
+//   PATH="<folder holding php>:$PATH" SUITES="audit3-mail" TEST_PORT=3508 bash tools/run-browser-tests.sh <temp folder>
 // Steps named P0 fail now and pass once the fault is fixed; P1 and P2 steps print an "info" line instead of failing.
 // Every server failure here is a stub (page.route), so nothing is sent anywhere but the stand-in.
 import { chromium } from 'playwright-core';

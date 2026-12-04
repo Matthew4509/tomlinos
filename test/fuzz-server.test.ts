@@ -4,21 +4,24 @@
 // in a store commit, and every door while signed out, locked, and signed in as a person who is not the owner.
 // What a door must do: answer with a 4xx and a JSON message in plain words, or do the work. A 500, a PHP warning (in the
 // answer or on the server's own output), a stack trace, a server path, or a file from outside public/ is a finding.
-// Needs PHP: PHP_BIN=C:/Users/User/tools/php-8.5.12-nts/php.exe (or "php" on the PATH). Port 3301.
+// Needs PHP: PHP_BIN=<full path to php.exe> (or "php" on the PATH). Port 3301.
 // Run: node --test test/fuzz-server.test.ts
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
 import { mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PHP, hasPhp, portFree } from './php-bin.ts';
 import { BASE_SEED, Rng } from './fuzz-helpers.ts';
 
 const PORT = 3301;
 const BASE = `http://127.0.0.1:${PORT}`;
 // A short path: long Windows paths break Node and PHP alike.
-const DATA = 'C:/Users/User/AppData/Local/Temp/fz1/data';
-const MODELS = 'C:/Users/User/AppData/Local/Temp/fz1/models';
+const FZ = join(tmpdir(), 'fz1');
+const DATA = join(FZ, 'data');
+const MODELS = join(FZ, 'models');
 let php: ChildProcess | null = null;
 /** Everything PHP's own server printed (warnings land here, not in the answer, with display_errors off). */
 let serverLog = '';
@@ -126,7 +129,7 @@ const skip = !hasPhp;
 before(async () => {
   if (skip) return;
   await portFree(PORT);
-  rmSync('C:/Users/User/AppData/Local/Temp/fz1', { recursive: true, force: true });
+  rmSync(FZ, { recursive: true, force: true });
   mkdirSync(DATA, { recursive: true });
   mkdirSync(MODELS, { recursive: true });
   // display_errors off as on a live site (tools/package.mjs writes it into .htaccess and .user.ini); warnings still

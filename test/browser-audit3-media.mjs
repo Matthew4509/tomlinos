@@ -7,6 +7,7 @@
 import { chromium } from 'playwright-core';
 import { mkdirSync, writeFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { deflateSync } from 'node:zlib';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:3512';
@@ -154,7 +155,7 @@ async function openPrinter() {
     await startApp('Office Printer', '.start-menu [data-app="printer"]');
   } catch (error) {
     const text = await page.locator('.start-menu').innerText().catch(() => '(no start menu)');
-    await page.screenshot({ path: 'C:/Users/User/AppData/Local/Temp/tomlin-audit3/media/printer-fail.png' }).catch(() => {});
+    await page.screenshot({ path: join(tmpdir(), 'printer-fail.png') }).catch(() => {});
     throw new Error(`${error.message.split('\n')[0]}; start menu: ${text.replace(/\s+/g, ' ').slice(0, 300)}`);
   }
 }

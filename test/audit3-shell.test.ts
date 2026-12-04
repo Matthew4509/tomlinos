@@ -166,7 +166,7 @@ test('holds: every bundle in public/vendor has a credit that names its package l
 const noPhp = !hasPhp;
 const PORT = 3510;
 const BASE = `http://127.0.0.1:${PORT}`;
-const TEMP = 'C:/Users/User/AppData/Local/Temp/tomlin-audit3/shell';
+const TEMP = join(process.env.AUDIT_TMP ?? tmpdir(), 'tomlin-audit3-shell');
 mkdirSync(TEMP, { recursive: true });
 const data = mkdtempSync(join(existsSync(TEMP) ? TEMP : tmpdir(), 'node-'));
 let php: ChildProcess | null = null;
