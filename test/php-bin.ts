@@ -1,9 +1,18 @@
 // PHP for the tests that run it directly: PHP_BIN if set, else "php" on the PATH.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const PHP = process.env.PHP_BIN ?? 'php';
+
+// Every PHP the tests start (they pass process.env on) also reads test/php-ini, which turns opcache off: test servers
+// running side by side on Windows can share and corrupt its memory, and a script then calls the wrong function. Added
+// after PHP's own scan folder (the leading separator), so a system PHP keeps the extensions it loads from there.
+const testIni = join(dirname(fileURLToPath(import.meta.url)), 'php-ini');
+if (!(process.env.PHP_INI_SCAN_DIR ?? '').split(delimiter).includes(testIni)) {
+  process.env.PHP_INI_SCAN_DIR = `${process.env.PHP_INI_SCAN_DIR ?? ''}${delimiter}${testIni}`;
+}
 
 export const hasPhp = (() => {
   try { return spawnSync(PHP, ['-v'], { stdio: 'ignore' }).status === 0; } catch { return false; }
