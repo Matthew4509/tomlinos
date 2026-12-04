@@ -2,7 +2,8 @@
 // and both ask first. Each deleted item sits in its own slot folder under /System/Trash, keeping its name, and a
 // small list (/System/trash.json) remembers where each one came from. If that list is lost, the slots are still
 // there and are shown as "original location unknown"; nothing is lost with it.
-import { FileChanged, FsError, type Entry, type FileSystem } from '../fs/fs.ts';
+import { FsError, type Entry, type FileSystem } from '../fs/fs.ts';
+import { jsonFile, type JsonFile } from './jsonfile.ts';
 import { baseName, joinPath, parentPath, splitPath } from '../fs/names.ts';
 import { newKey, StoreError } from '../store/store.ts';
 
@@ -28,6 +29,34 @@ interface Meta {
   items: Array<{ slot: string; name: string; from: string; deleted: number }>;
 }
 
+type MetaItem = Meta['items'][number];
+
+const isMetaItem = (i: any): i is MetaItem => !!i && typeof i.slot === 'string' && typeof i.name === 'string' && typeof i.from === 'string' && typeof i.deleted === 'number';
+
+function cleanMeta(raw: unknown): Meta | null {
+  const r = raw as { v?: unknown; items?: unknown } | null;
+  if (!r || r.v !== 1 || !Array.isArray(r.items)) return null;
+  return { v: 1, items: r.items.filter(isMetaItem).map(({ slot, name, from, deleted }) => ({ slot, name, from, deleted })) };
+}
+
+/** The whole item lines that can still be read from a damaged list (one cut short, say). */
+function mendMeta(text: string): Meta | null {
+  const items: MetaItem[] = [];
+  for (let at = text.indexOf('{"slot"'); at >= 0; at = text.indexOf('{"slot"', at + 1)) {
+    // An item ends at one of the next few "}" (a name may hold one); the first that reads as a whole item is it.
+    for (let end = text.indexOf('}', at), tries = 0; end >= 0 && tries < 20; end = text.indexOf('}', end + 1), tries++) {
+      try {
+        const item: unknown = JSON.parse(text.slice(at, end + 1));
+        if (isMetaItem(item)) items.push(item);
+        break;
+      } catch {
+        // Not the end of this item yet.
+      }
+    }
+  }
+  return items.length ? { v: 1, items } : null;
+}
+
 export interface Failure {
   name: string;
   reason: string;
@@ -45,44 +74,19 @@ export class RecycleBin {
 
   constructor(fs: FileSystem) {
     this.fs = fs;
-  }
-
-  private async readMeta(): Promise<Meta> {
-    return (await this.readMetaWithId()).meta;
+    this.meta = jsonFile<Meta>(fs, META_PATH, cleanMeta, () => ({ v: 1, items: [] }), { mend: mendMeta });
   }
 
   /**
-   * The list and the id of the copy it came from ('' when there is none). Missing or damaged, it reads as empty: the
-   * slots themselves are the source of truth. `strict` (before changing it): a list that is there but could not be read
-   * (the server out of reach, say) throws instead, so the change is not written over it and every other item's
-   * "deleted from" with it. For showing, it reads as empty for now.
+   * The list of where each item came from. Missing, it reads as empty: the slots themselves are the source of truth.
+   * Damaged, what can still be read of it is kept (and the damaged copy set aside as trash.damaged-*.json), so a cut-short
+   * list never costs the other items their "deleted from". Before a change it is read strictly: a list that is there but
+   * could not be read (the server out of reach, say) throws, so the change is not written over it.
    */
-  private async readMetaWithId(strict = false): Promise<{ meta: Meta; id: string }> {
-    let entry: Entry | null = null;
-    let text: string | null = null;
-    try {
-      entry = await this.fs.stat(META_PATH);
-      if (entry) text = await this.fs.readText(META_PATH);
-    } catch (error) {
-      if (strict && !(error instanceof FsError)) throw error;
-    }
-    try {
-      const raw = text === null ? null : JSON.parse(text);
-      if (raw && raw.v === 1 && Array.isArray(raw.items)) {
-        return {
-          id: entry?.id ?? '',
-          meta: {
-            v: 1,
-            items: raw.items.filter(
-              (i: any) => i && typeof i.slot === 'string' && typeof i.name === 'string' && typeof i.from === 'string' && typeof i.deleted === 'number',
-            ),
-          },
-        };
-      }
-    } catch {
-      // Damaged: a change may replace it.
-    }
-    return { meta: { v: 1, items: [] }, id: entry?.id ?? '' };
+  private readonly meta: JsonFile<Meta>;
+
+  private readMeta(): Promise<Meta> {
+    return this.meta.load();
   }
 
   /**
@@ -90,25 +94,7 @@ export class RecycleBin {
    * window or another, never drop each other's lines. A copy saved in between is read again and the change redone.
    */
   private async changeMeta(apply: (meta: Meta) => void): Promise<void> {
-    for (let attempt = 1; ; attempt++) {
-      let read: { meta: Meta; id: string };
-      try {
-        read = await this.readMetaWithId(true);
-      } catch (error) {
-        // A read that failed tells nothing about the list, so it is read again rather than written over.
-        if (attempt >= 5) throw error;
-        continue;
-      }
-      const { meta, id } = read;
-      apply(meta);
-      try {
-        await this.fs.writeText(META_PATH, JSON.stringify(meta), id ? { hidden: true, replacing: id } : { hidden: true, mustBeNew: true });
-        return;
-      } catch (error) {
-        const raced = error instanceof FileChanged || (!id && error instanceof FsError && (await this.fs.stat(META_PATH)) !== null);
-        if (!raced || attempt >= 5) throw error;
-      }
-    }
+    await this.meta.change(apply);
   }
 
   /** The slot folders, or none when the bin was never made. */
@@ -204,7 +190,7 @@ export class RecycleBin {
    */
   async restore(slots: string[]): Promise<{ restored: Array<{ name: string; to: string; fallback: boolean }>; failures: Failure[] }> {
     // Read strictly: a list that could not be read would send everything to Documents as "location unknown".
-    const { meta } = await this.readMetaWithId(true);
+    const meta = await this.meta.read();
     const restored: Array<{ name: string; to: string; fallback: boolean }> = [];
     const failures: Failure[] = [];
     const done: string[] = [];

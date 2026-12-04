@@ -4,8 +4,9 @@
 import type { Bus } from '../core/bus.ts';
 import { formatSize } from '../core/format.ts';
 import type { FileSystem } from '../fs/fs.ts';
-import { FileChanged, FsError } from '../fs/fs.ts';
+import { FsError } from '../fs/fs.ts';
 import { nameKey, parentPath } from '../fs/names.ts';
+import { changeFile } from './jsonfile.ts';
 
 export const MAX_RECORD_FILE = 4 * 1024 * 1024;
 
@@ -61,10 +62,10 @@ export function recordFile<T>(fs: FileSystem, path: string, parse: (text: string
   return {
     path,
     load,
-    async change(apply) {
+    change(apply) {
       // Written only over the copy the change was made from: if another window or device saved in between, its
       // version is read and the change made again on top of it, so neither undoes the other.
-      for (let attempt = 1; ; attempt++) {
+      return changeFile(fs, path, async () => {
         const { list, text, id, name } = await read();
         // A file with text in it from which nothing at all was read (another encoding, another kind of file) is not
         // saved over: the save would hold only this change, and everything the file held would be lost.
@@ -72,15 +73,9 @@ export function recordFile<T>(fs: FileSystem, path: string, parse: (text: string
           throw new FsError(`No records could be read from “${name}”, so it was not saved over. It is safe where it is; it may be in a form this app does not read.`);
         }
         const written = write(apply(list), text);
-        try {
-          await fs.writeText(path, written, id ? { replacing: id } : { mustBeNew: true });
-          // Read from what was written, so what the app holds has the ids the next read will give.
-          return parse(written);
-        } catch (error) {
-          const raced = error instanceof FileChanged || (!id && error instanceof FsError && (await fs.stat(path)) !== null);
-          if (!raced || attempt >= 5) throw error;
-        }
-      }
+        // Read from what was written, so what the app holds has the ids the next read will give.
+        return { id, text: written, result: parse(written) };
+      });
     },
     watch(changes, signal, onList) {
       const folder = nameKey(parentPath(path));

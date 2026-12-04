@@ -14,6 +14,7 @@ import type { MenuItem } from '../shell/menu.ts';
 import { pickFile, pickSave, savePdfAs, type FileTypeChoice } from '../shell/filepicker.ts';
 import { saveOver } from '../shell/savefile.ts';
 import { createRecovery } from '../shell/recovery.ts';
+import { settingsFile } from '../shell/jsonfile.ts';
 import { decodeText as decodeRecordText, MAX_RECORD_FILE } from '../shell/recordfile.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
@@ -299,14 +300,14 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
 
   // Write's own settings: spell checking on or off.
   const SETTINGS = '/System/write.json';
+  const settingsKept = settingsFile(shell.fs, SETTINGS);
   let spell = true;
   let look: Look = 'classic';
-  try {
-    const saved = JSON.parse(await shell.fs.readText(SETTINGS)) as { spell?: unknown; look?: unknown };
+  {
+    // Nothing kept yet: spelling is checked, and the Classic look.
+    const saved = await settingsKept.load();
     if (saved.spell === false) spell = false;
     if (saved.look === 'modern') look = 'modern';
-  } catch {
-    // Nothing kept yet: spelling is checked, and the Classic look.
   }
 
   // A window closed while its settings were being read: no copies are kept for it (its timer would never stop, as
@@ -1558,13 +1559,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     view.updateState(view.state);
     syncToolbar();
     try {
-      let saved: Record<string, unknown> = {};
-      try {
-        saved = JSON.parse(await shell.fs.readText(SETTINGS)) as Record<string, unknown>;
-      } catch {
-        // Nothing kept yet.
-      }
-      await shell.fs.writeText(SETTINGS, JSON.stringify({ ...saved, spell }), { hidden: true });
+      await settingsKept.keep({ spell });
       shell.toast(spell ? 'Spelling is checked as you type (words the browser does not know are underlined).' : 'Spelling is not checked.');
     } catch (error) {
       await shell.report('This window does that now, but the choice could not be kept for next time', error);
@@ -2547,13 +2542,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     window.dispatchEvent(new CustomEvent(LOOK_EVENT, { detail: next }));
     view.focus();
     try {
-      let saved: Record<string, unknown> = {};
-      try {
-        saved = JSON.parse(await shell.fs.readText(SETTINGS)) as Record<string, unknown>;
-      } catch {
-        // Nothing kept yet.
-      }
-      await shell.fs.writeText(SETTINGS, JSON.stringify({ ...saved, look: next }), { hidden: true });
+      await settingsKept.keep({ look: next });
     } catch (error) {
       await shell.report('This window shows that look now, but the choice could not be kept for next time', error);
     }

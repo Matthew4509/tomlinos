@@ -9,6 +9,7 @@ import { css, h, on } from '../core/dom.ts';
 import { formatSize } from '../core/format.ts';
 import { baseName, joinPath, nameKey, parentPath, splitExtension, uniqueName } from '../fs/names.ts';
 import type { MenuItem } from '../shell/menu.ts';
+import { settingsFile } from '../shell/jsonfile.ts';
 import type { AppDef } from '../shell/types.ts';
 import type { NativeHost } from '../shell/native.ts';
 import { longDateCode, shortDateCode, type DateOrder } from './sheet/dates.ts';
@@ -135,23 +136,17 @@ export const sheetApp: AppDef = {
     const wb = new Workbook();
     // Read before any file is opened: a CSV's dates are read this way round.
     let look: Look = 'classic';
-    try {
-      const saved = JSON.parse(await shell.fs.readText(SETTINGS_PATH)) as { dateOrder?: unknown; look?: unknown };
-      if (saved.dateOrder === 'dmy' || saved.dateOrder === 'mdy' || saved.dateOrder === 'ymd') wb.dateOrder = saved.dateOrder;
-      if (saved.look === 'modern') look = 'modern';
-    } catch {
-      // Nothing saved yet: the order this computer's browser writes dates in, and the Classic look.
-    }
-    /** Keeps one setting for next time, leaving the others in the file as they are. */
+    const settingsKept = settingsFile(shell.fs, SETTINGS_PATH);
+    // Nothing saved yet: the order this computer's browser writes dates in, and the Classic look.
+    const saved = await settingsKept.load();
+    if (saved.dateOrder === 'dmy' || saved.dateOrder === 'mdy' || saved.dateOrder === 'ymd') wb.dateOrder = saved.dateOrder;
+    if (saved.look === 'modern') look = 'modern';
+    /**
+     * Keeps one setting for next time, leaving the others in the file as they are. A file that cannot be read just now
+     * throws rather than being written over with this one setting.
+     */
     const keepSetting = async (patch: Record<string, string>): Promise<void> => {
-      let saved: Record<string, unknown> = {};
-      try {
-        const old: unknown = JSON.parse(await shell.fs.readText(SETTINGS_PATH));
-        if (old && typeof old === 'object' && !Array.isArray(old)) saved = old as Record<string, unknown>;
-      } catch {
-        // Nothing kept yet.
-      }
-      await shell.fs.writeText(SETTINGS_PATH, JSON.stringify({ ...saved, ...patch }), { hidden: true });
+      await settingsKept.keep(patch);
     };
     let path: string | null = null;
     let loadedId = '';

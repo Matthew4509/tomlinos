@@ -8,6 +8,7 @@
 import { css, h, on } from '../core/dom.ts';
 import { baseName, joinPath, parentPath, uniqueName } from '../fs/names.ts';
 import type { MenuItem } from '../shell/menu.ts';
+import { settingsFile } from '../shell/jsonfile.ts';
 import { PDF_TYPES, pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import { heldInOtherTabs, holdCopy, releaseCopy } from '../shell/recovery.ts';
 import { saveOver } from '../shell/savefile.ts';
@@ -169,8 +170,10 @@ export const cadApp: AppDef = {
 
     // ---- Settings kept between windows -----------------------------------------------------------------------------
     const settings: Settings = { snaps: [...DEFAULT_SNAPS], arrows: false, white: false, large: false, ortho: false, gridOn: false, gridSnap: false, dxfTextAsLines: false, dxfConstruction: false, dxfHidden: false, exportFormat: DEFAULT_DXF_VERSION, recent: [], print: readPrintSettings(null), autosave: true, toolbars: null, iconStyle: 'workshop', layout: 'basic', workpiece: null, workpiecePresets: [] };
+    const settingsKept = settingsFile(shell.fs, SETTINGS);
     try {
-      const saved = JSON.parse(await shell.fs.readText(SETTINGS)) as Partial<Settings>;
+      // Nothing kept yet (or not readable just now): the usual settings.
+      const saved = (await settingsKept.load()) as Partial<Settings>;
       if (Array.isArray(saved.snaps)) settings.snaps = saved.snaps.filter((s): s is SnapMode => SNAP_ORDER.includes(s as SnapMode));
       for (const k of ['arrows', 'white', 'large', 'ortho', 'gridOn', 'gridSnap', 'dxfTextAsLines', 'dxfConstruction', 'dxfHidden', 'autosave'] as const) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
       if (isDxfVersion(saved.exportFormat) || saved.exportFormat === 'svg') settings.exportFormat = saved.exportFormat;
@@ -191,21 +194,21 @@ export const cadApp: AppDef = {
     function keepSettings(): void {
       clearTimeout(settingsTimer);
       settingsTimer = window.setTimeout(() => {
-        void (async () => {
-          let kept: Record<string, unknown> = {};
-          try {
-            kept = JSON.parse(await shell.fs.readText(SETTINGS)) as Record<string, unknown>;
-          } catch {
-            // Nothing kept yet.
-          }
+        // Written over the copy just read (a file that cannot be read just now is not written over at all).
+        const changed: Array<[string, string]> = [];
+        settingsKept.change(kept => {
+          changed.length = 0;
           for (const [k, v] of Object.entries(settings)) {
             const now = JSON.stringify(v);
-            if (now !== settingsSeen.get(k) || !(k in kept)) kept[k] = v;
-            settingsSeen.set(k, now);
+            if (now !== settingsSeen.get(k) || !(k in kept)) {
+              kept[k] = v;
+              changed.push([k, now]);
+            }
           }
-          await shell.fs.writeText(SETTINGS, JSON.stringify(kept), { hidden: true });
-        })().catch(() => {
-          // Not kept this time; the window still works.
+        }).then(() => {
+          for (const [k, now] of changed) settingsSeen.set(k, now);
+        }, () => {
+          // Not kept this time; the window still works, and the next change tries again.
         });
       }, 400);
     }
@@ -1846,12 +1849,8 @@ export const cadApp: AppDef = {
     async function remember(p: string): Promise<void> {
       shell.native?.remember(p);
       let recent = settings.recent;
-      try {
-        const saved = JSON.parse(await shell.fs.readText(SETTINGS)) as Partial<Settings>;
-        if (Array.isArray(saved.recent)) recent = saved.recent.filter((r): r is string => typeof r === 'string');
-      } catch {
-        // Nothing kept yet.
-      }
+      const saved = (await settingsKept.load()) as Partial<Settings>;
+      if (Array.isArray(saved.recent)) recent = saved.recent.filter((r): r is string => typeof r === 'string');
       settings.recent = [p, ...recent.filter(r => r !== p)].slice(0, RECENT_MAX);
       keepSettings();
     }

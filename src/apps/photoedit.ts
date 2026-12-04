@@ -22,6 +22,7 @@ import { MAX_PICTURE_PIXELS, pictureTooBig } from '../core/imagesize.ts';
 import { APPS } from './catalog.ts';
 import { saveOver } from '../shell/savefile.ts';
 import { createRecovery } from '../shell/recovery.ts';
+import { settingsFile } from '../shell/jsonfile.ts';
 import { factsOf, openedFile, overOpened, type OpenedFile } from './photoedit/fileinfo.ts';
 import { BLUR, convolve3, floodFill, greyscale, hexToRgba, invert, keepShape, mixPixel, rgbToHex, sepia, SHARPEN } from './photoedit/pixels.ts';
 import { Doc, makeCanvas, makeLayer, makeMask, maskToAlpha, paintText, surfaceOf, textBounds, type Layer } from './photoedit/doc.ts';
@@ -259,18 +260,13 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     },
   }, app.signal);
 
-  /** Keeps one setting in /System/photoedit.json; whatever else is kept there (by another window) stays. */
+  const settingsKept = settingsFile(shell.fs, SETTINGS);
+  /**
+   * Keeps one setting in /System/photoedit.json; whatever else is kept there (by another window) stays. A file that
+   * cannot be read just now is not written over: the setting is simply not kept this time.
+   */
   function keepSetting(key: 'toolbars' | 'meme', value: unknown): void {
-    void (async () => {
-      let now: Record<string, unknown> = {};
-      try {
-        const raw = JSON.parse(await shell.fs.readText(SETTINGS)) as unknown;
-        if (raw && typeof raw === 'object' && !Array.isArray(raw)) now = raw as Record<string, unknown>;
-      } catch {
-        // Nothing kept yet.
-      }
-      await shell.fs.writeText(SETTINGS, JSON.stringify({ ...now, [key]: value }), { hidden: true });
-    })().catch(() => {
+    settingsKept.keep({ [key]: value }).catch(() => {
       // Not kept this time; the window still works.
     });
   }
@@ -2426,13 +2422,8 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     ] },
     { id: 'options', name: 'Tool options', tools: [{ widget: options }] },
   ];
-  let kept: Record<string, unknown> = {};
-  try {
-    const raw = JSON.parse(await shell.fs.readText(SETTINGS)) as unknown;
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) kept = raw as Record<string, unknown>;
-  } catch {
-    // Nothing kept yet: the usual places.
-  }
+  // Nothing kept yet (or not readable just now): the usual places.
+  const kept = await settingsKept.load();
   memeBars = readBars(kept.meme);
   bar = classicBar({
     menus: [
