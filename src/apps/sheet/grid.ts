@@ -12,7 +12,7 @@ import { describeValidation, listItems, passes, validationAt, type Validation } 
 import { formulaHelper } from './autocomplete.ts';
 import { cssFamily, sizePx, STANDARD_PX } from './fonts.ts';
 import { FUNCTION_NAMES } from './formula.ts';
-import { colOfKey, cutInWords, keyOf, parseDelimited, rowOfKey, type Range, type Workbook } from './workbook.ts';
+import { colOfKey, copyCells, cutInWords, keyOf, parseDelimited, pasteCopied, rowOfKey, type Range, type Workbook } from './workbook.ts';
 
 const HEAD_W = 46;
 const HEAD_H = 24;
@@ -1933,11 +1933,6 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
     if (formula === '=SUM()') cellInput.setSelectionRange(5, 5);
   }
 
-  function tsv(r: Range, rows?: number[]): string {
-    if (!rows) return grid.wb.exportText(grid.wb.active, r, '\t');
-    return rows.map(row => grid.wb.exportText(grid.wb.active, { ...r, r0: row, r1: row }, '\t')).join('\r\n');
-  }
-
   function copy(cut: boolean): void {
     const r = sel();
     // A copy over a filtered list takes only the rows in view, as in Excel (a cut moves every row).
@@ -1949,7 +1944,8 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
       rows = [];
       for (let row = r.r0; row <= Math.min(r.r1, Math.max(r.r0, used.rows - 1)); row++) if (!out.has(row)) rows.push(row);
     }
-    state.clip = { sheet: grid.wb.active, range: r, cut, text: tsv(r, rows), ...(rows ? { rows } : {}) };
+    // The cells are kept too, for a paste into another Spreadsheet window (copyCells).
+    state.clip = { sheet: grid.wb.active, range: r, cut, text: copyCells(grid.wb, grid.wb.active, r, rows), ...(rows ? { rows } : {}) };
     redraw();
   }
 
@@ -1983,6 +1979,7 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
 
   function pasteText(text: string | null): void {
     const target = { col: sel().c0, row: sel().r0 };
+    let copied: { width: number; height: number } | null = null;
     try {
       const clip = state.clip;
       if (clip && (text === null || text === clip.text)) {
@@ -1998,6 +1995,9 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
         });
         if (clip.cut) state.clip = null;
         select({ c0: target.col, r0: target.row, c1: target.col + width * (clip.cut ? 1 : tilesX) - 1, r1: target.row + height * (clip.cut ? 1 : tilesY) - 1 }, target);
+      } else if (text !== null && text !== '' && (copied = pasteCopied(grid.wb, grid.wb.active, target.col, target.row, text))) {
+        // The copy made in another Spreadsheet window: its cells, as they were (not its text read again as typing).
+        select({ c0: target.col, r0: target.row, c1: target.col + copied.width - 1, r1: target.row + copied.height - 1 }, target);
       } else if (text !== null && text !== '') {
         // Text from another program: a line per row, split into columns at tabs only (as Excel pastes it); a cell
         // copied with its line breaks comes in quotes and stays one cell.

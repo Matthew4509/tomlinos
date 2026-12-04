@@ -443,7 +443,46 @@ export class Workbook {
       },
       sheetName: s => this.sheets[s]?.name ?? '',
       table: (part, cur, here) => partBox(this.allTables(), part, cur, here),
+      plainBlock: b => this.plainBlock(b.s, b),
     };
+  }
+
+  /** Big blocks of plain values read by formulas since the last change (null: not plain, read cell by cell). */
+  private plainBlocks: { v: number; blocks: Map<string, Grid | null> } = { v: -1, blocks: new Map() };
+
+  /**
+   * The values of a block of at least 256 cells that holds no formula and that no list fills, read once until the
+   * workbook changes: a column of 5,000 =COUNTIF($A$1:$A$5000,A1) reads A1:A5000 once, not 5,000 times. Null for any
+   * other block (a formula in it may be part-way through being worked out, so its value is not kept).
+   */
+  private plainBlock(s: number, b: Range): Grid | null {
+    if ((b.r1 - b.r0 + 1) * (b.c1 - b.c0 + 1) < 256) return null;
+    if (this.plainBlocks.v !== this.version) this.plainBlocks = { v: this.version, blocks: new Map() };
+    const key = `${s}:${b.c0}:${b.r0}:${b.c1}:${b.r1}`;
+    const hit = this.plainBlocks.blocks.get(key);
+    if (hit !== undefined) return hit;
+    const cells = this.sheets[s]?.cells;
+    const { cols, rows } = this.bounds(s);
+    let g: Grid | null = null;
+    // Only blocks inside the cells in use: a whole column (A:A) is read as before, not kept.
+    if (cells && b.r1 < rows && b.c1 < cols && !this.listKeys(s).some(k => colOfKey(k) <= b.c1 && rowOfKey(k) <= b.r1)) {
+      g = [];
+      for (let r = b.r0; r <= b.r1 && g; r++) {
+        const row: Value[] = [];
+        for (let c = b.c0; c <= b.c1; c++) {
+          const cell = cells.get(keyOf(c, r));
+          if (cell?.f !== undefined) {
+            g = null;
+            break;
+          }
+          row.push(cell?.v ?? null);
+        }
+        g?.push(row);
+      }
+    }
+    if (this.plainBlocks.blocks.size >= 200) this.plainBlocks.blocks.clear();
+    this.plainBlocks.blocks.set(key, g);
+    return g;
   }
 
   /** Every table in the workbook, with its sheet. */
@@ -595,8 +634,10 @@ export class Workbook {
     const rows = g.length;
     const cols = g[0].length;
     if (rows === 1 && cols === 1) {
-      this.spills.set(mk, g);
-      return g[0][0];
+      // One value: an empty cell handed back (=INDIRECT("B2"), OFFSET, XLOOKUP of an empty B2) is 0, as =B2 is.
+      const one = g[0][0] ?? 0;
+      this.spills.set(mk, [[one]]);
+      return one;
     }
     const blocked = (): boolean => {
       if (row + rows > MAX_ROWS || col + cols > MAX_COLS || rows * cols > MAX_CELLS) return true;
@@ -2465,12 +2506,15 @@ export class Workbook {
 
   // ---- Filter ------------------------------------------------------------------------------------------------------
 
-  /** The block of filled cells around a cell, as Excel finds it for a filter or a sort (empty rows and columns end it). */
-  currentRegion(s: number, col: number, row: number): Range {
-    let c0 = col;
-    let c1 = col;
-    let r0 = row;
-    let r1 = row;
+  /**
+   * The block of filled cells around a cell (or around the block from it to col1, row1), as Excel finds it for a
+   * filter or a sort (empty rows and columns end it).
+   */
+  currentRegion(s: number, col: number, row: number, col1 = col, row1 = row): Range {
+    let c0 = Math.min(col, col1);
+    let c1 = Math.max(col, col1);
+    let r0 = Math.min(row, row1);
+    let r1 = Math.max(row, row1);
     const used = this.usedBounds(s);
     const filled = (c: number, r: number) => r < used.rows && c < used.cols && this.value(s, c, r) !== null;
     const rowFilled = (r: number) => { for (let c = c0; c <= c1; c++) if (filled(c, r)) return true; return false; };
@@ -3223,7 +3267,9 @@ export class Workbook {
         // dates and times stay as shown, and so does a number whose shown text keeps all its digits ($1,234.50, 00501).
         if (delimiter === ',' && shown && typeof v === 'number' && !general && !isDateStyle(style) && !keepsDigits(t, v)) t = valueToText(v);
         // Any text that a spreadsheet program would read as a formula (typed, or the result of one) is kept as text.
-        if (typeof v === 'string' && runsAsFormula(t)) t = `'${t}`;
+        // So is a number whose format shows text that would (a format such as "=1+"0 or 0"+A1"); a shown number that
+        // reads back as a number (-5, -$1,234.50) is left as it is.
+        if (runsAsFormula(t) && (typeof v === 'string' || (typeof v === 'number' && !readsAsNumber(t, this.dateOrder)))) t = `'${t}`;
         // A copy (tab-separated): a cell with line breaks or tabs goes in quotes, as Excel copies it, so it pastes back
         // as one cell.
         if (delimiter === '\t') {
@@ -3234,6 +3280,61 @@ export class Workbook {
       lines.push(fields.join(delimiter));
     }
     return lines.join('\r\n');
+  }
+
+  /**
+   * The cells of a block as copied (values, formulas, formats and notes), each look written out so another workbook can
+   * take it; `rows` takes only those rows (the rows in view of a filtered list). Null when a list formula fills a cell
+   * of the block (such a value is no cell of its own: the copy's text carries it).
+   */
+  copiedCells(s: number, r: Range, rows?: number[]): CopiedCells | null {
+    for (const k of this.listKeys(s)) {
+      const ac = colOfKey(k);
+      const ar = rowOfKey(k);
+      if (ar > r.r1) break;
+      if (ac > r.c1) continue;
+      const g = this.spillGrid(s, k);
+      if (g && (g.length > 1 || g[0].length > 1) && overlaps({ c0: ac, r0: ar, c1: ac + g[0].length - 1, r1: ar + g.length - 1 }, r)) return null;
+    }
+    const at = rows ? new Map(rows.filter(x => x >= r.r0 && x <= r.r1).map((row, i) => [row, i])) : null;
+    const cells: CopiedCells['cells'] = [];
+    for (const [k, cell] of this.sheets[s].cells) {
+      const c = colOfKey(k);
+      const row = rowOfKey(k);
+      if (c < r.c0 || c > r.c1 || row < r.r0 || row > r.r1) continue;
+      const dr = at ? at.get(row) : row - r.r0;
+      if (dr === undefined) continue;
+      const style = this.styleOf(cell);
+      const own: Cell = { ...cell };
+      delete own.s;
+      cells.push({ dc: c - r.c0, dr, sc: c, sr: row, cell: own, ...(style ? { style: { ...style } } : {}) });
+    }
+    return { width: r.c1 - r.c0 + 1, height: at ? at.size : r.r1 - r.r0 + 1, cells };
+  }
+
+  /** Puts copied cells down with their top-left corner at `dest` (one Undo step); relative references shift, as in a paste. */
+  pasteCells(s: number, dest: { col: number; row: number }, copied: CopiedCells): void {
+    if (dest.col + copied.width > MAX_COLS || dest.row + copied.height > MAX_ROWS) throw new SyntaxProblem('That does not fit on the sheet.');
+    const byPlace = new Map(copied.cells.map(x => [x.dr * copied.width + x.dc, x]));
+    const changes: Change[] = [];
+    let created = 0;
+    for (let dr = 0; dr < copied.height; dr++) {
+      for (let dc = 0; dc < copied.width; dc++) {
+        const key = keyOf(dest.col + dc, dest.row + dr);
+        const x = byPlace.get(dr * copied.width + dc);
+        let after: Cell | undefined;
+        if (x) {
+          after = { ...x.cell };
+          const look = x.style ? this.internStyle(x.style) : 0;
+          if (look) after.s = look;
+          if (after.f !== undefined) after.f = shiftFormula(after.f, dest.col + dc - x.sc, dest.row + dr - x.sr);
+        }
+        if (!this.sheets[s].cells.has(key) && after) created++;
+        changes.push({ sheet: s, key, after });
+      }
+    }
+    this.assertRoom(created);
+    this.applyChanges(changes);
   }
 
   usedRange(s: number): Range {
@@ -3482,6 +3583,53 @@ export function decimalComma(field: string): string {
  * a return), or with + or - followed by more than a plain number or a phone number. "+64 21 555 0100", "-12.5" and a
  * lone "-" are left as they are; "+SUM(A1)" and "-1+2" are not.
  */
+/** A block of copied cells: each cell with its place in the block, where it was copied from, and its look written out. */
+export interface CopiedCells {
+  width: number;
+  height: number;
+  cells: Array<{ dc: number; dr: number; sc: number; sr: number; cell: Cell; style?: CellStyle }>;
+}
+
+/**
+ * The last copy made in any Spreadsheet window (they all live in one page): the text it put on the clipboard, and its
+ * cells (null when they could not be kept).
+ */
+let lastCopy: { text: string; cells: CopiedCells | null } | null = null;
+
+/** Clipboard text as compared: line breaks written either way, and the one at the end that some programs add, left out. */
+const clipText = (t: string) => t.replace(/\r\n?/g, '\n').replace(/\n$/, '');
+
+/**
+ * Ctrl+C or Ctrl+X: the block as text for the clipboard (tab-separated, as Excel copies it; `rows` takes only those
+ * rows), with its cells kept so that pasting that same text into any Spreadsheet window puts down the cells themselves
+ * (the text 007, all 16 digits, a time's seconds, a formula), not the text read again as if typed.
+ */
+export function copyCells(wb: Workbook, s: number, r: Range, rows?: number[]): string {
+  const text = rows ? rows.map(row => wb.exportText(s, { ...r, r0: row, r1: row }, '\t')).join('\r\n') : wb.exportText(s, r, '\t');
+  lastCopy = { text: clipText(text), cells: wb.copiedCells(s, r, rows) };
+  return text;
+}
+
+/**
+ * Ctrl+V of text: when it is exactly what the last copy in a Spreadsheet window put on the clipboard, that copy's cells
+ * are put down at (col, row) and their size given back; null otherwise (text from another program, read as typed).
+ */
+export function pasteCopied(wb: Workbook, s: number, col: number, row: number, text: string): { width: number; height: number } | null {
+  const cells = lastCopy && lastCopy.text === clipText(text) ? lastCopy.cells : null;
+  if (!cells) return null;
+  wb.pasteCells(s, { col, row }, cells);
+  return { width: cells.width, height: cells.height };
+}
+
+/** True when the text, typed in, would be a number (or a date or time), not text or a formula. */
+function readsAsNumber(text: string, order: DateOrder): boolean {
+  try {
+    return typeof parseEntry(text, order).cell?.v === 'number';
+  } catch {
+    return false;
+  }
+}
+
 export function runsAsFormula(text: string): boolean {
   if (/^[=@\t\r]/.test(text)) return true;
   if (!/^[+-]/.test(text)) return false;

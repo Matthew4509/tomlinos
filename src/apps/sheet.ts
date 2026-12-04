@@ -29,7 +29,7 @@ import { FONT_FACES, FONT_SIZES, STANDARD_SIZE, stepSize } from './sheet/fonts.t
 import { activeTable, formatAsTableMenu, insertTableDialog, tableDesign, tableMenu, tableSummary, totalChoices } from './sheet/tables-ui.ts';
 import { dataRows as tableData } from './sheet/tables.ts';
 import { formatCellsDialog } from './sheet/format-ui.ts';
-import { filterRuleMenu, removeDuplicatesDialog, sortDialog, textToColumnsDialog } from './sheet/data-ui.ts';
+import { filterRuleMenu, removeDuplicatesDialog, sortDialog, textToColumnsDialog, wholeRowsOrSelection } from './sheet/data-ui.ts';
 import { activePivot, insertPivotDialog, mountPivotPane, pivotAnalyze, pivotMenu } from './sheet/pivot-ui.ts';
 import { classicIcon, type ClassicIcon } from './sheet/classic-icons.ts';
 import { classicBar, type BarMenu, type ClassicBar } from '../shell/menubar.ts';
@@ -792,9 +792,9 @@ export const sheetApp: AppDef = {
     const insertBtn = menuBtn('Insert ▾', 'Insert rows or columns', insertItems);
     const deleteBtn = menuBtn('Delete ▾', 'Delete rows or columns', deleteItems);
 
-    const sortRegion = (ascending: boolean) => {
+    const sortRegion = async (ascending: boolean) => {
       if (!grid.commit()) return;
-      const s = grid.sel();
+      let s = grid.sel();
       const a = grid.active();
       let range: Range = s;
       const filled = (c: number, r: number) => wb.value(wb.active, c, r) !== null;
@@ -821,6 +821,13 @@ export const sheetApp: AppDef = {
         }
         return;
       }
+      // Part of a block selected (the names, not their amounts): asked first whether to sort whole rows, as in Excel.
+      const chosen = await wholeRowsOrSelection(ctx, s, 'sort');
+      if (!chosen) {
+        grid.focus();
+        return;
+      }
+      range = s = chosen;
       if (s.c0 === s.c1 && s.r0 === s.r1) {
         // One cell: sort the block of data around it.
         let { c0, r0, c1, r1 } = s;

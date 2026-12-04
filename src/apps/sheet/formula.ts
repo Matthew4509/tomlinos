@@ -263,6 +263,11 @@ export interface Context {
   formulaAt?(s: number, col: number, row: number): string | null;
   /** The name of a sheet by its number. */
   sheetName?(s: number): string;
+  /**
+   * The values of a big block that holds only plain values (no formulas, no list filling cells in it), kept until the
+   * workbook changes; null when the block is not such a one, so it is read cell by cell. The grid is shared: not changed.
+   */
+  plainBlock?(b: Box): Grid | null;
 }
 
 /** How the formula being worked out reads dates in text ("13/10/2026"+1). */
@@ -348,6 +353,9 @@ export class Ev {
   read(b: Box): Grid | CellError {
     const { s, c0, r0, c1, r1 } = b;
     if ((r1 - r0 + 1) * (c1 - c0 + 1) > MAX_LIST * 2) return E.NUM;
+    // A big block of plain values read before, since nothing changed (5,000 COUNTIFs over one column read it once).
+    const kept = this.ctx.plainBlock?.(b);
+    if (kept) return kept;
     const limit = this.ctx.bounds(s, { c0, r0, c1, r1 });
     const grid: Grid = [];
     // Cells beyond the used area are empty, so stop there: "A:A"-sized ranges stay cheap.
@@ -984,8 +992,10 @@ function makeMatcher(criteria: Value): ((v: Value) => boolean) | CellError {
   }
   if (typeof operand === 'string') {
     const pattern = operand;
+    // Without * ? ~ the text must be the same, case ignored: compared at once, not walked as a pattern for every cell.
+    const plain = /[*?~]/.test(pattern) ? null : pattern.toLowerCase();
     return v => {
-      const hit = typeof v === 'string' && wildMatch(pattern, v);
+      const hit = typeof v === 'string' && (plain !== null ? v.toLowerCase() === plain : wildMatch(pattern, v));
       return op === '<>' ? !hit : op === '=' ? hit : typeof v === 'string' && compare(op, v, operand as string);
     };
   }

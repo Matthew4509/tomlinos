@@ -9,11 +9,40 @@ import type { FilterCond, FilterRule, Range } from './workbook.ts';
 
 const rangeText = (r: Range) => `${addressOf(r.c0, r.r0)}:${addressOf(r.c1, r.r1)}`;
 
-/** The block a Data command works on: the selection when it is more than one cell, else the table of data around the active cell. */
-function dataBlock(ctx: SheetContext): Range {
+/**
+ * A sort or Remove duplicates with only some columns of a block of data selected: asks first, as Excel does, whether to
+ * take in the whole block (so each row stays whole; the default) or to go on with the selection only. Gives the range
+ * to work on (the selection as it is when nothing is beside it), or null when the person cancelled.
+ */
+export async function wholeRowsOrSelection(ctx: Pick<SheetContext, 'shell' | 'wb'>, s: Range, doing: 'sort' | 'duplicates'): Promise<Range | null> {
+  const { shell, wb } = ctx;
+  if (s.c0 === s.c1 && s.r0 === s.r1) return s;
+  const used = wb.usedBounds(wb.active);
+  const cut = { ...s, r1: Math.min(s.r1, Math.max(s.r0, used.rows - 1)), c1: Math.min(s.c1, Math.max(s.c0, used.cols - 1)) };
+  const block = wb.currentRegion(wb.active, cut.c0, cut.r0, cut.c1, cut.r1);
+  if (block.c0 >= s.c0 && block.c1 <= s.c1) return s;
+  const answer = await shell.dialogs.ask<'expand' | 'only' | null>({
+    title: doing === 'sort' ? 'Sort warning' : 'Remove duplicates warning',
+    text: `There is data next to the selection. Take in the whole block of data, ${rangeText(block)}, so each row stays whole? Going on with ${rangeText(cut)} only ${doing === 'sort' ? 'sorts' : 'checks'} those cells and splits the rows.`,
+    buttons: [
+      { label: 'Expand the selection', value: 'expand', primary: true },
+      { label: 'Continue with the current selection', value: 'only' },
+      { label: 'Cancel', value: null },
+    ],
+    cancel: null,
+  });
+  return answer === 'expand' ? block : answer === 'only' ? s : null;
+}
+
+/**
+ * The block a Data command works on: the selection when it is more than one cell (or the whole block of data around
+ * it, when the person says so), else the table of data around the active cell. Null when the person cancelled.
+ */
+async function dataBlock(ctx: SheetContext, doing: 'sort' | 'duplicates'): Promise<Range | null> {
   const { wb, grid } = ctx;
-  const s = grid.sel();
   const a = grid.active();
+  const s = await wholeRowsOrSelection(ctx, grid.sel(), doing);
+  if (!s) return null;
   const used = wb.usedBounds(wb.active);
   if (s.r1 > s.r0 || s.c1 > s.c0) return { ...s, r1: Math.min(s.r1, Math.max(s.r0, used.rows - 1)), c1: Math.min(s.c1, Math.max(s.c0, used.cols - 1)) };
   const t = wb.tableAt(wb.active, a.col, a.row);
@@ -38,7 +67,11 @@ const heading = (ctx: SheetContext, r: Range, c: number, header: boolean) => (he
 export async function sortDialog(ctx: SheetContext): Promise<void> {
   const { shell, wb, grid } = ctx;
   if (!grid.commit()) return;
-  const block = dataBlock(ctx);
+  const block = await dataBlock(ctx, 'sort');
+  if (!block) {
+    grid.focus();
+    return;
+  }
   if (block.r1 <= block.r0 && block.c1 === block.c0) {
     await shell.dialogs.alert('Nothing to sort here', 'Click a cell in a table of data (or select the cells to sort), then choose Sort.');
     return;
@@ -211,7 +244,11 @@ export function filterRuleMenu(ctx: SheetContext, col: number): MenuItem[] {
 export async function removeDuplicatesDialog(ctx: SheetContext): Promise<void> {
   const { shell, wb, grid } = ctx;
   if (!grid.commit()) return;
-  const block = dataBlock(ctx);
+  const block = await dataBlock(ctx, 'duplicates');
+  if (!block) {
+    grid.focus();
+    return;
+  }
   if (block.r1 <= block.r0) {
     await shell.dialogs.alert('Nothing to check here', 'Click a cell in a table of data (or select the rows to check), then choose Remove duplicates.');
     return;
