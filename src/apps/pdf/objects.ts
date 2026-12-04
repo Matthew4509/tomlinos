@@ -2,6 +2,8 @@
 // unpacking streams. Our own code. It finds objects by scanning the file rather than trusting the index at the end,
 // which also copes with damaged files and with files saved in several passes (a later copy of an object wins).
 // Not supported, and said so to the person: encrypted files.
+import { Budget } from '../../core/budget.ts';
+
 export class Name {
   readonly name: string;
   constructor(name: string) {
@@ -457,6 +459,9 @@ export class PdfDocument {
     const trailers: Dict[] = [];
     let m: RegExpExecArray | null;
     let count = 0;
+    // No deadline here (the size limits keep a file's reading finite): the budget only gives the page a turn now and
+    // then, so the desktop answers clicks and keys while a big file is read.
+    const budget = new Budget();
     // Each object is read no further than the next object header: an object that does not end (an unclosed string or
     // list) would otherwise be read to the end of the file once per header, minutes for a small crafted file. The
     // next header is looked for once (`nextAt` serves every object before it), so the file is scanned in one pass.
@@ -464,6 +469,7 @@ export class PdfDocument {
     let nextAt = -1;
     while ((m = re.exec(text))) {
       if (++count > 400000) break;
+      if ((count & 255) === 0) await budget.breathe();
       const from = m.index + m[0].length;
       if (nextAt < from) {
         nx.lastIndex = from;
@@ -527,6 +533,7 @@ export class PdfDocument {
     for (const [, entry] of [...this.objects]) {
       const o = entry.obj;
       if (!(o instanceof Stream) || !(o.dict.map.get('Type') instanceof Name) || (o.dict.map.get('Type') as Name).name !== 'ObjStm') continue;
+      await budget.breathe();
       try {
         const bytes = await this.streamData(o);
         const n = this.num(o.dict.map.get('N'), 0);

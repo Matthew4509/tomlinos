@@ -4,6 +4,7 @@
 // A page is stopped, with a note, if it is too complicated (operation or time limit) so a hostile file cannot hang the tab.
 import { Cmd, Dict, Lexer, Name, PStr, Stream, type Obj, type Page, type PdfDocument } from './objects.ts';
 import { loadFont, type PdfFont } from './fonts.ts';
+import { Budget, BudgetSpent } from '../../core/budget.ts';
 
 const MAX_OPS = 2_500_000;
 const MAX_MS = 10_000;
@@ -130,7 +131,7 @@ export async function renderPage(
     await run.execute(all, page.resources, 0);
     await run.annotations(page.dict);
   } catch (error) {
-    if (!(error instanceof Stop)) throw error;
+    if (!(error instanceof Stop) && !(error instanceof BudgetSpent)) throw error;
   }
   if (!run.abandoned) ctx.restore();
   const text = run.text.join('').slice(0, 300_000);
@@ -147,8 +148,8 @@ class Run {
   private length = 0;
   boxes: number[] = [];
   note: string | null = null;
-  private ops = 0;
-  private started = Date.now();
+  /** The page's limits (core/budget.ts): operations, letters and time. */
+  private budget = new Budget(MAX_MS);
   private state: GState = {
     fill: '#000', stroke: '#000', fillSpace: 'gray', strokeSpace: 'gray', alpha: 1, strokeAlpha: 1,
     font: null, size: 0, charSpace: 0, wordSpace: 0, hScale: 1, leading: 0, rise: 0, mode: 0, hair: false,
@@ -168,8 +169,6 @@ class Run {
   private measureCtx: CanvasRenderingContext2D | null = null;
   /** Widths already measured on this page, by face and letter. */
   private measured = new Map<string, number>();
-  /** Letters gone through on this page (drawn or not). */
-  private letters = 0;
   /**
    * Pictures already unpacked on this page: one drawn many times is unpacked once. A stencil mask takes the fill
    * colour, so it is kept by colour as well.
@@ -210,13 +209,22 @@ class Run {
   }
 
   private stop(note: string): never {
-    this.note = note;
+    this.note ??= note;
     throw new Stop();
+  }
+
+  /** Counts one more of `name` against its limit; past it, the page stops with `note`. */
+  private count(name: string, max: number, note: string): number {
+    try {
+      return this.budget.count(name, max, note);
+    } catch {
+      return this.stop(note);
+    }
   }
 
   /** The page's time limit, looked at between operations and inside any step that can take long on its own. */
   private checkTime(): void {
-    if (Date.now() - this.started > MAX_MS) this.stop('This page took too long to draw, so only part of it is shown.');
+    if (this.budget.elapsed() > this.budget.ms) this.stop('This page took too long to draw, so only part of it is shown.');
   }
 
   async execute(bytes: Uint8Array, resources: Dict | null, depth: number): Promise<void> {
@@ -269,10 +277,10 @@ class Run {
         continue;
       }
       loose = 0;
-      if (++this.ops > MAX_OPS) this.stop('This page is very complicated, so only the first part is shown.');
-      if (this.ops % 500 === 0) {
+      const ops = this.count('ops', MAX_OPS, 'This page is very complicated, so only the first part is shown.');
+      if (ops % 500 === 0) {
         this.checkTime();
-        if (this.ops % 4000 === 0) {
+        if (ops % 4000 === 0) {
           await new Promise(r => setTimeout(r, 0));
           if (this.gone()) throw new Stop();
         }
@@ -446,8 +454,8 @@ class Run {
     const step = font.twoByte ? 2 : 1;
     for (let i = 0; i + step <= bytes.length; i += step) {
       // One string can hold millions of letters: the page's letter limit and time limit are kept inside it too.
-      if (++this.letters > MAX_LETTERS) this.stop('This page has more text than this viewer will draw, so only the first part is shown.');
-      if ((this.letters & 1023) === 0) this.checkTime();
+      const letters = this.count('letters', MAX_LETTERS, 'This page has more text than this viewer will draw, so only the first part is shown.');
+      if ((letters & 1023) === 0) this.checkTime();
       const code = step === 2 ? (bytes[i] << 8) | bytes[i + 1] : bytes[i];
       const ch = font.text(code);
       let width = font.width(code);
