@@ -56,14 +56,57 @@ export const defaultSettings = (): CalendarSettings => ({
 const ID = /^[a-z0-9-]{1,40}$/;
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
 
-/** Settings from the file's text, every value checked: anything broken or missing gets its usual value. */
+/** Is there a settings file's text that cannot be read as settings (cut short by a save stopped half way, say)? Such a
+ *  file is kept under another name before anything is saved over it. */
+export function settingsDamaged(raw: string | null): boolean {
+  if (raw === null || !raw.trim()) return false;
+  try {
+    const data = JSON.parse(raw);
+    return !data || typeof data !== 'object' || Array.isArray(data);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * What can still be read of a settings file cut short: the text up to its last whole value, with the brackets left open
+ * closed. Null when nothing can be made of it.
+ */
+function salvage(raw: string): unknown {
+  const cuts: Array<{ at: number; close: string }> = [];
+  const open: string[] = [];
+  let quoted = false;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (quoted) {
+      if (c === '\\') i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === '{' || c === '[') {
+      open.push(c === '{' ? '}' : ']');
+      cuts.push({ at: i + 1, close: open.slice().reverse().join('') });
+    } else if (c === '}' || c === ']') open.pop();
+    else if (c === ',') cuts.push({ at: i, close: open.slice().reverse().join('') });
+  }
+  for (let k = cuts.length - 1; k >= 0 && k >= cuts.length - 200; k--) {
+    try {
+      return JSON.parse(raw.slice(0, cuts[k].at) + cuts[k].close);
+    } catch {
+      // An earlier cut, then.
+    }
+  }
+  return null;
+}
+
+/** Settings from the file's text, every value checked: anything broken or missing gets its usual value. A file cut
+ *  short keeps what can still be read of it. */
 export function readSettings(raw: string | null): CalendarSettings {
   const out = defaultSettings();
   let data: any = null;
   try {
     data = raw ? JSON.parse(raw) : null;
   } catch {
-    return out;
+    data = salvage(raw ?? '');
   }
   if (!data || typeof data !== 'object') return out;
   if (data.own && typeof data.own === 'object') {

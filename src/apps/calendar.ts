@@ -20,7 +20,7 @@ import { MAX_RECORD_FILE, decodeText, recordFile } from '../shell/recordfile.ts'
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { helpMenu } from './classic-menus.ts';
-import { COLOURS, REFRESH_CHOICES, SETTINGS_PATH, SUBSCRIPTIONS_FOLDER, colourValue, fetchedLabel, holidayNotes, isDue, linkSite, normaliseLink, publicEvents, readSettings, schoolEvents, writeSettings, yearsAround, type CalendarSettings, type Subscription } from './calendar-sources.ts';
+import { COLOURS, REFRESH_CHOICES, SETTINGS_PATH, SUBSCRIPTIONS_FOLDER, colourValue, fetchedLabel, holidayNotes, isDue, linkSite, normaliseLink, publicEvents, readSettings, schoolEvents, settingsDamaged, writeSettings, yearsAround, type CalendarSettings, type Subscription } from './calendar-sources.ts';
 
 export { CALENDAR_PATH };
 
@@ -83,8 +83,11 @@ export const calendarApp: AppDef = {
     let locked = false;
     shell.lockChanged.on(l => (locked = l), app.signal);
 
-    const today = dateKey(new Date());
-    let chosen = today;
+    /** Today here, worked out each time it is needed: the window may stay open past midnight. */
+    const todayKey = () => dateKey(new Date());
+    /** The day the month last marked as today. */
+    let markedToday = todayKey();
+    let chosen = markedToday;
     let [year, month] = [new Date().getFullYear(), new Date().getMonth()];
     /** The side panel holds a form: looking at another month must not throw away what is typed in it. */
     let editing = false;
@@ -185,7 +188,7 @@ export const calendarApp: AppDef = {
           { label: 'Close', icon: 'close', action: () => app.close() },
         ] },
         { label: 'View', items: [
-          { label: 'Today', action: () => void leaveForm().then(ok => ok && choose(today, true)) },
+          { label: 'Today', action: () => void leaveForm().then(ok => ok && choose(todayKey(), true)) },
           { label: 'Previous month', icon: 'back', action: () => shift(-1) },
           { label: 'Next month', icon: 'forward', action: () => shift(1) },
         ] },
@@ -231,6 +234,7 @@ export const calendarApp: AppDef = {
       title.textContent = new Date(year, month, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
       const rows: Node[] = [h('div', { class: 'cal-row', role: 'row' }, ...weekdayNames('short').map(n => h('span', { class: 'cal-dow', role: 'columnheader' }, n)))];
       const days = monthCells(year, month);
+      const today = (markedToday = todayKey());
       const shown = within(allShown(), dateKey(days[0]), dateKey(days[days.length - 1]));
       for (let w = 0; w < 6; w++) {
         rows.push(h('div', { class: 'cal-row', role: 'row' }, ...days.slice(w * 7, w * 7 + 7).map(d => {
@@ -471,13 +475,28 @@ export const calendarApp: AppDef = {
         const later = endDay > dateIn.value;
         if (later && !allDay.checked && !end) return void (problem.textContent = 'Choose an end time for that end day, or clear the end day.');
         if (end && (!isTime(end) || (!later && end <= start))) return void (problem.textContent = 'The end time must be after the start time, or choose a later end day (or leave it empty).');
-        const saved: CalEvent = { ...e, title: titleIn.value.trim(), date: dateIn.value, start, end, endDate: later ? endDay : undefined, notes: notesIn.value, where: whereIn.value.trim(), repeat: repeatSel.value as Repeat, ...limits(), remind: Number(remindSel.value) };
+        const typed: CalEvent = { ...e, title: titleIn.value.trim(), date: dateIn.value, start, end, endDate: later ? endDay : undefined, notes: notesIn.value, where: whereIn.value.trim(), repeat: repeatSel.value as Repeat, ...limits(), remind: Number(remindSel.value) };
+        // Only what was changed in the form is saved, onto the event as the file holds it now (as Contacts does): a change
+        // made in another window since the form opened is kept. The day and times go together, as do a repeat and its end.
+        const [o, f] = [JSON.parse(was) as unknown[], JSON.parse(snap()) as unknown[]];
+        const differs = (...at: number[]) => at.some(i => o[i] !== f[i]);
+        const changes: Partial<CalEvent> = {};
+        if (differs(0)) changes.title = typed.title;
+        if (differs(1, 2, 3, 4, 5)) Object.assign(changes, { date: typed.date, start, end, endDate: typed.endDate });
+        if (differs(6)) changes.where = typed.where;
+        if (differs(7)) Object.assign(changes, { repeat: typed.repeat, count: typed.count, until: typed.until });
+        if (differs(8)) changes.remind = typed.remind;
+        if (differs(9)) changes.notes = typed.notes;
         // An edit of an event someone deleted meanwhile (another window) is refused, not quietly put back.
         const edited = existing !== null;
+        let saved = typed;
         await whileSaving(async () => {
           if (!(await save(list => {
-            if (edited && !list.some(x => x.uid === saved.uid)) throw new FsError('This event was deleted in another window, so your changes were not saved. Choose New event to add it again.');
-            return [...list.filter(x => x.uid !== saved.uid), saved];
+            const now = list.find(x => x.uid === typed.uid);
+            if (edited && !now) throw new FsError('This event was deleted in another window, so your changes were not saved. Choose New event to add it again.');
+            saved = edited && now ? { ...now, ...changes } : typed;
+            if (saved.endDate === undefined) delete saved.endDate;
+            return [...list.filter(x => x.uid !== typed.uid), saved];
           }, [saveBtn, del]))) return;
           // The form was closed meanwhile (Cancel): what is shown now stays, with the saved event in it.
           if (signal.aborted) return redrawBehind();
@@ -585,21 +604,35 @@ export const calendarApp: AppDef = {
 
     // ---- Settings, subscriptions and holidays ----
 
+    /** The settings file's text as it is now, or null when there is none. A read that fails throws. */
+    const settingsText = async (): Promise<string | null> => ((await shell.fs.stat(SETTINGS_PATH)) ? await shell.fs.readText(SETTINGS_PATH) : null);
+
     async function loadSettings(): Promise<void> {
       try {
-        settings = readSettings((await shell.fs.stat(SETTINGS_PATH)) ? await shell.fs.readText(SETTINGS_PATH) : null);
+        settings = readSettings(await settingsText());
       } catch {
         settings = readSettings(null);
       }
     }
 
-    /** Reads the settings again, applies one change and writes them, so another window's changes are kept. */
+    /**
+     * Reads the settings again, applies one change and writes them, so another window's changes are kept. A file that
+     * could not be read (the server busy) is never written over; a damaged one is first kept under another name, and the
+     * person told, so its subscriptions and holiday choices are not lost to the defaults.
+     */
     async function changeSettings(apply: (s: CalendarSettings) => void): Promise<boolean> {
       try {
-        await loadSettings();
+        const text = await settingsText();
+        settings = readSettings(text);
         apply(settings);
         await shell.fs.ensureFolder('/System', { hidden: true });
+        let keptAs = '';
+        if (text !== null && settingsDamaged(text)) {
+          keptAs = `/System/calendar.damaged-${Date.now()}.json`;
+          await shell.fs.writeText(keptAs, text, { hidden: true, mustBeNew: true });
+        }
         await shell.fs.writeText(SETTINGS_PATH, writeSettings(settings), { hidden: true });
+        if (keptAs) void shell.dialogs.alert('The calendar settings were damaged', `The calendar settings file could not be read in full. It is kept as ${keptAs}; what could be read of it is kept, and anything else starts again from the usual settings.`);
         return true;
       } catch (error) {
         await shell.report('Could not save the calendar settings', error);
@@ -923,7 +956,7 @@ export const calendarApp: AppDef = {
     }
     on(prev, 'click', () => shift(-1), app.signal);
     on(next, 'click', () => shift(1), app.signal);
-    on(todayBtn, 'click', () => void leaveForm().then(ok => ok && choose(today, true)), app.signal);
+    on(todayBtn, 'click', () => void leaveForm().then(ok => ok && choose(todayKey(), true)), app.signal);
     app.onClose(leaveForm);
     file.watch(shell.changes, app.signal, list => {
       events = list;
@@ -956,6 +989,13 @@ export const calendarApp: AppDef = {
     // Subscriptions due a refresh are fetched now, and looked at again every few minutes while the window is open.
     void refreshAll(false);
     const timer = setInterval(() => void refreshAll(false), CHECK_EVERY_MS);
-    app.signal.addEventListener('abort', () => clearInterval(timer), { once: true });
+    // Midnight passed with the window open (or the clock was changed): the today mark moves to the new day.
+    const dayCheck = setInterval(() => {
+      if (todayKey() !== markedToday) drawMonth();
+    }, 30_000);
+    app.signal.addEventListener('abort', () => {
+      clearInterval(timer);
+      clearInterval(dayCheck);
+    }, { once: true });
   },
 };

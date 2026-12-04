@@ -9,11 +9,16 @@ import { recordFile } from './recordfile.ts';
 import type { Shell } from './types.ts';
 
 const LATE_LIMIT = 10 * 60000;
+/** How far ahead of the clock a saved "reminded until" mark may be and still be believed (clocks differ a little). */
+const MARK_ALLOWANCE = 60000;
 /** How many days ahead to look at most, whatever a file says: a year. */
 const MAX_DAYS_AHEAD = 366;
 
 /** The reminders due in (after, now], with the day of the showing each belongs to. Pure, for the tests. */
 export function dueReminders(events: CalEvent[], now: number, after: number): Array<{ event: CalEvent; day: string }> {
+  // A mark dated ahead of now (a clock that once ran fast, or was put back since) is not trusted: it would silence every
+  // reminder until that day. It counts as no mark, so only the late limit applies; a minute's difference is allowed.
+  if (after > now + MARK_ALLOWANCE) after = 0;
   const today = dateKey(new Date(now));
   const out: Array<{ event: CalEvent; day: string }> = [];
   // One day more than the longest reminder reaches, for one set across midnight.

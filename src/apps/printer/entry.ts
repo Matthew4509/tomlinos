@@ -82,11 +82,20 @@ export function startPrinterMessages(shell: Shell, signal: AbortSignal): void {
     }
     if (shell.windows.find('printer')) return;
     let save: Record<string, unknown> = {};
+    // A save that could not be read (the server busy) is never written over; a damaged one is kept under another name.
+    let damaged: string | null = null;
     try {
-      const parsed: unknown = JSON.parse(await shell.fs.readText(SAVE_PATH));
+      const text = (await shell.fs.stat(SAVE_PATH)) ? await shell.fs.readText(SAVE_PATH) : '{}';
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        // Damaged: set aside below.
+      }
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) save = parsed as Record<string, unknown>;
+      else damaged = text;
     } catch {
-      save = {};
+      return;
     }
     const now = new Date();
     if (save.messages === false || save.lastMessage === dayKey(now)) return;
@@ -99,6 +108,11 @@ export function startPrinterMessages(shell: Shell, signal: AbortSignal): void {
     save.lastMessage = dayKey(now);
     try {
       await shell.fs.ensureFolder('/System', { hidden: true });
+      if (damaged !== null) {
+        const keptAs = `/System/office-printer.damaged-${Date.now()}.json`;
+        await shell.fs.writeText(keptAs, damaged, { hidden: true, mustBeNew: true });
+        shell.toast(`The Office Printer save file was damaged. It is kept as ${keptAs}, and the game starts again.`);
+      }
       await shell.fs.writeText(SAVE_PATH, JSON.stringify(save), { hidden: true });
     } catch {
       return;

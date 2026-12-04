@@ -61,7 +61,7 @@ interface EventKeep {
   copy?: Copy;
   /** A repeating event's start as the file wrote it, in its own zone (UTC counts as one): each showing is placed from
    *  this, so a daylight-saving change there or here moves the time shown on the days after it. */
-  zone?: { name: string; date: string; time: string };
+  zone?: StampZone;
   /** The moment (ms since 1970) the file's UNTIL names, when it gives a time: a showing that starts after it does not show. */
   untilAt?: number;
 }
@@ -139,8 +139,112 @@ const WINDOWS_ZONES: Record<string, string> = {
 /** One clock reader per zone: a repeat is placed in its own zone for every day shown, and making one is slow. */
 const ZONE_CLOCKS = new Map<string, Intl.DateTimeFormat>();
 
-/** The moment (ms since 1970) a wall-clock time in a named zone stands for, or null for a zone this browser does not know. */
-function zoneToUtc(y: number, mo: number, d: number, h: number, mi: number, zone: string): number | null {
+/**
+ * One part of a time zone a file describes itself (a VTIMEZONE's STANDARD or DAYLIGHT, as Outlook writes for a
+ * "Customized Time Zone"): the offset from UTC it brings in (minutes), and when it starts: its DTSTART, each year again
+ * when a yearly rule says so (in a month, on a numbered weekday such as the first Sunday, or on a day of the month).
+ */
+interface ZonePart { to: number; at: number[]; yearly: boolean; month: number; nth: number; weekday: number; monthDay: number; until: number }
+/** A file's own time zone, its parts in any order. */
+export type ZoneRules = ZonePart[];
+
+/** "+1100", "-0530" (or with seconds) as minutes; null when it is not one. */
+function offsetMinutes(value: string): number | null {
+  const m = /^([+-])(\d{2})(\d{2})(\d{2})?$/.exec(value.trim());
+  if (!m || Number(m[3]) > 59) return null;
+  const n = Number(m[2]) * 60 + Number(m[3]);
+  return n > 18 * 60 ? null : m[1] === '-' ? -n : n;
+}
+
+/** A VTIMEZONE's lines (as zoneBlocks gives them) read as its parts; null when no part can be read. */
+function readZoneRules(lines: string[]): ZoneRules | null {
+  const parts: ZoneRules = [];
+  let cur: { to: number | null; at: number[] | null; rule: string } | null = null;
+  for (const line of readLines(lines.join('\r\n'))) {
+    const kind = line.value.trim().toUpperCase();
+    if ((line.name === 'BEGIN' || line.name === 'END') && (kind === 'STANDARD' || kind === 'DAYLIGHT')) {
+      if (line.name === 'END' && cur && cur.to !== null && cur.at) {
+        const at = cur.at;
+        const part: ZonePart = { to: cur.to, at, yearly: false, month: at[1], nth: 0, weekday: 0, monthDay: at[2], until: Infinity };
+        const rule = cur.rule.toUpperCase();
+        const get = (name: string) => new RegExp(`(?:^|;)${name}=([^;]*)`).exec(rule)?.[1];
+        if (get('FREQ') === 'YEARLY' && (get('INTERVAL') ?? '1') === '1') {
+          const month = get('BYMONTH') ?? String(at[1]);
+          const byDay = get('BYDAY');
+          const day = byDay === undefined ? null : /^([+-]?[1-5])(SU|MO|TU|WE|TH|FR|SA)$/.exec(byDay);
+          const monthDay = get('BYMONTHDAY');
+          const until = get('UNTIL');
+          const u = until ? /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?/.exec(until) : null;
+          if (/^([1-9]|1[0-2])$/.test(month) && (byDay === undefined || day) && (monthDay === undefined || /^([1-9]|[12]\d|3[01])$/.test(monthDay))) {
+            Object.assign(part, { yearly: true, month: Number(month), nth: day ? Number(day[1]) : 0, weekday: day ? WEEKDAYS.indexOf(day[2]) : 0, monthDay: monthDay ? Number(monthDay) : day ? 0 : at[2] });
+            if (u) part.until = Date.UTC(Number(u[1]), Number(u[2]) - 1, Number(u[3]), Number(u[4] ?? 23), Number(u[5] ?? 59));
+          }
+        }
+        parts.push(part);
+      }
+      cur = line.name === 'BEGIN' ? { to: null, at: null, rule: '' } : null;
+    } else if (cur) {
+      if (line.name === 'TZOFFSETTO') cur.to = offsetMinutes(line.value);
+      else if (line.name === 'RRULE' && !cur.rule) cur.rule = line.value;
+      else if (line.name === 'DTSTART') {
+        const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?/.exec(line.value.trim());
+        if (m) cur.at = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0)];
+      }
+    }
+  }
+  return parts.length ? parts : null;
+}
+
+/** When a zone's part starts in year y, as a wall-clock time counted like UTC; null when it does not start that year. */
+function partStarts(p: ZonePart, y: number): number | null {
+  const [y0, , , h, mi] = p.at;
+  if (!p.yearly) return y === y0 ? Date.UTC(y0, p.at[1] - 1, p.at[2], h, mi) : null;
+  if (y < y0) return null;
+  const days = new Date(Date.UTC(y, p.month, 0)).getUTCDate();
+  let day = p.monthDay;
+  if (p.nth > 0) day = 1 + ((p.weekday - new Date(Date.UTC(y, p.month - 1, 1)).getUTCDay() + 7) % 7) + (p.nth - 1) * 7;
+  else if (p.nth < 0) day = days - ((new Date(Date.UTC(y, p.month - 1, days)).getUTCDay() - p.weekday + 7) % 7) + (p.nth + 1) * 7;
+  if (day < 1 || day > days) return null;
+  const t = Date.UTC(y, p.month - 1, day, h, mi);
+  return t > p.until ? null : t;
+}
+
+/** The moment a wall-clock time stands for in a zone the file describes itself: the offset of the part that started last. */
+function rulesToUtc(y: number, mo: number, d: number, h: number, mi: number, rules: ZoneRules): number {
+  const wall = Date.UTC(y, mo - 1, d, h, mi);
+  let best = -Infinity;
+  let offset: number | null = null;
+  for (const p of rules) {
+    const starts = p.yearly ? [partStarts(p, y), partStarts(p, y - 1)] : [Date.UTC(p.at[0], p.at[1] - 1, p.at[2], p.at[3], p.at[4])];
+    for (const t of starts) {
+      if (t !== null && t <= wall && t > best) [best, offset] = [t, p.to];
+    }
+  }
+  // Before any part starts: the earliest part's offset.
+  if (offset === null) offset = [...rules].sort((a, b) => Date.UTC(a.at[0], a.at[1] - 1, a.at[2]) - Date.UTC(b.at[0], b.at[1] - 1, b.at[2]))[0].to;
+  return wall - offset * 60000;
+}
+
+/** Zone names this browser was asked about, and whether it knows each. */
+const KNOWN_ZONES = new Map<string, boolean>();
+function knownZone(zone: string): boolean {
+  let known = KNOWN_ZONES.get(zone);
+  if (known === undefined) {
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: Object.hasOwn(WINDOWS_ZONES, zone) ? WINDOWS_ZONES[zone] : zone });
+      known = true;
+    } catch {
+      known = false;
+    }
+    if (KNOWN_ZONES.size < 200) KNOWN_ZONES.set(zone, known);
+  }
+  return known;
+}
+
+/** The moment (ms since 1970) a wall-clock time in a named zone stands for, or null for a zone this browser does not
+ *  know. A zone the browser does not know but the file describes itself (`rules`) is worked out from that. */
+function zoneToUtc(y: number, mo: number, d: number, h: number, mi: number, zone: string, rules?: ZoneRules): number | null {
+  if (rules && !knownZone(zone)) return rulesToUtc(y, mo, d, h, mi, rules);
   try {
     // An own-property check: a file's zone name must not reach Object's built-ins ("constructor") through this table.
     const timeZone = Object.hasOwn(WINDOWS_ZONES, zone) ? WINDOWS_ZONES[zone] : zone;
@@ -163,26 +267,35 @@ function zoneToUtc(y: number, mo: number, d: number, h: number, mi: number, zone
   }
 }
 
-function parseStamp(line: ContentLine): { date: string; time: string; zone?: { name: string; date: string; time: string } } | null {
+type StampZone = { name: string; date: string; time: string; rules?: ZoneRules };
+
+/** A date or time from a file. `zones` gives the time zones the file describes itself, by TZID. `lost` is set when the
+ *  time names a zone that neither this browser nor the file describes, so it is taken as this computer's time. */
+function parseStamp(line: ContentLine, zones?: (id: string) => ZoneRules | undefined): { date: string; time: string; zone?: StampZone; lost?: boolean } | null {
   const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})\d{2}(Z?))?$/.exec(line.value.trim());
   if (!m) return null;
   let [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
   let time = '';
-  let zone: { name: string; date: string; time: string } | undefined;
+  let zone: StampZone | undefined;
+  let lost = false;
   if (m[4] !== undefined) {
     let [h, mi] = [Number(m[4]), Number(m[5])];
     // UTC ("Z", as Google and Outlook write) or a named zone: shown as the local time it is here.
-    const at = m[6] === 'Z' ? Date.UTC(y, mo - 1, d, h, mi) : line.params.TZID ? zoneToUtc(y, mo, d, h, mi, line.params.TZID) : null;
+    const tzid = m[6] === 'Z' ? '' : line.params.TZID ?? '';
+    const rules = tzid && zones && !knownZone(tzid) ? zones(tzid) : undefined;
+    const at = m[6] === 'Z' ? Date.UTC(y, mo - 1, d, h, mi) : tzid ? zoneToUtc(y, mo, d, h, mi, tzid, rules) : null;
     if (at !== null && Number.isFinite(at)) {
-      zone = { name: m[6] === 'Z' ? 'UTC' : line.params.TZID, date: `${m[1]}-${m[2]}-${m[3]}`, time: `${m[4]}:${m[5]}` };
+      zone = { name: m[6] === 'Z' ? 'UTC' : tzid, date: `${m[1]}-${m[2]}-${m[3]}`, time: `${m[4]}:${m[5]}` };
+      if (rules) zone.rules = rules;
       const t = new Date(at);
       [y, mo, d, h, mi] = [t.getFullYear(), t.getMonth() + 1, t.getDate(), t.getHours(), t.getMinutes()];
-    }
+    } else if (tzid) lost = true;
     time = `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;
     if (!isTime(time)) return null;
   }
   const date = `${String(y).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-  return isDate(date) ? (zone ? { date, time, zone } : { date, time }) : null;
+  if (!isDate(date)) return null;
+  return zone ? { date, time, zone } : lost ? { date, time, lost } : { date, time };
 }
 
 const stamp = (date: string, time: string) => date.replace(/-/g, '') + (time ? `T${time.replace(':', '')}00` : '');
@@ -255,7 +368,7 @@ export function parseIcs(text: string): CalEvent[] {
  * The events, and what the file holds besides them: its own lines and parts (time zones, to-dos, the calendar's name)
  * and each event this calendar cannot read (a start it cannot make out), line for line.
  */
-function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread: string[][] } {
+function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread: string[][]; zoneLost: Set<CalEvent> } {
   const events: CalEvent[] = [];
   const calendar: string[] = [];
   const unread: string[][] = [];
@@ -264,7 +377,26 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
   // Each repeat by the file's UID, and each moved showing: the day it was moved from, for the series to skip.
   const series = new Map<string, EventKeep>();
   const moved: Array<{ uid: string; day: string }> = [];
-  let cur: (Partial<CalEvent> & { keep: EventKeep; raw: string[]; recurrence: string; movedFrom?: string; cancelled?: boolean; ruleText?: string; untilAt?: number; endStamp?: { date: string; time: string }; duration?: string }) | null = null;
+  // Events whose start names a time zone neither this browser nor the file describes: their time is taken as local.
+  const zoneLost = new Set<CalEvent>();
+  // The time zones the file describes itself (read so far: they come before the events), for a zone the browser does
+  // not know, such as Outlook's "Customized Time Zone".
+  let zonesAt = -1;
+  let blocks: Array<{ id: string; lines: string[] }> = [];
+  let zones = new Map<string, ZoneRules | null>();
+  const zoneRules = (id: string): ZoneRules | undefined => {
+    if (zonesAt !== calendar.length) {
+      zonesAt = calendar.length;
+      blocks = zoneBlocks(calendar);
+      zones = new Map();
+    }
+    if (!zones.has(id)) {
+      const block = blocks.find(z => z.id === id);
+      zones.set(id, block ? readZoneRules(block.lines) : null);
+    }
+    return zones.get(id) ?? undefined;
+  };
+  let cur: (Partial<CalEvent> & { keep: EventKeep; raw: string[]; recurrence: string; movedFrom?: string; cancelled?: boolean; ruleText?: string; untilAt?: number; endStamp?: { date: string; time: string }; duration?: string; zoneLost?: boolean }) | null = null;
   // Inner parts (an event's alarms; the calendar's time zones) are kept whole, line for line.
   let depth = 0;
   let inCalendar = false;
@@ -316,6 +448,7 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
         keep.was = { date: e.date, start: e.start, end: e.end, endDate: e.endDate ?? '', repeat: e.repeat, count: e.count ?? 0, until: e.until ?? '', where: e.where ?? '' };
         e.keep = keep;
         events.push(e);
+        if (cur.zoneLost) zoneLost.add(e);
         if (cur.movedFrom) moved.push({ uid: keep.uid, day: cur.movedFrom });
         else if (!cur.recurrence && keep.rule.length && !series.has(keep.uid)) series.set(keep.uid, keep);
       } else unread.push(['BEGIN:VEVENT', ...cur.raw]);
@@ -328,11 +461,12 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
       else if (line.name === 'SUMMARY') cur.title = unescapeValue(line.value).slice(0, 500);
       else if (line.name === 'DESCRIPTION') cur.notes = unescapeValue(line.value).slice(0, 20000);
       else if (line.name === 'DTSTART') {
-        const s = parseStamp(line);
+        const s = parseStamp(line, zoneRules);
         if (s) [cur.date, cur.start] = [s.date, s.time];
         if (s?.zone) cur.keep.zone = s.zone;
+        cur.zoneLost = !!s?.lost;
       } else if (line.name === 'DTEND') {
-        cur.endStamp = parseStamp(line) ?? undefined;
+        cur.endStamp = parseStamp(line, zoneRules) ?? undefined;
       } else if (line.name === 'DURATION') {
         cur.duration = line.value;
       } else if (line.name === 'RRULE') {
@@ -357,11 +491,11 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
       if (line.name === 'STATUS' && line.value.trim().toUpperCase() === 'CANCELLED') cur.cancelled = true;
       if (line.name === 'RECURRENCE-ID') {
         cur.recurrence = line.value.trim().slice(0, 40);
-        cur.movedFrom = parseStamp(line)?.date;
+        cur.movedFrom = parseStamp(line, zoneRules)?.date;
       }
       if (line.name === 'EXDATE') {
         for (const value of line.value.split(',').slice(0, 1000)) {
-          const day = parseStamp({ ...line, value })?.date;
+          const day = parseStamp({ ...line, value }, zoneRules)?.date;
           if (day) (cur.keep.skip ??= []).push(day);
         }
       }
@@ -377,7 +511,7 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
     const keep = series.get(m.uid);
     if (keep) (keep.skip ??= []).push(m.day);
   }
-  return { events, calendar, unread };
+  return { events, calendar, unread, zoneLost };
 }
 
 /**
@@ -597,7 +731,7 @@ function showingOn(e: CalEvent, day: string): { n: number; at?: number } | null 
     return { n, at: new Date(Y, M - 1, D, h, mi).getTime() };
   }
   const [h, mi] = zone.time.split(':').map(Number);
-  const at = (source: string) => { const [y, mo, d] = source.split('-').map(Number); return zoneToUtc(y, mo, d, h, mi, zone.name); };
+  const at = (source: string) => { const [y, mo, d] = source.split('-').map(Number); return zoneToUtc(y, mo, d, h, mi, zone.name, zone.rules); };
   if (day === e.date) return { n: 0, at: at(zone.date) ?? undefined };
   if (e.repeat === 'none' || day < e.date) return null;
   // The zone's day is the first showing's day there, moved as this day is from the first here; a daylight-saving
@@ -702,7 +836,7 @@ const MAX_SPAN_DAYS = 366;
 
 /** The showing of the event on this day, as it shows: one that starts then, or one that began earlier and runs into it
  *  (past midnight, or over several days); null when none. */
-function shownOn(e: CalEvent, day: string): CalEvent | null {
+function shownOn(e: CalEvent, day: string, here: string): CalEvent | null {
   if (occursOn(e, day)) return placedOn(e, day);
   if (day <= e.date) return null;
   if (e.repeat === 'none') {
@@ -714,23 +848,59 @@ function shownOn(e: CalEvent, day: string): CalEvent | null {
   const zoned = !!ruleNow(e).zone && !!e.end;
   if (!e.endDate && !zoned) return null;
   const span = Math.min(MAX_SPAN_DAYS, (e.endDate ? daysBetween(e.date, e.endDate) : 0) + (zoned ? 1 : 0));
-  for (let back = 1; back <= span; back++) {
-    const from = addDays(day, -back);
-    if (from < e.date) break;
-    if (!occursOn(e, from)) continue;
-    const shown = placedOn(e, from);
-    if (!shown.endDate) continue;
-    // Ending on the stroke of midnight is not a showing on that day.
-    const last = shown.start && shown.end === '00:00' ? addDays(shown.endDate, -1) : shown.endDate;
-    if (day <= last) return shown;
-  }
-  return null;
+  return runningInto(e, day, span, here) ?? null;
 }
+
+/** How many days each block of showings worked out at once covers. */
+const BLOCK_DAYS = 64;
+/** The showings of a repeat that run into the days of a block, by block, for each event; worked out again when the
+ *  event (or the time zone here) is not as it was. */
+const RUNNING = new WeakMap<CalEvent, { sig: string; blocks: Map<number, Map<string, CalEvent>> }>();
+
+/**
+ * The showing of a repeat that began on one of the `span` days before `day` and runs into it: the latest such, as
+ * looking back day by day finds first. Worked out for a block of days at once, in one pass over the days that can start
+ * one, and kept: a month drawn asks about each of its 42 days, and looking back a term's length from each, for each of
+ * a club calendar's events, froze the page.
+ */
+function runningInto(e: CalEvent, day: string, span: number, here: string): CalEvent | undefined {
+  const sig = [here, span, e.date, e.start, e.end, e.endDate, e.repeat, e.count, e.until, e.cancelled, e.keep?.skip?.length].join('|');
+  let kept = RUNNING.get(e);
+  if (!kept || kept.sig !== sig) RUNNING.set(e, (kept = { sig, blocks: new Map() }));
+  const block = Math.floor(daysBetween('2000-01-01', day) / BLOCK_DAYS);
+  let shown = kept.blocks.get(block);
+  if (!shown) {
+    shown = new Map();
+    const first = addDays('2000-01-01', block * BLOCK_DAYS);
+    const last = addDays(first, BLOCK_DAYS - 1);
+    // Every day that can start a showing running into the block: from `span` days before it to its last day but one.
+    let from = addDays(first, -span);
+    if (from < e.date) from = e.date;
+    for (let start = from; start < last; start = addDays(start, 1)) {
+      if (!occursOn(e, start)) continue;
+      const s = placedOn(e, start);
+      if (!s.endDate) continue;
+      // Ending on the stroke of midnight is not a showing on that day.
+      const end = s.start && s.end === '00:00' ? addDays(s.endDate, -1) : s.endDate;
+      const reach = addDays(start, span);
+      const to = end < reach ? end : reach;
+      // A later start overwrites an earlier one: the nearest showing back is the one shown.
+      for (let d = addDays(start, 1) < first ? first : addDays(start, 1); d <= to && d <= last; d = addDays(d, 1)) shown.set(d, s);
+    }
+    if (kept.blocks.size >= 8) kept.blocks.delete(kept.blocks.keys().next().value!);
+    kept.blocks.set(block, shown);
+  }
+  return shown.get(day);
+}
+
+/** This computer's time zone, which every day's showings depend on. */
+const zoneHere = () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? '';
 
 /** The events to show on a day of the month grid and its list: with those that began earlier and run into it. (eventsOn
  *  gives only what starts that day: reminders and the Panel count from the start.) */
 export function eventsShownOn(events: CalEvent[], day: string): CalEvent[] {
-  return events.map(e => shownOn(e, day)).filter((e): e is CalEvent => e !== null).sort((a, b) => (a.start || '').localeCompare(b.start || '') || a.title.localeCompare(b.title));
+  const here = zoneHere();
+  return events.map(e => shownOn(e, day, here)).filter((e): e is CalEvent => e !== null).sort((a, b) => (a.start || '').localeCompare(b.start || '') || a.title.localeCompare(b.title));
 }
 
 /** When the reminder for this event's showing on `day` is due, in ms since 1970 (local time); null if none. Counted back
@@ -814,6 +984,9 @@ export interface ImportReport {
   already: number;
   /** What was not brought in, and why, with how many of each. */
   leftOut: Array<{ why: string; count: number }>;
+  /** Added, but with a start in a time zone neither this computer nor the file describes: shown at the time written, as
+   *  this computer's time. Absent when none. */
+  zoneUnknown?: number;
 }
 
 /**
@@ -831,6 +1004,7 @@ export function importEvents(existing: CalEvent[], text: string): { list: CalEve
   let added = 0;
   let already = 0;
   let cancelled = 0;
+  let zoneUnknown = 0;
   for (const e of read.events) {
     // A cancelled showing of a repeat (it has a RECURRENCE-ID) is part of the repeat: it keeps that day empty.
     if (e.cancelled && !e.uid.includes('#')) {
@@ -843,6 +1017,7 @@ export function importEvents(existing: CalEvent[], text: string): { list: CalEve
     }
     have.add(e.uid);
     if (e.keep) e.keep = { ...e.keep, calendar: zones };
+    if (read.zoneLost.has(e)) zoneUnknown++;
     list.push(e);
     added++;
   }
@@ -855,7 +1030,7 @@ export function importEvents(existing: CalEvent[], text: string): { list: CalEve
     const [one, many] = kinds[kind] ?? ['other item', 'other items'];
     leftOut.push({ why: `${count === 1 ? `it is a ${one}` : `they are ${many}`}, not calendar events`, count });
   }
-  return { list, report: { added, already, leftOut } };
+  return { list, report: zoneUnknown ? { added, already, leftOut, zoneUnknown } : { added, already, leftOut } };
 }
 
 /** How many of each part besides events and time zones a calendar file holds at its top level (to-dos and the like). */
@@ -878,5 +1053,9 @@ export function importSummary(r: ImportReport): string[] {
   const out = [r.added ? `${n(r.added, 'event')} added.` : 'No events added.'];
   if (r.already) out.push(`${n(r.already, 'event was', 'events were')} already in your calendar, so ${r.already === 1 ? 'it was' : 'they were'} left as ${r.already === 1 ? 'it is' : 'they are'}.`);
   for (const x of r.leftOut) out.push(`${n(x.count, 'item')} left out: ${x.why}.`);
+  if (r.zoneUnknown) {
+    const one = r.zoneUnknown === 1;
+    out.push(`${n(r.zoneUnknown, 'event')} ${one ? 'names' : 'name'} a time zone this calendar does not know, so ${one ? 'its time is' : 'their times are'} shown as written, in your own time zone. Check ${one ? 'it' : 'them'} against the calendar ${one ? 'it' : 'they'} came from.`);
+  }
   return out;
 }

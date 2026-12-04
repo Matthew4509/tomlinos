@@ -175,7 +175,8 @@ export function parseSession(raw: unknown): SessionData {
   }
 
   if (THEMES.some(t => t.id === raw.theme)) session.theme = raw.theme as Theme;
-  if (typeof raw.remindedUntil === 'number' && Number.isFinite(raw.remindedUntil) && raw.remindedUntil >= 0) session.remindedUntil = raw.remindedUntil;
+  // A mark dated ahead (beyond a minute) would silence every reminder until then: taken as none.
+  if (typeof raw.remindedUntil === 'number' && Number.isFinite(raw.remindedUntil) && raw.remindedUntil >= 0 && raw.remindedUntil <= Date.now() + 60000) session.remindedUntil = raw.remindedUntil;
 
   if (isObject(raw.icons)) {
     for (const [id, cell] of Object.entries(raw.icons).slice(0, MAX_ICONS)) {
