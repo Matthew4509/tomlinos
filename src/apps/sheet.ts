@@ -7,7 +7,7 @@
 // Find and Replace is a panel over the grid; the filter's ▾ opens a list of values; charts float over the cells.
 import { css, h, on } from '../core/dom.ts';
 import { formatSize } from '../core/format.ts';
-import { baseName, joinPath, nameKey, parentPath, splitExtension, uniqueName } from '../fs/names.ts';
+import { baseName, joinPath, parentPath, splitExtension, uniqueName } from '../fs/names.ts';
 import type { MenuItem } from '../shell/menu.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
 import type { AppDef } from '../shell/types.ts';
@@ -65,7 +65,7 @@ const CELL_STYLES: Array<{ label: string; look: CellStyle }> = [
   { label: '20% Accent 2 (pale orange)', look: { fill: '#fce4d6' } },
   { label: '20% Accent 6 (pale green)', look: { fill: '#e2efda' } },
 ];
-import { saveOver } from '../shell/savefile.ts';
+import { createDocWindow } from '../shell/docwindow.ts';
 import { createRecovery } from '../shell/recovery.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 
@@ -1512,133 +1512,87 @@ export const sheetApp: AppDef = {
       return saveXlsx(wb);
     };
 
-    // One save at a time: a second Ctrl+S waits for the first to finish, so it sees the file as the first left it
-    // instead of taking it for a change made somewhere else.
-    let saveQueue: Promise<unknown> = Promise.resolve();
-    function save(): Promise<boolean> {
-      const run = saveQueue.then(saveNow, saveNow);
-      saveQueue = run.catch(() => false);
-      return run;
-    }
-
-    async function saveNow(): Promise<boolean> {
-      if (!grid.commit()) return false;
-      if (!path) return saveAs();
-      // Saving over an Excel file would take out of it what this spreadsheet left out when opening it: asked first.
-      // Formulas that only give a different answer here are saved as formulas, so they alone do not ask.
-      const parts = kind === 'xlsx' && lost ? saveOverLosses(lost) : null;
-      if (parts) {
+    /** The kind the save on its way writes: the window's own for Save, the one chosen for Save as. */
+    let writeAs: 'sheet' | 'xlsx' = 'sheet';
+    // The workbook's file, and Save and Save as one at a time (shell/docwindow.ts): a second Ctrl+S, or a Save as,
+    // waits for the save on its way, so it sees the file as that one left it instead of taking it for a change made
+    // somewhere else.
+    const file = createDocWindow<{ bytes: Uint8Array; version: number; as: 'sheet' | 'xlsx' }>(shell, {
+      prepare: async asNew => {
+        if (!grid.commit()) return false;
+        if (asNew) return true;
+        writeAs = kind;
+        // Saving over an Excel file would take out of it what this spreadsheet left out when opening it: asked first.
+        // Formulas that only give a different answer here are saved as formulas, so they alone do not ask.
+        const parts = kind === 'xlsx' && lost ? saveOverLosses(lost) : null;
+        if (!parts) return true;
         const answer = await shell.dialogs.ask<'copy' | 'over' | null>({
           title: `Save over “${label}”?`,
           text: `When it was opened, some parts of this Excel file were left out (${parts}). Saving over the file takes them out of it for good.`,
           buttons: [{ label: 'Save a copy', value: 'copy', primary: true }, { label: 'Save over it', value: 'over', danger: true }, { label: 'Cancel', value: null }],
           cancel: null,
         });
-        if (answer === null) return false;
-        if (answer === 'copy') return saveAs();
-      }
-      try {
-        // The version is taken with the bytes: a change made while the save is on its way stays unsaved.
+        return answer === null ? false : answer === 'copy' ? 'saveAs' : true;
+      },
+      // The version is taken with the bytes: a change made while the save is on its way stays unsaved.
+      snapshot: async () => {
+        const as = writeAs;
         const version = wb.version;
-        const entry = await saveOver(shell, path, await fileBytes(kind), loadedId);
-        if (!entry) return false;
-        loadedId = entry.id;
-        savedVersion = version;
-        lost = null;
-        refresh();
-        shell.native?.remember(path);
-        shell.toast(`Saved “${entry.name}”.`);
-        return true;
-      } catch (error) {
-        await shell.report('Could not save', error);
-        return false;
-      }
-    }
-
-    async function saveAs(): Promise<boolean> {
-      if (!grid.commit()) return false;
-      if (shell.native) return saveAsNative(shell.native);
-      const asExcel = kind === 'xlsx' || /\.xls[xm]?$/i.test(label);
-      const target = await pickSave(shell, {
-        title: 'Save as',
-        folder: path ? parentPath(path) : '/Documents',
-        name: `${baseLabel()}.${asExcel ? 'xlsx' : 'sheet'}`,
-        ok: 'Save',
-        types: SAVE_TYPES,
-      });
-      if (!target) return false;
-      // The ending chooses the kind: .xlsx is an Excel workbook, .csv the active sheet's cells, anything else this
-      // spreadsheet's own .sheet file.
-      let { path: to, replace } = target;
-      if (!/\.(sheet|xlsx|csv)$/i.test(to)) {
-        to = `${to}.sheet`;
-        replace = false;
-      }
-      const write = (bytes: Uint8Array) => shell.fs.writeFile(to, bytes, replace ? {} : { mustBeNew: true });
-      if (/\.csv$/i.test(to)) {
-        // A CSV holds one sheet's values: it is saved as a copy, and this window keeps the whole spreadsheet as it was.
-        try {
-          const entry = await write(csvBytes());
-          shell.toast(`Saved the sheet “${wb.sheets[wb.active].name}” as “${entry.name}”. A CSV keeps only one sheet's values, so the spreadsheet itself is not saved.`);
-        } catch (error) {
-          await shell.report('Could not save', error);
-        }
-        return false;
-      }
-      const as = /\.xlsx$/i.test(to) ? 'xlsx' : 'sheet';
-      // Save as onto this window's own file, same kind, is a Save: it asks first about the parts an Excel file loses
-      // and about a copy changed somewhere else.
-      if (replace && path && as === kind && nameKey(to) === nameKey(path)) return saveNow();
-      try {
-        const version = wb.version;
-        const entry = await write(await fileBytes(as));
-        path = to;
-        app.setPath?.(path);
+        return { as, version, bytes: await fileBytes(as) };
+      },
+      saved: (snap, entry) => {
         label = entry.name;
-        loadedId = entry.id;
-        savedVersion = version;
-        kind = as;
+        savedVersion = snap.version;
+        kind = snap.as;
         lost = null;
         refresh();
-        shell.toast(`Saved “${entry.name}”.`);
-        return true;
-      } catch (error) {
-        await shell.report('Could not save', error);
-        return false;
-      }
-    }
+        if (path) shell.native?.remember(path);
+      },
+      moved: p => {
+        path = p;
+        if (p) app.setPath?.(p);
+      },
+      pickTarget: async () => {
+        const asExcel = kind === 'xlsx' || /\.xls[xm]?$/i.test(label);
+        const name = `${baseLabel()}.${asExcel ? 'xlsx' : 'sheet'}`;
+        if (shell.native) {
+          // The computer's own Save box asks before replacing a file, so the write may replace one.
+          const chosen = await shell.native.pickSave(path ? joinPath(parentPath(path), name) : name, asExcel ? 'xlsx' : 'sheet');
+          if (chosen === null) return null;
+          writeAs = /\.xlsx$/i.test(chosen) ? 'xlsx' : 'sheet';
+          return { path: chosen, replace: true };
+        }
+        const target = await pickSave(shell, { title: 'Save as', folder: path ? parentPath(path) : '/Documents', name, ok: 'Save', types: SAVE_TYPES });
+        if (!target) return null;
+        // The ending chooses the kind: .xlsx is an Excel workbook, .csv the active sheet's cells, anything else this
+        // spreadsheet's own .sheet file.
+        let { path: to, replace } = target;
+        if (!/\.(sheet|xlsx|csv)$/i.test(to)) {
+          to = `${to}.sheet`;
+          replace = false;
+        }
+        if (/\.csv$/i.test(to)) {
+          // A CSV holds one sheet's values: it is saved as a copy, and this window keeps the whole spreadsheet as it was.
+          try {
+            const entry = await shell.fs.writeFile(to, csvBytes(), replace ? {} : { mustBeNew: true });
+            shell.toast(`Saved the sheet “${wb.sheets[wb.active].name}” as “${entry.name}”. A CSV keeps only one sheet's values, so the spreadsheet itself is not saved.`);
+          } catch (error) {
+            await shell.report('Could not save', error);
+          }
+          return null;
+        }
+        writeAs = /\.xlsx$/i.test(to) ? 'xlsx' : 'sheet';
+        return { path: to, replace };
+      },
+    });
+    if (path) file.open(path, loadedId);
+    const save = () => file.save();
+    const saveAs = () => file.saveAs();
 
     /** Opens a spreadsheet chosen in the desktop's Open window, in a window of its own. */
     async function openPicked(): Promise<void> {
       const chosen = await pickFile(shell, { title: 'Open', folder: path ? parentPath(path) : '/Documents', ok: 'Open', types: OPEN_TYPES });
       if (chosen) await shell.openPath(chosen);
-    }
-
-    /** Save as through the computer's own Save box: it asks before replacing a file, so the write may replace one. */
-    async function saveAsNative(native: NativeHost): Promise<boolean> {
-      const asExcel = kind === 'xlsx' || /\.xls[xm]?$/i.test(label);
-      const name = `${baseLabel()}.${asExcel ? 'xlsx' : 'sheet'}`;
-      const chosen = await native.pickSave(path ? joinPath(parentPath(path), name) : name, asExcel ? 'xlsx' : 'sheet');
-      if (chosen === null) return false;
-      const as = /\.xlsx$/i.test(chosen) ? 'xlsx' : 'sheet';
-      try {
-        const version = wb.version;
-        const entry = await shell.fs.writeFile(chosen, await fileBytes(as));
-        path = chosen;
-        app.setPath?.(path);
-        label = entry.name;
-        loadedId = entry.id;
-        savedVersion = version;
-        kind = as;
-        lost = null;
-        refresh();
-        native.remember(chosen);
-        shell.toast(`Saved “${entry.name}”.`);
-        return true;
-      } catch (error) {
-        await shell.report('Could not save', error);
-        return false;
-      }
     }
 
     /** Any workbook from the computer (.xlsx, .xlsm, .sheet, .csv...), through its own Open box. */

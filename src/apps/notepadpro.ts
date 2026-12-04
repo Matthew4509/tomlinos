@@ -17,7 +17,7 @@ import { probeOf, searchGuard } from './notepadpro/searchguard.ts';
 import { langById, langFor, LANGS, type Bundle } from './notepadpro/languages.ts';
 import { renderMarkdown, toDom, type MarkdownParser } from './notepadpro/markdown.ts';
 import { APPS } from './catalog.ts';
-import { saveOver } from '../shell/savefile.ts';
+import { createDocWindow, type DocWindow } from '../shell/docwindow.ts';
 import { classicBar } from '../shell/menubar.ts';
 import { helpMenu } from './classic-menus.ts';
 
@@ -112,8 +112,8 @@ interface Doc {
   savedMixed: boolean;
   /** The bytes may not be text (opened anyway after a warning): the first save asks before writing them back. */
   odd: CodeFile['odd'];
-  /** The id of the copy opened or last saved (every save makes a new one), so a save replaces only that copy. */
-  fileId: string;
+  /** Its file (the id of the copy opened or last saved, so a save replaces only that copy) and its saves, one at a time. */
+  file: DocWindow;
   lang: string;
   tab: HTMLElement;
 }
@@ -527,7 +527,25 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     const { eol, bom, mixed, odd } = file;
     const lang = langFor(name).id;
     const state = cm.EditorState.create({ doc: file.text, extensions: extensions(lang) });
-    const d: Doc = { id: nextId++, path, name, state, saved: state.doc, eol, savedEol: eol, bom, mixed, savedMixed: !!mixed, odd, fileId, lang, tab: null as unknown as HTMLElement };
+    const d: Doc = { id: nextId++, path, name, state, saved: state.doc, eol, savedEol: eol, bom, mixed, savedMixed: !!mixed, odd, file: null as unknown as DocWindow, lang, tab: null as unknown as HTMLElement };
+    d.file = createDocWindow(shell, {
+      // Taken when a save starts, from this tab: typing (or switching tabs) while it is on its way does not count as saved.
+      snapshot: () => snapshot(d),
+      saved: (snap, entry) => {
+        d.name = entry.name;
+        const kind = langFor(entry.name).id;
+        if (kind !== d.lang && d === active) setLang(kind);
+        markSaved(d, snap);
+        labelTab(d);
+      },
+      moved: p => void (d.path = p),
+      prepare: () => oddSaveOk(d),
+      pickTarget: async () => {
+        const target = await pickSave(shell, { title: 'Save as', folder: d.path ? parentPath(d.path) : '/Documents', name: d.name, types: CODE_TYPES });
+        return target ? { path: target.path, replace: target.replace } : null;
+      },
+    });
+    if (path) d.file.open(path, fileId);
     d.tab = makeTab(d);
     docs.push(d);
     tabs.append(d.tab);
@@ -629,39 +647,13 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   };
   type Snapshot = ReturnType<typeof snapshot>;
 
-  async function saveAs(): Promise<boolean> {
-    const d = active;
-    if (!d) return false;
-    const target = await pickSave(shell, { title: 'Save as', folder: d.path ? parentPath(d.path) : '/Documents', name: d.name, types: CODE_TYPES });
-    if (!target) return false;
-    if (!(await oddSaveOk(d))) return false;
-    try {
-      const snap = snapshot(d);
-      const entry = await shell.fs.writeFile(target.path, snap.bytes, target.replace ? {} : { mustBeNew: true });
-      d.path = target.path;
-      d.name = entry.name;
-      d.fileId = entry.id;
-      const lang = langFor(entry.name).id;
-      if (lang !== d.lang && d === active) setLang(lang);
-      markSaved(d, snap);
-      labelTab(d);
-      shell.toast(`Saved “${entry.name}”.`);
-      return true;
-    } catch (error) {
-      await shell.report('Could not save', error);
-      return false;
-    }
+  function saveAs(): Promise<boolean> {
+    return active ? active.file.saveAs() : Promise.resolve(false);
   }
 
-  /** One save per tab at a time: a second Save waits for the first, so it replaces the copy the first one made. */
-  const saving = new Map<Doc, Promise<boolean>>();
+  /** One save per tab at a time (shell/docwindow.ts): a second Save waits for the first, so it replaces the copy the first one made. */
   function save(): Promise<boolean> {
-    const d = active;
-    if (!d) return Promise.resolve(false);
-    const next = (saving.get(d) ?? Promise.resolve(true)).then(() => saveDoc(d), () => saveDoc(d));
-    saving.set(d, next);
-    void next.finally(() => saving.get(d) === next && saving.delete(d));
-    return next;
+    return active ? active.file.save() : Promise.resolve(false);
   }
   // Save on closing the window: every tab with changes, each shown as it is saved; one not saved keeps the window open.
   app.onSave?.(async () => {
@@ -672,23 +664,6 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     }
     return true;
   });
-
-  async function saveDoc(d: Doc): Promise<boolean> {
-    if (!d.path) return d === active ? saveAs() : false;
-    if (!(await oddSaveOk(d))) return false;
-    try {
-      const snap = snapshot(d);
-      const entry = await saveOver(shell, d.path, snap.bytes, d.fileId);
-      if (!entry) return false;
-      d.fileId = entry.id;
-      markSaved(d, snap);
-      shell.toast(`Saved “${entry.name}”.`);
-      return true;
-    } catch (error) {
-      await shell.report('Could not save', error);
-      return false;
-    }
-  }
 
   function markSaved(d: Doc, snap: Snapshot) {
     d.saved = snap.doc;

@@ -6,7 +6,7 @@
 // The app id stays "editor" so file types, the Terminal's "nano file" and saved sessions keep working.
 import { h, on } from '../core/dom.ts';
 import { formatSize } from '../core/format.ts';
-import { baseName, nameKey, parentPath } from '../fs/names.ts';
+import { baseName, parentPath } from '../fs/names.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef } from '../shell/types.ts';
 import {
@@ -14,7 +14,7 @@ import {
   replaceAll, sameMatch, toBox, toFile, withEndings, type Encoding, type Eol,
 } from './notepad/text.ts';
 import { APPS } from './catalog.ts';
-import { saveOver } from '../shell/savefile.ts';
+import { createDocWindow } from '../shell/docwindow.ts';
 import { classicBar } from '../shell/menubar.ts';
 import { describeError } from '../shell/dialogs.ts';
 import { helpMenu, textBoxEdits } from './classic-menus.ts';
@@ -42,6 +42,7 @@ export const editorApp: AppDef = {
   async launch(app, arg) {
     const shell = app.shell;
     let path: string | null = arg ?? null;
+    /** The id of the copy read when the window opened its file (handed to the document plumbing below). */
     let loadedId = '';
     let saved = '';
     let eol: Eol = '\n';
@@ -224,8 +225,7 @@ export const editorApp: AppDef = {
       const ends = mixed ? keptEndings(text, mixed.text, mixed.ends, eol) : null;
       return { text, eol, ends, bytes: encodeFile(ends ? withEndings(text, ends, eol) : toFile(text, eol), encoding, bom) };
     };
-    const markSaved = (id: string, snap: { text: string; eol: Eol; ends: Eol[] | null }) => {
-      loadedId = id;
+    const markSaved = (snap: { text: string; eol: Eol; ends: Eol[] | null }) => {
       saved = snap.text;
       savedEol = snap.eol;
       // The endings just written are the file's own now (a line typed in the middle has the main kind).
@@ -248,22 +248,6 @@ export const editorApp: AppDef = {
       return true;
     }
 
-    // One save at a time: a second Save while the first is on its way waits for it (so it replaces the copy the first one
-    // made), and a second Save while the Save as box is up does nothing.
-    let busy: Promise<boolean> | null = null;
-    let naming = false;
-    const once = (run: () => Promise<boolean>): Promise<boolean> => {
-      if (naming) return busy ?? Promise.resolve(false);
-      const next = (busy ?? Promise.resolve(true)).then(run, run);
-      busy = next;
-      void next.finally(() => busy === next && (busy = null));
-      return next;
-    };
-    // A window whose file was not opened has no text to save: saving would write an empty box over the file.
-    const saveAs = () => (usable ? once(saveAsNow) : Promise.resolve(false));
-    const save = () => (usable ? once(() => (path ? saveNow() : saveAsNow())) : Promise.resolve(false));
-    app.onSave?.(save);
-
     /** Says so, before anything is written or a name asked for, when the text is more than Light Notes opens. */
     async function tooBig(bytes: number): Promise<boolean> {
       if (bytes <= MAX_TEXT_BYTES) return false;
@@ -271,51 +255,33 @@ export const editorApp: AppDef = {
       return true;
     }
 
-    async function saveAsNow(): Promise<boolean> {
-      if (!(await encodingFits())) return false;
-      if (await tooBig(snapshot().bytes.length)) return false;
-      naming = true;
-      const target = await pickSave(shell, {
-        title: 'Save as',
-        folder: path ? parentPath(path) : '/Documents',
-        name: path ? baseName(path) : 'Untitled.txt',
-        ok: 'Save',
-        types: SAVE_TYPES,
-      }).finally(() => (naming = false));
-      if (!target) return false;
-      // Save as onto this window's own file is a Save: it asks first when the file was changed somewhere else.
-      if (path && target.replace && nameKey(target.path) === nameKey(path)) return saveNow();
-      try {
-        const snap = snapshot();
-        if (await tooBig(snap.bytes.length)) return false;
-        const entry = await shell.fs.writeFile(target.path, snap.bytes, target.replace ? {} : { mustBeNew: true });
-        path = target.path;
-        app.setPath?.(path);
-        markSaved(entry.id, snap);
-        shell.toast(`Saved “${entry.name}”.`);
-        return true;
-      } catch (error) {
-        await shell.report('Could not save', error);
-        return false;
-      }
-    }
-
-    async function saveNow(): Promise<boolean> {
-      if (!path) return saveAsNow();
-      if (!(await encodingFits())) return false;
-      try {
-        const snap = snapshot();
-        if (await tooBig(snap.bytes.length)) return false;
-        const entry = await saveOver(shell, path, snap.bytes, loadedId);
-        if (!entry) return false;
-        markSaved(entry.id, snap);
-        shell.toast(`Saved “${entry.name}”.`);
-        return true;
-      } catch (error) {
-        await shell.report('Could not save', error);
-        return false;
-      }
-    }
+    // The file this window has open, and its Save and Save as (shell/docwindow.ts): one save at a time, so a second Save
+    // waits for the first (and replaces the copy it made), and a Save while the Save as box is up is that same save.
+    const file = createDocWindow(shell, {
+      snapshot,
+      saved: snap => markSaved(snap),
+      moved: p => {
+        path = p;
+        if (p) app.setPath?.(p);
+      },
+      prepare: async () => (await encodingFits()) && !(await tooBig(snapshot().bytes.length)),
+      check: async snap => !(await tooBig(snap.bytes.length)),
+      pickTarget: async () => {
+        const target = await pickSave(shell, {
+          title: 'Save as',
+          folder: path ? parentPath(path) : '/Documents',
+          name: path ? baseName(path) : 'Untitled.txt',
+          ok: 'Save',
+          types: SAVE_TYPES,
+        });
+        return target ? { path: target.path, replace: target.replace } : null;
+      },
+    });
+    if (usable && path && loadedId) file.open(path, loadedId);
+    // A window whose file was not opened has no text to save: saving would write an empty box over the file.
+    const saveAs = () => (usable ? file.saveAs() : Promise.resolve(false));
+    const save = () => (usable ? file.save() : Promise.resolve(false));
+    app.onSave?.(save);
 
     async function openPicked(): Promise<void> {
       const picked = await pickFile(shell, { title: 'Open', folder: path ? parentPath(path) : '/Documents', ok: 'Open', types: OPEN_TYPES });

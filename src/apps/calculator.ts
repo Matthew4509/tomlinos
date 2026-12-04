@@ -12,7 +12,7 @@ import { baseName, parentPath, uniqueName } from '../fs/names.ts';
 import { pickFile, pickSave } from '../shell/filepicker.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
-import { saveOver } from '../shell/savefile.ts';
+import { createDocWindow } from '../shell/docwindow.ts';
 import { classicBar } from '../shell/menubar.ts';
 import { helpMenu } from './classic-menus.ts';
 import {
@@ -40,8 +40,6 @@ export const calculatorApp: AppDef = {
     // What counts as a change: everything but the row count, which follows the window's height (opening or Extend is not an edit).
     const content = () => JSON.stringify({ ...data, rows: 0 });
     let savedJson = content();
-    let path: string | null = null;
-    let loadedId = '';
     let selected: string | null = null;
     /** Making a sum. `chain` is set when it was started by a "=" cell's own + − × ÷ button: the operation for the
      *  next cell clicked. */
@@ -77,6 +75,7 @@ export const calculatorApp: AppDef = {
     const cells = new Map<string, HTMLElement>();
     const dirty = () => content() !== savedJson;
     const title = () => {
+      const path = file.path;
       app.setTitle(path ? `${baseName(path)} - Calculator` : 'Calculator');
       app.setDirty(dirty());
     };
@@ -426,70 +425,51 @@ export const calculatorApp: AppDef = {
     // ---- Files ----
     // What a save writes, taken when the save starts: a change made while it is on its way stays unsaved.
     const snapshot = () => ({ json: content(), bytes: new TextEncoder().encode(JSON.stringify(data, null, 1)) });
-    const markSaved = (id: string, snap: { json: string }) => {
-      loadedId = id;
-      savedJson = snap.json;
-      title();
-    };
-
-    async function saveAs(): Promise<boolean> {
-      const folder = path ? parentPath(path) : '/Documents';
-      let taken: string[] = [];
-      try {
-        taken = (await shell.fs.list(folder, true)).map(e => e.name);
-      } catch {
-        // Saving will say what is wrong.
-      }
-      const chosen = await pickSave(shell, {
-        title: 'Save sheet as',
-        folder,
-        name: uniqueName(path ? baseName(path) : 'Sums.calc', taken),
-        ok: 'Save',
-        types: [{ label: 'Calculator sheet', ext: ['calc'] }],
-      });
-      if (!chosen) return false;
-      // The window gives the path the .calc ending; added here only if it ever comes back without one.
-      const target = /\.calc$/i.test(chosen.path) ? chosen.path : `${chosen.path}.calc`;
-      try {
-        const snap = snapshot();
+    /** Which file this window has open, and its Save and Save as (one at a time; a sheet opened meanwhile is left alone). */
+    const file = createDocWindow(shell, {
+      snapshot,
+      saved: snap => {
+        savedJson = snap.json;
+        title();
+      },
+      moved: p => {
+        if (p) app.setPath?.(p);
+      },
+      pickTarget: async () => {
+        const path = file.path;
+        const folder = path ? parentPath(path) : '/Documents';
+        let taken: string[] = [];
+        try {
+          taken = (await shell.fs.list(folder, true)).map(e => e.name);
+        } catch {
+          // Saving will say what is wrong.
+        }
+        const chosen = await pickSave(shell, {
+          title: 'Save sheet as',
+          folder,
+          name: uniqueName(path ? baseName(path) : 'Sums.calc', taken),
+          ok: 'Save',
+          types: [{ label: 'Calculator sheet', ext: ['calc'] }],
+        });
+        if (!chosen) return null;
+        // The window gives the path the .calc ending; added here only if it ever comes back without one.
+        const target = /\.calc$/i.test(chosen.path) ? chosen.path : `${chosen.path}.calc`;
         const replace = target === chosen.path ? chosen.replace : !!(await shell.fs.stat(target).catch(() => null));
-        if (replace && target !== chosen.path && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return false;
-        const entry = await shell.fs.writeFile(target, snap.bytes, replace ? {} : { mustBeNew: true });
-        path = target;
-        app.setPath?.(path);
-        markSaved(entry.id, snap);
-        shell.toast(`Saved “${entry.name}”.`);
-        return true;
-      } catch (error) {
-        await shell.report('Could not save', error);
-        return false;
-      }
-    }
-
-    async function save(): Promise<boolean> {
-      if (!path) return saveAs();
-      try {
-        const snap = snapshot();
-        const entry = await saveOver(shell, path, snap.bytes, loadedId);
-        if (!entry) return false;
-        markSaved(entry.id, snap);
-        shell.toast(`Saved “${entry.name}”.`);
-        return true;
-      } catch (error) {
-        await shell.report('Could not save', error);
-        return false;
-      }
-    }
+        if (replace && target !== chosen.path && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return null;
+        return { path: target, replace };
+      },
+    });
+    const saveAs = () => file.saveAs();
+    const save = () => file.save();
 
     /** Reads a .calc file into this window. False (after saying why) when it cannot be read. */
-    async function load(file: string, fresh: boolean): Promise<boolean> {
+    async function load(name: string, fresh: boolean): Promise<boolean> {
       try {
-        const entry = await shell.fs.stat(file);
+        const entry = await shell.fs.stat(name);
         if (!entry || entry.kind !== 'file') throw new Error('gone');
         if (entry.size > MAX_FILE) throw new SyntaxError('too big');
-        data = parseSheet(new TextDecoder().decode(await shell.fs.readFile(file)));
-        path = file;
-        loadedId = entry.id;
+        data = parseSheet(new TextDecoder().decode(await shell.fs.readFile(name)));
+        file.open(name, entry.id);
         savedJson = content();
         return true;
       } catch (error) {
@@ -505,7 +485,7 @@ export const calculatorApp: AppDef = {
     async function openSheet(): Promise<void> {
       const chosen = await pickFile(shell, {
         title: 'Open a sheet',
-        folder: path ? parentPath(path) : '/Documents',
+        folder: file.path ? parentPath(file.path) : '/Documents',
         ok: 'Open',
         types: [{ label: 'Calculator sheet', ext: ['calc'] }],
       });
@@ -513,7 +493,7 @@ export const calculatorApp: AppDef = {
         pad.focus();
         return;
       }
-      if (path || dirty()) {
+      if (file.path || dirty()) {
         void shell.openApp('calculator', chosen);
         return;
       }

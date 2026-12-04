@@ -11,7 +11,7 @@ import type { MenuItem } from '../shell/menu.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
 import { PDF_TYPES, pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import { createRecovery } from '../shell/recovery.ts';
-import { saveOver } from '../shell/savefile.ts';
+import { createDocWindow } from '../shell/docwindow.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { classicBar, type BarItem, type BarMenu, type ClassicBar, type ToolButton, type ToolEntry } from '../shell/menubar.ts';
@@ -2092,78 +2092,60 @@ export const cadApp: AppDef = {
       if (big) await shell.dialogs.alert('Too big to open again', big);
       return !big;
     }
-    async function save(): Promise<boolean> {
-      if (!(await fitsTheFile())) return false;
-      if (!path) return saveAs();
-      try {
-        const v = version;
-        const entry = await saveOver(shell, path, bytes(), loadedId);
-        if (!entry) return false;
-        loadedId = entry.id;
-        savedVersion = v;
-        refreshTitle();
-        if (version === savedVersion) dropRecovery();
-        void remember(path);
-        shell.toast(`Saved “${entry.name}”.`);
-        return true;
-      } catch (error) {
-        await shell.report('Could not save', error);
-        return false;
-      }
-    }
     /**
-     * Save as: a CAD Draft drawing (.tcad), or a DXF, SVG or DWG copy written as File > Output writes them. A copy
-     * leaves the drawing's own file and its unsaved changes as they were, so it answers false (not saved).
+     * The drawing's file, and Save and Save as one at a time (shell/docwindow.ts), so a Save racing a Save as never takes
+     * the window's own save for a change made somewhere else. Save as: a CAD Draft drawing (.tcad), or a DXF, SVG or DWG
+     * copy written as File > Output writes them. A copy leaves the drawing's own file and its unsaved changes as they
+     * were, so it answers false (not saved).
      */
-    async function saveAs(): Promise<boolean> {
-      const folder = path ? parentPath(path) : folderHint ?? '/Documents';
-      let taken: string[] = [];
-      try {
-        taken = (await shell.fs.list(folder, true)).map(e => e.name);
-      } catch {
-        // Saving will say the folder is gone.
-      }
-      const stem = label.replace(/\.(tcad|dxf|svg|dwg)$/i, '');
-      const chosen = await pickSave(shell, { title: 'Save as', folder, name: uniqueName(`${stem}.tcad`, taken), accept: ['tcad', 'dxf', 'svg', 'dwg'], ok: 'Save', types: SAVE_TYPES });
-      if (!chosen) return false;
-      const copyKind = /\.(dxf|svg|dwg)$/i.exec(chosen.path)?.[1].toLowerCase();
-      if (copyKind === 'dwg') {
-        await outputDwgFile({ shell, drawing, settings, keepSettings, layers: layersShown(), folder, label, source: lossyDxf, say, problem, to: chosen });
-        setTimeout(keyboardBack, 0);
-        return false;
-      }
-      if (copyKind === 'dxf' || copyKind === 'svg') {
-        await outputDxf({ ...chosen, kind: copyKind });
-        return false;
-      }
-      if (!(await fitsTheFile())) return false;
-      let target = chosen.path;
-      if (!/\.tcad$/i.test(target)) target += '.tcad';
-      try {
-        let replacing = chosen.replace;
-        if (target !== chosen.path) {
-          const existing = await shell.fs.stat(target).catch(() => null);
-          if (existing && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return false;
-          replacing = !!existing;
-        }
-        const v = version;
-        const entry = await shell.fs.writeFile(target, bytes(), replacing ? {} : { mustBeNew: true });
-        path = target;
-        app.setPath?.(path);
+    const file = createDocWindow<{ bytes: Uint8Array; v: number }>(shell, {
+      // The version is taken with the bytes: a change made while the save is on its way stays unsaved.
+      snapshot: () => ({ bytes: bytes(), v: version }),
+      check: () => fitsTheFile(),
+      saved: (snap, entry) => {
         label = entry.name;
-        loadedId = entry.id;
         folderHint = null;
-        savedVersion = v;
+        savedVersion = snap.v;
         refreshTitle();
         if (version === savedVersion) dropRecovery();
-        void remember(target);
-        shell.toast(`Saved “${entry.name}”.`);
-        return true;
-      } catch (error) {
-        await shell.report('Could not save', error);
-        return false;
-      }
-    }
+        if (path) void remember(path);
+      },
+      moved: p => {
+        path = p;
+        if (p) app.setPath?.(p);
+      },
+      pickTarget: async () => {
+        const folder = path ? parentPath(path) : folderHint ?? '/Documents';
+        let taken: string[] = [];
+        try {
+          taken = (await shell.fs.list(folder, true)).map(e => e.name);
+        } catch {
+          // Saving will say the folder is gone.
+        }
+        const stem = label.replace(/\.(tcad|dxf|svg|dwg)$/i, '');
+        const chosen = await pickSave(shell, { title: 'Save as', folder, name: uniqueName(`${stem}.tcad`, taken), accept: ['tcad', 'dxf', 'svg', 'dwg'], ok: 'Save', types: SAVE_TYPES });
+        if (!chosen) return null;
+        const copyKind = /\.(dxf|svg|dwg)$/i.exec(chosen.path)?.[1].toLowerCase();
+        if (copyKind === 'dwg') {
+          await outputDwgFile({ shell, drawing, settings, keepSettings, layers: layersShown(), folder, label, source: lossyDxf, say, problem, to: chosen });
+          setTimeout(keyboardBack, 0);
+          return null;
+        }
+        if (copyKind === 'dxf' || copyKind === 'svg') {
+          await outputDxf({ ...chosen, kind: copyKind });
+          return null;
+        }
+        let target = chosen.path;
+        if (!/\.tcad$/i.test(target)) target += '.tcad';
+        if (target === chosen.path) return { path: target, replace: chosen.replace };
+        const existing = await shell.fs.stat(target).catch(() => null);
+        if (existing && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return null;
+        return { path: target, replace: !!existing };
+      },
+    });
+    if (path) file.open(path, loadedId);
+    const save = () => file.save();
+    const saveAs = () => file.saveAs();
     async function openDrawing(): Promise<void> {
       const chosen = await pickFile(shell, { title: 'Open a drawing', folder: path ? parentPath(path) : folderHint ?? '/Documents', accept: ['tcad', 'dxf', 'dwg'], ok: 'Open', types: OPEN_TYPES });
       if (!chosen) return;

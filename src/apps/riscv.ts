@@ -2,9 +2,9 @@
 // 160 x 90 screen, what the program prints, its registers). File > Open and Save work on the desktop's own files
 // (.s and .asm); the Examples menu loads the example RISC-V games. F5 runs, F6 pauses, F8 steps, F9 checks.
 import { h, on } from '../core/dom.ts';
-import { baseName, joinPath, parentPath } from '../fs/names.ts';
+import { baseName, parentPath } from '../fs/names.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
-import { saveOver } from '../shell/savefile.ts';
+import { createDocWindow, type DocWindow } from '../shell/docwindow.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { dosAlert, dosBox, DosMenuBar, dosPrompt, type DosItem } from './riscv/dos.ts';
 import { EXAMPLES } from './riscv/examples.ts';
@@ -40,8 +40,8 @@ class Studio {
   private path: string | null = null;
   private name = 'UNTITLED.S';
   private saved = '';
-  /** The id of the copy opened or last saved (every save makes a new one), so Save replaces only that copy. */
-  private loadedId = '';
+  /** The file open here, its Save and Save as (one at a time), and the check that a save's result is still this program's. */
+  private file: DocWindow;
   private assembledText: string | null = null;
   private keysNote = '';
   /** Loaded from the Examples menu and not saved anywhere yet. */
@@ -77,6 +77,35 @@ class Studio {
   private palette32: Uint32Array;
 
   constructor(app: AppHandle) {
+    this.file = createDocWindow<{ bytes: Uint8Array; text: string }>(app.shell, {
+      // Taken when the save starts: typing while it is on its way stays unsaved.
+      snapshot: () => ({ text: this.area.value, bytes: new TextEncoder().encode(this.area.value) }),
+      saved: (snap, entry) => {
+        this.name = entry.name;
+        this.example = false;
+        if (this.path) this.folder = parentPath(this.path);
+        this.saved = snap.text;
+        this.app.setDirty(this.area.value !== snap.text);
+        this.showTitle();
+      },
+      moved: p => {
+        this.path = p;
+        this.app.setPath?.(p);
+      },
+      pickTarget: async () => {
+        // The kind the program has now comes first, so the window starts on it.
+        const types = /\.asm$/i.test(this.name) ? [CODE_CHOICES[1], CODE_CHOICES[0]] : CODE_CHOICES;
+        const chosen = await pickSave(app.shell, { title: 'Save program as', folder: this.folder, name: /\.(s|asm)$/i.test(this.name) ? this.name : 'PROGRAM.S', accept: CODE_TYPES, ok: 'Save', types });
+        return chosen ? { path: chosen.path, replace: chosen.replace } : null;
+      },
+      ask: async () => true === await dosBox<boolean>(this.app.root, {
+        title: 'Changed somewhere else',
+        body: [h('p', {}, `${this.name} was changed after you opened it (in another window or on another device).`), h('p', {}, 'Saving now replaces that newer version with yours.')],
+        buttons: [{ label: 'Replace It', value: true }, { label: 'Cancel', value: false, primary: true }],
+      }),
+      done: (entry, asNew) => app.shell.toast(asNew ? `Saved ${entry.name} in ${this.folder}.` : `Saved ${entry.name}.`),
+      failed: (error, asNew) => dosAlert(this.app.root, 'Could not save', [error instanceof Error ? error.message : String(error), asNew ? 'Nothing was changed.' : 'Nothing was changed. Try again, or use Save As to keep it somewhere else.']),
+    });
     this.app = app;
     const signal = app.signal;
     app.root.classList.add('studio');
@@ -446,8 +475,7 @@ class Studio {
     this.stopMachine();
     this.example = path === null && asSaved;
     this.area.value = text;
-    this.path = path;
-    this.app.setPath?.(this.path);
+    this.file.open(path);
     this.name = name;
     this.saved = asSaved ? text : '';
     this.keysNote = keys;
@@ -521,7 +549,7 @@ class Studio {
         throw new Error(`"${entry.name}" does not look like text, so it was not opened. It is safe where it is.`);
       }
       this.setSource(text.replace(/\r\n?/g, '\n'), path, entry.name, '', true);
-      this.loadedId = entry.id;
+      this.file.open(path, entry.id);
       this.folder = parentPath(path);
       return true;
     } catch (error) {
@@ -530,55 +558,12 @@ class Studio {
     }
   }
 
-  private async save(): Promise<boolean> {
-    if (!this.path) return this.saveAs();
-    const shell = this.app.shell;
-    try {
-      // Taken when the save starts: typing while it is on its way stays unsaved.
-      const text = this.area.value;
-      const entry = await saveOver(shell, this.path, new TextEncoder().encode(text), this.loadedId, async () => true === await dosBox<boolean>(this.app.root, {
-        title: 'Changed somewhere else',
-        body: [h('p', {}, `${this.name} was changed after you opened it (in another window or on another device).`), h('p', {}, 'Saving now replaces that newer version with yours.')],
-        buttons: [{ label: 'Replace It', value: true }, { label: 'Cancel', value: false, primary: true }],
-      }));
-      if (!entry) return false;
-      this.loadedId = entry.id;
-      this.saved = text;
-      this.app.setDirty(this.area.value !== text);
-      shell.toast(`Saved ${entry.name}.`);
-      return true;
-    } catch (error) {
-      await dosAlert(this.app.root, 'Could not save', [error instanceof Error ? error.message : String(error), 'Nothing was changed. Try again, or use Save As to keep it somewhere else.']);
-      return false;
-    }
+  private save(): Promise<boolean> {
+    return this.file.save();
   }
 
-  private async saveAs(): Promise<boolean> {
-    const shell = this.app.shell;
-    // The kind the program has now comes first, so the window starts on it.
-    const asm = /\.asm$/i.test(this.name);
-    const types = asm ? [CODE_CHOICES[1], CODE_CHOICES[0]] : CODE_CHOICES;
-    const chosen = await pickSave(shell, { title: 'Save program as', folder: this.folder, name: /\.(s|asm)$/i.test(this.name) ? this.name : 'PROGRAM.S', accept: CODE_TYPES, ok: 'Save', types });
-    if (!chosen) return false;
-    const path = chosen.path;
-    try {
-      const text = this.area.value;
-      const entry = await shell.fs.writeFile(path, new TextEncoder().encode(text), chosen.replace ? {} : { mustBeNew: true });
-      this.path = joinPath(parentPath(path), entry.name);
-      this.app.setPath?.(this.path);
-      this.name = entry.name;
-      this.example = false;
-      this.folder = parentPath(path);
-      this.loadedId = entry.id;
-      this.saved = text;
-      this.app.setDirty(this.area.value !== text);
-      this.showTitle();
-      shell.toast(`Saved ${entry.name} in ${this.folder}.`);
-      return true;
-    } catch (error) {
-      await dosAlert(this.app.root, 'Could not save', [error instanceof Error ? error.message : String(error), 'Nothing was changed.']);
-      return false;
-    }
+  private saveAs(): Promise<boolean> {
+    return this.file.saveAs();
   }
 
   private async openDialog(): Promise<void> {

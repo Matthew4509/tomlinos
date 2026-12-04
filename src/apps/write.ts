@@ -12,7 +12,7 @@ import { pictureTooBig } from '../core/imagesize.ts';
 import { baseName, joinPath, parentPath, splitExtension, uniqueName } from '../fs/names.ts';
 import type { MenuItem } from '../shell/menu.ts';
 import { pickFile, pickSave, savePdfAs, type FileTypeChoice } from '../shell/filepicker.ts';
-import { saveOver } from '../shell/savefile.ts';
+import { createDocWindow } from '../shell/docwindow.ts';
 import { createRecovery } from '../shell/recovery.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
 import { decodeText as decodeRecordText, MAX_RECORD_FILE } from '../shell/recordfile.ts';
@@ -37,7 +37,6 @@ import {
 import { openInNewTab } from './link.ts';
 import { pdfOf, printPreview, snapshot } from './write/print.ts';
 import { buildSchema, htmlIsOnlyPicture, pastedHtml, tidyPasted, type PM } from './write/schema.ts';
-import { serialQueue } from '../core/serial.ts';
 import { classicBar, type BarItem, type ClassicBar } from '../shell/menubar.ts';
 import { fromMenuItems, helpMenu } from './classic-menus.ts';
 
@@ -1315,108 +1314,99 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     if (!dirty) recovery.drop();
   }
 
-  // One Save at a time: an older, slower Save must not finish after (and overwrite) a newer one.
-  const oneSave = serialQueue();
-  const save = (): Promise<boolean> => oneSave(saveNow);
-  const saveAs = (): Promise<boolean> => oneSave(saveAsNow);
-  app.onSave?.(save);
-
-  async function saveNow(): Promise<boolean> {
-    if (!path) return saveAsNow();
-    if (lost.length) {
-      const listed = `${lost.slice(0, 3).join('; ')}${lost.length > 3 ? '; and more' : ''}`;
-      const answer = await shell.dialogs.ask<'copy' | 'over' | null>({
-        title: `Save over “${label}”?`,
-        text: kind !== 'docx'
-          ? `When it was opened, Write showed some parts of this ${kind === 'md' ? 'Markdown' : 'text'} file differently (${listed}). Saving over the file writes them as Write shows them.`
-          : `When it was opened, Write could not show some parts of this Word file (${listed}). Saving over the file takes them out of it for good.`,
-        buttons: [{ label: 'Save a copy', value: 'copy', primary: true }, { label: 'Save over it', value: 'over', danger: true }, { label: 'Cancel', value: null }],
-        cancel: null,
-      });
-      if (answer === null) return false;
-      if (answer === 'copy') return saveAsNow();
-    }
-    if (!(await okToSaveAs(kind, label))) return false;
-    try {
-      const docNow = view.state.doc;
+  /** The kind the save on its way writes: the document's own for Save, the one chosen for Save as. */
+  let writeAs: 'docx' | 'txt' | 'md' = 'docx';
+  // The document's file, and one Save at a time (shell/docwindow.ts): an older, slower Save must not finish after (and
+  // overwrite) a newer one, and a Save as waits for a Save on its way.
+  const file = createDocWindow<{ bytes: Uint8Array; doc: typeof savedDoc; page: string; as: 'docx' | 'txt' | 'md' }>(shell, {
+    prepare: async asNew => {
+      if (asNew) return true;
+      writeAs = kind;
+      if (lost.length) {
+        const listed = `${lost.slice(0, 3).join('; ')}${lost.length > 3 ? '; and more' : ''}`;
+        const answer = await shell.dialogs.ask<'copy' | 'over' | null>({
+          title: `Save over “${label}”?`,
+          text: kind !== 'docx'
+            ? `When it was opened, Write showed some parts of this ${kind === 'md' ? 'Markdown' : 'text'} file differently (${listed}). Saving over the file writes them as Write shows them.`
+            : `When it was opened, Write could not show some parts of this Word file (${listed}). Saving over the file takes them out of it for good.`,
+          buttons: [{ label: 'Save a copy', value: 'copy', primary: true }, { label: 'Save over it', value: 'over', danger: true }, { label: 'Cancel', value: null }],
+          cancel: null,
+        });
+        if (answer === null) return false;
+        if (answer === 'copy') return 'saveAs';
+      }
+      return okToSaveAs(kind, label);
+    },
+    // The document and page are taken with the bytes: a change made while the save is on its way stays unsaved.
+    snapshot: async () => {
+      const as = writeAs;
+      const doc = view.state.doc;
       const pageNow = JSON.stringify(page);
-      const entry = await saveOver(shell, path, await fileBytes(kind), loadedId);
-      if (!entry) return false;
-      loadedId = entry.id;
-      savedDoc = docNow;
-      savedPage = pageNow;
+      return { as, doc, page: pageNow, bytes: await fileBytes(as) };
+    },
+    saved: (snap, entry) => {
+      label = entry.name;
+      kind = snap.as;
+      folderHint = null;
+      savedDoc = snap.doc;
+      savedPage = snap.page;
       lost = [];
       refresh();
-      shell.toast(`Saved “${entry.name}”.`);
-      return true;
-    } catch (error) {
-      await shell.report('Could not save', error);
-      return false;
-    }
-  }
-
-  async function saveAsNow(): Promise<boolean> {
-    const folder = path ? parentPath(path) : folderHint ?? '/Documents';
-    let taken: string[] = [];
-    try {
-      taken = (await shell.fs.list(folder, true)).map(e => e.name);
-    } catch {
-      // Saving will say the folder is gone.
-    }
-    // The kind the document has now comes first in the list, so the window starts on it.
-    const types = SAVE_TYPES.filter(t => t.ext[0] === kind).concat(SAVE_TYPES.filter(t => t.ext[0] !== kind));
-    const chosen = await pickSave(shell, { title: 'Save as', folder, name: uniqueName(`${baseLabel()}.${kind}`, taken), ok: 'Save', types });
-    if (!chosen) {
-      view.focus();
-      return false;
-    }
-    // The window gives the path the chosen type's ending, and the ending chooses the kind.
-    let target = chosen.path;
-    const as: 'docx' | 'txt' | 'md' = /\.txt$/i.test(target) ? 'txt' : /\.(md|markdown)$/i.test(target) ? 'md' : 'docx';
-    // Only if an ending of a kind Write cannot write (.rtf, .odt, .doc...) still comes back: it is swapped for .docx,
-    // and that is asked first, never a silent "notes.rtf.docx".
-    const other = /\.(rtf|odt|doc|docm|dot|dotx|wps|wpd|pages|pdf|html?|xml)$/i.exec(target);
-    if (other) {
-      target = target.slice(0, -other[0].length) + '.docx';
-      const ok = await shell.dialogs.confirm({
-        title: 'Save as a Word document?',
-        text: `Write cannot save ${other[0].toLowerCase()} files. It saves Word documents (.docx), plain text (.txt) and Markdown (.md). Save it as “${baseName(target)}” instead?`,
-        ok: `Save as “${baseName(target)}”`,
-        cancel: 'Cancel',
-      });
-      if (!ok) {
-        view.focus();
-        return false;
+    },
+    moved: p => {
+      path = p;
+      if (p) app.setPath?.(p);
+    },
+    pickTarget: async () => {
+      const folder = path ? parentPath(path) : folderHint ?? '/Documents';
+      let taken: string[] = [];
+      try {
+        taken = (await shell.fs.list(folder, true)).map(e => e.name);
+      } catch {
+        // Saving will say the folder is gone.
       }
-    } else if (as === 'docx' && !/\.docx$/i.test(target)) target += '.docx';
-    if (!(await okToSaveAs(as, baseName(target)))) return false;
-    try {
-      const docNow = view.state.doc;
-      const pageNow = JSON.stringify(page);
-      let replacing = false;
+      // The kind the document has now comes first in the list, so the window starts on it.
+      const types = SAVE_TYPES.filter(t => t.ext[0] === kind).concat(SAVE_TYPES.filter(t => t.ext[0] !== kind));
+      const chosen = await pickSave(shell, { title: 'Save as', folder, name: uniqueName(`${baseLabel()}.${kind}`, taken), ok: 'Save', types });
+      if (!chosen) {
+        view.focus();
+        return null;
+      }
+      // The window gives the path the chosen type's ending, and the ending chooses the kind.
+      let target = chosen.path;
+      const as: 'docx' | 'txt' | 'md' = /\.txt$/i.test(target) ? 'txt' : /\.(md|markdown)$/i.test(target) ? 'md' : 'docx';
+      // Only if an ending of a kind Write cannot write (.rtf, .odt, .doc...) still comes back: it is swapped for .docx,
+      // and that is asked first, never a silent "notes.rtf.docx".
+      const other = /\.(rtf|odt|doc|docm|dot|dotx|wps|wpd|pages|pdf|html?|xml)$/i.exec(target);
+      if (other) {
+        target = target.slice(0, -other[0].length) + '.docx';
+        const ok = await shell.dialogs.confirm({
+          title: 'Save as a Word document?',
+          text: `Write cannot save ${other[0].toLowerCase()} files. It saves Word documents (.docx), plain text (.txt) and Markdown (.md). Save it as “${baseName(target)}” instead?`,
+          ok: `Save as “${baseName(target)}”`,
+          cancel: 'Cancel',
+        });
+        if (!ok) {
+          view.focus();
+          return null;
+        }
+      } else if (as === 'docx' && !/\.docx$/i.test(target)) target += '.docx';
+      if (!(await okToSaveAs(as, baseName(target)))) return null;
+      let replace = chosen.replace;
       if (target !== chosen.path) {
         const existing = await shell.fs.stat(target).catch(() => null);
-        if (existing && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return false;
-        replacing = !!existing;
-      } else replacing = chosen.replace;
-      const entry = await shell.fs.writeFile(target, await fileBytes(as), replacing ? {} : { mustBeNew: true });
-      path = target;
-      app.setPath?.(path);
-      label = entry.name;
-      loadedId = entry.id;
-      kind = as;
-      folderHint = null;
-      savedDoc = docNow;
-      savedPage = pageNow;
-      lost = [];
-      refresh();
-      shell.toast(`Saved “${entry.name}”.`);
-      return true;
-    } catch (error) {
-      await shell.report('Could not save', error);
-      return false;
-    }
-  }
+        if (existing && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return null;
+        replace = !!existing;
+      }
+      writeAs = as;
+      return { path: target, replace };
+    },
+  });
+  if (path) file.open(path, loadedId);
+  const save = (): Promise<boolean> => file.save();
+  const saveAs = (): Promise<boolean> => file.saveAs();
+  app.onSave?.(save);
+
 
   async function openFromDesktop(): Promise<void> {
     const chosen = await pickFile(shell, { title: 'Open a document', folder: path ? parentPath(path) : '/Documents', accept: ['docx', 'rtf', 'odt', 'md', 'markdown', 'txt'], ok: 'Open', types: OPEN_TYPES });

@@ -1,7 +1,8 @@
-// Saving over a file someone has open, shared by Notepad, Light Code, Calculator, Spreadsheet, Photo Editor and the
-// RISC-V Studio (one check and one wording, not six copies). An app remembers the id of the copy it opened (every save
-// makes a new id, unlike a clock time, which can repeat). The save replaces only that copy; if another window or device
-// saved the file meanwhile, the person is asked before their copy replaces the newer one.
+// Saving over a file someone has open: one check and one wording for every document app, which reach it through
+// shell/docwindow.ts (that also keeps their saves one at a time); Photo Editor and the panel call it directly. An app remembers the
+// id of the copy it opened (every save makes a new id, unlike a clock time, which can repeat). The save replaces only
+// that copy; if another window or device saved the file meanwhile, the person is asked before their copy replaces the
+// newer one.
 import { FileChanged, type Entry } from '../fs/fs.ts';
 import { baseName } from '../fs/names.ts';
 import type { Shell } from './types.ts';
