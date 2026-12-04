@@ -2,6 +2,7 @@
 // live in the person's own files at /System/mail.json, which are sealed with their own key when file encryption is on.
 // Without "remember", the password is kept in this page's memory only, until the page closes or the person signs out.
 import { ServiceApi } from '../../net/service.ts';
+import { jsonFile } from '../../shell/jsonfile.ts';
 import type { Shell } from '../../shell/types.ts';
 
 export type Security = 'ssl' | 'starttls' | 'none';
@@ -90,26 +91,26 @@ function clean(raw: unknown): MailAccount | null {
   };
 }
 
+// The account file can hold a password, so a damaged copy is never kept aside (setAside false): it is replaced.
+const accountFile = (shell: Shell) => jsonFile<Record<string, unknown> | null>(shell.fs, SETTINGS_PATH, raw => (raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null), () => null, { setAside: false });
+
 export async function loadAccount(shell: Shell): Promise<MailAccount | null> {
-  try {
-    const acct = clean(JSON.parse(await shell.fs.readText(SETTINGS_PATH)));
-    if (acct && !acct.remember) acct.password = memoryPasswords.get(acct.email) ?? '';
-    return acct;
-  } catch {
-    return null;
-  }
+  const raw = await accountFile(shell).load();
+  const acct = raw ? clean(raw) : null;
+  if (acct && !acct.remember) acct.password = memoryPasswords.get(acct.email) ?? '';
+  return acct;
 }
 
+/** Written over the copy there now; a file that cannot be read just now is not written over (the save says so). */
 export async function saveAccount(shell: Shell, acct: MailAccount): Promise<void> {
   if (!acct.remember) memoryPasswords.set(acct.email, acct.password);
   else memoryPasswords.delete(acct.email);
-  await shell.fs.ensureFolder('/System', { hidden: true });
-  await shell.fs.writeText(SETTINGS_PATH, JSON.stringify({ ...acct, password: acct.remember ? acct.password : '' }), { hidden: true });
+  await accountFile(shell).change(() => ({ ...acct, password: acct.remember ? acct.password : '' }));
 }
 
 export async function forgetAccount(shell: Shell, acct: MailAccount): Promise<void> {
   memoryPasswords.delete(acct.email);
-  await shell.fs.writeText(SETTINGS_PATH, JSON.stringify({ ...acct, password: '', remember: false }), { hidden: true });
+  await accountFile(shell).change(() => ({ ...acct, password: '', remember: false }));
 }
 
 export function rememberForNow(acct: MailAccount, password: string): void {

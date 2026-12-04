@@ -2,7 +2,8 @@
 // where each app's window was last. One small JSON file in the hidden System folder. Every field is checked on the
 // way in, so a damaged or hand-edited file falls back to defaults field by field instead of breaking the desktop.
 // Nothing here lists files the person has opened: window prefs are per app, and a folder's view prefs are capped.
-import { FileChanged, FsError, type FileSystem } from '../fs/fs.ts';
+import { FsError, type FileSystem } from '../fs/fs.ts';
+import { changeFile } from './jsonfile.ts';
 
 export type Wallpaper = { kind: 'colour'; value: string } | { kind: 'picture'; path: string };
 /** The colour scheme: Xfce (Greybird, as Debian's Xfce ships it; the default), the blue original, olive green, silver or dark. */
@@ -312,11 +313,11 @@ export class Session {
    */
   private async write(): Promise<void> {
     await this.fs.ensureFolder('/System', { hidden: true });
-    for (let attempt = 1; ; attempt++) {
+    const done = await changeFile(this.fs, SESSION_PATH, async () => {
       const now = Session.parts(this.data);
       // Changed here, or (a field of a group) taken away here: an icon's place forgotten, a folder's view dropped.
       const mine = [...new Set([...Object.keys(now), ...Object.keys(this.base)])].filter(k => now[k] !== this.base[k]);
-      if (!mine.length) return;
+      if (!mine.length) return { id: '', text: null, result: null };
       const entry = await this.fs.stat(SESSION_PATH);
       let theirs: SessionData = defaultSession();
       if (entry) {
@@ -345,18 +346,12 @@ export class Session {
         else delete fields[field];
         merged[group] = fields;
       }
-      try {
-        await this.fs.writeText(SESSION_PATH, JSON.stringify(merged), entry ? { hidden: true, replacing: entry.id } : { hidden: true, mustBeNew: true });
-      } catch (error) {
-        const raced = error instanceof FileChanged || (!entry && error instanceof FsError && (await this.fs.stat(SESSION_PATH)) !== null);
-        if (raced && attempt < 5) continue;
-        throw error;
-      }
-      for (const k of mine) {
-        if (k in now) this.base[k] = now[k];
-        else delete this.base[k];
-      }
-      return;
+      return { id: entry?.id ?? '', text: JSON.stringify(merged), result: { mine, now } };
+    }, { hidden: true });
+    if (!done) return;
+    for (const k of done.mine) {
+      if (k in done.now) this.base[k] = done.now[k];
+      else delete this.base[k];
     }
   }
 

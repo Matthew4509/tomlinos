@@ -7,7 +7,8 @@
 // "### You · <time>" or "### AI (<name>) · <time>". A line of the message itself that starts with "###" is written
 // with a backslash in front ("\###"), and one backslash is taken off such lines when read, so any text survives.
 import { cleanName, joinPath, uniqueName } from '../../fs/names.ts';
-import { FileChanged, FsError, type FileSystem } from '../../fs/fs.ts';
+import { FsError, type FileSystem } from '../../fs/fs.ts';
+import { lostRace } from '../../shell/jsonfile.ts';
 
 export const AGENT_FOLDER = '/Documents/AI chats';
 const MARK = '<!-- TOMLIN OS AI chat. Each message starts with a "### " line; keep those lines as they are. -->';
@@ -175,8 +176,7 @@ export async function saveThread(fs: FileSystem, thread: AgentThread, was: strin
       copies.set(thread, { id: entry.id, keys: keysOf(thread.turns) });
       return name;
     } catch (error) {
-      const raced = error instanceof FileChanged || (!copy && error instanceof FsError && (await fs.stat(path)) !== null);
-      if (!raced) throw error;
+      if (!(await lostRace(fs, path, copy?.id ?? '', error))) throw error;
       if (attempt >= 5) throw new FsError(CHANGED_ELSEWHERE);
       // A new thread whose name another tab took in between gets another name; a kept one is read again and merged.
       if (!was) name = null;

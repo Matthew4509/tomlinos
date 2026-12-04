@@ -10,7 +10,7 @@ import { StoreError, type StoreOp, type StoreRecord } from '../src/store/store.t
 import { recordFile } from '../src/shell/recordfile.ts';
 import { protectedReason } from '../src/shell/actions.ts';
 import { Calculator, emptySheet, evaluate, type Op } from '../src/apps/calculator/model.ts';
-import { PROJECTS_PATH, cleanSettings, entryFrom, parseProjects, readSettings, writeProjects, writeSettings } from '../src/apps/projects/data.ts';
+import { PROJECTS_PATH, cleanSettings, entryFrom, parseProjects, readSettings, writeProjects, writeSettings, saveSettings } from '../src/apps/projects/data.ts';
 import { assemble } from '../src/apps/riscv/rv32i.ts';
 import { Machine as RvMachine } from '../src/apps/riscv/machine.ts';
 import { TerminalShell, type Machine } from '../src/apps/terminal/shell.ts';
@@ -112,13 +112,13 @@ test('TOO3-P0-3: starring one project does not delete the records Projects.json 
   assert.equal(String(after.find(p => p.uid === 'a1')?.notes).length, 25000, 'long notes typed in by hand were cut to 20,000 letters');
 });
 
-test('TOO3-P1-2: two windows saving My Projects settings keep both new buttons (the second silently dropped the first\'s)', { todo: 'P1' }, async () => {
+test('TOO3-P1-2: two windows saving My Projects settings keep both new buttons (the second silently dropped the first\'s)', async () => {
   const fs = new FileSystem(new MemoryStore());
   await writeSettings(fs, cleanSettings({ actions: ['A', 'B'] }));
   const one = await readSettings(fs, true);
   const two = await readSettings(fs, true);
-  await writeSettings(fs, { ...one, actions: [...one.actions, 'From window 1'] });
-  await writeSettings(fs, { ...two, actions: [...two.actions, 'From window 2'] });
+  await saveSettings(fs, one, { ...one, actions: [...one.actions, 'From window 1'] });
+  await saveSettings(fs, two, { ...two, actions: [...two.actions, 'From window 2'] });
   const actions = (await readSettings(fs)).actions;
   assert.ok(actions.includes('From window 1') && actions.includes('From window 2'), `buttons now: ${actions.join(', ')}`);
 });

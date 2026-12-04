@@ -5,6 +5,7 @@
 // The game itself is public/office-printer/ (plain JavaScript, shared with its stand-alone page); apps/printer.ts
 // opens it in a window.
 import { Bus } from '../../core/bus.ts';
+import { jsonFile, UNCHANGED } from '../../shell/jsonfile.ts';
 import { readLocalJson } from '../../core/local.ts';
 import type { Shell } from '../../shell/types.ts';
 
@@ -83,40 +84,34 @@ export function startPrinterMessages(shell: Shell, signal: AbortSignal): void {
     if (shell.windows.find('printer')) return;
     let save: Record<string, unknown> = {};
     // A save that could not be read (the server busy) is never written over; a damaged one is kept under another name.
-    let damaged: string | null = null;
+    const saveFile = jsonFile<Record<string, unknown>>(shell.fs, SAVE_PATH, raw => (raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null), () => ({}), {
+      onDamaged: keptAs => shell.toast(`The Office Printer save file was damaged. It is kept as ${keptAs}, and the game starts again.`),
+    });
+    const now = new Date();
+    const due = (s: Record<string, unknown>) => s.messages !== false && s.lastMessage !== dayKey(now);
     try {
-      const text = (await shell.fs.stat(SAVE_PATH)) ? await shell.fs.readText(SAVE_PATH) : '{}';
-      let parsed: unknown = null;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        // Damaged: set aside below.
-      }
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) save = parsed as Record<string, unknown>;
-      else damaged = text;
+      if (!due(await saveFile.read())) return;
     } catch {
       return;
     }
-    const now = new Date();
-    if (save.messages === false || save.lastMessage === dayKey(now)) return;
     let script: Script;
     try {
       script = await readLocalJson<Script>(`${GAME_FOLDER}script.json`);
     } catch {
       return;
     }
-    save.lastMessage = dayKey(now);
+    // Marked as shown today on the save as it is now (another window may have marked it meanwhile: then no second alert).
+    let shown = false;
     try {
-      await shell.fs.ensureFolder('/System', { hidden: true });
-      if (damaged !== null) {
-        const keptAs = `/System/office-printer.damaged-${Date.now()}.json`;
-        await shell.fs.writeText(keptAs, damaged, { hidden: true, mustBeNew: true });
-        shell.toast(`The Office Printer save file was damaged. It is kept as ${keptAs}, and the game starts again.`);
-      }
-      await shell.fs.writeText(SAVE_PATH, JSON.stringify(save), { hidden: true });
+      save = await saveFile.change(s => {
+        shown = due(s);
+        if (!shown) return UNCHANGED;
+        s.lastMessage = dayKey(now);
+      });
     } catch {
       return;
     }
+    if (!shown) return;
     if (signal.aborted) return;
     const alert = alertFor(script, save, now);
     shell.notify(alert.title, alert.text, { label: script.alert.action, run: () => void shell.openApp('printer', RETRY) });

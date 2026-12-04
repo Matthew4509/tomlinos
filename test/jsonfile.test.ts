@@ -105,3 +105,16 @@ test("Recycle Bin: a list cut short keeps every item's origin (whole lines, then
   assert.ok(!(await fs.list('/System/Trash', true)).some(e => e.name === `${older.slot}.json`), 'its note went with it');
   assert.ok((await fs.list('/System', true)).some(e => e.name.startsWith('trash.damaged-')));
 });
+
+test('Chat: a key file that cannot be read just now is never replaced by new keys (they would lose every sealed message)', async () => {
+  const { ChatSession, KEY_PATH } = await import('../src/apps/chat/session.ts');
+  const { fs, state } = flakyFs();
+  await fs.ensureFolder('/System');
+  await fs.writeText(KEY_PATH, '{"kty":"EC","crv":"P-256","x":"kept","y":"kept","d":"kept"}', { hidden: true });
+  const before = (await fs.stat(KEY_PATH))!.id;
+  state.failKey = before;
+  const shell = { fs, account: { api: { base: '/api/auth.php' } }, lockChanged: { on() {} } };
+  await assert.rejects(ChatSession.for(shell as never).start(), /busy/);
+  state.failKey = '';
+  assert.equal((await fs.stat(KEY_PATH))!.id, before, 'the key file was not written over');
+});

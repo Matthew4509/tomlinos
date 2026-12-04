@@ -13,7 +13,7 @@ import { CONTACTS_PATH } from './contacts.ts';
 import { askEntry } from './projects/entry-ui.ts';
 import {
   DEFAULT_ACTIONS, MAX_ACTIONS, PROJECTS_PATH, actionProblem, cleanSettings, entryTitle, moveAction, newProject, nextFor, parseProjects,
-  projectEntries, readSettings, removeAction, shortTitle, siteHref, sortProjects, writeProjects, writeSettings, type Project, type ProjectSettings,
+  projectEntries, readSettings, removeAction, shortTitle, siteHref, sortProjects, writeProjects, saveSettings as keepSettings, type Project, type ProjectSettings,
 } from './projects/data.ts';
 
 /** A project's page remembers which list it was opened from, so Back returns there (not to where it is now). */
@@ -421,8 +421,7 @@ export const projectsApp: AppDef = {
         const next = cleanSettings({ time: timeIn.value, hours, day: daySel.value, remind: Number(remindSel.value), actions });
         save.disabled = true;
         try {
-          await writeSettings(shell.fs, next);
-          settings = next;
+          settings = await keepSettings(shell.fs, settings, next);
           shell.toast('My Projects settings saved.');
           formChanged = null;
           void go({ kind: 'list' });

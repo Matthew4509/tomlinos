@@ -12,7 +12,7 @@ import {
 } from './planetziods/engine.ts';
 import { TEMPERS, mood } from './planetziods/trust.ts';
 import { APPS } from './catalog.ts';
-import { FileChanged, FsError } from '../fs/fs.ts';
+import { lostRace } from '../shell/jsonfile.ts';
 
 const SAVE_PATH = '/System/planetziods.json';
 const COLOURS = ['#3d8bfd', '#e5484d', '#30a46c', '#f5a524', '#a855f7', '#14b8a6'];
@@ -104,8 +104,7 @@ async function saveNow(app: AppHandle, store: Store, g: Game): Promise<string> {
     store.told = false;
     return '';
   } catch (error) {
-    const raced = error instanceof FileChanged || (!store.id && error instanceof FsError && (await fs.stat(SAVE_PATH).catch(() => null)) !== null);
-    if (raced) {
+    if (await lostRace(fs, SAVE_PATH, store.id, error).catch(() => false)) {
       // Played on in another window: its newer turns stay; this window's turn is kept beside them, and it saves no more.
       const keptAs = await keepCopy(app, text, 'other-window').catch(() => null);
       store.hold = `This match was played on in another window, so this window no longer saves it (that would wipe out the newer turns).${keptAs ? ` This window's turn ${g.turn} is kept as ${keptAs}.` : ''} Open Planetziods again to continue from the newest turn.`;

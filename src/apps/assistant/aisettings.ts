@@ -16,7 +16,7 @@ import { BUILT_IN_MODELS, checkDevice, modelLabel } from './engine.ts';
 import { claudeSection } from './claude.ts';
 import { openRouterSection } from './openrouter.ts';
 import { listModels, removeModel, saveModel, sourceWords, withMyModels, type ModelInfo } from './models.ts';
-import { IDLE_MINUTES, readPrefs, withFavourite, withHidden, writePrefs, type AiPrefs } from './prefs.ts';
+import { IDLE_MINUTES, readPrefs, withFavourite, withHidden, changePrefs as changePrefsFile, type AiPrefs } from './prefs.ts';
 import { OnDevice } from './engine.ts';
 
 export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
@@ -99,7 +99,7 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
   // ---- Your model list ----
   async function changePrefs(change: (p: AiPrefs) => AiPrefs): Promise<void> {
     try {
-      await writePrefs(shell.fs, change(await readPrefs(shell.fs, true)));
+      await changePrefsFile(shell.fs, change);
     } catch (error) {
       await shell.report('Could not keep your AI choices', error);
     }

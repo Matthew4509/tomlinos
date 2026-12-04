@@ -23,7 +23,7 @@ import type { AppHandle } from '../../shell/types.ts';
 import { checkDevice, fitText, isDownloadProblem, jobPrompt, modelLabel, modelName, probeSavedModel, startProblem, IN_ANOTHER_TAB, OnDevice, rememberModel, type ChatTurn, type StopReason } from '../assistant/engine.ts';
 import { inHerOwnWords, personaTurns } from '../assistant/persona.ts';
 import { listModels, withMyModels, type ModelInfo } from '../assistant/models.ts';
-import { IDLE_MINUTES, NO_PREFS, orderModels, readPrefs, withFavourite, writePrefs, type AiPrefs } from '../assistant/prefs.ts';
+import { IDLE_MINUTES, NO_PREFS, orderModels, readPrefs, withFavourite, changePrefs as changePrefsFile, type AiPrefs } from '../assistant/prefs.ts';
 import { askClaude, CLAUDE_MAX_INPUT, money, type ClaudeSettings } from '../assistant/claude.ts';
 import type { OpenRouterSettings } from '../assistant/openrouter.ts';
 import { baseName } from '../../fs/names.ts';
@@ -305,8 +305,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   /** Reads the person's choices fresh (Settings may have changed them), changes one, and keeps them. */
   async function changePrefs(change: (p: AiPrefs) => AiPrefs): Promise<boolean> {
     try {
-      prefs = change(await readPrefs(shell.fs, true));
-      await writePrefs(shell.fs, prefs);
+      prefs = await changePrefsFile(shell.fs, change);
       return true;
     } catch (error) {
       await shell.report('Could not keep your AI choices', error);

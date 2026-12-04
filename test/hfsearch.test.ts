@@ -105,7 +105,7 @@ test('each family is asked its own way: Qwen thinking off, Gemma with the instru
 
 test('a saved-models list that could not be read is not mistaken for an empty one before a save (F08)', async () => {
   const { readMyModels } = await import('../src/apps/assistant/hfsearch.ts');
-  const unreachable = { readText: async () => { throw new TypeError('network down'); } } as never;
+  const unreachable = { stat: async () => ({ kind: 'file', id: 'k', name: 'my-models.json', size: 10, modified: 0 }), readText: async () => { throw new TypeError('network down'); } } as never;
   assert.deepEqual(await readMyModels(unreachable), [], 'showing: reads as empty');
   await assert.rejects(readMyModels(unreachable, true), /network down/);
 });

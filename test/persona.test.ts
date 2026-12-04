@@ -63,12 +63,14 @@ test('her story: found out a part at a time, under her name', () => {
 
 /** Just enough of the file system for personaTurns. */
 function fakeFs() {
-  const files = new Map<string, { text: string; hidden: boolean }>();
+  const files = new Map<string, { text: string; hidden: boolean; id: string }>();
   const folders = new Map<string, boolean>();
+  let made = 0;
   return {
     files, folders,
+    async stat(p: string) { const f = files.get(p); return f ? { kind: 'file', id: f.id, name: p.split('/').pop(), size: f.text.length, modified: 0 } : null; },
     async readText(p: string) { const f = files.get(p); if (!f) throw new Error('missing'); return f.text; },
-    async writeText(p: string, text: string, o: { hidden?: boolean } = {}) { files.set(p, { text, hidden: !!o.hidden }); return {} as never; },
+    async writeText(p: string, text: string, o: { hidden?: boolean } = {}) { files.set(p, { text, hidden: !!o.hidden, id: `copy${++made}` }); return {} as never; },
     async ensureFolder(p: string, o: { hidden?: boolean } = {}) { folders.set(p, !!o.hidden); },
   };
 }

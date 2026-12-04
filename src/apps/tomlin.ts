@@ -11,6 +11,7 @@ import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { helpMenu } from './classic-menus.ts';
 import { HomeLink, HomeSaid, type ChatTurn, type Guard, type HomeInfo, type HomeStatus, type KeyStore } from './tomlin/link.ts';
+import { changeFile } from '../shell/jsonfile.ts';
 
 export const KEYS_PATH = '/System/tomlin-link.json';
 /** Where TOMLIN (the program for the home PC) is published: its newest release, with the installer and the zip. */
@@ -82,10 +83,8 @@ export const tomlinApp: AppDef = {
     const fs = shell.fs;
     const store: KeyStore = {
       read: async () => ((await fs.exists(KEYS_PATH)) ? fs.readText(KEYS_PATH) : null),
-      write: async text => {
-        await fs.ensureFolder('/System', { hidden: true });
-        await fs.writeText(KEYS_PATH, text, { hidden: true });
-      },
+      // Over the copy there now, through the one small-file writer (it makes /System when needed).
+      write: text => changeFile(fs, KEYS_PATH, async () => ({ id: (await fs.stat(KEYS_PATH))?.id ?? '', text, result: undefined }), { hidden: true }),
       remove: async () => {
         if (await fs.exists(KEYS_PATH)) await fs.remove([KEYS_PATH]);
       },

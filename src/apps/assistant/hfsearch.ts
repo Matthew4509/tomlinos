@@ -7,7 +7,8 @@
 //
 // Everything here talks to huggingface.co from the browser (the page's security policy allows it); the text helpers
 // are plain functions, tested in Node with a stand-in for fetch.
-import { FsError, type FileSystem } from '../../fs/fs.ts';
+import type { FileSystem } from '../../fs/fs.ts';
+import { jsonFile } from '../../shell/jsonfile.ts';
 import { MODEL_LIBS, type ModelLib } from './modellibs.ts';
 import { BUILT_IN_MODELS, nameAddedModels, type InstalledModel } from './engine.ts';
 
@@ -211,24 +212,29 @@ export function cleanMyModels(raw: unknown): MyModel[] {
   }).slice(0, 50);
 }
 
+const myModelsFile = (fs: FileSystem) => jsonFile<MyModel[]>(fs, MY_MODELS_PATH, raw => (Array.isArray(raw) ? cleanMyModels(raw) : null), () => []);
+const nameThem = (list: MyModel[]) => nameAddedModels(list.map(m => ({ id: m.id, name: m.name, maker: `${m.uploader} on Hugging Face` })));
+
+/**
+ * `strict`: a list that is there but could not be read (the server out of reach, say) throws. A missing or damaged list
+ * reads as empty either way.
+ */
 export async function readMyModels(fs: FileSystem, strict = false): Promise<MyModel[]> {
-  let list: MyModel[] = [];
-  try {
-    list = cleanMyModels(JSON.parse(await fs.readText(MY_MODELS_PATH)));
-  } catch (error) {
-    // strict (before a save): a list that is there but could not be read (the server out of reach, say) throws, so the
-    // save that follows is not written over it. A missing or damaged list still reads as empty.
-    if (strict && !(error instanceof FsError) && !(error instanceof SyntaxError)) throw error;
-    list = [];
-  }
-  nameAddedModels(list.map(m => ({ id: m.id, name: m.name, maker: `${m.uploader} on Hugging Face` })));
+  const file = myModelsFile(fs);
+  const list = strict ? await file.read() : await file.load();
+  nameThem(list);
   return list;
 }
 
-export async function writeMyModels(fs: FileSystem, list: MyModel[]): Promise<void> {
-  await fs.ensureFolder('/System', { hidden: true });
-  await fs.writeText(MY_MODELS_PATH, JSON.stringify(list, null, 1), { hidden: true });
-  nameAddedModels(list.map(m => ({ id: m.id, name: m.name, maker: `${m.uploader} on Hugging Face` })));
+/** Reads the list again, applies one change and keeps it, so another window's additions are not lost. Returns the list kept. */
+export async function changeMyModels(fs: FileSystem, apply: (list: MyModel[]) => MyModel[]): Promise<MyModel[]> {
+  const list = await myModelsFile(fs).change(now => cleanMyModels(apply(now)));
+  nameThem(list);
+  return list;
+}
+
+export function writeMyModels(fs: FileSystem, list: MyModel[]): Promise<MyModel[]> {
+  return changeMyModels(fs, () => list);
 }
 
 /** One of the person's models as the engine starts it: always fetched from Hugging Face by this browser. */

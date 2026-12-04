@@ -11,7 +11,7 @@ import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { pickBuild, SUGGESTED } from './assistant/suggest.ts';
 import {
-  describe, HF, isBuiltIn, KIND_FILTERS, passes, readMyModels, searchHF, SIZE_FILTERS, SORTS, toMyModel, writeMyModels,
+  describe, HF, isBuiltIn, KIND_FILTERS, passes, readMyModels, searchHF, SIZE_FILTERS, SORTS, toMyModel, changeMyModels,
   type Filters, type Found, type Listed, type MyModel,
 } from './assistant/hfsearch.ts';
 
@@ -72,8 +72,7 @@ export const aiModelsApp: AppDef = {
       mineBox.replaceChildren(...(mine.length ? mine.map(m => {
         const remove = h('button', { type: 'button', class: 'btn' }, 'Remove');
         on(remove, 'click', async () => {
-          mine = mine.filter(x => x.id !== m.id);
-          await save(`${m.name} was taken off your list.`);
+          await save(list => list.filter(x => x.id !== m.id), `${m.name} was taken off your list.`);
         }, signal);
         return h('div', { class: 'aim-row', role: 'listitem' },
           h('div', { class: 'aim-main' }, h('strong', {}, m.name), h('span', { class: 'aim-meta' }, `uploaded by ${m.uploader} · ${formatSize(m.bytes)} · ${m.quant} · about ${(m.vram / 1024).toFixed(1)} GB of graphics memory`)),
@@ -81,9 +80,10 @@ export const aiModelsApp: AppDef = {
       }) : [h('p', { class: 'hint' }, 'None yet. Search below and press Add; the model then shows in Chat › Agents.')]));
     }
 
-    async function save(done: string): Promise<void> {
+    /** One change, made on the list as kept now (another window may have added to it), and the list shown again. */
+    async function save(apply: (list: MyModel[]) => MyModel[], done: string): Promise<void> {
       try {
-        await writeMyModels(shell.fs, mine);
+        mine = await changeMyModels(shell.fs, apply);
         status.textContent = done;
       } catch (error) {
         await shell.report('Could not save your list of models', error);
@@ -110,8 +110,7 @@ export const aiModelsApp: AppDef = {
               return;
             }
             if (mine.some(x => x.repo === row.repo)) return;
-            mine = [...mine, row];
-            await save(`${m.name} was added. Choose it in Chat › Agents.`);
+            await save(list => [...list.filter(x => x.repo !== row.repo), row], `${m.name} was added. Choose it in Chat › Agents.`);
           }, signal);
           return h('div', { class: 'aim-row', role: 'listitem' },
             h('div', { class: 'aim-main' },
@@ -137,8 +136,7 @@ export const aiModelsApp: AppDef = {
       on(add, 'click', async () => {
         const row = toMyModel(m);
         if (!row || mine.some(x => x.repo === m.repo)) return;
-        mine = [...mine, row];
-        await save(`${m.name} was added. Choose it in Chat › Agents.`);
+        await save(list => [...list.filter(x => x.repo !== row.repo), row], `${m.name} was added. Choose it in Chat › Agents.`);
       }, signal);
       const why = !m.lib ? 'TOMLIN OS\'s engine has no program for this kind of model, so it cannot start here.' : builtIn ? 'This is one of the built-in models already.' : '';
       return h('div', { class: 'aim-row', role: 'listitem' },

@@ -47,6 +47,9 @@ export async function changeFile<R>(
   }
 }
 
+/** Returned by a change's `apply` to leave the file as it is (nothing is written). */
+export const UNCHANGED: unique symbol = Symbol('unchanged');
+
 export interface JsonFile<T> {
   readonly path: string;
   /** For showing: the value (what can be read of a damaged file), or the empty one when the file is missing or cannot be read just now. */
@@ -55,9 +58,9 @@ export interface JsonFile<T> {
   read(): Promise<T>;
   /**
    * Reads strictly, applies one change (`apply` may change the value in place or return a new one) and writes it over
-   * the copy read. Returns the value written.
+   * the copy read. Returns the value written (or, when `apply` gave UNCHANGED, the value as read).
    */
-  change(apply: (value: T) => T | void): Promise<T>;
+  change(apply: (value: T) => T | void | typeof UNCHANGED): Promise<T>;
 }
 
 export interface JsonFileOptions<T> {
@@ -65,6 +68,10 @@ export interface JsonFileOptions<T> {
   hidden?: boolean;
   /** What can still be read from a damaged file's text (a list cut short), or null; without it a damaged file reads as empty. */
   mend?: (text: string) => T | null;
+  /** False for a file whose copy must not be made (one that can hold a password): a damaged one is then just replaced. */
+  setAside?: boolean;
+  /** Told where a damaged copy was kept, so the app can say so. */
+  onDamaged?: (keptAs: string) => void;
 }
 
 /**
@@ -96,7 +103,10 @@ export function jsonFile<T>(fs: FileSystem, path: string, clean: (raw: unknown) 
     }
     const value = cleanOrNull(text);
     if (value !== null) return { value, id: entry.id };
-    if (setAside) await keepDamaged(fs, path, text, hidden);
+    if (setAside && options.setAside !== false) {
+      const keptAs = await keepDamaged(fs, path, text, hidden);
+      options.onDamaged?.(keptAs);
+    }
     let mended: T | null = null;
     try {
       mended = options.mend?.(text) ?? null;
@@ -125,6 +135,7 @@ export function jsonFile<T>(fs: FileSystem, path: string, clean: (raw: unknown) 
         async () => {
           const { value, id } = await readStrict(true);
           const next = apply(value);
+          if (next === UNCHANGED) return { id, text: null, result: value };
           const written = next === undefined ? value : next;
           return { id, text: JSON.stringify(written), result: written };
         },
@@ -135,10 +146,12 @@ export function jsonFile<T>(fs: FileSystem, path: string, clean: (raw: unknown) 
 }
 
 /** A damaged copy kept beside the file ("trash.damaged-1733300000000.json"), so what it held can still be found. */
-async function keepDamaged(fs: FileSystem, path: string, text: string, hidden: boolean): Promise<void> {
+async function keepDamaged(fs: FileSystem, path: string, text: string, hidden: boolean): Promise<string> {
   const stem = baseName(path).replace(/\.json$/i, '');
   const folder = parentPath(path);
-  await fs.writeText(`${folder === '/' ? '' : folder}/${stem}.damaged-${Date.now()}.json`, text, { hidden, mustBeNew: true });
+  const keptAs = `${folder === '/' ? '' : folder}/${stem}.damaged-${Date.now()}.json`;
+  await fs.writeText(keptAs, text, { hidden, mustBeNew: true });
+  return keptAs;
 }
 
 export type Settings = Record<string, unknown>;

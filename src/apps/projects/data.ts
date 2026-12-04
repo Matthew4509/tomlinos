@@ -7,6 +7,7 @@
 // Calendar, in the Panel and in the reminders with nothing else to change; the project's past events, with their
 // notes, are its log.
 import { FsError, type FileSystem } from '../../fs/fs.ts';
+import { jsonFile } from '../../shell/jsonfile.ts';
 import { addDays, eventsShownOn, isDate, isTime, nextShowing, type CalEvent } from '../../core/ical.ts';
 
 export const PROJECTS_PATH = '/Documents/Projects.json';
@@ -195,24 +196,31 @@ export function cleanSettings(raw: unknown): ProjectSettings {
 
 /** The person's settings; none kept, or damaged, reads as the defaults. `strict` (before a change): a read that failed
  *  for another reason (the server out of reach) throws, so the change is not saved over settings that are kept. */
-export async function readSettings(fs: FileSystem, strict = false): Promise<ProjectSettings> {
-  let raw: string;
-  try {
-    raw = await fs.readText(SETTINGS_PATH);
-  } catch (error) {
-    if (strict && !(error instanceof FsError)) throw error;
-    return cleanSettings({});
-  }
-  try {
-    return cleanSettings(JSON.parse(raw));
-  } catch {
-    return cleanSettings({});
-  }
+const settingsFile = (fs: FileSystem) =>
+  jsonFile<ProjectSettings>(fs, SETTINGS_PATH, raw => (raw && typeof raw === 'object' && !Array.isArray(raw) ? cleanSettings(raw) : null), () => cleanSettings({}));
+
+export function readSettings(fs: FileSystem, strict = false): Promise<ProjectSettings> {
+  return strict ? settingsFile(fs).read() : settingsFile(fs).load();
 }
 
-export async function writeSettings(fs: FileSystem, settings: ProjectSettings): Promise<void> {
-  await fs.ensureFolder('/System', { hidden: true });
-  await fs.writeText(SETTINGS_PATH, JSON.stringify(cleanSettings(settings), null, 1), { hidden: true });
+/**
+ * Keeps what this window changed, made on the settings as kept now: `base` is what the window read, `next` what it
+ * shows. A field it did not change keeps another window's value, and buttons added or taken away elsewhere stay so.
+ */
+export function saveSettings(fs: FileSystem, base: ProjectSettings, next: ProjectSettings): Promise<ProjectSettings> {
+  return settingsFile(fs).change(now => {
+    const pick = <K extends keyof ProjectSettings>(k: K) => (next[k] !== base[k] ? next[k] : now[k]);
+    // This window's buttons in its own order, less any another window took away, plus any another window added.
+    const theirsAdded = now.actions.filter(a => !base.actions.includes(a) && !next.actions.includes(a));
+    const theirsRemoved = new Set(base.actions.filter(a => !now.actions.includes(a)));
+    const actions = [...next.actions.filter(a => !theirsRemoved.has(a)), ...theirsAdded];
+    return cleanSettings({ time: pick('time'), hours: pick('hours'), day: pick('day'), remind: pick('remind'), actions });
+  });
+}
+
+/** Writes these settings whole (over the copy there now). */
+export function writeSettings(fs: FileSystem, settings: ProjectSettings): Promise<ProjectSettings> {
+  return settingsFile(fs).change(() => cleanSettings(settings));
 }
 
 /** Moves the action at `from` by `by` places (-1 up, +1 down); unchanged at an end. */

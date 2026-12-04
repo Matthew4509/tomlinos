@@ -1,7 +1,8 @@
 // Each person's own choices about the AI models, kept in their files (/System/ai-prefs.json): favourites (listed first
 // in Chat › Agents, the first one chosen when nothing else is), models hidden from the list, and whether the built-in
 // AI disconnects by itself when it has not been used for a while (freeing its graphics memory).
-import { FsError, type FileSystem } from '../../fs/fs.ts';
+import type { FileSystem } from '../../fs/fs.ts';
+import { jsonFile } from '../../shell/jsonfile.ts';
 
 export const PREFS_PATH = '/System/ai-prefs.json';
 /** Minutes without a question before "Disconnect when idle" stops the built-in AI. */
@@ -31,24 +32,20 @@ export function cleanPrefs(raw: unknown): AiPrefs {
  * `strict` (before changing them): choices that are kept but could not be read (the server out of reach, say) throw, so the
  * change is not saved over them. Otherwise none are kept, or damaged, reads as the defaults.
  */
-export async function readPrefs(fs: FileSystem, strict = false): Promise<AiPrefs> {
-  let text: string;
-  try {
-    text = await fs.readText(PREFS_PATH);
-  } catch (error) {
-    if (strict && !(error instanceof FsError)) throw error;
-    return { ...NO_PREFS, favourites: [], hidden: [] };
-  }
-  try {
-    return cleanPrefs(JSON.parse(text));
-  } catch {
-    return { ...NO_PREFS, favourites: [], hidden: [] };
-  }
+const prefsFile = (fs: FileSystem) =>
+  jsonFile<AiPrefs>(fs, PREFS_PATH, raw => (raw && typeof raw === 'object' && !Array.isArray(raw) ? cleanPrefs(raw) : null), () => ({ ...NO_PREFS, favourites: [], hidden: [] }));
+
+export function readPrefs(fs: FileSystem, strict = false): Promise<AiPrefs> {
+  return strict ? prefsFile(fs).read() : prefsFile(fs).load();
 }
 
-export async function writePrefs(fs: FileSystem, prefs: AiPrefs): Promise<void> {
-  await fs.ensureFolder('/System', { hidden: true });
-  await fs.writeText(PREFS_PATH, JSON.stringify(cleanPrefs(prefs), null, 1), { hidden: true });
+/** Reads the choices again, applies one change and keeps them; a damaged file is kept aside first. Returns what was kept. */
+export function changePrefs(fs: FileSystem, apply: (prefs: AiPrefs) => AiPrefs): Promise<AiPrefs> {
+  return prefsFile(fs).change(now => cleanPrefs(apply(now)));
+}
+
+export function writePrefs(fs: FileSystem, prefs: AiPrefs): Promise<AiPrefs> {
+  return changePrefs(fs, () => prefs);
 }
 
 /** Starred or not; a starred model is never hidden. */

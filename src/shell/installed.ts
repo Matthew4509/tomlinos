@@ -1,7 +1,8 @@
 // Which store apps (server/lib/appstore.php) this person has added to their desktop: a short list in their own files, so
 // it follows them to every device and never changes anyone else's desktop. A missing or damaged list means none. An
 // app on the list that is not on this server (deleted by the owner) is simply not shown.
-import { FileChanged, FsError, type FileSystem } from '../fs/fs.ts';
+import { FsError, type FileSystem } from '../fs/fs.ts';
+import { lostRace } from './jsonfile.ts';
 
 export const INSTALLED_PATH = '/System/apps.json';
 
@@ -69,8 +70,7 @@ export async function changeInstalled(fs: FileSystem, apply: (ids: Set<string>) 
       await writeInstalled(fs, [...ids]);
       return [...ids];
     } catch (error) {
-      const raced = error instanceof FileChanged || (readCopy.get(fs) === '' && error instanceof FsError && (await fs.stat(INSTALLED_PATH)) !== null);
-      if (!raced || attempt >= 5) throw error;
+      if (!(await lostRace(fs, INSTALLED_PATH, readCopy.get(fs) ?? '', error)) || attempt >= 5) throw error;
     }
   }
 }

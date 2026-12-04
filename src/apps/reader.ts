@@ -6,6 +6,7 @@
 import { h, on } from '../core/dom.ts';
 import { cleanName, joinPath, uniqueName } from '../fs/names.ts';
 import type { AppDef } from '../shell/types.ts';
+import { changeFile } from '../shell/jsonfile.ts';
 import { APPS } from './catalog.ts';
 
 export const BOOKS_FOLDER = '/Documents/Books';
@@ -114,10 +115,18 @@ export const readerApp: AppDef = {
     async function readShelf(): Promise<SavedBook[]> {
       return cleanShelf(await readIndex(SHELF_PATH, 'The list of My books'));
     }
-    async function writeShelf(list: SavedBook[]): Promise<void> {
-      await fs.ensureFolder('/System', { hidden: true });
-      await fs.writeText(SHELF_PATH, JSON.stringify(list, null, 1), { hidden: true });
+    /**
+     * Reads an index again, applies one change and writes it over the copy just read, so another Reader window's book
+     * or place saved in between is kept (the change is redone on top of it). A damaged index is left alone (readIndex).
+     */
+    function changeIndex<T>(path: string, read: () => Promise<T>, apply: (now: T) => T, indent?: number): Promise<T> {
+      return changeFile(fs, path, async () => {
+        const id = (await fs.stat(path))?.id ?? '';
+        const next = apply(await read());
+        return { id, text: JSON.stringify(next, null, indent), result: next };
+      }, { hidden: true });
     }
+    const changeShelf = (apply: (list: SavedBook[]) => SavedBook[]) => changeIndex(SHELF_PATH, readShelf, apply, 1);
 
     /** Books (pg-<n>) whose kept place could not be read when they were last opened in this window. */
     const placeUnread = new Set<string>();
@@ -144,7 +153,7 @@ export const readerApp: AppDef = {
       }
       await fs.writeText(path, text);
       const row: SavedBook = cleanShelf([{ ...book, id, saved: Date.now(), path }])[0];
-      await writeShelf([...list.filter(b => b.id !== id), row]);
+      await changeShelf(now => [...now.filter(b => b.id !== id), row]);
     }
 
     on(window, 'message', (e: MessageEvent) => {
@@ -169,7 +178,7 @@ export const readerApp: AppDef = {
           const b = list.find(x => x.id === Number(d.id));
           // The text file goes to the Recycle Bin, so a removal can be undone from there.
           if (b) await shell.actions.deleteToBin([b.path]).catch(() => undefined);
-          await writeShelf(list.filter(x => x.id !== Number(d.id)));
+          await changeShelf(now => now.filter(x => x.id !== Number(d.id)));
           reply({ ok: true });
         }).catch(fail);
       } else if (d.type === 'reader-place-get' || d.type === 'reader-place-set') {
@@ -187,23 +196,25 @@ export const readerApp: AppDef = {
           return;
         }
         inTurn(async () => {
-          const all = await readPlaces();
           const p = (d.place ?? {}) as { chapter?: unknown; ratio?: unknown };
           const chapter = Number(p.chapter);
           const ratio = Number(p.ratio);
           if (!Number.isInteger(chapter) || chapter < 0 || !(ratio >= 0 && ratio <= 1)) return fail(new Error('not a place'));
           // The place could not be read when this book was opened, so the Reader started it from the beginning: a
           // place kept for it is left as it is (until the book is opened again and its place read), not replaced.
-          if (placeUnread.has(id)) {
-            if (all[id]) return fail(new Error('The place kept for this book could not be read when it was opened, so it was left as it is.'));
-            placeUnread.delete(id);
-          }
-          delete all[id];
-          all[id] = { chapter, ratio };
-          // Only the most recent books are kept.
-          const keep = Object.fromEntries(Object.entries(all).slice(-PLACES_MAX));
-          await fs.ensureFolder('/System', { hidden: true });
-          await fs.writeText(PLACES_PATH, JSON.stringify(keep), { hidden: true });
+          let kept = true;
+          await changeIndex(PLACES_PATH, readPlaces, all => {
+            if (placeUnread.has(id) && all[id]) {
+              kept = false;
+              return all;
+            }
+            delete all[id];
+            all[id] = { chapter, ratio };
+            // Only the most recent books are kept.
+            return Object.fromEntries(Object.entries(all).slice(-PLACES_MAX));
+          });
+          if (!kept) return fail(new Error('The place kept for this book could not be read when it was opened, so it was left as it is.'));
+          placeUnread.delete(id);
           reply({ ok: true });
         }).catch(fail);
       } else if (d.type === 'reader-close') app.close();

@@ -15,6 +15,7 @@ import { COUNTRIES, regionOf, schoolNote, schoolYears } from '../core/holidays.t
 import { CALENDAR_PATH, REMIND_CHOICES, addDays, addMonths, calendarName, dateKey, eventsShownOn, importEvents, importSummary, isDate, isTime, monthCells, occursOn, parseIcs, repeatLabel, timeLabel, weekdayNames, writeIcs, type CalEvent, type ImportReport, type Repeat } from '../core/ical.ts';
 import { ServiceApi } from '../net/service.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
+import { changeFile } from '../shell/jsonfile.ts';
 import { classicBar, type BarItem } from '../shell/menubar.ts';
 import { MAX_RECORD_FILE, decodeText, recordFile } from '../shell/recordfile.ts';
 import type { AppDef } from '../shell/types.ts';
@@ -622,16 +623,19 @@ export const calendarApp: AppDef = {
      */
     async function changeSettings(apply: (s: CalendarSettings) => void): Promise<boolean> {
       try {
-        const text = await settingsText();
-        settings = readSettings(text);
-        apply(settings);
-        await shell.fs.ensureFolder('/System', { hidden: true });
-        let keptAs = '';
-        if (text !== null && settingsDamaged(text)) {
-          keptAs = `/System/calendar.damaged-${Date.now()}.json`;
-          await shell.fs.writeText(keptAs, text, { hidden: true, mustBeNew: true });
-        }
-        await shell.fs.writeText(SETTINGS_PATH, writeSettings(settings), { hidden: true });
+        // Written only over the copy just read: another window's change saved in between is read and this one redone.
+        const keptAs = await changeFile(shell.fs, SETTINGS_PATH, async () => {
+          const entry = await shell.fs.stat(SETTINGS_PATH);
+          const text = entry ? await shell.fs.readText(SETTINGS_PATH) : null;
+          settings = readSettings(text);
+          apply(settings);
+          let aside = '';
+          if (text !== null && settingsDamaged(text)) {
+            aside = `/System/calendar.damaged-${Date.now()}.json`;
+            await shell.fs.writeText(aside, text, { hidden: true, mustBeNew: true });
+          }
+          return { id: entry?.id ?? '', text: writeSettings(settings), result: aside };
+        }, { hidden: true });
         if (keptAs) void shell.dialogs.alert('The calendar settings were damaged', `The calendar settings file could not be read in full. It is kept as ${keptAs}; what could be read of it is kept, and anything else starts again from the usual settings.`);
         return true;
       } catch (error) {

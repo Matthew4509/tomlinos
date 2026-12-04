@@ -5,6 +5,7 @@
 import { h } from '../core/dom.ts';
 import { readLocalText } from '../core/local.ts';
 import { pickFile } from '../shell/filepicker.ts';
+import { jsonFile } from '../shell/jsonfile.ts';
 import type { AppDef, Shell } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { GAME_FOLDER, PRINT_NOW, RETRY, SAVE_PATH, printRequests } from './printer/entry.ts';
@@ -59,6 +60,9 @@ export const printerApp: AppDef = {
     const [, game] = await Promise.all([loadStyles(), loadCode()]);
     if (app.signal.aborted) return;
     const file = arg && arg !== PRINT_NOW && arg !== RETRY ? await fileAt(shell, arg) : null;
+    // A damaged save is kept aside (office-printer.damaged-*.json) at the first save, which then starts the game again.
+    const saveFile = jsonFile<unknown>(shell.fs, SAVE_PATH, raw => (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null), () => null);
+    let unreadable = false;
     const handle = await game.mountGame(app.root, {
       signal: app.signal,
       file,
@@ -67,10 +71,18 @@ export const printerApp: AppDef = {
       fileAt: (path: string) => fileAt(shell, path),
       loadText: (path: string) => readLocalText(`${GAME_FOLDER}${path}`),
       storage: {
-        load: async () => JSON.parse(await shell.fs.readText(SAVE_PATH)) as unknown,
+        load: async () => {
+          try {
+            return await saveFile.read();
+          } catch (error) {
+            unreadable = true;
+            throw error;
+          }
+        },
+        // The game starts afresh when its save could not be read just now: that fresh start is never written over it.
         save: async (data: unknown) => {
-          await shell.fs.ensureFolder('/System', { hidden: true });
-          await shell.fs.writeText(SAVE_PATH, JSON.stringify(data), { hidden: true });
+          if (unreadable) throw new Error('Progress is not being saved: the saved game could not be read when this window opened. Close the Office Printer and open it again.');
+          await saveFile.change(() => data);
         },
       },
       pickFile: async () => {

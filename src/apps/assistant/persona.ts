@@ -8,6 +8,7 @@
 // copy examples better than they follow rules.
 import type { FileSystem } from '../../fs/fs.ts';
 import { jobPrompt, type ChatTurn } from './engine.ts';
+import { changeFile } from '../../shell/jsonfile.ts';
 
 export const PERSONA_FOLDER = '/System/AI';
 export const PROFILE_PATH = `${PERSONA_FOLDER}/character.md`;
@@ -334,9 +335,13 @@ export async function personaTurns(fs: FileSystem | null, person: string, turns:
       // file or the box and is not the person asking her anything.
       const fact = last && !last.job && !isJobPrompt(last.content) ? rememberFrom(last.content) : null;
       if (fact) {
-        const after = addFacts(memory, [fact]);
-        if (after !== memory) await fs.writeText(MEMORY_PATH, after, { hidden: true });
-        memory = after;
+        // Added to the memory as kept now, over that copy: another window's fact saved meanwhile is kept.
+        memory = await changeFile(fs, MEMORY_PATH, async () => {
+          const entry = await fs.stat(MEMORY_PATH);
+          const now = entry ? await fs.readText(MEMORY_PATH) : memory;
+          const after = addFacts(now, [fact]);
+          return { id: entry?.id ?? '', text: after === now ? null : after, result: after };
+        }, { hidden: true });
       }
     } catch {
       // Her defaults still work; nothing is lost but what she knows.
