@@ -7,6 +7,7 @@ import { pickFile } from '../../shell/filepicker.ts';
 import type { AppDef, Shell } from '../../shell/types.ts';
 import { mediaTypeOf } from '../media.ts';
 import { loadAccount, MailClient, toBase64, type MailAccount } from './account.ts';
+import { AuthFailure } from '../../auth/api.ts';
 import { APPS } from '../catalog.ts';
 
 export interface Draft {
@@ -162,6 +163,8 @@ export const composeApp: AppDef = {
     // One send at a time: a second Ctrl+Enter (or Send) while one is being checked or sent does nothing, so a message
     // never goes twice.
     let sending = false;
+    /** One id for this message, sent with every try, so the server never sends it twice (a lost answer, Send again). */
+    const sendId = crypto.randomUUID();
     /** The fields as the server takes them, for sending or for Drafts. */
     const fields = () => {
       const r = { to: splitRecipients(to.value), cc: splitRecipients(cc.value), bcc: splitRecipients(bcc.value) };
@@ -177,9 +180,12 @@ export const composeApp: AppDef = {
       draftBtn.disabled = true;
       status.textContent = 'Saving in Drafts...';
       try {
+        // What is sent now is what counts as saved: words typed while it is on its way stay unsaved.
+        const sentNow = snapshot();
         const res = await client.draft({ ...fields(), folder: draftsFolder, replace: draft.draftUid ?? 0 });
+        if (res?.saved !== true) throw new Error("the server did not say the draft was saved. Try again.");
         if (res.uid > 0) draft.draftUid = res.uid;
-        original = snapshot();
+        original = sentNow;
         title();
         status.textContent = `Saved in Drafts at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`;
       } catch (error) {
@@ -209,14 +215,21 @@ export const composeApp: AppDef = {
       sendBtn.disabled = true;
       status.textContent = `Sending${draft.attachments.length ? ` with ${plural(draft.attachments.length, 'attachment')}` : ''}...`;
       try {
-        const res = await client.send({ ...all, sentFolder: sent });
+        const res = await client.send({ ...all, sentFolder: sent, sendId });
+        if (res?.sent !== true) throw new Error("the server did not say the message was sent.");
         // Sent: its copy in Drafts has done its job. (If that fails, the draft stays; the message has gone either way.)
         if (draft.draftUid && draftsFolder) await client.remove(draftsFolder, [draft.draftUid], '').catch(() => undefined);
         shell.toast(`Sent to ${plural(res.recipients, 'address', 'addresses')}.${res.copy.startsWith('failed') ? ' (A copy could not be put in Sent.)' : ''}`);
         app.setDirty(false);
         app.close();
       } catch (error) {
-        status.textContent = `Not sent: ${error instanceof Error ? error.message : 'something went wrong.'} Your message is still here.`;
+        // The answer was lost on the way back (or the server could not tell): it may have gone. Send again is safe,
+        // as the same id is answered with what the first send got and never sent twice.
+        const maybe = error instanceof AuthFailure && (error.status === 0 || error.data.maybeSent === true);
+        const words = error instanceof Error ? error.message : 'something went wrong.';
+        status.textContent = maybe
+          ? `It may have been sent: ${words} Check Sent before sending again. Your message is still here.`
+          : `Not sent: ${words} Your message is still here.`;
         sendBtn.disabled = false;
       }
     }

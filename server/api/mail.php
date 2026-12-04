@@ -18,6 +18,10 @@ require __DIR__ . '/../lib/auth.php';
 require __DIR__ . '/../lib/outbound.php';
 require __DIR__ . '/../lib/mailnet.php';
 
+/** Seconds a send in progress holds its id (longer than the 10-minute wait for the sending server's answer). Defined
+ *  here, before the requests below run: a top-level const further down is not defined yet when they reach it. */
+const MAIL_SEND_PENDING = 1200;
+
 api_headers();
 api_guard();
 
@@ -320,30 +324,110 @@ function mail_draft(array $body, callable $open): never
     api_json(['saved' => true, 'uid' => $new]);
 }
 
+
+/**
+ * The send ids this person used in the last day, each with the answer its send got (null while it is being sent),
+ * for $fn to read and change. Kept in accounts/mail/<person>-sent-ids.json; a damaged file is set aside.
+ */
+function mail_sent_ids(string $root, string $uid, callable $fn): mixed
+{
+    if (!preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $uid)) {
+        throw new RuntimeException('a person id is not in the expected form');
+    }
+
+    return auth_locked($root, static function () use ($root, $uid, $fn): mixed {
+        $dir = auth_dir($root) . '/mail';
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+            throw new RuntimeException('the mail folder cannot be created');
+        }
+        $path = $dir . '/' . $uid . '-sent-ids.json';
+        $all = auth_read_mendable($path, []);
+        $now = time();
+        $ids = [];
+        foreach (is_array($all) ? $all : [] as $id => $e) {
+            $t = is_array($e) && is_int($e['t'] ?? null) ? min($e['t'], $now) : null;
+            $done = is_array($e) && is_array($e['r'] ?? null);
+            if ($t !== null && $now - $t < ($done ? 86400 : MAIL_SEND_PENDING)) {
+                $ids[(string) $id] = ['t' => $t, 'r' => $done ? $e['r'] : null];
+            }
+        }
+        $out = $fn($ids);
+        auth_write_json($path, $ids ?: new stdClass());
+
+        return $out;
+    });
+}
+
 function mail_send(string $root, string $uid, array $acct, array $body, callable $open): never
 {
     $from = trim(body_str($body, 'from'));
     [$message, $all] = mail_compose($body, false);
+    // The compose window's id for this message: a repeat (its answer was lost on the way back) is answered with what
+    // the first one got, and never sent twice.
+    $sendId = body_str($body, 'sendId');
+    if ($sendId !== '' && !preg_match('/^[A-Za-z0-9-]{8,64}$/D', $sendId)) {
+        api_fail(400, 'The desktop sent a request the server could not read. Reload the page and try again.');
+    }
+    $mark = static function (?array $result, bool $forget = false) use ($root, $uid, $sendId): mixed {
+        return $sendId === '' ? null : mail_sent_ids($root, $uid, static function (array &$ids) use ($sendId, $result, $forget): mixed {
+            if ($forget) {
+                unset($ids[$sendId]);
+            } else {
+                $ids[$sendId] = ['t' => time(), 'r' => $result];
+            }
+
+            return null;
+        });
+    };
+    if ($sendId !== '') {
+        $earlier = mail_sent_ids($root, $uid, static function (array &$ids) use ($sendId): mixed {
+            if (isset($ids[$sendId])) {
+                return $ids[$sendId]['r'] ?? 'pending';
+            }
+            $ids[$sendId] = ['t' => time(), 'r' => null];
+
+            return null;
+        });
+        if (is_array($earlier)) {
+            api_json([...$earlier, 'again' => true]);
+        }
+        if ($earlier === 'pending') {
+            api_fail(409, 'This message is still being sent, or may have been sent. Check Sent before sending it again.', ['maybeSent' => true]);
+        }
+    }
     $wait = rate_take($root, $uid, 'mail-send', 100, 86400);
     if ($wait > 0) {
+        $mark(null, true);
         api_fail(429, 'That is 100 messages sent today, the most each person can send from this desktop. Try again tomorrow.', ['wait' => $wait]);
     }
-    $smtp = new Smtp($acct['smtp'][0], $acct['smtp'][1], $acct['smtp'][2], $acct['user'], $acct['password']);
+    $failed = null;
     try {
-        $smtp->deliver($from, $all, $message);
-    } finally {
-        $smtp->quit();
+        $smtp = new Smtp($acct['smtp'][0], $acct['smtp'][1], $acct['smtp'][2], $acct['user'], $acct['password']);
+        try {
+            $smtp->deliver($from, $all, $message);
+        } finally {
+            $smtp->quit();
+        }
+    } catch (MailError $e) {
+        $failed = $e;
     }
+    if ($failed !== null) {
+        // Not sent, or not known: either way a new try may send it (the person is told to check Sent first).
+        $mark(null, true);
+        api_fail(502, $failed->getMessage(), $failed->getCode() === MAIL_MAYBE_SENT ? ['maybeSent' => true] : []);
+    }
+    $result = ['sent' => true, 'recipients' => count($all), 'copy' => 'skipped'];
+    $mark($result);
     // Sent. Now the copy in Sent: a failure here is reported, but the message has gone.
-    $copy = 'skipped';
     $sent = body_str($body, 'sentFolder');
     if ($sent !== '' && empty($body['providerSavesSent'])) {
         try {
             $open()->append($sent, $message);
-            $copy = 'saved';
+            $result['copy'] = 'saved';
         } catch (MailError $e) {
-            $copy = 'failed: ' . $e->getMessage();
+            $result['copy'] = 'failed: ' . $e->getMessage();
         }
+        $mark($result);
     }
-    api_json(['sent' => true, 'recipients' => count($all), 'copy' => $copy]);
+    api_json($result);
 }

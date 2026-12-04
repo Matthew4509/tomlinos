@@ -29,15 +29,24 @@ export class ServiceApi {
       throw new AuthFailure(0, "The desktop's server could not be reached. Check the connection, then try again.", {});
     }
     let data: Record<string, unknown> = {};
+    let readable = true;
     try {
-      data = await res.json();
+      const text = await res.text();
+      // An empty answer reads as {}; anything else must be the server's JSON.
+      if (text.trim()) {
+        const parsed: unknown = JSON.parse(text);
+        if (parsed && typeof parsed === 'object') data = parsed as Record<string, unknown>;
+      }
     } catch {
-      // Not JSON: the message below covers it.
+      readable = false;
     }
     if (!res.ok) {
       const message = typeof data.error === 'string' ? data.error : `The server answered with an error (${res.status}). Try again; if it keeps happening, the server needs looking at.`;
       throw new AuthFailure(res.status, message, data);
     }
+    // A 200 that is not the server's JSON (a web page from a proxy, a PHP notice before the answer) is not taken as
+    // success: what was asked may or may not have happened.
+    if (!readable) throw new AuthFailure(res.status, "The server's answer could not be read. Try again; if it keeps happening, the server needs looking at.", {});
     return data as T;
   }
 

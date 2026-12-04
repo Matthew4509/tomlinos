@@ -16,6 +16,10 @@ final class MailError extends RuntimeException
 
 const MAIL_PORTS = [143, 993, 465, 587, 25, 2525];
 const MAIL_MAX_MESSAGE = 25 * 1024 * 1024;
+/** Seconds to wait for the answer to a whole message (SMTP's final dot, IMAP's APPEND): RFC 5321 4.5.3.2.6 allows 10 minutes. */
+const MAIL_FINAL_WAIT = 600;
+/** MailError code: the message reached the sending server, but whether it took it is not known. */
+const MAIL_MAYBE_SENT = 2;
 
 /**
  * True for an address on the public internet. IPv4: not private, reserved, loopback, link-local or carrier-shared
@@ -157,6 +161,26 @@ final class MailLine
         }
 
         return $out;
+    }
+
+    /**
+     * Runs $fn with a long wait for what the server says next (up to $seconds), then goes back to the usual short
+     * waits. For the answer to a whole message just handed over, which RFC 5321 4.5.3.2.6 lets a server take up to
+     * 10 minutes to give (it may be scanning it); PHP's own time limit for the request is moved out to match.
+     */
+    public function patiently(int $seconds, callable $fn): mixed
+    {
+        @set_time_limit($seconds + 120);
+        stream_set_timeout($this->s, $seconds);
+        $this->deadline = max($this->deadline, time() + $seconds);
+        try {
+            return $fn();
+        } finally {
+            if (is_resource($this->s)) {
+                stream_set_timeout($this->s, 15);
+            }
+            $this->deadline = max($this->deadline, time() + 25);
+        }
     }
 
     private function check(): void
@@ -534,7 +558,7 @@ final class Imap
     /** Adds a message to a folder (a copy of sent mail in Sent). */
     public function append(string $raw, string $message, string $flags = '\\Seen'): void
     {
-        $this->cmd('APPEND ' . self::q($raw) . " ($flags) {" . strlen($message) . '}', [$message]);
+        $this->c->patiently(MAIL_FINAL_WAIT, fn () => $this->cmd('APPEND ' . self::q($raw) . " ($flags) {" . strlen($message) . '}', [$message]));
     }
 
     public function logout(): void
@@ -643,7 +667,13 @@ final class Smtp
         $this->send('DATA', 354);
         // A line that starts with a dot gets a second dot, so it cannot end the message early.
         $this->c->write((string) preg_replace('/^\./m', '..', $message) . "\r\n.\r\n");
-        $lines = $this->reply();
+        // The server has the whole message now: wait as long as the standard allows for its answer, and if none comes,
+        // say it may have gone (never a flat "not sent", which invites sending it twice).
+        try {
+            $lines = $this->c->patiently(MAIL_FINAL_WAIT, fn () => $this->reply());
+        } catch (MailError $e) {
+            throw new MailError('The sending server took the whole message, but its answer did not arrive (' . rtrim($e->getMessage(), '.') . '). It may have been sent: check Sent, or ask someone it went to, before sending it again.', MAIL_MAYBE_SENT);
+        }
         if ((int) substr($lines[0], 0, 3) !== 250) {
             throw new MailError('The sending server did not accept the message: ' . trim(substr(end($lines), 4)));
         }
