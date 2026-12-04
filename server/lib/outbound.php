@@ -93,13 +93,8 @@ function rate_take_address(string $dataDir, string $address, string $bucket, int
 {
     return auth_locked($dataDir, static function () use ($dataDir, $address, $bucket, $max, $window): int {
         $path = auth_dir($dataDir) . '/rates-address.json';
-        try {
-            $all = auth_read_json($path, []);
-        } catch (AuthFileUnreadable $busy) {
-            throw $busy;
-        } catch (RuntimeException) {
-            $all = []; // a damaged tries file only forgets tries; it must not stop the door
-        }
+        // A damaged tries file is set aside and only forgets tries: it must not stop the door.
+        $all = auth_read_mendable($path, []);
         $now = time();
         $kept = [];
         $soonest = $window;

@@ -40,10 +40,13 @@ test('a body far under a limit bigger than the memory limit is read whole', { sk
   }
 });
 
-test('saves and mail read their bodies in chunks, not with a reserved length', () => {
-  for (const file of ['server/api/store.php', 'server/api/mail.php']) {
-    const text = readFileSync(join(root, file), 'utf8');
-    assert.match(text, /read_request_body\(\$max \+ 1\)/, file);
-    assert.doesNotMatch(text, /file_get_contents\('php:\/\/input'/, file);
+test('saves, mail and the AI turns read their bodies in chunks, not with a reserved length', () => {
+  const read = (file: string) => readFileSync(join(root, file), 'utf8');
+  assert.match(read('server/api/store.php'), /read_request_body\(\$max \+ 1\)/);
+  assert.match(read('server/lib/http.php'), /function api_body_limited[\s\S]*?read_request_body\(\$limit \+ 1\)/);
+  assert.match(read('server/api/mail.php'), /api_body_limited\(\$max, /);
+  for (const file of ['server/api/ai.php', 'server/api/openrouter.php']) assert.match(read(file), /api_body_limited\(AI_MAX_INPUT_CHARS/, file);
+  for (const file of ['server/api/store.php', 'server/api/mail.php', 'server/api/ai.php', 'server/api/openrouter.php']) {
+    assert.doesNotMatch(read(file), /file_get_contents\('php:\/\/input'/, file);
   }
 });

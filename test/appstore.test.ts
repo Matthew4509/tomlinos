@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PHP, extFlags, hasPhp } from './php-bin.ts';
@@ -82,22 +82,59 @@ test('two apps downloaded one after the other are both listed, each in its own f
   }
 });
 
-test('when the list of apps cannot be saved, the copy that was there before is kept, folder and list alike', { skip: noPhp }, () => {
+test('when the list of apps cannot be saved, the copy that was there before is kept, folder and list alike', { skip: noPhp || (process.platform !== 'win32' && 'a read-only file blocks the rename only on Windows') }, () => {
+  const s = server();
+  try {
+    assert.equal(store(s, download(appZip(s, 'tetris', { 'index.html': 'version one' }))), 'tetris');
+    const list = join(s.data, 'appstore.json');
+    chmodSync(list, 0o444); // readable, but Windows will not rename the new list over it: saving it fails
+    const r = store(s, download({ ...appZip(s, 'tetris', { 'index.html': 'version two' }), version: '2.0' }));
+    chmodSync(list, 0o644);
+    assert.match(r, /^ERR .*could not be added to the list .*copy that was there before was kept/);
+    assert.equal(readFileSync(join(s.web, 'apps', 'tetris', 'index.html'), 'utf8'), 'version one');
+    assert.deepEqual(here(s), ['tetris']);
+    assert.deepEqual(readdirSync(join(s.web, 'apps')).sort(), ['.htaccess', 'tetris']);
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+test('when the list of apps cannot be read just now, nothing is downloaded into place and the list is not written over', { skip: noPhp }, () => {
   const s = server();
   try {
     assert.equal(store(s, download(appZip(s, 'tetris', { 'index.html': 'version one' }))), 'tetris');
     const list = join(s.data, 'appstore.json');
     const saved = readFileSync(list);
     rmSync(list);
-    mkdirSync(list); // a folder where the list must be written: saving it fails
+    mkdirSync(list); // there, but not readable as a file
     writeFileSync(join(list, 'x'), '');
     const r = store(s, download({ ...appZip(s, 'tetris', { 'index.html': 'version two' }), version: '2.0' }));
-    assert.match(r, /^ERR .*could not be added to the list .*copy that was there before was kept/);
+    assert.match(r, /^ERR The list of apps on this server could not be read just now\. Nothing was changed/);
     assert.equal(readFileSync(join(s.web, 'apps', 'tetris', 'index.html'), 'utf8'), 'version one');
+    assert.match(store(s, `appstore_delete('tetris', $data, $web); echo 'ok';`), /^ERR The list of apps on this server could not be read just now/);
+    assert.ok(existsSync(join(s.web, 'apps', 'tetris', 'index.html')), 'a delete went ahead without the list');
     rmSync(list, { recursive: true });
     writeFileSync(list, saved);
     assert.deepEqual(here(s), ['tetris']);
     assert.deepEqual(readdirSync(join(s.web, 'apps')).sort(), ['.htaccess', 'tetris']);
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+test('a damaged list of apps is set aside, not written over, and the next download starts a new list', { skip: noPhp }, () => {
+  const s = server();
+  try {
+    assert.equal(store(s, download(appZip(s, 'tetris', { 'index.html': 'T' }))), 'tetris');
+    const list = join(s.data, 'appstore.json');
+    writeFileSync(list, '{"tetris": {"title": "Tet'); // cut short
+    assert.deepEqual(here(s), [], 'showing a damaged list gives no apps');
+    assert.equal(readFileSync(list, 'utf8'), '{"tetris": {"title": "Tet', 'showing it changed nothing');
+    assert.match(store(s, download(appZip(s, 'snake', { 'index.html': 'S' }))), /^snake/);
+    const aside = readdirSync(s.data).filter(n => /^appstore\.damaged-\d+\.json$/.test(n));
+    assert.equal(aside.length, 1, 'the damaged list was not set aside');
+    assert.equal(readFileSync(join(s.data, aside[0]), 'utf8'), '{"tetris": {"title": "Tet', 'the damaged copy was changed');
+    assert.deepEqual(here(s), ['snake']);
   } finally {
     rmSync(s.base, { recursive: true, force: true });
   }

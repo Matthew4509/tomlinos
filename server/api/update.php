@@ -30,15 +30,25 @@ if ($webRoot === '' || !is_dir($webRoot)) {
 if ($op === 'check' && $method === 'GET') {
     // An install or Go back cut off part-way is put right before the versions are read (otherwise "Up to date" could be
     // said over a half-installed site). One running now holds the lock: then nothing is touched.
-    if (update_operation(update_dir()) !== null) {
+    try {
+        $cutOff = update_operation(update_dir()) !== null;
+    } catch (RuntimeException) {
+        $cutOff = false; // the update folder could not be read just now: left alone, as when one is running
+    }
+    if ($cutOff) {
         try {
             update_locked(static fn (string $dir) => update_recover($dir));
         } catch (RuntimeException) {
             // Running now, or could not be put right: the install and Go back buttons say which.
         }
     }
+    try {
+        $back = update_backup_version();
+    } catch (RuntimeException) {
+        $back = null; // nothing is offered to go back to until the update folder can be read
+    }
     $current = update_current_version();
-    $out = ['current' => $current, 'owner' => $owner, 'back' => update_backup_version(), 'latest' => null, 'newer' => false, 'error' => null];
+    $out = ['current' => $current, 'owner' => $owner, 'back' => $back, 'latest' => null, 'newer' => false, 'error' => null];
     try {
         $r = update_fetch_release($config);
         $out['latest'] = ['version' => $r['version'], 'date' => $r['date'], 'notes' => $r['notes'], 'bytes' => $r['bytes']];

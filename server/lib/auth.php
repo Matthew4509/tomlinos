@@ -8,6 +8,8 @@
 // holds no live cookie). The two-step secret is stored as it is: the server has to compute the same codes.
 declare(strict_types=1);
 
+require_once __DIR__ . '/jsonfile.php';
+
 const AUTH_NAME_RE = '/^[a-z0-9][a-z0-9._-]{1,31}$/';
 const AUTH_PIN_RE = '/^[0-9]{4}$/D';
 const AUTH_TOTP_STEP = 30;
@@ -32,8 +34,8 @@ final class AuthError extends RuntimeException
     }
 }
 
-/** A data file that is there but could not be read for a moment. Never a sign that it is empty: answer "try again". */
-final class AuthFileUnreadable extends RuntimeException
+/** An accounts file that is there but could not be read for a moment. Never a sign that it is empty: answer "try again". */
+final class AuthFileUnreadable extends JsonFileUnreadable
 {
 }
 
@@ -77,24 +79,16 @@ function auth_locked(string $dataDir, callable $fn): mixed
 
 function auth_read_json(string $path, mixed $default): mixed
 {
-    $raw = @file_get_contents($path);
-    if ($raw === false) {
-        // Only a file that is not there is "nothing yet". One that is there but cannot be read just now (held open by
-        // another program, wrong owner after a restore, out of file handles) must never read as empty: the caller
-        // would then sign people out, report links removed, or write the file back holding only its own entry.
-        clearstatcache(true, $path);
-        if (file_exists($path)) {
-            throw new AuthFileUnreadable('an accounts file cannot be read just now (' . basename($path) . ')');
-        }
-
-        return $default;
-    }
-    $value = json_decode($raw, true);
-    if (!is_array($value)) {
+    // Only a file that is not there is "nothing yet". One that is there but cannot be read just now (held open by
+    // another program, wrong owner after a restore, out of file handles) must never read as empty: the caller would
+    // then sign people out, report links removed, or write the file back holding only its own entry.
+    try {
+        return json_read_strict($path, $default);
+    } catch (JsonFileUnreadable) {
+        throw new AuthFileUnreadable('an accounts file cannot be read just now (' . basename($path) . ')');
+    } catch (JsonFileDamaged) {
         throw new RuntimeException('an accounts file is damaged (' . basename($path) . ')');
     }
-
-    return $value;
 }
 
 /**
@@ -105,39 +99,16 @@ function auth_read_json(string $path, mixed $default): mixed
 function auth_read_mendable(string $path, mixed $default): mixed
 {
     try {
-        return auth_read_json($path, $default);
-    } catch (AuthFileUnreadable $e) {
-        throw $e;
-    } catch (RuntimeException) {
-        $aside = preg_replace('/\.json$/', '', $path) . '.damaged-' . time() . '.json';
-        if (@rename($path, $aside)) {
-            error_log('TOMLIN OS: a damaged ' . basename($path) . ' was set aside as ' . basename($aside));
-        }
-
-        return $default;
+        return json_read_mendable($path, $default);
+    } catch (JsonFileUnreadable) {
+        throw new AuthFileUnreadable('an accounts file cannot be read just now (' . basename($path) . ')');
     }
 }
 
 function auth_write_json(string $path, mixed $value): void
 {
     // A browser's name (User-Agent) is stored as sent: bytes that are not UTF-8 become U+FFFD instead of failing the write.
-    $text = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE);
-    if ($text === false) {
-        throw new RuntimeException('an accounts file could not be written (' . basename($path) . ')');
-    }
-    $tmp = $path . '.' . bin2hex(random_bytes(4)) . '.tmp';
-    if (file_put_contents($tmp, $text, LOCK_EX) !== strlen($text)) {
-        @unlink($tmp);
-        throw new RuntimeException('the disk refused a write (is it full?)');
-    }
-    for ($try = 0; $try < 10; $try++) {
-        if (@rename($tmp, $path)) {
-            return;
-        }
-        usleep(20000);
-    }
-    @unlink($tmp);
-    throw new RuntimeException('an accounts file could not be replaced');
+    json_write_atomic($path, $value);
 }
 
 /** @return array<string, array> people by id */

@@ -16,6 +16,8 @@
 // Hugging Face and GitHub, checked at every redirect.
 declare(strict_types=1);
 
+require_once __DIR__ . '/jsonfile.php';
+
 const MODEL_PIECE_BYTES = 16 * 1024 * 1024;
 /** After the owner removes a model, it can be saved again only after this long (gigabytes are not pulled again and again). */
 const MODEL_RESAVE_WAIT = 86400;
@@ -179,21 +181,22 @@ function models_plan_path(string $dataDir, string $id): string
 function models_index_read(string $modelsDir, bool $strict = false): array
 {
     $path = $modelsDir . '/models.json';
-    if (!is_file($path)) {
-        return ['models' => []];
+    if (!$strict) {
+        $data = json_read_loose($path, ['models' => []]);
+
+        return is_array($data['models'] ?? null) ? $data : ['models' => []];
     }
-    $raw = @file_get_contents($path);
-    $data = $raw === false ? null : json_decode($raw, true);
+    try {
+        $data = json_read_strict($path, ['models' => []]);
+    } catch (JsonFileUnreadable) {
+        throw new RuntimeException('The list of saved models (models.json) could not be read just now. Try again in a moment.');
+    } catch (JsonFileDamaged) {
+        $data = null;
+    }
     if (is_array($data['models'] ?? null)) {
         return $data;
     }
-    if ($strict) {
-        throw new RuntimeException($raw === false
-            ? 'The list of saved models (models.json) could not be read just now. Try again in a moment.'
-            : 'The list of saved models (models.json) is damaged, so it was not written over. Put back a copy from a backup, or delete it and save the models again.');
-    }
-
-    return ['models' => []];
+    throw new RuntimeException('The list of saved models (models.json) is damaged, so it was not written over. Put back a copy from a backup, or delete it and save the models again.');
 }
 
 function models_write_atomic(string $path, string $text): void
@@ -201,9 +204,9 @@ function models_write_atomic(string $path, string $text): void
     if (!is_dir(dirname($path)) && !mkdir(dirname($path), 0775, true) && !is_dir(dirname($path))) {
         throw new RuntimeException('The folder for the model files could not be made. Check that the server may write to it.');
     }
-    $tmp = $path . '.' . bin2hex(random_bytes(4)) . '.tmp';
-    if (file_put_contents($tmp, $text) === false || !rename($tmp, $path)) {
-        @unlink($tmp);
+    try {
+        file_write_atomic($path, $text);
+    } catch (RuntimeException) {
         throw new RuntimeException('A model file could not be written. The server may be out of space.');
     }
 }
@@ -517,8 +520,8 @@ function models_removed_path(string $dataDir): string
 function models_note_removed(string $dataDir, string $id): void
 {
     $path = models_removed_path($dataDir);
-    $list = is_file($path) ? json_decode((string) file_get_contents($path), true) : [];
-    $list = is_array($list) ? array_filter($list, static fn ($t) => is_int($t) && $t > time() - MODEL_RESAVE_WAIT) : [];
+    // Only a wait before saving again: a damaged list is set aside and forgotten. One that cannot be read just now throws.
+    $list = array_filter(json_read_mendable($path, []), static fn ($t) => is_int($t) && $t > time() - MODEL_RESAVE_WAIT);
     $list[$id] = time();
     models_write_atomic($path, json_encode($list));
 }
@@ -527,8 +530,7 @@ function models_note_removed(string $dataDir, string $id): void
 function models_resave_wait(string $dataDir, string $id): int
 {
     $path = models_removed_path($dataDir);
-    $list = is_file($path) ? json_decode((string) file_get_contents($path), true) : [];
-    $at = is_array($list) ? (int) ($list[$id] ?? 0) : 0;
+    $at = (int) (json_read_loose($path, [])[$id] ?? 0);
 
     return max(0, $at + MODEL_RESAVE_WAIT - time());
 }

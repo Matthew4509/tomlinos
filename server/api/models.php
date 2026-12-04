@@ -35,7 +35,13 @@ $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
  */
 $planOf = static function (string $id) use ($root, $dir): ?array {
     $path = models_plan_path($root, $id);
-    $plan = is_file($path) ? json_decode((string) file_get_contents($path), true) : null;
+    try {
+        $plan = json_read_strict($path, null);
+    } catch (JsonFileDamaged) {
+        $plan = null; // a cut-short plan is dropped: the save starts again from what is on disk
+    } catch (JsonFileUnreadable) {
+        api_fail(503, 'The save plan for this model could not be read just now. Try again in a moment.');
+    }
     if (!is_array($plan) || !is_array($plan['files'] ?? null)) {
         return null;
     }

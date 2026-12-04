@@ -164,6 +164,22 @@ function read_request_body(int $limit): string
     return $out;
 }
 
+/** The JSON object a POST carried, at most $limit bytes: more is refused (413, $tooBig), as is one that is not JSON. */
+function api_body_limited(int $limit, string $tooBig): array
+{
+    $raw = read_request_body($limit + 1);
+    if (strlen($raw) > $limit) {
+        api_fail(413, $tooBig);
+    }
+    $body = json_decode($raw, true);
+    unset($raw);
+    if (!is_array($body)) {
+        api_fail(400, 'The desktop sent a request the server could not read. Reload the page and try again.');
+    }
+
+    return $body;
+}
+
 /** The JSON object a POST carried, or a refusal. */
 function api_body(): array
 {

@@ -26,13 +26,6 @@ $op = query_str('op');
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $dollars = static fn (int $micro): float => round($micro / 1e6, 4);
 $letters = static fn (string $t): int => function_exists('mb_strlen') ? mb_strlen($t) : strlen($t);
-// The most tokens a text can have run to, for when no final count comes: a token for every 2 bytes, or one for every
-// Chinese, Japanese or Korean letter, whichever is more (the same measure as the cost reserve, never an undercount).
-$tokensAtMost = static function (string $t): int {
-    $cjk = @preg_match_all('/[\x{1100}-\x{11FF}\x{2E80}-\x{A4CF}\x{AC00}-\x{D7AF}\x{F900}-\x{FAFF}\x{FE30}-\x{FE4F}\x{FF00}-\x{FFEF}\x{20000}-\x{3FFFF}]/u', $t);
-
-    return max(intdiv(strlen($t) + 1, 2), is_int($cjk) ? $cjk : 0);
-};
 
 if (!extension_loaded('openssl') || !extension_loaded('curl')) {
     api_fail(501, 'This server\'s PHP is missing "openssl" or "curl", which OpenRouter needs. The owner ticks both in cPanel > Select PHP Version > Extensions.');
@@ -129,13 +122,8 @@ switch ("$method $op") {
 }
 
 // ---- A conversation turn, streamed ----
-$raw = (string) file_get_contents('php://input', false, null, 0, AI_MAX_INPUT_CHARS * 4 + 65536 + 1);
-if (strlen($raw) > AI_MAX_INPUT_CHARS * 4 + 65536) {
-    api_fail(413, 'That is more text than one request may carry (about 400,000 letters). Send a shorter part.');
-}
-$body = json_decode($raw, true);
-unset($raw);
-if (!is_array($body) || !is_array($body['messages'] ?? null)) {
+$body = api_body_limited(AI_MAX_INPUT_CHARS * 4 + 65536, 'That is more text than one request may carry (about 400,000 letters). Send a shorter part.');
+if (!is_array($body['messages'] ?? null)) {
     api_fail(400, 'The desktop sent a request the server could not read. Reload the page and try again.');
 }
 $messages = [];
@@ -244,7 +232,7 @@ try {
 if ($r['out'] === 0 && $said !== '') {
     // The final count never came: the words received stand in for it, counted at the most they could be (never past a
     // full answer, what the reserve set aside), and the question as the reserve counted it.
-    $r['out'] = min(OR_MAX_OUTPUT, $tokensAtMost($said) + 1);
+    $r['out'] = min(OR_MAX_OUTPUT, ai_tokens_at_most($said) + 1);
     $r['in'] = $r['in'] ?: intdiv($bytes, 2) + 200;
     $note = trim($note . ', estimated', ', ');
     $estimated = true;

@@ -12,6 +12,17 @@ declare(strict_types=1);
 require_once __DIR__ . '/../vendor/autoload.php';
 
 /**
+ * The most tokens a text can have run to, for when no final count comes: a token for every 2 bytes, or one for every
+ * Chinese, Japanese or Korean letter, whichever is more (the same measure as the cost reserve, never an undercount).
+ */
+function ai_tokens_at_most(string $t): int
+{
+    $cjk = @preg_match_all('/[\x{1100}-\x{11FF}\x{2E80}-\x{A4CF}\x{AC00}-\x{D7AF}\x{F900}-\x{FAFF}\x{FE30}-\x{FE4F}\x{FF00}-\x{FFEF}\x{20000}-\x{3FFFF}]/u', $t);
+
+    return max(intdiv(strlen($t) + 1, 2), is_int($cjk) ? $cjk : 0);
+}
+
+/**
  * The models offered, with Anthropic's list prices in US dollars per million tokens (checked September 2026 on
  * platform.claude.com/docs/en/about-claude/pricing). Cache reads cost 0.1x input and 5-minute cache writes 1.25x.
  */

@@ -14,6 +14,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/download.php';
+require_once __DIR__ . '/jsonfile.php';
 
 const UPDATE_DEFAULT_SOURCE = 'https://raw.githubusercontent.com/Matthew4509/tomlinos/main/releases/latest.json';
 const UPDATE_MAX_ZIP = 96 * 1024 * 1024;
@@ -112,7 +113,14 @@ function update_read_release(array $signed, string $keyB64, ?string $priv = null
 /** The newest release note this server has believed (version and date), or null before the first. */
 function update_release_seen(?string $priv = null): ?array
 {
-    $s = json_decode((string) @file_get_contents(update_dir($priv) . '/release-seen.json'), true);
+    // One that cannot be read just now throws: read as "none seen", an older replayed note would be believed.
+    try {
+        $s = json_read_strict(update_dir($priv) . '/release-seen.json', null);
+    } catch (JsonFileUnreadable) {
+        throw new RuntimeException('The update folder could not be read just now. Try again in a moment. Nothing was changed.');
+    } catch (JsonFileDamaged) {
+        $s = null;
+    }
 
     return is_array($s) && preg_match('/^\d{4}-\d{2}-\d{2}/', (string) ($s['date'] ?? '')) ? ['version' => (string) ($s['version'] ?? ''), 'date' => (string) $s['date']] : null;
 }
@@ -193,7 +201,14 @@ function update_locked(callable $fn, ?string $priv = null): mixed
 /** The install or Go back under way, or cut off: update/operation.json, or null when there is none. */
 function update_operation(string $dir): ?array
 {
-    $op = json_decode((string) @file_get_contents($dir . '/operation.json'), true);
+    // One that cannot be read just now throws: read as "none", a half-installed site would be called up to date.
+    try {
+        $op = json_read_strict($dir . '/operation.json', null);
+    } catch (JsonFileUnreadable) {
+        throw new RuntimeException('The update folder could not be read just now. Try again in a moment. Nothing was changed.');
+    } catch (JsonFileDamaged) {
+        $op = null;
+    }
 
     return is_array($op) && in_array($op['op'] ?? '', ['install', 'rollback', 'finish'], true) ? $op : null;
 }
@@ -201,10 +216,9 @@ function update_operation(string $dir): ?array
 /** Writes a small file whole or not at all (a temporary copy renamed into place), and says whether it worked. */
 function update_write_file(string $path, string $bytes): bool
 {
-    $tmp = $path . '.' . bin2hex(random_bytes(4)) . '.tmp';
-    if (@file_put_contents($tmp, $bytes) !== strlen($bytes) || !@rename($tmp, $path)) {
-        @unlink($tmp);
-
+    try {
+        file_write_atomic($path, $bytes);
+    } catch (RuntimeException) {
         return false;
     }
 
@@ -241,7 +255,7 @@ function update_place(string $from, string $to): bool
  */
 function update_restore(string $backup, ?string $priv = null): string
 {
-    $manifest = json_decode((string) @file_get_contents($backup . '/manifest.json'), true);
+    $manifest = json_read_loose($backup . '/manifest.json', null);
     if (!is_array($manifest) || !is_array($manifest['files'] ?? null)) {
         throw new RuntimeException('The kept copy of the earlier version is damaged (its list of files cannot be read), so it was not used. Put the earlier version back by unzipping it in cPanel.');
     }
@@ -637,7 +651,7 @@ function update_backup_version(?string $priv = null): ?string
     $dir = ($priv ?? update_private_dir()) . '/update';
     $op = update_operation($dir);
     $from = $op !== null && $op['op'] === 'install' ? 'backup.next' : 'backup';
-    $m = json_decode((string) @file_get_contents("$dir/$from/manifest.json"), true);
+    $m = json_read_loose("$dir/$from/manifest.json", null);
 
     return is_array($m) ? (string) ($m['version'] ?? '') : null;
 }

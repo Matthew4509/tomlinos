@@ -26,13 +26,6 @@ $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $dollars = static fn (int $micro): float => round($micro / 1e6, 4);
 // Letters where mbstring is on; bytes otherwise (never fewer, so limits and estimates stay on the safe side).
 $letters = static fn (string $t): int => function_exists('mb_strlen') ? mb_strlen($t) : strlen($t);
-// The most tokens a text can have run to, for when no final count comes: a token for every 2 bytes, or one for every
-// Chinese, Japanese or Korean letter, whichever is more (the same measure as the cost reserve, never an undercount).
-$tokensAtMost = static function (string $t): int {
-    $cjk = @preg_match_all('/[\x{1100}-\x{11FF}\x{2E80}-\x{A4CF}\x{AC00}-\x{D7AF}\x{F900}-\x{FAFF}\x{FE30}-\x{FE4F}\x{FF00}-\x{FFEF}\x{20000}-\x{3FFFF}]/u', $t);
-
-    return max(intdiv(strlen($t) + 1, 2), is_int($cjk) ? $cjk : 0);
-};
 
 if (!extension_loaded('openssl')) {
     api_fail(501, 'This server has no secure-connection support (the PHP extension "openssl"), so it cannot keep a key or reach Anthropic. The owner ticks "openssl" in cPanel > Select PHP Version > Extensions.');
@@ -121,13 +114,8 @@ switch ("$method $op") {
 }
 
 // ---- A conversation turn, streamed ----
-$raw = (string) file_get_contents('php://input', false, null, 0, AI_MAX_INPUT_CHARS * 4 + 65536 + 1);
-if (strlen($raw) > AI_MAX_INPUT_CHARS * 4 + 65536) {
-    api_fail(413, 'That is more text than one request may carry (about 400,000 letters). Send a shorter part.');
-}
-$body = json_decode($raw, true);
-unset($raw);
-if (!is_array($body) || !is_array($body['messages'] ?? null)) {
+$body = api_body_limited(AI_MAX_INPUT_CHARS * 4 + 65536, 'That is more text than one request may carry (about 400,000 letters). Send a shorter part.');
+if (!is_array($body['messages'] ?? null)) {
     api_fail(400, 'The desktop sent a request the server could not read. Reload the page and try again.');
 }
 $messages = [];
@@ -242,7 +230,7 @@ if (!$counted && ($started || $in > 0)) {
         $note = 'broke off';
         $emit(['error' => 'The connection to Anthropic broke off before the answer finished. The part that came is shown.']);
     }
-    $out = min(AI_MAX_OUTPUT, $tokensAtMost($said) + 1);
+    $out = min(AI_MAX_OUTPUT, ai_tokens_at_most($said) + 1);
     $in = $in ?: intdiv($bytes, 2) + 200;
     $note .= ', output estimated';
     $estimated = true;

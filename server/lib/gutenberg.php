@@ -9,6 +9,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/download.php';
+require_once __DIR__ . '/jsonfile.php';
 
 const GUTENBERG_MAX_BYTES = 25_000_000;
 /** The most the kept books may take on the server; past it, the books read longest ago go first. */
@@ -93,11 +94,10 @@ function gutenberg_serve(string $rest, string $booksDir, string $cacheDir): bool
         }
         // Whole or not at all: a reader opening the same book at that moment (or a write cut off) must never find, and
         // the cache keep for good, half a book.
-        $tmp = $cached . '.' . bin2hex(random_bytes(4)) . '.tmp';
-        if (@file_put_contents($tmp, $text) === strlen($text) && @rename($tmp, $cached)) {
+        try {
+            file_write_atomic($cached, $text);
             gutenberg_trim($cacheDir, GUTENBERG_CACHE_BYTES);
-        } else {
-            @unlink($tmp);
+        } catch (RuntimeException) {
             header('Content-Type: text/plain; charset=utf-8');
             header('Cache-Control: private, max-age=86400');
             header('Content-Length: ' . strlen($text));

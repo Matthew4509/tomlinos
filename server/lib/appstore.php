@@ -16,6 +16,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/download.php';
+require_once __DIR__ . '/jsonfile.php';
 
 const APPSTORE_SOURCES = [
     'https://raw.githubusercontent.com/Matthew4509/tomlinos/main/appstore/catalogue.json',
@@ -136,12 +137,25 @@ function appstore_catalogue(array $config): array
     throw new RuntimeException('The app store could not be read (' . rtrim($why, '.') . '). Try again later.');
 }
 
-/** What is on this server now: id => {id, title, icon, kind, version, size}. Apps whose folder has gone are left out. */
-function appstore_here(string $dataDir, string $webRoot): array
+/**
+ * What is on this server now: id => {id, title, icon, kind, version, size}. Apps whose folder has gone are left out.
+ * With $toChange (the list is about to be written back), a damaged list is set aside as appstore.damaged-<time>.json
+ * rather than written over, and one that cannot be read just now throws instead of reading as empty.
+ */
+function appstore_here(string $dataDir, string $webRoot, bool $toChange = false): array
 {
-    $list = json_decode((string) @file_get_contents($dataDir . '/appstore.json'), true);
+    $path = $dataDir . '/appstore.json';
+    if ($toChange) {
+        try {
+            $list = json_read_mendable($path, []);
+        } catch (JsonFileUnreadable) {
+            throw new RuntimeException('The list of apps on this server could not be read just now. Nothing was changed. Try again in a moment.');
+        }
+    } else {
+        $list = json_read_loose($path, []);
+    }
     $out = [];
-    foreach (is_array($list) ? $list : [] as $id => $a) {
+    foreach ($list as $id => $a) {
         if (is_string($id) && appstore_valid_id($id) && is_array($a) && is_file("$webRoot/apps/$id/index.html")) {
             $out[$id] = ['id' => $id, 'title' => (string) ($a['title'] ?? $id), 'icon' => (string) ($a['icon'] ?? 'app'),
                 'kind' => (string) ($a['kind'] ?? 'office'), 'version' => (string) ($a['version'] ?? ''), 'size' => $a['size'] ?? [960, 640]];
@@ -153,11 +167,9 @@ function appstore_here(string $dataDir, string $webRoot): array
 
 function appstore_save_here(string $dataDir, array $here): void
 {
-    $file = $dataDir . '/appstore.json';
-    $tmp = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
-    $text = (string) json_encode($here, JSON_PRETTY_PRINT);
-    if (@file_put_contents($tmp, $text) !== strlen($text) || !@rename($tmp, $file)) {
-        @unlink($tmp);
+    try {
+        json_write_atomic($dataDir . '/appstore.json', $here, JSON_PRETTY_PRINT);
+    } catch (RuntimeException) {
         throw new RuntimeException('The list of apps on this server could not be saved.');
     }
 }
@@ -258,6 +270,13 @@ function appstore_download_locked(array $app, string $dataDir, string $webRoot, 
     } finally {
         @unlink($zipPath);
     }
+    // The list is read before anything moves or is used up: one that cannot be read just now stops here with nothing changed.
+    try {
+        $here = appstore_here($dataDir, $webRoot, true);
+    } catch (RuntimeException $e) {
+        appstore_rmdir($fresh);
+        throw $e;
+    }
     if ($commit !== null) {
         try {
             $commit();
@@ -279,7 +298,6 @@ function appstore_download_locked(array $app, string $dataDir, string $webRoot, 
         }
         throw new RuntimeException('"' . $app['title'] . '" could not be put in place. Nothing was changed.');
     }
-    $here = appstore_here($dataDir, $webRoot);
     $here[$app['id']] = ['id' => $app['id'], 'title' => $app['title'], 'icon' => $app['icon'], 'kind' => $app['kind'], 'version' => $app['version'], 'size' => $app['size']];
     try {
         appstore_save_here($dataDir, $here);
@@ -357,7 +375,7 @@ function appstore_unpack(array $app, string $zipPath, string $to): void
 function appstore_delete(string $id, string $dataDir, string $webRoot, ?callable $commit = null): void
 {
     appstore_locked($dataDir, static function () use ($id, $dataDir, $webRoot, $commit): void {
-        $here = appstore_here($dataDir, $webRoot);
+        $here = appstore_here($dataDir, $webRoot, true);
         $folder = "$webRoot/apps/$id";
         $going = "$folder.deleting";
         appstore_rmdir($going);

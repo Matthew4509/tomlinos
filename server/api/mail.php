@@ -37,15 +37,7 @@ $op = query_str('op');
 // 18 MB of attachments is about 24 MB once base64-encoded in the request; more would not fit a 25 MB mail limit
 // and would risk the host's 128 MB PHP memory limit while the message is built.
 $max = $op === 'send' || $op === 'draft' ? 26 * 1048576 : 65536;
-$raw = read_request_body($max + 1);
-if (strlen($raw) > $max) {
-    api_fail(413, $op === 'send' ? 'That message with its attachments is over 18 MB of files. Mail servers such as Gmail refuse bigger messages; send the files in several messages.' : 'The request is too big.');
-}
-$body = json_decode($raw, true);
-unset($raw);
-if (!is_array($body)) {
-    api_fail(400, 'The desktop sent a request the server could not read. Reload the page and try again.');
-}
+$body = api_body_limited($max, $op === 'send' ? 'That message with its attachments is over 18 MB of files. Mail servers such as Gmail refuse bigger messages; send the files in several messages.' : 'The request is too big.');
 $wait = rate_take($root, $uid, 'mail', 900, 3600);
 if ($wait > 0) {
     api_fail(429, 'That is a lot of mail requests in an hour. Wait a few minutes, then try again.', ['wait' => $wait]);

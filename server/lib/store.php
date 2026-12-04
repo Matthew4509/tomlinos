@@ -15,6 +15,8 @@
 // tools/store-check.php compares them with the records, read-only unless asked to repair.
 declare(strict_types=1);
 
+require_once __DIR__ . '/jsonfile.php';
+
 const STORE_KEY_RE = '/^(\/|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/D';
 const STORE_VERSION_LEN = 32;
 const STORE_OP_PUT = 1;
@@ -463,10 +465,10 @@ function store_publish(string $dataDir, array $final, int $quotaBytes, int $maxF
     // Every new record is on disk. Write down the moves still to make, and the totals they lead to, before making
     // them: a commit cut off half-way (power loss, a killed process) is finished by whoever comes next, totals and all.
     $journal = $dataDir . '/.journal';
-    $journalTmp = $journal . '.' . bin2hex(random_bytes(4)) . '.tmp';
     $record = (string) json_encode(['moves' => $renames, 'usage' => max(0, $used + $delta), 'count' => max(0, $count + $added)], JSON_UNESCAPED_SLASHES);
-    if (@file_put_contents($journalTmp, $record) !== strlen($record) || !store_rename($journalTmp, $journal)) {
-        @unlink($journalTmp);
+    try {
+        file_write_atomic($journal, $record);
+    } catch (RuntimeException) {
         throw new RuntimeException('the disk refused a write (is it full?)');
     }
     $journaled = true;
@@ -604,10 +606,9 @@ function store_check(string $dataDir, bool $repair = false): array
 /** Writes a total whole (a temporary file renamed into place), so a reader never sees half a number. */
 function store_write_total(string $path, int $value): bool
 {
-    $tmp = $path . '.' . bin2hex(random_bytes(4)) . '.tmp';
-    if (@file_put_contents($tmp, (string) $value) !== strlen((string) $value) || !store_rename($tmp, $path)) {
-        @unlink($tmp);
-
+    try {
+        file_write_atomic($path, (string) $value);
+    } catch (RuntimeException) {
         return false;
     }
 
