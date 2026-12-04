@@ -47,7 +47,8 @@
       "'script'"
     ],
     "trusted-types": [
-      "tomlinos-inert"
+      "tomlinos-inert",
+      "tomlinos-regex-worker"
     ]
   },
   "why": {
@@ -56,7 +57,8 @@
     "https://*.hf.co": "Chat Agents: Hugging Face hands its model files out from its file servers (us.aws.cdn.hf.co and the like), to which huggingface.co redirects.",
     "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/": "Chat Agents: the model's small WebGPU program, published by the WebLLM project (the MLC team) on GitHub, for a model not saved on this TOMLIN OS. Only that project's folder, not all of GitHub.",
     "'script'": "Trusted Types: the browser refuses any string put into the page as HTML or script (the usual way injected code gets in). The one exception is src/core/inert.ts, which reads an email's HTML, or HTML pasted into TOMLIN Write, into a document that is never shown.",
-    "tomlinos-inert": "Trusted Types: the only policy allowed, the one in src/core/inert.ts; no other code can create one."
+    "tomlinos-inert": "Trusted Types: the policy in src/core/inert.ts, the only one that makes HTML; no other code can create one.",
+    "tomlinos-regex-worker": "Trusted Types: the policy in src/apps/notepadpro/regexguard.ts. It starts one worker, Light Code's search-pattern worker (regexworker.js beside it), and refuses every other address, so a search pattern that never finishes is stopped instead of freezing the page."
   },
   "headers": {
     "X-Content-Type-Options": "nosniff",
