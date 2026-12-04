@@ -42,6 +42,8 @@ export async function readInstalled(fs: FileSystem, strict = false): Promise<str
   try {
     return cleanInstalled(JSON.parse(text));
   } catch {
+    // Damaged: before a change is saved over it, a copy is kept beside it, so the apps listed there can be found again.
+    if (strict) await fs.writeText(`/System/apps.damaged-${Date.now()}.json`, text, { hidden: true, mustBeNew: true });
     return [];
   }
 }

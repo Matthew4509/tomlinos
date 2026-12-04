@@ -97,6 +97,27 @@ function auth_read_json(string $path, mixed $default): mixed
     return $value;
 }
 
+/**
+ * For a file the server can do without (the sign-in brakes, the picture check, sign-in history, the sign-in screen's
+ * look): a damaged one is set aside as <name>.damaged-<time>.json and read as $default, so one cut-short file cannot
+ * stop everyone signing in. One that cannot be read just now still throws, as in auth_read_json.
+ */
+function auth_read_mendable(string $path, mixed $default): mixed
+{
+    try {
+        return auth_read_json($path, $default);
+    } catch (AuthFileUnreadable $e) {
+        throw $e;
+    } catch (RuntimeException) {
+        $aside = preg_replace('/\.json$/', '', $path) . '.damaged-' . time() . '.json';
+        if (@rename($path, $aside)) {
+            error_log('TOMLIN OS: a damaged ' . basename($path) . ' was set aside as ' . basename($aside));
+        }
+
+        return $default;
+    }
+}
+
 function auth_write_json(string $path, mixed $value): void
 {
     // A browser's name (User-Agent) is stored as sent: bytes that are not UTF-8 become U+FFFD instead of failing the write.
@@ -602,7 +623,7 @@ function auth_throttle_wait(string $dataDir, string $ip, string $name): int
         return 0;
     }
     $ip = auth_throttle_ip($ip);
-    $t = auth_read_json(auth_dir($dataDir) . '/throttle.json', []);
+    $t = auth_read_mendable(auth_dir($dataDir) . '/throttle.json', []);
     $now = time();
     $wait = 0;
     $ipFails = array_filter($t['ip'][$ip] ?? [], static fn ($at) => $now - $at < 900);
@@ -628,7 +649,7 @@ function auth_throttle_take(string $dataDir, string $ip, string $name, mixed &$b
         $wait = auth_throttle_wait($dataDir, $ip, $name);
         if ($wait === 0) {
             // The name's count as it was, for a right password to put back (auth_throttle_refund).
-            $t = auth_read_json(auth_dir($dataDir) . '/throttle.json', []);
+            $t = auth_read_mendable(auth_dir($dataDir) . '/throttle.json', []);
             $before = ['key' => auth_throttle_key($name, auth_throttle_ip($ip)), 'entry' => $t['name'][auth_throttle_key($name, auth_throttle_ip($ip))] ?? null];
             auth_throttle_fail($dataDir, $ip, $name);
         }
@@ -649,7 +670,7 @@ function auth_throttle_fail(string $dataDir, string $ip, string $name): void
     $ip = auth_throttle_ip($ip);
     auth_locked($dataDir, static function () use ($dataDir, $ip, $name): void {
         $path = auth_dir($dataDir) . '/throttle.json';
-        $t = auth_read_json($path, []);
+        $t = auth_read_mendable($path, []);
         $now = time();
         $t['ip'][$ip] = array_values(array_filter([...($t['ip'][$ip] ?? []), $now], static fn ($at) => $now - $at < 900));
         $key = $name === '' ? '' : auth_throttle_key($name, $ip);
@@ -701,7 +722,7 @@ function auth_throttle_refund(string $dataDir, string $ip, ?array $before = null
     $ip = auth_throttle_ip($ip);
     auth_locked($dataDir, static function () use ($dataDir, $ip, $before): void {
         $path = auth_dir($dataDir) . '/throttle.json';
-        $t = auth_read_json($path, []);
+        $t = auth_read_mendable($path, []);
         $changed = false;
         if (!empty($t['ip'][$ip])) {
             array_pop($t['ip'][$ip]);
@@ -734,7 +755,7 @@ function auth_throttle_clear(string $dataDir, string $name): void
 {
     auth_locked($dataDir, static function () use ($dataDir, $name): void {
         $path = auth_dir($dataDir) . '/throttle.json';
-        $t = auth_read_json($path, []);
+        $t = auth_read_mendable($path, []);
         // Every address's count for this name: the right password proves the person, wherever the wrong tries came from.
         $before = count($t['name'] ?? []);
         foreach (array_keys($t['name'] ?? []) as $k) {
@@ -755,7 +776,7 @@ function auth_history_add(string $dataDir, string $userId, string $event): void
     // Under the lock: two sign-ins at the same moment must not each drop the other's line.
     auth_locked($dataDir, static function () use ($dataDir, $userId, $event): void {
         $path = auth_dir($dataDir) . '/history/' . $userId . '.json';
-        $list = auth_read_json($path, []);
+        $list = auth_read_mendable($path, []);
         $row = ['at' => time(), 'event' => $event, 'ip' => (string) ($_SERVER['REMOTE_ADDR'] ?? ''), 'agent' => substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 200)];
         $last = $list[0] ?? null;
         // The same thing again from the same device within the hour is one line with a count, so a flood of wrong
@@ -771,7 +792,7 @@ function auth_history_add(string $dataDir, string $userId, string $event): void
 
 function auth_history(string $dataDir, string $userId): array
 {
-    return auth_read_json(auth_dir($dataDir) . '/history/' . $userId . '.json', []);
+    return auth_read_mendable(auth_dir($dataDir) . '/history/' . $userId . '.json', []);
 }
 
 // ---- Each person's own files --------------------------------------------------------------------------------------------
@@ -1114,7 +1135,7 @@ const AUTH_FRONTS = ['reader', 'signin'];
 
 function auth_front(string $dataDir): string
 {
-    $s = auth_read_json(auth_dir($dataDir) . '/site.json', []);
+    $s = auth_read_mendable(auth_dir($dataDir) . '/site.json', []);
     $front = is_array($s) ? (string) ($s['front'] ?? 'reader') : 'reader';
 
     return in_array($front, AUTH_FRONTS, true) ? $front : 'reader';
@@ -1172,7 +1193,7 @@ function auth_captcha_needed(string $dataDir, string $ip, string $name): bool
         return false;
     }
     $key = auth_throttle_ip($ip);
-    $t = auth_read_json(auth_dir($dataDir) . '/throttle.json', []);
+    $t = auth_read_mendable(auth_dir($dataDir) . '/throttle.json', []);
     $now = time();
     $n = $t['name'][auth_throttle_key($name, $key)] ?? null;
     $recentFromHere = count(array_filter($t['ip'][$key] ?? [], static fn ($at) => $now - $at < 900));

@@ -62,6 +62,19 @@ function fatal(root: HTMLElement, error: unknown): void {
   button.focus();
 }
 
+const SIGN_OUT_PENDING = 'tomlinos.signOutPending';
+/** Whether a Sign out here has not yet reached the server; `set` marks or clears it. Kept apart from the file keys,
+    which a sign-out forgets. Storage refused (a private window): nothing is kept. */
+function signOutPending(set?: boolean): boolean {
+  try {
+    if (set === true) localStorage.setItem(SIGN_OUT_PENDING, '1');
+    else if (set === false) localStorage.removeItem(SIGN_OUT_PENDING);
+    return localStorage.getItem(SIGN_OUT_PENDING) === '1';
+  } catch {
+    return false;
+  }
+}
+
 async function boot(root: HTMLElement): Promise<void> {
   const chosen = await chooseStore();
   if (!chosen.auth || !(chosen.store instanceof ServerStore)) {
@@ -71,7 +84,11 @@ async function boot(root: HTMLElement): Promise<void> {
   const server = chosen.store;
   const store = new EncryptedStore(server);
   const api = new AuthApi(chosen.auth);
+  // A Sign out that did not reach the server (the connection dropped): finished before anything is shown, and while it
+  // still does not get through, nobody is let in on the old session.
+  if (signOutPending()) await api.logout().then(() => signOutPending(false), () => undefined);
   let status: AuthStatus = await api.status();
+  if (status.signedIn && signOutPending()) status = { signedIn: false, front: status.front };
   document.getElementById('boot')?.remove();
   if (!status.signedIn) await forgetKeys();
   // The screen was locked while the server could not be reached, and the page reloaded before the lock got through:
@@ -86,6 +103,7 @@ async function boot(root: HTMLElement): Promise<void> {
     if (!status.signedIn) await forgetKeys();
   }
   if (!status.signedIn) status = await signIn(root, api, status);
+  signOutPending(false);
   let user = status.user as PublicUser;
   const files = new FilesVault(api, store, () => user, next => (user = next));
   // Every unlocked signed-in answer carries the wrapped file key; if one ever does not while the account says it is
@@ -130,7 +148,7 @@ async function boot(root: HTMLElement): Promise<void> {
     const wasStale = !!files.keys?.stale;
     const how = await openFilesScreen(root, files, user, status.password);
     if (how === 'signout') {
-      await api.logout().catch(() => undefined);
+      await api.logout().catch(() => signOutPending(true));
       await forgetKeys();
       location.reload();
       return;
@@ -152,16 +170,22 @@ async function boot(root: HTMLElement): Promise<void> {
     // were (unsaved work included); anyone else gets a fresh page, so no one sees another person's windows.
     signOut: message => {
       asking ??= (async () => {
-        if (!message) await api.logout().catch(() => undefined);
+        // A sign-out the server did not take (out of reach, or refused) is remembered in this browser and finished on
+        // the next load, and this screen shows the sign-in all the same, saying so.
+        const unsent = !message && !(await api.logout().then(() => true, () => false));
+        if (unsent) signOutPending(true);
         shell?.lock.cover();
-        const now = await api.status().catch((): AuthStatus => ({ signedIn: false }));
+        let now = await api.status().catch((): AuthStatus => ({ signedIn: false }));
+        if (unsent) now = { signedIn: false, front: now.front };
         // However the session ended (Sign out here or on the lock screen, wrong PINs, signed out elsewhere), the file
         // key this browser kept and the mail passwords in memory go with it, so the next person cannot use them.
         if (!message || !now.signedIn) {
           await forgetKeys();
           forgetMemoryPasswords();
         }
-        const next = now.signedIn ? now : await signIn(root, api, now, message ?? 'You have signed out.');
+        const said = unsent ? 'You have signed out on this screen, but the server could not be reached to end the session there. It is ended the next time this browser connects.' : 'You have signed out.';
+        const next = now.signedIn ? now : await signIn(root, api, now, message ?? said);
+        signOutPending(false);
         if (next.user?.id === user.id) {
           user = next.user;
           files.apply(await keysOf(next));

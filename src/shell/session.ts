@@ -233,7 +233,7 @@ export class Session {
     this.data = defaultSession();
     this.unread = null;
     try {
-      // A damaged file starts from the defaults too, and the next save replaces it.
+      // A damaged file starts from the defaults too; the next save keeps it under another name first (setAside).
       this.data = parseSession(JSON.parse(await this.fs.readText(SESSION_PATH)));
     } catch (error) {
       // None yet: the defaults, kept on the first change. One that is there but could not be read (the server out of
@@ -319,11 +319,17 @@ export class Session {
       const entry = await this.fs.stat(SESSION_PATH);
       let theirs: SessionData = defaultSession();
       if (entry) {
+        const text = await this.fs.readText(SESSION_PATH);
+        let raw: unknown;
         try {
-          theirs = parseSession(JSON.parse(await this.fs.readText(SESSION_PATH)));
+          raw = JSON.parse(text);
         } catch (error) {
           if (!(error instanceof SyntaxError)) throw error;
         }
+        // Damaged (cut short, or not settings at all): kept under another name first, and the person told, so the
+        // theme, picture, pinned apps and lock settings in it are never written over by the defaults.
+        if (isObject(raw)) theirs = parseSession(raw);
+        else await this.setAside(text);
       }
       const merged: Record<string, unknown> = { ...theirs };
       for (const k of mine) {
@@ -351,6 +357,13 @@ export class Session {
       }
       return;
     }
+  }
+
+  /** Keeps a damaged settings file as /System/session.damaged-<time>.json and says so once. */
+  private async setAside(text: string): Promise<void> {
+    const name = `/System/session.damaged-${Date.now()}.json`;
+    await this.fs.writeText(name, text, { hidden: true, mustBeNew: true });
+    this.onSaveError(new Error(`Your desktop settings file was damaged. It is kept as ${name}, and your settings start again from the defaults.`));
   }
 
   /**
