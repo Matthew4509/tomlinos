@@ -84,6 +84,37 @@ const LOOK_EVENT = 'write-look';
 
 /** Documents bigger than this are not opened (a .docx is packed: this is its size on disk). */
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
+/** Plain text past these is refused, as laying it out on pages would stop the page: each line becomes a paragraph (a
+ * 2 MB file of 33,000 short lines opens in seconds; 200,000 lines stopped the page for over a minute), and one long
+ * paragraph costs more than its length (20,000 letters: 3 s; 100,000: 30 s; 200,000 ended the page). Light Notes
+ * and Light Code open bigger text. */
+const MAX_TEXT_BYTES = 3 * 1024 * 1024;
+const MAX_TEXT_LINES = 40_000;
+const MAX_TEXT_LINE = 20_000;
+/** The sum over the lines of their length squared (the cost of long paragraphs), at most about five of the longest. */
+const MAX_TEXT_LONG = 5 * MAX_TEXT_LINE * MAX_TEXT_LINE;
+
+/** Why a text file is too big for Write to lay out, or null. */
+function textTooBig(text: string): string | null {
+  const elsewhere = 'open it in Light Notes or Light Code, which show big text quickly';
+  let lines = 1;
+  let len = 0;
+  let longest = 0;
+  let cost = 0;
+  for (let i = 0; i <= text.length; i++) {
+    const c = i < text.length ? text.charCodeAt(i) : 10;
+    if (c === 10 || c === 13) {
+      if (c === 13 && text.charCodeAt(i + 1) === 10) i++;
+      cost += len * len;
+      longest = Math.max(longest, len);
+      len = 0;
+      if (i < text.length) lines++;
+    } else len++;
+  }
+  if (lines > MAX_TEXT_LINES) return `This text file has ${lines.toLocaleString('en-GB')} lines. Write lays out each line as a paragraph on pages, up to ${MAX_TEXT_LINES.toLocaleString('en-GB')} of them; ${elsewhere}.`;
+  if (longest > MAX_TEXT_LINE || cost > MAX_TEXT_LONG) return `This text file has lines of up to ${longest.toLocaleString('en-GB')} letters. Write lays out each line as a paragraph on pages, and lines that long (over ${MAX_TEXT_LINE.toLocaleString('en-GB')} letters, or several near it) would stop it answering; ${elsewhere}.`;
+  return null;
+}
 /** A picture bigger than this is refused when inserted (Word documents with many photos get large quickly). */
 const MAX_PICTURE_BYTES = 15 * 1024 * 1024;
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -156,7 +187,11 @@ async function readDocumentFile(bytes: Uint8Array, name: string): Promise<ReadFi
     return { doc, lost: read.guessed ? [GUESSED_TEXT, ...changes] : [...changes], kept: [], kind: 'md', readOnly: false };
   }
   if (ext === '.txt' || ext === '.text' || ext === '') {
+    // Each line is a paragraph laid out on pages: past these the page stops answering, so the file is refused first.
+    if (bytes.length > MAX_TEXT_BYTES) throw new Problem(`This text file is ${formatSize(bytes.length)}. Write lays out text files of up to ${formatSize(MAX_TEXT_BYTES)} on pages; open this one in Light Notes or Light Code, which show big text quickly.`);
     const read = decodeText(bytes);
+    const tooBig = textTooBig(read.text);
+    if (tooBig) throw new Problem(tooBig);
     return { doc: docFromText(read.text), lost: read.guessed ? [GUESSED_TEXT] : [], kept: [], kind: 'txt', readOnly: false };
   }
   if (ext === '.doc') throw new Problem('This is an older Word file (.doc), which Write cannot open. In Word, use File > Save As > Word Document (.docx), and open that file.');

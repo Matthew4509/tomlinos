@@ -56,6 +56,12 @@ const attr = (el: XmlEl | undefined, name: string): string | undefined => {
   return el.attrs[name] ?? el.attrs[local];
 };
 
+/** A list's first number as the editor takes it (1 to 10,000), else `fallback`. */
+const listNumber = (value: string | number | undefined, fallback: number): number => {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) && value !== undefined && value !== '' ? Math.max(1, Math.min(10000, n)) : fallback;
+};
+
 const MAX_TABLE_ROWS = 2000;
 const MAX_TABLE_CELLS = 40000;
 const MAX_TABLE_COLUMNS = 63;
@@ -114,6 +120,8 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
   // Styles: the file's named styles (styles.xml) and the ones written for the text (content.xml).
   const styles = new Map<string, Style>();
   const listStyles = new Map<string, Map<number, boolean>>();
+  /** The number each level of a list style starts at (text:start-value), where it is not 1. */
+  const listStarts = new Map<string, Map<number, number>>();
   const readStyles = (root: XmlEl | null | undefined) => {
     if (!root) return;
     for (const st of children(root, 'style')) {
@@ -177,11 +185,15 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
       const name = attr(ls, 'style:name');
       if (!name) continue;
       const levels = new Map<number, boolean>();
+      const starts = new Map<number, number>();
       for (const lv of ls.kids) {
         const level = Number(attr(lv, 'text:level') ?? 1);
         levels.set(level, lv.name === 'list-level-style-bullet');
+        const start = attr(lv, 'text:start-value');
+        if (start !== undefined) starts.set(level, listNumber(start, 1));
       }
       listStyles.set(name, levels);
+      listStarts.set(name, starts);
     }
   };
   readStyles(child(stylesPart ?? undefined, 'styles'));
@@ -363,23 +375,59 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
     return { node: kept.length ? { type: 'paragraph', attrs, content: kept } : { type: 'paragraph', attrs }, before: !!p.breakBefore, after: !!p.breakAfter };
   };
 
-  const list = async (el: XmlEl, styleName: string | undefined, level: number): Promise<NodeJSON> => {
+  // Numbers that carry on, as LibreOffice counts them: the next number of each list by its id (text:continue-list
+  // names one) and of the last list of each list style and level (text:continue-numbering="true").
+  const nextById = new Map<string, number>();
+  const nextByStyle = new Map<string, number>();
+  /** A list as the editor's list; more than one when an item restarts the numbers (text:start-value on the item). */
+  const list = async (el: XmlEl, styleName: string | undefined, level: number, depth = 0): Promise<NodeJSON[]> => {
     if (level > MAX_NESTING) throw new OdtProblem(`This document has lists inside lists more than ${MAX_NESTING} levels deep, which Write does not open. The file may be damaged.`);
     const name = attr(el, 'text:style-name') ?? styleName;
     const bullet = listStyles.get(name ?? '')?.get(level) ?? true;
-    const items: NodeJSON[] = [];
+    const styleKey = `${name ?? ''}\u0000${level}`;
+    const carries = attr(el, 'text:continue-list');
+    let next = listStarts.get(name ?? '')?.get(level) ?? 1;
+    if (carries && nextById.has(carries)) next = nextById.get(carries)!;
+    else if (attr(el, 'text:continue-numbering') === 'true' && nextByStyle.has(styleKey)) next = nextByStyle.get(styleKey)!;
+    const out: NodeJSON[] = [];
+    let items: NodeJSON[] = [];
+    let order = next;
+    const close = () => {
+      if (items.length) out.push(bullet ? { type: 'bullet_list', content: items } : { type: 'ordered_list', attrs: { order }, content: items });
+      items = [];
+    };
     for (const item of el.kids) {
       if (item.name !== 'list-item' && item.name !== 'list-header') continue;
+      const restart = item.name === 'list-item' ? attr(item, 'text:start-value') : undefined;
+      if (restart !== undefined && !bullet) {
+        const n = listNumber(restart, next);
+        if (n !== next || !items.length) {
+          close();
+          order = n;
+          next = n;
+        }
+      }
       const blocks: NodeJSON[] = [];
       for (const k of item.kids) {
         if (k.name === 'p' || k.name === 'h') blocks.push((await paragraph(k, true)).node);
-        else if (k.name === 'list') blocks.push(await list(k, name, level + 1));
+        else if (k.name === 'list') blocks.push(...(await list(k, name, level + 1, depth)));
+        // A table (or a section, or a picture on its own) in a list item stays in the item, as LibreOffice shows it.
+        else blocks.push(...(await body({ ...item, kids: [k] }, depth)));
       }
       if (!blocks.length || blocks[0].type !== 'paragraph') blocks.unshift({ type: 'paragraph' });
       items.push({ type: 'list_item', content: blocks });
+      // A heading of a list (list-header) has no number.
+      if (item.name === 'list-item') next++;
     }
-    if (!items.length) items.push({ type: 'list_item', content: [{ type: 'paragraph' }] });
-    return bullet ? { type: 'bullet_list', content: items } : { type: 'ordered_list', attrs: { order: 1 }, content: items };
+    if (!items.length && !out.length) items.push({ type: 'list_item', content: [{ type: 'paragraph' }] });
+    close();
+    if (!bullet) {
+      const id = attr(el, 'xml:id') ?? attr(el, 'text:id');
+      if (id) nextById.set(id, next);
+      if (carries) nextById.set(carries, next);
+      nextByStyle.set(styleKey, next);
+    }
+    return out;
   };
 
   const table = async (el: XmlEl, depth: number): Promise<NodeJSON> => {
@@ -451,7 +499,7 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
         if (p.before && out.length) out.push({ type: 'page_break' });
         out.push(p.node);
         if (p.after) out.push({ type: 'page_break' });
-      } else if (k.name === 'list') out.push(await list(k, undefined, 1));
+      } else if (k.name === 'list') out.push(...(await list(k, undefined, 1, depth)));
       else if (k.name === 'table') {
         if (depth > 6) dropped.add('tables inside tables more than six deep');
         else out.push(await table(k, depth));

@@ -58,6 +58,28 @@ const plainPara = (): Para => ({ align: null, li: 0, fi: 0, sb: 0, sa: 0, sl: 0,
 /** Groups whose text is not part of the document. */
 const SKIP = new Set(['stylesheet', 'info', 'header', 'headerl', 'headerr', 'headerf', 'footer', 'footerl', 'footerr', 'footerf', 'footnote', 'annotation', 'fldinst', 'object', 'xmlnstbl', 'listtable', 'listoverridetable', 'rsidtbl', 'generator', 'themedata', 'colorschememapping', 'latentstyles', 'datastore', 'filetbl', 'revtbl', 'pgdsctbl', 'bkmkstart', 'bkmkend', 'nonshppict', 'shpinst', 'atnid', 'atnauthor', 'pnseclvl', 'pn', 'pgptbl', 'mmathPr', 'defchp', 'defpap', 'wgrffmtfilter', 'docvar', 'userprops', 'protusertbl']);
 
+/** A font's character set (\fcharsetN) as the browser's name for it; 0 (ANSI) and 1 (default) mean the file's own
+ * code page (\ansicpg). */
+const CHARSETS: Record<number, string> = {
+  77: 'macintosh', 128: 'shift_jis', 129: 'euc-kr', 130: 'johab', 134: 'gbk', 136: 'big5', 161: 'windows-1253', 162: 'windows-1254',
+  163: 'windows-1258', 177: 'windows-1255', 178: 'windows-1256', 186: 'windows-1257', 204: 'windows-1251', 222: 'windows-874', 238: 'windows-1250',
+};
+/** A code page (\ansicpgN, \cpgN) as the browser's name for it. */
+const codePageLabel = (cp: number): string | null => {
+  if (cp === 874 || (cp >= 1250 && cp <= 1258)) return `windows-${cp}`;
+  const named: Record<number, string> = { 866: 'ibm866', 932: 'shift_jis', 936: 'gbk', 949: 'euc-kr', 950: 'big5', 1361: 'johab', 10000: 'macintosh', 20866: 'koi8-r', 21866: 'koi8-u', 28591: 'iso-8859-1', 28592: 'iso-8859-2', 28595: 'iso-8859-5', 28597: 'iso-8859-7', 54936: 'gb18030', 65001: 'utf-8' };
+  return named[cp] ?? null;
+};
+/** Character sets where one letter can take two bytes, and the first bytes that start such a pair. */
+const LEAD_BYTE: Record<string, (b: number) => boolean> = {
+  shift_jis: b => (b >= 0x81 && b <= 0x9f) || (b >= 0xe0 && b <= 0xfc),
+  gbk: b => b >= 0x81 && b <= 0xfe,
+  gb18030: b => b >= 0x81 && b <= 0xfe,
+  big5: b => b >= 0x81 && b <= 0xfe,
+  'euc-kr': b => b >= 0x81 && b <= 0xfe,
+  johab: b => b >= 0x84 && b <= 0xf9,
+};
+
 export interface RtfRead {
   doc: NodeJSON;
   dropped: string[];
@@ -72,8 +94,26 @@ export function readRtf(bytes: Uint8Array): RtfRead {
   if (!src.startsWith('{\\rtf')) throw new RtfProblem('This is not an RTF file (it does not start the way RTF files do).');
 
   const dropped = new Set<string>();
-  let codepage = 1252;
-  let decoder = new TextDecoder('windows-1252');
+  // Letters past ASCII (\'hh) are bytes in the character set of the font they are in (\fcharset), else in the file's
+  // code page (\ansicpg). A set the browser has no decoder for is said, not shown as wrong letters.
+  let codepage: string | null = 'windows-1252';
+  let codepageNo = 1252;
+  const fontSets = new Map<number, string | null>();
+  const decoders = new Map<string, TextDecoder | null>();
+  const decoderFor = (label: string): TextDecoder | null => {
+    if (!decoders.has(label)) {
+      let d: TextDecoder | null = null;
+      try {
+        d = new TextDecoder(label);
+      } catch {
+        // This browser has no decoder for it.
+      }
+      decoders.set(label, d);
+    }
+    return decoders.get(label) ?? null;
+  };
+  /** The character set (browser name, or null for one Write cannot name) the current font's bytes are in. */
+  const currentSet = (): string | null => (fontSets.has(st.chars.font) ? fontSets.get(st.chars.font)! : codepage);
   const fonts = new Map<number, string>();
   const colours: string[] = [];
   let defFont = 0;
@@ -153,9 +193,30 @@ export function readRtf(bytes: Uint8Array): RtfRead {
   };
   const flushBytes = (): void => {
     if (!pending.length) return;
-    const text = decoder.decode(Uint8Array.from(pending));
+    const bytes = pending;
     pending = [];
-    addText(text);
+    if (st.dest === 'skip' || st.dest === 'pict' || st.dest === 'colortbl') return;
+    // A font name in the font table is in that font's own character set.
+    const set = st.dest === 'fonttbl' ? (fontSets.has(fontNo) ? fontSets.get(fontNo)! : codepage) : currentSet();
+    const decoder = set ? decoderFor(set) : null;
+    if (decoder) {
+      addText(decoder.decode(Uint8Array.from(bytes)));
+      return;
+    }
+    // No decoder: the plain ASCII letters are kept, the others are said (wrong letters would be worse).
+    if (bytes.some(b => b >= 0x80)) dropped.add(`letters in a character set this browser cannot read (${set ?? `code page ${codepageNo}`}); they are left out`);
+    let ascii = '';
+    for (const b of bytes) if (b < 0x80) ascii += String.fromCharCode(b);
+    addText(ascii);
+  };
+  /** True when the bytes waiting end with the first half of a two-byte letter (its second half may be written as is). */
+  const halfLetter = (): boolean => {
+    const set = st.dest === 'fonttbl' ? (fontSets.has(fontNo) ? fontSets.get(fontNo)! : codepage) : currentSet();
+    const lead = set ? LEAD_BYTE[set] : undefined;
+    if (!lead || !pending.length) return false;
+    let k = 0;
+    while (k < pending.length) k += lead(pending[k]) ? 2 : 1;
+    return k > pending.length;
   };
   const paraAttrs = (): Record<string, unknown> => {
     const s = STYLES.normal;
@@ -254,14 +315,18 @@ export function readRtf(bytes: Uint8Array): RtfRead {
     const c = st.chars;
     switch (word) {
       case 'ansicpg':
-        if (param && param !== codepage) {
-          try {
-            decoder = new TextDecoder(`windows-${param}`);
-            codepage = param;
-          } catch {
-            // An unknown code page: the Western one stays.
-          }
+        if (param && param > 0) {
+          codepageNo = param;
+          codepage = codePageLabel(param);
         }
+        break;
+      case 'fcharset':
+        // A font's own character set (in the font table): 0 (ANSI), 1 (default) and ones not listed follow \ansicpg.
+        if (st.dest === 'fonttbl' && param !== null && CHARSETS[param]) fontSets.set(fontNo, CHARSETS[param]);
+        break;
+      case 'cpg':
+        // A font's own code page, which some files give instead of (or as well as) its character set.
+        if (st.dest === 'fonttbl' && param && param > 0) fontSets.set(fontNo, codePageLabel(param));
         break;
       case 'deff':
         defFont = param ?? 0;
@@ -465,6 +530,11 @@ export function readRtf(bytes: Uint8Array): RtfRead {
         continue;
       }
       if (st.dest === 'skip') continue;
+      if ((next === '\\' || next === '{' || next === '}') && halfLetter()) {
+        pending.push(next.charCodeAt(0));
+        continue;
+      }
+      flushBytes();
       if (next === '\\' || next === '{' || next === '}') addText(next);
       else if (next === '~') addText(' ');
       else if (next === '_') addText('‑');
@@ -479,6 +549,12 @@ export function readRtf(bytes: Uint8Array): RtfRead {
     groupStart = false;
     if (skipChars > 0) {
       skipChars--;
+      i++;
+      continue;
+    }
+    // The second half of a two-byte letter may be written as the plain character it is (\'82A).
+    if (halfLetter()) {
+      pending.push(src.charCodeAt(i));
       i++;
       continue;
     }
