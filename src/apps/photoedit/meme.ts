@@ -157,8 +157,21 @@ interface BarsInfo {
   top: number;
   bottom: number;
 }
-/** The layer each set of bars was drawn on, with how (kept with the layer, so Undo brings both back together). */
-const barsInfo = new WeakMap<Layer, BarsInfo>();
+/**
+ * The canvas each set of bars was drawn on, with how. Kept with the canvas, not the layer: a whole-picture change
+ * (resize, rotate, crop, canvas size) gives every layer a new canvas, so bars whose heights no longer hold are
+ * forgotten as bars (they stay as ordinary pixels) and taking them away can never cut the picture; Undo puts the old
+ * canvas back, and the bars with it.
+ */
+const barsInfo = new WeakMap<HTMLCanvasElement, BarsInfo>();
+
+/** A resize (or a left-to-right flip, `sy` 1) of the canvas `from` into `to`: bars on it stay bars, their heights
+ *  scaled by `sy`. */
+export function carryBars(from: HTMLCanvasElement, to: HTMLCanvasElement, sy: number): void {
+  const b = barsInfo.get(from);
+  if (!b) return;
+  barsInfo.set(to, { settings: { ...b.settings }, top: Math.round(b.top * sy), bottom: Math.round(b.bottom * sy) });
+}
 
 export function memePanel(ctx: MemeContext) {
   const { doc, signal } = ctx;
@@ -170,10 +183,10 @@ export function memePanel(ctx: MemeContext) {
 
   const isBox = (l: Layer) => !!l.text?.box;
   const boxes = () => doc.layers.filter(isBox);
-  const barsLayer = () => doc.layers.find(l => barsInfo.has(l)) ?? null;
+  const barsLayer = () => doc.layers.find(l => barsInfo.has(l.canvas)) ?? null;
   const currentBars = (): BarsInfo => {
     const l = barsLayer();
-    return l ? barsInfo.get(l)! : { settings: { ...ctx.bars, where: 'none' }, top: 0, bottom: 0 };
+    return l ? barsInfo.get(l.canvas)! : { settings: { ...ctx.bars, where: 'none' }, top: 0, bottom: 0 };
   };
   /** The bars as placed on the canvas now (laid-over bars count as well: a docked box goes inside them too). */
   const placed = () => {
@@ -407,7 +420,7 @@ export function memePanel(ctx: MemeContext) {
       const layer = makeLayer(doc.width, doc.height, 'Meme bars');
       layer.ctx.fillStyle = next.colour;
       for (const r of barRects(doc.width, doc.height, want)) layer.ctx.fillRect(r.x, r.y, r.w, r.h);
-      barsInfo.set(layer, { settings: { ...next }, top: want.top, bottom: want.bottom });
+      barsInfo.set(layer.canvas, { settings: { ...next }, top: want.top, bottom: want.bottom });
       // Added bars go under everything (the picture does not cover them); laid-over bars go over the picture, under
       // the text boxes.
       const firstBox = doc.layers.findIndex(isBox);

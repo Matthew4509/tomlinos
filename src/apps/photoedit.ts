@@ -35,7 +35,7 @@ import { autoOutline, FONT_FAMILIES } from './photoedit/text.ts';
 import { adjust, ADJUST_TITLES, type AdjustKind } from './photoedit/adjust-ui.ts';
 import { FILTER_TITLES, runFilterWindow, type FilterKind } from './photoedit/filter-ui.ts';
 import { layersPanel } from './photoedit/layers-ui.ts';
-import { memePanel, readBars, type BarsSettings } from './photoedit/meme.ts';
+import { carryBars, memePanel, readBars, type BarsSettings } from './photoedit/meme.ts';
 
 const MAX_FILE = 60 * 1024 * 1024;
 /** Beyond this many pixels a picture is refused (about 200 MB once decoded, for one layer). */
@@ -104,6 +104,11 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   let path: string | null = null;
   let loadedId = '';
   let dirty = false;
+  /** Which picture the window holds: bumped by New, Open, a paste as a new picture and a recovered copy, so a save or
+   *  an open still on its way when the picture is replaced knows it no longer belongs to this one. */
+  let docGen = 0;
+  /** Bumped by each Open: only the last one chosen may land. */
+  let openGen = 0;
   /** Where the undo history stood when the picture was last saved or opened (null: no such place, as after a flat
    *  save of layers), so undoing or redoing back to it is "saved" again. */
   let clean: HistoryMark | null = null;
@@ -463,6 +468,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     lasso = null;
     preview = null;
     doc.reset(w, hgt, [layer]);
+    docGen++;
     path = null;
     app.setPath?.(path);
     loadedId = '';
@@ -502,8 +508,9 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     if ('close' in img && typeof img.close === 'function') img.close();
   };
 
-  /** Opens an .ora into the editor; the changes opening it made (said to the person here) are returned. */
-  async function openOraFile(bytes: Uint8Array): Promise<string[]> {
+  /** Opens an .ora into the editor; the changes opening it made (said to the person here) are returned. `still`: false
+   *  once read means the window no longer wants it (null is returned, the picture left as it is). */
+  async function openOraFile(bytes: Uint8Array, still: () => boolean | Promise<boolean> = () => true): Promise<string[] | null> {
     const ora = await openOra(bytes);
     const notes = [...ora.notes];
     const { width: w, height: hgt } = ora.stack;
@@ -541,27 +548,53 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       }
       layers.push(layer);
     }
+    if (!(await still())) return null;
     xf = null;
     doc.reset(w, hgt, layers);
+    docGen++;
     if (notes.length) await shell.dialogs.alert('Opened, with changes', `Photo Editor opened this layered picture, but:\n\n• ${notes.join('\n• ')}`);
     return notes;
   }
 
   async function openPath(p: string): Promise<boolean> {
+    // A picture still loading when New, another Open or a paste as a new picture replaced it is dropped when it lands.
+    const mine = ++openGen, gen = docGen, editsAt = edits;
+    const stale = () => mine !== openGen || gen !== docGen;
+    const dropped = () => {
+      if (gen !== docGen && mine === openGen) shell.toast(`“${baseName(p)}” was not opened: another picture was started while it was loading.`);
+      if (mine === openGen) refresh();
+      return false;
+    };
     try {
       const entry = await shell.fs.stat(p);
       if (!entry || entry.kind !== 'file') throw new Error('gone');
+      if (stale()) return dropped();
       if (entry.size > MAX_FILE) {
         await shell.dialogs.alert('Too big to open', `“${entry.name}” is ${formatSize(entry.size)}. Photo Editor opens pictures up to ${formatSize(MAX_FILE)}. It is safe where it is.`);
         return false;
       }
       status.textContent = 'Opening...';
       const bytes = await shell.fs.readFile(p);
+      if (stale()) return dropped();
       const facts = factsOf(bytes);
+      /** Drawing done on this picture while the file was loading is asked about, never thrown away without a word. */
+      const mayReplace = async (): Promise<boolean> => {
+        if (stale()) return false;
+        if (dirty && edits !== editsAt) {
+          const lose = await shell.dialogs.confirm({ title: 'Not saved', text: `This picture was changed while “${entry.name}” was opening. Open it anyway and lose those changes?`, ok: 'Lose the changes', danger: true, cancel: 'Keep editing' });
+          if (!lose) {
+            refresh();
+            return false;
+          }
+        }
+        return !stale();
+      };
       // An .ora from GIMP or Krita may be changed by opening it (groups opened out...): Save asks before making that for good.
       let oraNotes: string[] = [];
       if (extensionOf(entry.name) === 'ora') {
-        oraNotes = await openOraFile(bytes);
+        const notes = await openOraFile(bytes, mayReplace);
+        if (!notes) return dropped();
+        oraNotes = notes;
       } else {
         // A small file can declare a huge picture: refused from its header, before any decoding.
         const tooBig = pictureTooBig(bytes);
@@ -571,6 +604,10 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
           return false;
         }
         const img = await decode(bytes, entry.name);
+        if (stale()) {
+          closeImage(img);
+          return dropped();
+        }
         const w = img.width || 300;
         const hgt = img.height || 150;
         if (w * hgt > MAX_PIXELS || w > MAX_SIDE || hgt > MAX_SIDE) {
@@ -582,8 +619,20 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
         const layer = makeLayer(w, hgt, 'Background');
         layer.ctx.drawImage(img, 0, 0, w, hgt);
         closeImage(img);
+        // An SVG holding web content (a foreignObject) marks the canvas unreadable: nothing could be painted or saved.
+        try {
+          layer.ctx.getImageData(0, 0, 1, 1);
+        } catch {
+          await shell.dialogs.alert('Cannot edit this picture', extensionOf(entry.name) === 'svg'
+            ? 'This SVG holds web content that Photo Editor cannot edit; open it in Photos to view it, or save it as PNG from the program that made it.'
+            : `“${entry.name}” holds content this browser does not let Photo Editor change. It is safe where it is.`);
+          refresh();
+          return false;
+        }
+        if (!(await mayReplace())) return dropped();
         xf = null;
         doc.reset(w, hgt, [layer]);
+        docGen++;
       }
       path = p;
       app.setPath?.(path);
@@ -766,6 +815,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     saving = true;
     try {
       const before = edits;
+      const gen = docGen;
       const at = doc.history.mark();
       // Layers (or text, or a mask) put into a flat file: the file is saved, the picture as it is here is not.
       const flatLayers = extensionOf(dest) !== 'ora' && (doc.layers.length > 1 || doc.layers.some(l => l.text || l.mask));
@@ -774,6 +824,12 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
         ? await saveOver(shell, dest, data, loadedId)
         : await shell.fs.writeFile(dest, data, how === 'new' ? { mustBeNew: true } : {});
       if (!entry) return false;
+      // New or Open replaced the picture while it was being saved: the file holds the picture saved, and the one in the
+      // window keeps its own name (its Save never goes into this file without asking).
+      if (gen !== docGen) {
+        shell.toast(`Saved “${entry.name}” (${formatSize(entry.size)}).`);
+        return true;
+      }
       path = dest;
       app.setPath?.(path);
       loadedId = entry.id;
@@ -1708,7 +1764,9 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   }, app.signal);
 
   // ---- Whole-picture changes (every layer) ----
-  function everyLayer(label: string, w: number, hgt: number, draw: (c: CanvasRenderingContext2D, src: HTMLCanvasElement) => void, sel: Mask | null = null) {
+  /** `barsScale`: Meme bars stay bars, their heights scaled by it (a resize, a left-to-right flip); null: they become
+   *  plain pixels (a turn, an upside-down flip), so taking the bars away never cuts the picture. */
+  function everyLayer(label: string, w: number, hgt: number, draw: (c: CanvasRenderingContext2D, src: HTMLCanvasElement) => void, sel: Mask | null = null, barsScale: number | null = null) {
     settle();
     const hadText = doc.layers.filter(l => l.text).length;
     const canvases = new Map<Layer, HTMLCanvasElement>();
@@ -1717,6 +1775,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       const [c, x] = makeCanvas(w, hgt);
       x.imageSmoothingQuality = 'high';
       draw(x, l.canvas);
+      if (barsScale !== null) carryBars(l.canvas, c, barsScale);
       canvases.set(l, c);
       // Turned, flipped or resized words are pixels from now on.
       texts.set(l, null);
@@ -1733,7 +1792,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     c.translate(horizontal ? src.width : 0, horizontal ? 0 : src.height);
     c.scale(horizontal ? -1 : 1, horizontal ? 1 : -1);
     c.drawImage(src, 0, 0);
-  });
+  }, null, horizontal ? 1 : null);
 
   // ---- Dialogs: new, resize, canvas size ----
   async function askNew() {
@@ -1805,7 +1864,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
         from = half;
       }
       c.drawImage(from, 0, 0, nw, nh);
-    });
+    }, null, nh / doc.height);
   }
 
   async function askCanvasSize() {
@@ -2076,6 +2135,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       layer.ctx.drawImage(source, 0, 0);
       xf = null;
       doc.reset(w, hgt, [layer]);
+      docGen++;
       path = null;
       app.setPath?.(path);
       loadedId = '';

@@ -695,6 +695,8 @@ await step('phone width: the editor fits 390 pixels with no sideways scroll of t
 await step('the menu bar (File, Edit, View first, Help last) and toolbars: Tools down the left, a drawn picture on each; View > Toolbars hides and shows one', async () => {
   // The window as large as the screen again after the narrow step (a side toolbar goes to the top when there is no room).
   if ((await W().boundingBox()).width < 1000) await W().locator('.win-max, [aria-label="Maximise"], [aria-label="Maximize"]').first().click().catch(() => {});
+  // Wait for the bands to settle into the wide window (they move after the resize, not at once).
+  await W().locator('.cbar-dock[data-side="left"] > .cbar-band').first().waitFor({ timeout: 5000 }).catch(() => {});
   // The menus as the bar has them (in a narrow window the last ones wait in »).
   const menus = await W().locator('.cbar').evaluate(async el => (await import('/app/shell/menubar.js')).barSpecOf(el).menus.map(m => m.label));
   eq(menus, ['File', 'Edit', 'View', 'Image', 'Layer', 'Select', 'Tools', 'Colours', 'Filters', 'Help'], 'menus');
