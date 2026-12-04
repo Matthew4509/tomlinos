@@ -80,7 +80,7 @@ test('two windows making the file at once keep both', async () => {
   assert.deepEqual((await list(fs).read()).items.sort(), ['a', 'b']);
 });
 
-test('Recycle Bin: a list cut short keeps the whole lines before the cut, and a copy of it is set aside', async () => {
+test("Recycle Bin: a list cut short keeps every item's origin (whole lines, then each slot's own note), and a copy of it is set aside", async () => {
   const { RecycleBin } = await import('../src/shell/trash.ts');
   const fs = new FileSystem(new MemoryStore());
   const bin = new RecycleBin(fs);
@@ -97,6 +97,11 @@ test('Recycle Bin: a list cut short keeps the whole lines before the cut, and a 
   const from = Object.fromEntries((await bin.list()).map(i => [i.name, i.from]));
   assert.equal(from['old.txt'], '/Documents/Letters/old.txt');
   assert.equal(from['new.txt'], '/Documents/new.txt');
-  assert.equal(from['older.txt'], '');
+  assert.equal(from['older.txt'], '/Documents/Letters/older.txt', "the line cut off is found in its slot's note");
+  // Restoring goes back to where the note says, not to Documents.
+  const older = (await bin.list()).find(i => i.name === 'older.txt')!;
+  const { restored } = await bin.restore([older.slot]);
+  assert.deepEqual(restored, [{ name: 'older.txt', to: '/Documents/Letters', fallback: false }]);
+  assert.ok(!(await fs.list('/System/Trash', true)).some(e => e.name === `${older.slot}.json`), 'its note went with it');
   assert.ok((await fs.list('/System', true)).some(e => e.name.startsWith('trash.damaged-')));
 });

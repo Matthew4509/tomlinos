@@ -91,12 +91,27 @@ test('destroying and emptying remove the bytes from the store; nothing else does
   assert.ok(store.size - baseline <= 4, `left behind ${store.size - baseline} records`);
 });
 
-test('a lost list does not lose items: they show as "original location unknown"', async () => {
+test("a lost list does not lose items: each slot's own note still says where it came from", async () => {
+  const fs = new FileSystem(new MemoryStore());
+  const bin = new RecycleBin(fs);
+  await fs.ensureFolder('/Documents/Letters');
+  await fs.writeText('/Documents/Letters/c.txt', 'c');
+  const { slots } = await bin.put(['/Documents/Letters/c.txt']);
+  await fs.remove(['/System/trash.json']);
+  const items = await bin.list();
+  assert.equal(items.length, 1);
+  assert.equal(items[0].from, '/Documents/Letters/c.txt');
+  const { restored } = await bin.restore(slots);
+  assert.equal(restored[0].fallback, false);
+  assert.equal(await fs.readText('/Documents/Letters/c.txt'), 'c');
+});
+
+test("with the list and the slot's note both lost, the item shows as 'original location unknown' and goes to Documents", async () => {
   const fs = new FileSystem(new MemoryStore());
   const bin = new RecycleBin(fs);
   await fs.writeText('/Documents/c.txt', 'c');
   const { slots } = await bin.put(['/Documents/c.txt']);
-  await fs.remove(['/System/trash.json']);
+  await fs.remove(['/System/trash.json', `/System/Trash/${slots[0]}.json`]);
   const items = await bin.list();
   assert.equal(items.length, 1);
   assert.equal(items[0].from, '');

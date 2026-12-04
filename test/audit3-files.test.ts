@@ -125,7 +125,7 @@ test('FIL3-P0-3: with storage full, Delete still gets a file out of the way (to 
 
 // ---- Recycle Bin ------------------------------------------------------------------------------------------------------
 
-test('FIL3-P1-8: a damaged Recycle Bin list is not written over: items binned before keep their "deleted from"', { todo: 'P1' }, async () => {
+test('FIL3-P1-8: a damaged Recycle Bin list is not written over: items binned before keep their "deleted from"', async () => {
   const fs = new FileSystem(new MemoryStore());
   const bin = new RecycleBin(fs);
   await fs.ensureFolder('/Documents/Letters');

@@ -1,7 +1,7 @@
 // The Recycle Bin. Deleting moves things here; only emptying the bin (or deleting from inside it) destroys them,
 // and both ask first. Each deleted item sits in its own slot folder under /System/Trash, keeping its name, and a
-// small list (/System/trash.json) remembers where each one came from. If that list is lost, the slots are still
-// there and are shown as "original location unknown"; nothing is lost with it.
+// small list (/System/trash.json) remembers where each one came from. Each slot also keeps its own note of that
+// (<slot>.json beside it), so a lost or damaged list still knows where every item goes back to.
 import { FsError, type Entry, type FileSystem } from '../fs/fs.ts';
 import { jsonFile, type JsonFile } from './jsonfile.ts';
 import { baseName, joinPath, parentPath, splitPath } from '../fs/names.ts';
@@ -10,6 +10,8 @@ import { newKey, StoreError } from '../store/store.ts';
 export const TRASH_DIR = '/System/Trash';
 const META_PATH = '/System/trash.json';
 const FALLBACK_FOLDER = '/Documents';
+/** A slot's own note of where its item came from, beside the slot folder. */
+const originPath = (slot: string) => `${TRASH_DIR}/${slot}.json`;
 /** How long an empty slot is left alone before it is tidied away: one may be filling in another tab or device. */
 const EMPTY_SLOT_GRACE = 10 * 60 * 1000;
 
@@ -99,12 +101,35 @@ export class RecycleBin {
 
   /** The slot folders, or none when the bin was never made. */
   private async slotFolders(): Promise<Entry[]> {
+    return (await this.binEntries()).filter(e => e.kind === 'folder');
+  }
+
+  /** Everything in the bin's folder: the slots and their origin notes. */
+  private async binEntries(): Promise<Entry[]> {
     try {
-      return (await this.fs.list(TRASH_DIR, true)).filter(e => e.kind === 'folder');
+      return await this.fs.list(TRASH_DIR, true);
     } catch (error) {
       if (error instanceof FsError) return [];
       throw error;
     }
+  }
+
+  /**
+   * The slot's own note of where its item came from (`<slot>.json` beside the slot), read only when the list has no
+   * line for it: a lost or damaged list then still knows where each item goes back to. Null when there is none.
+   */
+  private async originOf(slot: string): Promise<{ from: string; deleted: number } | null> {
+    try {
+      const raw = JSON.parse(await this.fs.readText(originPath(slot))) as { from?: unknown; deleted?: unknown };
+      return typeof raw.from === 'string' && typeof raw.deleted === 'number' ? { from: raw.from, deleted: raw.deleted } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Takes a slot's origin note away with it (an item restored or destroyed); a note left behind is tidied when listed. */
+  private dropOrigin(slot: string): Promise<void> {
+    return this.fs.remove([originPath(slot)]).then(() => {}, () => {});
   }
 
   private async ensureDir(): Promise<void> {
@@ -119,8 +144,16 @@ export class RecycleBin {
   private known = new Map<string, string>();
 
   async list(): Promise<BinItem[]> {
-    const slots = await this.slotFolders();
+    const entries = await this.binEntries();
+    const slots = entries.filter(e => e.kind === 'folder');
+    const notes = new Set(entries.filter(e => e.kind === 'file').map(e => e.name));
     const meta = await this.readMeta();
+    // Origin notes whose slot is gone (a restore or destroy that could not tidy up), once past the grace time.
+    const slotNames = new Set(slots.map(e => e.name));
+    for (const note of entries) {
+      if (note.kind !== 'file' || !note.name.endsWith('.json')) continue;
+      if (!slotNames.has(note.name.slice(0, -5)) && Date.now() - note.modified > EMPTY_SLOT_GRACE) void this.fs.remove([`${TRASH_DIR}/${note.name}`]).catch(() => {});
+    }
     const items: BinItem[] = [];
     for (const slot of slots) {
       const inside = (await this.fs.list(`${TRASH_DIR}/${slot.name}`, true))[0];
@@ -129,10 +162,13 @@ export class RecycleBin {
         // right. Not one being filled now, here or in another tab or device (a slot made in the last minutes): removing
         // it would take the item being deleted with it once its move lands.
         const fresh = Date.now() - slot.modified < EMPTY_SLOT_GRACE;
-        if (!this.filling.has(slot.name) && !fresh) await this.fs.remove([`${TRASH_DIR}/${slot.name}`]).catch(() => {});
+        if (!this.filling.has(slot.name) && !fresh) {
+          await this.fs.remove([`${TRASH_DIR}/${slot.name}`]).catch(() => {});
+          await this.dropOrigin(slot.name);
+        }
         continue;
       }
-      const info = meta.items.find(i => i.slot === slot.name);
+      const info = meta.items.find(i => i.slot === slot.name) ?? (notes.has(`${slot.name}.json`) ? await this.originOf(slot.name) : null);
       this.known.set(slot.name, inside.name);
       items.push({
         slot: slot.name,
@@ -173,6 +209,10 @@ export class RecycleBin {
         slots.push(slot);
         this.known.set(slot, name);
         added.push({ slot, name, from: joinPath(path), deleted: now });
+        // The slot's own note of where it came from, kept beside it: the list below can be lost or damaged.
+        await this.fs.writeText(originPath(slot), JSON.stringify({ from: joinPath(path), deleted: now }), { hidden: true, mustBeNew: true }).catch(() => {
+          // The list still holds it.
+        });
       } catch (error) {
         failures.push({ name, reason: error instanceof Error ? error.message : String(error), ...(isStorageFull(error) ? { full: path } : {}) });
       } finally {
@@ -194,7 +234,10 @@ export class RecycleBin {
     const restored: Array<{ name: string; to: string; fallback: boolean }> = [];
     const failures: Failure[] = [];
     const done: string[] = [];
-    const fromOf = (slot: string) => meta.items.find(i => i.slot === slot)?.from ?? '';
+    // Items with no line in the list: where their slot's own note says they came from.
+    const noted = new Map<string, string>();
+    for (const slot of slots) if (!meta.items.some(i => i.slot === slot)) noted.set(slot, (await this.originOf(slot))?.from ?? '');
+    const fromOf = (slot: string) => meta.items.find(i => i.slot === slot)?.from ?? noted.get(slot) ?? '';
     const depth = (slot: string) => splitPath(fromOf(slot)).length;
     for (const slot of [...slots].sort((a, b) => depth(a) - depth(b))) {
       const slotPath = `${TRASH_DIR}/${slot}`;
@@ -218,6 +261,7 @@ export class RecycleBin {
         await this.fs.remove([slotPath]).catch(() => {
           // The item is back; the empty slot goes when the bin is next listed.
         });
+        await this.dropOrigin(slot);
         done.push(slot);
         restored.push({ name: moved?.name ?? inside.name, to: dest, fallback });
       } catch (error) {
@@ -235,6 +279,7 @@ export class RecycleBin {
     for (const slot of slots) {
       try {
         await this.fs.remove([`${TRASH_DIR}/${slot}`]);
+        await this.dropOrigin(slot);
         gone.push(slot);
       } catch (error) {
         failures.push({ name: this.known.get(slot) ?? 'An item', reason: error instanceof Error ? error.message : String(error) });
