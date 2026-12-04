@@ -617,13 +617,45 @@ function auth_throttle_ip(string $ip): string
     return inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8)) . '/64';
 }
 
+/**
+ * The sign-in brakes file, in the shape the brakes need: each address a list of times, each name a count, a last try
+ * and maybe a hold's end. Any entry of another shape (a hand edit, an old version, a sync tool) is left out rather than
+ * read: one bad line must never stop every sign-in for everyone. A damaged file is set aside (auth_read_mendable).
+ */
+function auth_read_throttle(string $path): array
+{
+    $t = auth_read_mendable($path, []);
+    $clean = ['ip' => [], 'name' => []];
+    foreach (is_array($t['ip'] ?? null) ? $t['ip'] : [] as $ip => $times) {
+        if (!is_array($times)) {
+            continue;
+        }
+        $times = array_values(array_filter($times, static fn ($at) => is_int($at)));
+        if ($times) {
+            $clean['ip'][(string) $ip] = $times;
+        }
+    }
+    foreach (is_array($t['name'] ?? null) ? $t['name'] : [] as $key => $n) {
+        if (!is_array($n) || !is_int($n['count'] ?? null) || !is_int($n['last'] ?? null)) {
+            continue;
+        }
+        $entry = ['count' => $n['count'], 'last' => $n['last']];
+        if (is_int($n['until'] ?? null)) {
+            $entry['until'] = $n['until'];
+        }
+        $clean['name'][(string) $key] = $entry;
+    }
+
+    return $clean;
+}
+
 function auth_throttle_wait(string $dataDir, string $ip, string $name): int
 {
     if (auth_trusted_ip($ip)) {
         return 0;
     }
     $ip = auth_throttle_ip($ip);
-    $t = auth_read_mendable(auth_dir($dataDir) . '/throttle.json', []);
+    $t = auth_read_throttle(auth_dir($dataDir) . '/throttle.json');
     $now = time();
     $wait = 0;
     $ipFails = array_filter($t['ip'][$ip] ?? [], static fn ($at) => $now - $at < 900);
@@ -649,7 +681,7 @@ function auth_throttle_take(string $dataDir, string $ip, string $name, mixed &$b
         $wait = auth_throttle_wait($dataDir, $ip, $name);
         if ($wait === 0) {
             // The name's count as it was, for a right password to put back (auth_throttle_refund).
-            $t = auth_read_mendable(auth_dir($dataDir) . '/throttle.json', []);
+            $t = auth_read_throttle(auth_dir($dataDir) . '/throttle.json');
             $before = ['key' => auth_throttle_key($name, auth_throttle_ip($ip)), 'entry' => $t['name'][auth_throttle_key($name, auth_throttle_ip($ip))] ?? null];
             auth_throttle_fail($dataDir, $ip, $name);
         }
@@ -670,7 +702,7 @@ function auth_throttle_fail(string $dataDir, string $ip, string $name): void
     $ip = auth_throttle_ip($ip);
     auth_locked($dataDir, static function () use ($dataDir, $ip, $name): void {
         $path = auth_dir($dataDir) . '/throttle.json';
-        $t = auth_read_mendable($path, []);
+        $t = auth_read_throttle($path);
         $now = time();
         $t['ip'][$ip] = array_values(array_filter([...($t['ip'][$ip] ?? []), $now], static fn ($at) => $now - $at < 900));
         $key = $name === '' ? '' : auth_throttle_key($name, $ip);
@@ -722,7 +754,7 @@ function auth_throttle_refund(string $dataDir, string $ip, ?array $before = null
     $ip = auth_throttle_ip($ip);
     auth_locked($dataDir, static function () use ($dataDir, $ip, $before): void {
         $path = auth_dir($dataDir) . '/throttle.json';
-        $t = auth_read_mendable($path, []);
+        $t = auth_read_throttle($path);
         $changed = false;
         if (!empty($t['ip'][$ip])) {
             array_pop($t['ip'][$ip]);
@@ -755,7 +787,7 @@ function auth_throttle_clear(string $dataDir, string $name): void
 {
     auth_locked($dataDir, static function () use ($dataDir, $name): void {
         $path = auth_dir($dataDir) . '/throttle.json';
-        $t = auth_read_mendable($path, []);
+        $t = auth_read_throttle($path);
         // Every address's count for this name: the right password proves the person, wherever the wrong tries came from.
         $before = count($t['name'] ?? []);
         foreach (array_keys($t['name'] ?? []) as $k) {
@@ -1193,7 +1225,7 @@ function auth_captcha_needed(string $dataDir, string $ip, string $name): bool
         return false;
     }
     $key = auth_throttle_ip($ip);
-    $t = auth_read_mendable(auth_dir($dataDir) . '/throttle.json', []);
+    $t = auth_read_throttle(auth_dir($dataDir) . '/throttle.json');
     $now = time();
     $n = $t['name'][auth_throttle_key($name, $key)] ?? null;
     $recentFromHere = count(array_filter($t['ip'][$key] ?? [], static fn ($at) => $now - $at < 900));
