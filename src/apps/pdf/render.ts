@@ -9,6 +9,14 @@ const MAX_OPS = 2_500_000;
 const MAX_MS = 10_000;
 const MAX_FORM_DEPTH = 10;
 const MAX_IMAGE_PIXELS = 40_000_000;
+/** The most a page's joined contents may hold: the limit one unpacked stream has (objects.ts). */
+const MAX_CONTENTS = 160 * 1024 * 1024;
+/** Letters drawn on one page: as many as the page's text keeps for Find and copying (more is a crafted file). */
+const MAX_LETTERS = 300_000;
+/** Numbers, names and strings in a row with no operator to use them: nothing a real page has; past it, the rest is junk. */
+const MAX_LOOSE_OPERANDS = 100_000;
+/** An Indexed colour table has at most 256 colours (PDF 8.6.6.3), whatever the file claims. */
+const MAX_PALETTE = 256;
 
 type Matrix = [number, number, number, number, number, number];
 const mul = (a: Matrix, b: Matrix): Matrix => [
@@ -94,19 +102,29 @@ export async function renderPage(
   const parts = Array.isArray(contents) ? contents : [contents];
   const chunks: Uint8Array[] = [];
   let total = 0;
+  // The page's pieces are joined no larger than one unpacked stream may be: a list naming one large stream many times
+  // (or many large ones) would otherwise be joined into one enormous copy and read for minutes.
   for (const part of parts) {
     const s = doc.resolve(part as Obj);
     if (s instanceof Stream) {
       const bytes = await doc.streamData(s);
+      if (total + bytes.length + 1 > MAX_CONTENTS) {
+        run.note = 'This page is larger than this viewer will draw, so only the first part is shown.';
+        break;
+      }
       chunks.push(bytes, Uint8Array.of(10));
       total += bytes.length + 1;
     }
   }
-  const all = new Uint8Array(total);
-  let at = 0;
-  for (const c of chunks) {
-    all.set(c, at);
-    at += c.length;
+  let all: Uint8Array;
+  if (chunks.length === 2) all = chunks[0];
+  else {
+    all = new Uint8Array(total);
+    let at = 0;
+    for (const c of chunks) {
+      all.set(c, at);
+      at += c.length;
+    }
   }
   try {
     await run.execute(all, page.resources, 0);
@@ -148,6 +166,16 @@ class Run {
   private tm: Matrix = [1, 0, 0, 1, 0, 0];
   private tlm: Matrix = [1, 0, 0, 1, 0, 0];
   private measureCtx: CanvasRenderingContext2D | null = null;
+  /** Widths already measured on this page, by face and letter. */
+  private measured = new Map<string, number>();
+  /** Letters gone through on this page (drawn or not). */
+  private letters = 0;
+  /**
+   * Pictures already unpacked on this page: one drawn many times is unpacked once. A stencil mask takes the fill
+   * colour, so it is kept by colour as well.
+   */
+  private pictures = new Map<Stream, Map<unknown, Map<string, CanvasImageSource | null>>>();
+  private keptPixels = 0;
   private lastY: number | null = null;
 
   private doc: PdfDocument;
@@ -184,6 +212,11 @@ class Run {
   private stop(note: string): never {
     this.note = note;
     throw new Stop();
+  }
+
+  /** The page's time limit, looked at between operations and inside any step that can take long on its own. */
+  private checkTime(): void {
+    if (Date.now() - this.started > MAX_MS) this.stop('This page took too long to draw, so only part of it is shown.');
   }
 
   async execute(bytes: Uint8Array, resources: Dict | null, depth: number): Promise<void> {
@@ -223,17 +256,22 @@ class Run {
       ctx.beginPath();
       pathOpen = false;
     };
+    let loose = 0;
     for (;;) {
       const tok = lexer.read(false);
       if (tok === undefined) break;
       if (!(tok instanceof Cmd)) {
         args.push(tok);
         if (args.length > 64) args.shift();
+        // Operands are counted too, so a page of numbers with no operator is stopped like any other.
+        if (++loose > MAX_LOOSE_OPERANDS) this.stop('This page holds data this viewer cannot read, so only the first part is shown.');
+        if ((loose & 4095) === 0) this.checkTime();
         continue;
       }
+      loose = 0;
       if (++this.ops > MAX_OPS) this.stop('This page is very complicated, so only the first part is shown.');
       if (this.ops % 500 === 0) {
-        if (Date.now() - this.started > MAX_MS) this.stop('This page took too long to draw, so only part of it is shown.');
+        this.checkTime();
         if (this.ops % 4000 === 0) {
           await new Promise(r => setTimeout(r, 0));
           if (this.gone()) throw new Stop();
@@ -353,6 +391,8 @@ class Run {
             const kind = (doc.get(xo.dict, 'Subtype') as Name | null)?.name;
             if (kind === 'Image') await this.image(xo, resources);
             else if (kind === 'Form' && depth < MAX_FORM_DEPTH) await this.form(xo, resources, depth);
+            // A picture or piece can take long by itself: the time limit is looked at after every one.
+            this.checkTime();
           }
           break;
         }
@@ -385,10 +425,15 @@ class Run {
   }
 
   private measure(font: PdfFont, ch: string): number {
+    const key = `${font.style} ${font.weight} 100px ${font.family}\n${ch}`;
+    const known = this.measured.get(key);
+    if (known !== undefined) return known;
     if (!this.measureCtx) this.measureCtx = document.createElement('canvas').getContext('2d');
     const m = this.measureCtx!;
     m.font = `${font.style} ${font.weight} 100px ${font.family}`;
-    return (m.measureText(ch).width / 100) * 1000;
+    const width = (m.measureText(ch).width / 100) * 1000;
+    if (this.measured.size < 20_000) this.measured.set(key, width);
+    return width;
   }
 
   private show(value: Obj | undefined): void {
@@ -400,6 +445,9 @@ class Run {
     const bytes = value.bytes;
     const step = font.twoByte ? 2 : 1;
     for (let i = 0; i + step <= bytes.length; i += step) {
+      // One string can hold millions of letters: the page's letter limit and time limit are kept inside it too.
+      if (++this.letters > MAX_LETTERS) this.stop('This page has more text than this viewer will draw, so only the first part is shown.');
+      if ((this.letters & 1023) === 0) this.checkTime();
       const code = step === 2 ? (bytes[i] << 8) | bytes[i + 1] : bytes[i];
       const ch = font.text(code);
       let width = font.width(code);
@@ -517,18 +565,35 @@ class Run {
     const height = doc.num(xo.dict.map.get('Height') ?? xo.dict.map.get('H'), 0);
     if (width < 1 || height < 1 || width * height > MAX_IMAGE_PIXELS) return;
     let source: CanvasImageSource | null = null;
-    try {
-      const filter = doc.imageFilter(xo);
-      if (filter === 'DCTDecode' || filter === 'DCT') {
-        const bytes = await doc.streamData(xo);
-        source = await createImageBitmap(new Blob([bytes as BlobPart], { type: 'image/jpeg' }));
-      } else if (filter === 'JPXDecode' || filter === 'CCITTFaxDecode' || filter === 'JBIG2Decode') {
+    const isMask = doc.resolve(xo.dict.map.get('ImageMask') ?? xo.dict.map.get('IM')) === true;
+    let byStream = this.pictures.get(xo);
+    if (!byStream) this.pictures.set(xo, (byStream = new Map()));
+    const key = isMask ? this.state.fill : '';
+    const resKey = resources ?? this;
+    let byRes = byStream.get(resKey);
+    if (!byRes) byStream.set(resKey, (byRes = new Map()));
+    if (byRes.has(key)) source = byRes.get(key) ?? null;
+    else {
+      try {
+        const filter = doc.imageFilter(xo);
+        if (filter === 'DCTDecode' || filter === 'DCT') {
+          const bytes = await doc.streamData(xo);
+          source = await createImageBitmap(new Blob([bytes as BlobPart], { type: 'image/jpeg' }));
+        } else if (filter === 'JPXDecode' || filter === 'CCITTFaxDecode' || filter === 'JBIG2Decode') {
+          source = null;
+        } else {
+          source = await this.rawImage(xo, width, height, resources);
+        }
+      } catch (error) {
+        if (error instanceof Stop) throw error;
         source = null;
-      } else {
-        source = await this.rawImage(xo, width, height, resources);
       }
-    } catch {
-      source = null;
+      // Kept up to the pixels of one largest picture, so a page of many different pictures holds no more than before.
+      if (!source) byRes.set(key, null);
+      else if (this.keptPixels + width * height <= MAX_IMAGE_PIXELS) {
+        this.keptPixels += width * height;
+        byRes.set(key, source);
+      }
     }
     if (this.gone()) throw new Stop();
     ctx.save();
@@ -550,6 +615,7 @@ class Run {
     const bpc = doc.num(xo.dict.map.get('BitsPerComponent') ?? xo.dict.map.get('BPC'), 8);
     const isMask = doc.resolve(xo.dict.map.get('ImageMask') ?? xo.dict.map.get('IM')) === true;
     const out = new ImageData(width, height);
+    this.checkTime();
     const px = out.data;
     const csObj = doc.resolve(xo.dict.map.get('ColorSpace') ?? xo.dict.map.get('CS'));
     let comps = 1;
@@ -587,10 +653,12 @@ class Run {
           }
           const table = lookup instanceof PStr ? lookup.bytes : lookup instanceof Stream ? tables.get(lookup) ?? new Uint8Array(0) : new Uint8Array(0);
           const bytes = table.length ? table : null;
-          const size = (doc.num(o[2], 255) + 1) * baseComps;
-          const raw = bytes ?? new Uint8Array(size);
-          palette = new Uint8Array((raw.length / baseComps) * 4);
-          for (let i = 0; i < raw.length / baseComps; i++) {
+          // At most the 256 colours a table can have (an index is one byte) are built: a table, or a highest index,
+          // claiming millions of colours would otherwise build millions of entries.
+          const colours = Math.max(1, Math.min(MAX_PALETTE, bytes ? Math.floor(bytes.length / baseComps) : Math.floor(doc.num(o[2], 255)) + 1));
+          const raw = bytes ? bytes.subarray(0, colours * baseComps) : new Uint8Array(colours * baseComps);
+          palette = new Uint8Array(colours * 4);
+          for (let i = 0; i < colours && (i + 1) * baseComps <= raw.length; i++) {
             const v = Array.from(raw.subarray(i * baseComps, i * baseComps + baseComps), x => x / 255);
             const c = baseComps === 1 ? gray(v[0]) : baseComps === 4 ? cmyk(v[0], v[1], v[2], v[3]) : rgb(v[0], v[1], v[2]);
             const m = /(\d+),(\d+),(\d+)/.exec(c)!;
@@ -613,6 +681,7 @@ class Run {
     const fillRgb = /(\d+),(\d+),(\d+)/.exec(this.state.fill) ?? ['', '0', '0', '0'];
     const max = (1 << bpc) - 1;
     for (let y = 0; y < height; y++) {
+      if ((y & 63) === 63) this.checkTime();
       const row = y * rowBytes;
       for (let x = 0; x < width; x++) {
         const o = (y * width + x) * 4;

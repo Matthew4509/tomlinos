@@ -119,6 +119,8 @@ export const readerApp: AppDef = {
       await fs.writeText(SHELF_PATH, JSON.stringify(list, null, 1), { hidden: true });
     }
 
+    /** Books (pg-<n>) whose kept place could not be read when they were last opened in this window. */
+    const placeUnread = new Set<string>();
     async function readPlaces(): Promise<Record<string, { chapter: number; ratio: number }>> {
       const raw = await readIndex(PLACES_PATH, 'The reading places');
       if (raw === undefined) return {};
@@ -174,7 +176,14 @@ export const readerApp: AppDef = {
         const id = String(d.id ?? '');
         if (!/^pg-\d{1,7}$/.test(id)) return fail(new Error('not a book'));
         if (d.type === 'reader-place-get') {
-          readPlaces().then(all => reply({ place: all[id] ?? null }), fail);
+          readPlaces().then(all => {
+            placeUnread.delete(id);
+            reply({ place: all[id] ?? null });
+          }, error => {
+            // The book opens at its start; its kept place must not be replaced by where it is read from now.
+            placeUnread.add(id);
+            fail(error);
+          });
           return;
         }
         inTurn(async () => {
@@ -183,6 +192,12 @@ export const readerApp: AppDef = {
           const chapter = Number(p.chapter);
           const ratio = Number(p.ratio);
           if (!Number.isInteger(chapter) || chapter < 0 || !(ratio >= 0 && ratio <= 1)) return fail(new Error('not a place'));
+          // The place could not be read when this book was opened, so the Reader started it from the beginning: a
+          // place kept for it is left as it is (until the book is opened again and its place read), not replaced.
+          if (placeUnread.has(id)) {
+            if (all[id]) return fail(new Error('The place kept for this book could not be read when it was opened, so it was left as it is.'));
+            placeUnread.delete(id);
+          }
           delete all[id];
           all[id] = { chapter, ratio };
           // Only the most recent books are kept.

@@ -39,9 +39,23 @@ function glyphText(name: string): string {
   return '';
 }
 
-/** A ToUnicode map: which text each code stands for. */
-function parseToUnicode(bytes: Uint8Array): Map<number, string> {
+/** Codes a font is looked up by: one or two bytes, so 0 to 65535. */
+const CODES = 65536;
+
+/**
+ * A ToUnicode map read into a lookup: which text each code stands for. Single codes go in a map; a range of codes is
+ * kept once and marked over its codes in a table (a native fill), never filled code by code, so a map repeating
+ * full ranges loads at once. A later entry wins over an earlier one, as when each code was set in turn.
+ */
+function parseToUnicode(bytes: Uint8Array): (code: number) => string | undefined {
   const map = new Map<number, string>();
+  /** For each code: 0 nothing, -1 the map, k > 0 range k - 1. Made at the first range. */
+  let owner: Int32Array | null = null;
+  const ranges: Array<{ lo: number; base: string }> = [];
+  const setOne = (c: number, text: string) => {
+    map.set(c, text);
+    if (owner && c >= 0 && c < CODES) owner[c] = -1;
+  };
   const lexer = new Lexer(bytes, 0);
   const asText = (s: Obj | undefined): string => {
     if (!(s instanceof PStr)) return '';
@@ -68,16 +82,24 @@ function parseToUnicode(bytes: Uint8Array): Map<number, string> {
       if (c === 'beginbfchar') mode = 'char';
       else if (c === 'beginbfrange') mode = 'range';
       else if (c === 'endbfchar' || c === 'endbfrange') {
-        if (mode === 'char') for (let i = 0; i + 1 < args.length; i += 2) map.set(code(args[i]), asText(args[i + 1]));
+        if (mode === 'char') for (let i = 0; i + 1 < args.length; i += 2) setOne(code(args[i]), asText(args[i + 1]));
         else if (mode === 'range') {
           for (let i = 0; i + 2 < args.length; i += 3) {
             const lo = code(args[i]);
             const hi = Math.min(code(args[i + 1]), lo + 65535);
             const dst = args[i + 2];
-            if (Array.isArray(dst)) dst.forEach((d, k) => lo + k <= hi && map.set(lo + k, asText(d)));
+            if (Array.isArray(dst)) dst.forEach((d, k) => lo + k <= hi && setOne(lo + k, asText(d)));
             else {
               const base = asText(dst);
-              if (base.length) for (let v = lo; v <= hi; v++) map.set(v, base.slice(0, -1) + String.fromCharCode(base.charCodeAt(base.length - 1) + (v - lo)));
+              // Codes past 65535 are never looked up, so only the part of a range below that is marked.
+              if (base.length && lo >= 0 && lo < CODES && hi >= lo) {
+                if (!owner) {
+                  owner = new Int32Array(CODES);
+                  for (const c of map.keys()) if (c >= 0 && c < CODES) owner[c] = -1;
+                }
+                ranges.push({ lo, base });
+                owner.fill(ranges.length, lo, Math.min(hi, CODES - 1) + 1);
+              }
             }
           }
         }
@@ -88,7 +110,14 @@ function parseToUnicode(bytes: Uint8Array): Map<number, string> {
     }
     if (mode) args.push(tok);
   }
-  return map;
+  const table = owner as Int32Array | null;
+  return (c: number) => {
+    const o = table && c >= 0 && c < CODES ? table[c] : -1;
+    if (o === -1) return map.get(c);
+    if (o === 0) return undefined;
+    const { lo, base } = ranges[o - 1];
+    return base.slice(0, -1) + String.fromCharCode(base.charCodeAt(base.length - 1) + (c - lo));
+  };
 }
 
 const cache = new WeakMap<Dict, PdfFont>();
@@ -116,7 +145,7 @@ export async function loadFont(doc: PdfDocument, dict: Dict): Promise<PdfFont> {
   const bold = /bold|black|heavy|demi/.test(lower) || (flags & 0x40000) !== 0;
   const italic = /italic|oblique/.test(lower) || (flags & 64) !== 0;
 
-  let toUni: Map<number, string> | null = null;
+  let toUni: ((code: number) => string | undefined) | null = null;
   const tu = doc.resolve(dict.map.get('ToUnicode'));
   if (tu instanceof Stream) {
     try {
@@ -138,22 +167,32 @@ export async function loadFont(doc: PdfDocument, dict: Dict): Promise<PdfFont> {
   }
 
   const widths = new Map<number, number>();
+  /**
+   * A two-byte font's widths by code (NaN: none given). A range is a native fill of the table, never code by code, so
+   * a width list repeating full ranges loads at once; codes past 65535 are never looked up and are left out.
+   */
+  let wide: Float64Array | null = null;
   let missing = doc.num(descriptor?.map.get('MissingWidth'), 0);
   let dw = 1000;
   if (twoByte) {
     dw = doc.num(widthsSource.map.get('DW'), 1000);
     const w = doc.resolve(widthsSource.map.get('W'));
     if (Array.isArray(w)) {
+      const table = (wide = new Float64Array(CODES).fill(NaN));
       for (let i = 0; i < w.length; ) {
         const start = doc.num(w[i], 0);
         const next = doc.resolve(w[i + 1]);
         if (Array.isArray(next)) {
-          next.forEach((x, k) => widths.set(start + k, doc.num(x, dw)));
+          next.forEach((x, k) => {
+            if (Number.isInteger(start + k) && start + k >= 0 && start + k < CODES) table[start + k] = doc.num(x, dw);
+          });
           i += 2;
         } else {
           const end = doc.num(w[i + 1], start);
           const width = doc.num(w[i + 2], dw);
-          for (let c = start; c <= Math.min(end, start + 65535); c++) widths.set(c, width);
+          const lo = Math.ceil(Math.max(0, start));
+          const hi = Math.min(end, start + 65535, CODES - 1);
+          if (Number.isInteger(start) && hi >= lo) table.fill(width, lo, Math.floor(hi) + 1);
           i += 3;
         }
       }
@@ -172,9 +211,16 @@ export async function loadFont(doc: PdfDocument, dict: Dict): Promise<PdfFont> {
     weight: bold ? 'bold' : 'normal',
     style: italic ? 'italic' : 'normal',
     twoByte,
-    width: code => (haveWidths ? (widths.get(code) ?? missing) : null),
+    width: code => {
+      if (!haveWidths) return null;
+      if (wide) {
+        const v = code >= 0 && code < CODES ? wide[code] : NaN;
+        return Number.isNaN(v) ? missing : v;
+      }
+      return widths.get(code) ?? missing;
+    },
     text: code => {
-      const fromMap = toUni?.get(code);
+      const fromMap = toUni?.(code);
       if (fromMap !== undefined) return fromMap;
       const d = diffs.get(code);
       if (d !== undefined) return d;

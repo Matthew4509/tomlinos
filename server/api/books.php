@@ -31,4 +31,35 @@ if (preg_match('#^book/[1-9][0-9]{0,6}$#', $path)) {
         api_fail(501, 'This server\'s PHP has no secure-connection support (the openssl extension is off), so it cannot fetch books. The owner can switch it on in the host\'s PHP settings.');
     }
 }
+if ($path === 'index') {
+    books_drop_damaged_index(__DIR__ . '/../books/gutenberg.json', $root . '/books-cache/gutenberg.json.gz');
+}
 gutenberg_serve($path, __DIR__ . '/../books', $root . '/books-cache');
+
+/**
+ * The compressed copy of the book list is made once and then served as it is. A copy cut short (a write stopped
+ * part-way, a full disk) would be served for ever, so it is checked first: a gzip file ends with the length of what it
+ * holds, which must be the list's own length. A copy that fails the check is removed, and is made again from the list.
+ */
+function books_drop_damaged_index(string $list, string $gz): void
+{
+    if (!is_file($gz) || !is_file($list)) {
+        return;
+    }
+    clearstatcache(true, $gz);
+    $size = (int) filesize($gz);
+    $ok = false;
+    $h = $size >= 18 ? @fopen($gz, 'rb') : false;
+    if ($h !== false) {
+        $head = (string) fread($h, 2);
+        $tail = fseek($h, -4, SEEK_END) === 0 ? (string) fread($h, 4) : '';
+        fclose($h);
+        if ($head === "\x1f\x8b" && strlen($tail) === 4) {
+            $held = unpack('V', $tail)[1];
+            $ok = $held === ((int) filesize($list) & 0xFFFFFFFF);
+        }
+    }
+    if (!$ok) {
+        @unlink($gz);
+    }
+}

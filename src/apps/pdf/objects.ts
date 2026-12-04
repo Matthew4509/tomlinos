@@ -43,8 +43,14 @@ export type Obj = number | boolean | null | Name | Ref | Cmd | PStr | Obj[] | Di
 
 export class PdfError extends Error {}
 
-const WS = new Set([0, 9, 10, 12, 13, 32]);
-const DELIM = new Set([0x28, 0x29, 0x3c, 0x3e, 0x5b, 0x5d, 0x7b, 0x7d, 0x2f, 0x25]);
+/** Byte tables (1 = in the set), looked up by index: a page can be millions of bytes, read one at a time. */
+const byteSet = (list: number[]): Uint8Array => {
+  const t = new Uint8Array(256);
+  for (const c of list) t[c] = 1;
+  return t;
+};
+const WS = byteSet([0, 9, 10, 12, 13, 32]);
+const DELIM = byteSet([0x28, 0x29, 0x3c, 0x3e, 0x5b, 0x5d, 0x7b, 0x7d, 0x2f, 0x25]);
 const MAX_DEPTH = 40;
 
 export class Lexer {
@@ -59,7 +65,7 @@ export class Lexer {
     const d = this.data;
     while (this.pos < d.length) {
       const c = d[this.pos];
-      if (WS.has(c)) this.pos++;
+      if (WS[c]) this.pos++;
       else if (c === 0x25) {
         while (this.pos < d.length && d[this.pos] !== 10 && d[this.pos] !== 13) this.pos++;
       } else break;
@@ -74,7 +80,7 @@ export class Lexer {
   private word(): string {
     const d = this.data;
     const start = this.pos;
-    while (this.pos < d.length && !WS.has(d[this.pos]) && !DELIM.has(d[this.pos])) this.pos++;
+    while (this.pos < d.length && !WS[d[this.pos]] && !DELIM[d[this.pos]]) this.pos++;
     let s = '';
     for (let i = start; i < this.pos; i++) s += String.fromCharCode(d[i]);
     return s;
@@ -148,7 +154,7 @@ export class Lexer {
         const g = this.word();
         if (/^\d+$/.test(g)) {
           this.skipSpace();
-          if (d[this.pos] === 0x52 && (this.pos + 1 >= d.length || WS.has(d[this.pos + 1]) || DELIM.has(d[this.pos + 1]))) {
+          if (d[this.pos] === 0x52 && (this.pos + 1 >= d.length || WS[d[this.pos + 1]] || DELIM[d[this.pos + 1]])) {
             this.pos++;
             return new Ref(n, parseInt(g, 10));
           }
@@ -234,7 +240,7 @@ async function inflate(data: Uint8Array): Promise<Uint8Array> {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.length;
-      if (total > MAX_DECODED) throw new PdfError('A part of this file unpacks to more than this viewer will hold.');
+      if (total > MAX_DECODED) throw new PdfError(TOO_BIG);
       parts.push(value);
     }
   } catch (error) {
@@ -251,21 +257,60 @@ async function inflate(data: Uint8Array): Promise<Uint8Array> {
   return out;
 }
 
+const TOO_BIG = 'A part of this file unpacks to more than this viewer will hold.';
+
+/**
+ * Unpacked bytes, grown as needed and never past MAX_DECODED: every filter stage has the limit Flate has, so a stream
+ * packed twice (Flate, then RunLength or ASCII85) is refused instead of filling the tab's memory.
+ */
+class Sink {
+  private buf: Uint8Array;
+  length = 0;
+  constructor(guess: number) {
+    this.buf = new Uint8Array(Math.max(64, Math.min(guess, MAX_DECODED)));
+  }
+  private room(n: number): void {
+    const need = this.length + n;
+    if (need > MAX_DECODED) throw new PdfError(TOO_BIG);
+    if (need <= this.buf.length) return;
+    const next = new Uint8Array(Math.min(MAX_DECODED, Math.max(need, this.buf.length * 2)));
+    next.set(this.buf.subarray(0, this.length));
+    this.buf = next;
+  }
+  push(v: number): void {
+    this.room(1);
+    this.buf[this.length++] = v;
+  }
+  repeat(v: number, n: number): void {
+    this.room(n);
+    this.buf.fill(v, this.length, this.length + n);
+    this.length += n;
+  }
+  copy(from: Uint8Array): void {
+    this.room(from.length);
+    this.buf.set(from, this.length);
+    this.length += from.length;
+  }
+  result(): Uint8Array {
+    return this.buf.length === this.length ? this.buf : this.buf.slice(0, this.length);
+  }
+}
+
 function ascii85(data: Uint8Array): Uint8Array {
-  const out: number[] = [];
+  const out = new Sink(Math.ceil((data.length * 4) / 5) + 4);
   let group: number[] = [];
   for (const c of data) {
     if (c === 0x7e) break;
-    if (WS.has(c)) continue;
+    if (WS[c]) continue;
     if (c === 0x7a && group.length === 0) {
-      out.push(0, 0, 0, 0);
+      out.repeat(0, 4);
       continue;
     }
     group.push(c - 33);
     if (group.length === 5) {
       let v = 0;
       for (const g of group) v = v * 85 + g;
-      out.push((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255);
+      out.push((v >>> 24) & 255); out.push((v >>> 16) & 255); out.push((v >>> 8) & 255); out.push(v & 255);
       group = [];
     }
   }
@@ -275,9 +320,9 @@ function ascii85(data: Uint8Array): Uint8Array {
     let v = 0;
     for (const g of group) v = v * 85 + g;
     const bytes = [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255];
-    out.push(...bytes.slice(0, n - 1));
+    for (const b of bytes.slice(0, n - 1)) out.push(b);
   }
-  return Uint8Array.from(out);
+  return out.result();
 }
 
 function asciiHex(data: Uint8Array): Uint8Array {
@@ -294,17 +339,20 @@ function asciiHex(data: Uint8Array): Uint8Array {
 }
 
 function runLength(data: Uint8Array): Uint8Array {
-  const out: number[] = [];
+  const out = new Sink(data.length * 2);
   for (let i = 0; i < data.length; ) {
     const n = data[i++];
     if (n === 128) break;
-    if (n < 128) for (let k = 0; k <= n && i < data.length; k++) out.push(data[i++]);
-    else {
-      const v = data[i++];
-      for (let k = 0; k < 257 - n; k++) out.push(v);
+    if (n < 128) {
+      const end = Math.min(data.length, i + n + 1);
+      out.copy(data.subarray(i, end));
+      i = end;
+    } else {
+      // A repeat whose byte is cut off at the end of the data repeats a zero, as it always has.
+      out.repeat(data[i++] ?? 0, 257 - n);
     }
   }
-  return Uint8Array.from(out);
+  return out.result();
 }
 
 function predictor(data: Uint8Array, parms: Dict | null, doc: PdfDocument): Uint8Array {
@@ -409,9 +457,19 @@ export class PdfDocument {
     const trailers: Dict[] = [];
     let m: RegExpExecArray | null;
     let count = 0;
+    // Each object is read no further than the next object header: an object that does not end (an unclosed string or
+    // list) would otherwise be read to the end of the file once per header, minutes for a small crafted file. The
+    // next header is looked for once (`nextAt` serves every object before it), so the file is scanned in one pass.
+    const nx = new RegExp(re.source, 'g');
+    let nextAt = -1;
     while ((m = re.exec(text))) {
       if (++count > 400000) break;
-      const lexer = new Lexer(d, m.index + m[0].length);
+      const from = m.index + m[0].length;
+      if (nextAt < from) {
+        nx.lastIndex = from;
+        nextAt = nx.exec(text)?.index ?? d.length;
+      }
+      const lexer = new Lexer(d.subarray(0, nextAt), from);
       try {
         let obj = lexer.read(true);
         if (obj === undefined || obj instanceof Cmd) continue;
@@ -447,9 +505,17 @@ export class PdfDocument {
     }
     // Trailers written as text.
     const tr = /trailer\s*/g;
+    const trNext = /trailer\s*/g;
+    let trailerEnd = -1;
     while ((m = tr.exec(text))) {
+      // Read no further than the next trailer, for the reason objects are read no further than the next header.
+      const from = m.index + m[0].length;
+      if (trailerEnd < from) {
+        trNext.lastIndex = from;
+        trailerEnd = trNext.exec(text)?.index ?? d.length;
+      }
       try {
-        const t = new Lexer(d, m.index + m[0].length).read(true);
+        const t = new Lexer(d.subarray(0, trailerEnd), from).read(true);
         if (t instanceof Dict) trailers.push(t);
       } catch { /* a damaged trailer is skipped */ }
     }
@@ -475,10 +541,14 @@ export class PdfDocument {
           if (a === undefined || b === undefined) break;
           if (typeof a === 'number' && typeof b === 'number') pairs.push([a, b]);
         }
+        // Each packed object is read no further than where the next one starts (as with the file's own objects).
+        const starts = [...new Set(pairs.map(p => p[1]))].sort((x, y) => x - y);
+        const endOf = new Map<number, number>();
+        starts.forEach((s, k) => endOf.set(s, k + 1 < starts.length ? Math.min(bytes.length, first + starts[k + 1]) : bytes.length));
         for (const [onum, off] of pairs) {
           const had = this.objects.get(onum);
           if (had && had.at > entry.at) continue;
-          const value = new Lexer(bytes, first + off).read(true);
+          const value = new Lexer(bytes.subarray(0, endOf.get(off)), first + off).read(true);
           if (value !== undefined && !(value instanceof Cmd)) this.objects.set(onum, { obj: value, at: entry.at });
         }
       } catch (error) {
