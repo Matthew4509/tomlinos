@@ -9,7 +9,8 @@
     "build": "node tools/build.mjs",
     "package": "node tools/package.mjs",
     "check": "tsc --noEmit -p .",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "todos": "node tools/todo-index.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.19.0",

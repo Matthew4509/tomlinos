@@ -1,7 +1,7 @@
 // The record store underneath the desktop's files. It knows nothing about names or folders: it keeps records,
 // each a key and a blob of bytes, and every record carries a version that changes whenever it is written.
 // The file layer (src/fs) builds files and folders out of these records. Keeping names out of this layer is what
-// lets phase 4 encrypt every blob in the browser, so the server holds nothing readable.
+// lets the browser encrypt every blob (file encryption), so the server holds nothing readable.
 //
 // Keys are "/" (the root folder) or a random UUID. A commit is a batch of puts and deletes applied all-or-nothing;
 // each operation names the version it expects to find, so two devices can never silently overwrite each other.

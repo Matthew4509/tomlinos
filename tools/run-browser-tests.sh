@@ -4,7 +4,8 @@
 # (Running them all at once can overload a computer and fail steps at random; one at a time, a red result means
 # something. Takes about 20 minutes.)
 #   bash tools/run-browser-tests.sh [parent-folder-for-data]
-# SUITES="desktop cad" runs only those (by the names below). TEST_PORT=3401 uses another port than 3043.
+# SUITES="desktop cad" runs only those (by the names below); SUITES=all runs every browser suite. TEST_PORT=3401 uses
+# another port than 3043.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 PARENT="${1:-${TMPDIR:-/tmp}}"
@@ -45,7 +46,12 @@ if netstat -ano 2>/dev/null | grep -qE "[:.]$PORT +.*LISTEN"; then
   exit 2
 fi
 status=0
-for suite in ${SUITES:-desktop accounts vault features apps printer privacy aichat safety projects write cad}; do
+DEFAULT_SUITES="desktop accounts vault features apps printer privacy aichat safety projects write cad"
+# SUITES=all runs every browser suite in test/ (the twelve above, then every audit and retest one), one after another.
+if [ "${SUITES:-}" = "all" ]; then
+  SUITES="$DEFAULT_SUITES $(ls test/browser-*.mjs | sed -E 's#^test/browser-##; s#\.mjs$##' | grep -vxE "$(echo "$DEFAULT_SUITES" | tr ' ' '|')" | tr '\n' ' ')"
+fi
+for suite in ${SUITES:-$DEFAULT_SUITES}; do
   DATA="$PARENT/tomlinos-test-$(date +%Y%m%d-%H%M%S)-$suite"
   mkdir -p "$DATA" "$DATA-models"
   # Model saves follow pinned versions: the stand-in for Hugging Face comes with its own pins.
