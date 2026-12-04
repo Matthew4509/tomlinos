@@ -5,6 +5,7 @@ import { AuthFailure } from '../../auth/api.ts';
 import { Bus } from '../../core/bus.ts';
 import { ServiceApi } from '../../net/service.ts';
 import type { Shell } from '../../shell/types.ts';
+import { jsonFile } from '../../shell/jsonfile.ts';
 import {
   directKey, generalCode, keysFromJwk, newGeneralKey, newKeys, openMessage, safetyCode, sealMessage, unwrapGeneral, wrapGeneral,
   type ChatKeys, type Wrap,
@@ -169,20 +170,18 @@ export class ChatSession {
 
   private async loadKeys(): Promise<void> {
     const fs = this.shell.fs;
-    let jwk: JsonWebKey | null = null;
-    try {
-      jwk = JSON.parse(await fs.readText(KEY_PATH)) as JsonWebKey;
-    } catch {
-      jwk = null;
-    }
+    // New keys only when there is no key file (or a damaged one, kept aside first). One that is there but cannot be read
+    // just now throws: new keys written over it would lose this person's chat identity and every message sealed for it.
+    const keyFile = jsonFile<JsonWebKey | null>(fs, KEY_PATH, raw => (raw && typeof raw === 'object' && !Array.isArray(raw) && typeof (raw as JsonWebKey).kty === 'string' ? (raw as JsonWebKey) : null), () => null);
+    let jwk = await keyFile.read();
     let keys: ChatKeys;
     if (jwk) {
       keys = await keysFromJwk(jwk);
     } else {
       const made = await newKeys();
-      await fs.ensureFolder('/System', { hidden: true });
-      await fs.writeText(KEY_PATH, JSON.stringify(made.jwk), { hidden: true });
-      keys = made.keys;
+      // Another tab may have made its keys meanwhile: then those are used, not replaced.
+      jwk = await keyFile.change(now => now ?? made.jwk);
+      keys = jwk === made.jwk ? made.keys : await keysFromJwk(jwk!);
     }
     try {
       await this.api.call('key', { body: { pub: keys.pub } });
