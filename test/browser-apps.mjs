@@ -352,6 +352,8 @@ await step('Light Code: Save as through the picker, tabs, bookmarks, Find in fil
   await w.locator('input[aria-label="Replace with"]').fill('Idea');
   await w.getByRole('button', { name: 'Replace in open files' }).click();
   await page.locator('.dialog').getByRole('button', { name: 'Replace all' }).click();
+  // The search runs in its worker: the note says "Replacing..." until it answers.
+  await w.locator('.npp-found-note', { hasText: 'Replaced' }).waitFor({ timeout: 10000 }).catch(() => {});
   ok((await w.locator('.npp-found-note').innerText()).includes('Replaced 3 matches in 2 tabs'), await w.locator('.npp-found-note').innerText());
   ok((await w.locator('.cm-content').innerText()).includes('three Idea'), 'second tab changed');
   // Closing a changed tab asks.

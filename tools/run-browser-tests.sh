@@ -8,16 +8,33 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 PARENT="${1:-${TMPDIR:-/tmp}}"
-PHP="${PHP_BIN:-php}"
+# PHP_BIN, or php on PATH, made a full path: with a bare "php" its folder would read as "." and the extensions below
+# would quietly not load, so the mail and Reader steps would fail for the wrong reason.
+PHP="$(command -v "${PHP_BIN:-php}" 2>/dev/null)"
+if [ -z "$PHP" ]; then
+  echo "PHP not found: put php on PATH, or set PHP_BIN to php.exe's full path (PHP_BIN=/c/tools/php/php.exe)."
+  exit 2
+fi
 export PHP_BIN="$PHP"
 # Mail and the Reader's library need openssl (and mbstring for mail headers). A portable Windows PHP has them in ext/ but not
 # switched on in its shared php.ini, and has no CA list of its own; pass both here rather than editing that php.ini.
 PHPDIR="$(dirname "$PHP")"
+command -v cygpath >/dev/null && PHPDIR="$(cygpath -m "$PHPDIR")"
 # opcache off: with it on, PHP's own test server on Windows can crash part-way through a run (0xC0000409).
 # display_errors off, as the live .htaccess and .user.ini set it: a warning PHP gives before any script runs (more than
 # 1,000 query values, say) would otherwise be printed into a JSON answer.
 PHP_FLAGS="-d opcache.enable=0 -d display_errors=0"
-[ -f "$PHPDIR/ext/php_openssl.dll" ] && PHP_FLAGS="-d opcache.enable=0 -d display_errors=0 -d extension_dir=$PHPDIR/ext -d extension=openssl -d extension=mbstring -d extension=curl -d openssl.cafile=$PHPDIR/extras/cacert.pem"
+if [ -f "$PHPDIR/ext/php_openssl.dll" ]; then
+  PHP_FLAGS="$PHP_FLAGS -d extension_dir=$PHPDIR/ext -d extension=openssl -d extension=mbstring -d extension=curl -d openssl.cafile=$PHPDIR/extras/cacert.pem"
+elif ! "$PHP" -m 2>/dev/null | grep -qi '^openssl$'; then
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      echo "PHP at $PHP has no openssl: $PHPDIR/ext/php_openssl.dll is not there and php.ini does not switch it on."
+      echo "Mail and the Reader's library need it. Use a PHP whose ext/ folder holds php_openssl.dll (set PHP_BIN)."
+      exit 2 ;;
+    *) echo "Note: PHP at $PHP has no openssl; the mail and Reader steps will fail." ;;
+  esac
+fi
 LOGS="$PARENT/tomlinos-browser-logs-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$LOGS"
 PORT="${TEST_PORT:-3043}"
