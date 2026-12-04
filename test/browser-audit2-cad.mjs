@@ -195,13 +195,18 @@ await step('rule 8: a recovery copy left behind is offered once, and opening it 
   await page.reload();
   await page.locator('#desktop .item').first().waitFor({ timeout: 30000 });
   await page.waitForTimeout(800);
-  // Two CAD Draft windows started straight after one another.
-  for (let i = 0; i < 2; i++) {
-    await page.locator('.start-btn').click();
-    await page.locator('.start-filter').fill('cad draft');
-    await page.locator('.start-menu [data-label="cad draft"]').first().click();
-  }
+  // Two CAD Draft windows started straight after one another. The first window's offer can open before the second
+  // Start-menu click, and its backdrop then takes that click (the step waited 30 s and failed): the second start's
+  // clicks go to the Start button and the menu item themselves, so it starts whether or not the offer is up yet.
   const offer = page.locator('.dialog', { hasText: 'Drawings not saved' });
+  for (let i = 0; i < 2; i++) {
+    const click = l => (i ? l.dispatchEvent('click') : l.click());
+    await click(page.locator('.start-btn'));
+    await page.locator('.start-filter').fill('cad draft');
+    await click(page.locator('.start-menu [data-label="cad draft"]').first());
+  }
+  // Then the dialog state: both windows up, and the offer showing.
+  await page.locator('.win:has(.cad)').nth(1).waitFor({ timeout: 8000 });
   await offer.first().waitFor({ timeout: 8000 });
   await page.waitForTimeout(1000);
   const offers = await offer.count();

@@ -29,10 +29,14 @@ export const arcTolerance = (u: Units): number => (u === 'mm' ? 0.005 : 0.0002);
 /**
  * A curve (any point for a parameter from t0 to t1) as a polyline of arcs: each span an arc through its two ends
  * and the curve's point half way, split until no point of the curve is further than `tol` from it.
+ * At most `maxParts` arcs are made (a curve of points 10^12 apart would otherwise split to millions): past that the
+ * spans are kept as they are and `simplified` says so.
  */
-export function curveToBulges(f: (t: number) => Pt, t0: number, t1: number, tol: number, minParts = 1): { pts: Pt[]; bulges: number[] } {
+export function curveToBulges(f: (t: number) => Pt, t0: number, t1: number, tol: number, minParts = 1, maxParts = Infinity): { pts: Pt[]; bulges: number[]; simplified: boolean } {
   const pts: Pt[] = [f(t0)];
   const bulges: number[] = [];
+  let planned = minParts;
+  let simplified = false;
   const fit = (a: number, b: number, depth: number): void => {
     const p0 = f(a);
     const p1 = f(b);
@@ -52,15 +56,19 @@ export function curveToBulges(f: (t: number) => Pt, t0: number, t1: number, tol:
       for (let k = 1; k < 8; k++) if (k !== 4) dev = Math.max(dev, Math.abs(dist(f(a + ((b - a) * k) / 8), cc.c) - cc.r));
     }
     if (dev > tol && depth < 24 && b - a > 1e-12) {
-      fit(a, (a + b) / 2, depth + 1);
-      fit((a + b) / 2, b, depth + 1);
-      return;
+      if (planned < maxParts) {
+        planned++;
+        fit(a, (a + b) / 2, depth + 1);
+        fit((a + b) / 2, b, depth + 1);
+        return;
+      }
+      simplified = true;
     }
     pts.push(p1);
     bulges.push(bulge);
   };
   for (let i = 0; i < minParts; i++) fit(t0 + ((t1 - t0) * i) / minParts, t0 + ((t1 - t0) * (i + 1)) / minParts, 0);
-  return { pts, bulges };
+  return { pts, bulges, simplified };
 }
 
 function distToSeg(q: Pt, a: Pt, b: Pt): number {
@@ -1147,7 +1155,7 @@ export interface DxfRead {
   /** Lines for the report shown after opening. */
   report: string[];
   leftOut: number;
-  /** Items the drawing does not keep as they are in the file (all said in `report`): a height, a thickness, an own colour or line type, blocks and true dimensions taken apart, splines redrawn. */
+  /** Items the drawing does not keep as they are in the file (all said in `report`): a height, a thickness, an own colour or line type, blocks and true dimensions taken apart, splines redrawn (or simplified); 1 more for a file cut short. */
   changed: number;
 }
 
@@ -1167,6 +1175,34 @@ const LINE_TYPE_OF = (name: string | undefined): LineType => {
 };
 
 const MAX_ITEMS = 200_000;
+/** The most arcs one curve is redrawn as (a spline, or a round shape in a block stretched more one way). */
+const MAX_CURVE_PARTS = 10_000;
+/** The most arcs all of a file's redrawn curves may make between them: past that, each is drawn with as few as it can. */
+const MAX_FILE_CURVE_PARTS = 100_000;
+/**
+ * The most work a file's block inserts and redrawn curves may ask for: every copy an insert places (even of an empty
+ * block) and every point those copies and curves make. A file of a few KB can ask for billions.
+ */
+const MAX_WORK = 2_000_000;
+/** How many points a shape holds (1 for a shape of one point and sizes). */
+const pointsIn = (s: Shape): number => (s.type === 'poly' || s.type === 'dim' ? s.pts.length : s.type === 'spline' ? s.fit.length : 1);
+/** The points an item cannot be drawn without (for every item, a point's y is checked too when its x is given). */
+const REQUIRED_POINTS: Record<string, number[]> = { LINE: [10, 11], POINT: [10], CIRCLE: [10], ARC: [10], ELLIPSE: [10, 11] };
+/** The kinds of item whose points are checked for a coordinate missing (as in a file cut short part-way through one). */
+const DRAWN_TYPES = new Set(['LINE', 'POINT', 'CIRCLE', 'ARC', 'ELLIPSE', 'LWPOLYLINE', 'POLYLINE', 'VERTEX', 'SPLINE', 'XLINE', 'RAY', 'TEXT', 'ATTRIB', 'MTEXT', 'LEADER', 'INSERT']);
+/**
+ * An item with a coordinate missing: a point it must have is not there, or a point's x is given without its y (a
+ * file cut short inside it). Read as 0, it would be drawn at a place that is not in the file. A missing z is fine
+ * (2D files leave it out).
+ */
+function coordMissing(r: Rec): boolean {
+  if (!DRAWN_TYPES.has(r.type)) return false;
+  const count = new Map<number, number>();
+  for (const [code] of r.tags) count.set(code, (count.get(code) ?? 0) + 1);
+  if ((REQUIRED_POINTS[r.type] ?? []).some(code => !count.has(code))) return true;
+  for (let code = 10; code <= 18; code++) if ((count.get(code) ?? 0) !== (count.get(code + 10) ?? 0)) return true;
+  return false;
+}
 
 /** Reads a DXF file saved as text (any release). */
 export function readDxf(bytes: Uint8Array): DxfRead {
@@ -1192,6 +1228,8 @@ export function readDxf(bytes: Uint8Array): DxfRead {
 
   // Sections, each a list of records starting at a 0 tag.
   const sections = new Map<string, Rec[]>();
+  // A file cut short (a copy or download that stopped) has no end-of-file mark, and may stop inside a section.
+  let entitiesCut = false;
   let i = 0;
   while (i < tags.length) {
     if (tags[i][0] === 0 && tags[i][1] === 'SECTION' && tags[i + 1]?.[0] === 2) {
@@ -1207,10 +1245,12 @@ export function readDxf(bytes: Uint8Array): DxfRead {
         else recs.push({ type: '', tags: [tags[i]] });
         i++;
       }
+      if (i >= tags.length && name === 'ENTITIES') entitiesCut = true;
       sections.set(name, recs);
     }
     i++;
   }
+  const cutShort = entitiesCut || !tags.some(t => t[0] === 0 && t[1].toUpperCase() === 'EOF');
 
   // Units from the header.
   const header = sections.get('HEADER') ?? [];
@@ -1312,6 +1352,16 @@ export function readDxf(bytes: Uint8Array): DxfRead {
   const leftOut = new Map<string, number>();
   const notes = new Set<string>();
   let total = 0;
+  // Copies placed and points made by inserts and redrawn curves, against MAX_WORK.
+  let work = 0;
+  const spend = (n: number) => {
+    work += n;
+    if (work > MAX_WORK) throw new CadProblem(`its block inserts and curves would make more than ${MAX_WORK.toLocaleString('en-GB')} copies and points`);
+  };
+  let simplifiedCurves = 0;
+  // Arcs the file's redrawn curves may still make between them (MAX_FILE_CURVE_PARTS), and the most for the next one.
+  let curveParts = MAX_FILE_CURVE_PARTS;
+  const curveLimit = () => Math.max(2, Math.min(MAX_CURVE_PARTS, curveParts));
   let curves = 0;
   let fitCurves = 0;
   let exploded = 0;
@@ -1377,6 +1427,20 @@ export function readDxf(bytes: Uint8Array): DxfRead {
         }
         if (bad) {
           counted(leftOut, 'item with a number that is not a number (NaN, or too big)');
+          continue;
+        }
+        // A coordinate missing (a file cut short inside the item) would be read as 0: left out and counted instead.
+        let missing = coordMissing(r);
+        if (r.type === 'POLYLINE') {
+          let k = n;
+          while (k < recs.length && recs[k].type === 'VERTEX') if (coordMissing(recs[k++])) missing = true;
+          if (missing) {
+            n = k;
+            if (recs[n]?.type === 'SEQEND') n++;
+          }
+        }
+        if (missing) {
+          counted(leftOut, 'item with a coordinate missing (cut short)');
           continue;
         }
       }
@@ -1478,7 +1542,13 @@ export function readDxf(bytes: Uint8Array): DxfRead {
             put(own);
             break;
           }
-          const shape = splineOf(r, tol);
+          const cap = { simplified: false, parts: curveLimit() };
+          const shape = splineOf(r, tol, cap);
+          if (cap.simplified) simplifiedCurves++;
+          if (shape && shape !== 'fit' && shape.type === 'poly') {
+            curveParts -= shape.pts.length;
+            spend(shape.pts.length);
+          }
           if (shape === 'fit') {
             const fy = r.tags.filter(x => x[0] === 21);
             const fit = r.tags.filter(t => t[0] === 11).map((t, j) => P(Number(t[1]), Number(fy[j]?.[1] ?? 0)));
@@ -1559,15 +1629,33 @@ export function readDxf(bytes: Uint8Array): DxfRead {
           const colGap = num(r, 44);
           const rowGap = num(r, 45);
           const pos = flipX(ptOf(r, 10), f);
+          // Every copy is work, even of an empty block (a 17 KB file asked for 300 million): counted before any is made.
+          spend(rows * cols);
+          if (!inner.length) {
+            exploded++;
+            break;
+          }
+          // The first copy is placed once (a block stretched more one way redraws its round shapes, which can take
+          // thousands of arcs each) and the others are that copy moved: every point they make is counted first.
+          // Seen from below, x is mirrored: the scale across turns over, and so does the turn.
+          const first = inner.map(p => {
+            const placed = placeShape(p.shape, b.base, f < 0 ? -sx : sx, sy, f < 0 ? -rot : rot, pos, tol, curveLimit());
+            if (placed.approximated) for (const s of placed.shapes) curveParts -= pointsIn(s);
+            return { placed, layer: p.layer === null || p.layer === '0' ? layer : p.layer };
+          });
+          let points = 0;
+          for (const c of first) {
+            for (const s of c.placed.shapes) points += pointsIn(s);
+            if (c.placed.approximated) notes.add('Blocks stretched more one way than the other had their arcs redrawn as polylines of arcs within the arc tolerance.');
+            if (c.placed.simplified) simplifiedCurves += rows * cols;
+          }
+          spend(points * rows * cols);
           for (let row = 0; row < rows; row++) {
             for (let col = 0; col < cols; col++) {
               const off = rotatePt(P(col * colGap, row * rowGap), P(0, 0), rot);
-              for (const p of inner) {
-                // Seen from below, x is mirrored: the scale across turns over, and so does the turn.
-                const placed = placeShape(p.shape, b.base, f < 0 ? -sx : sx, sy, f < 0 ? -rot : rot, add(pos, f < 0 ? P(-off.x, off.y) : off), tol);
-                for (const s of placed.shapes) out.push({ shape: s, layer: p.layer === null || p.layer === '0' ? layer : p.layer });
-                if (placed.approximated) notes.add('Blocks stretched more one way than the other had their arcs redrawn as polylines of arcs within the arc tolerance.');
-              }
+              const by = f < 0 ? P(-off.x, off.y) : off;
+              const moved = row > 0 || col > 0;
+              for (const c of first) for (const s of c.placed.shapes) out.push({ shape: moved ? moveShape(s, by) : s, layer: c.layer });
             }
           }
           exploded++;
@@ -1684,11 +1772,17 @@ export function readDxf(bytes: Uint8Array): DxfRead {
   report.push(unitsNote);
   if (exploded) report.push(`${exploded} block${exploded === 1 ? '' : 's'} and dimension${exploded === 1 ? '' : 's'} taken apart into their lines, arcs and text.`);
   if (curves) report.push(`${curves} curve${curves === 1 ? '' : 's'} (splines) drawn as polylines of arcs, each within ${tol} ${units === 'mm' ? 'mm' : 'in'} of the true shape.`);
+  if (simplifiedCurves) report.push(`${simplifiedCurves} curve${simplifiedCurves === 1 ? '' : 's'} would need more arcs than CAD Draft makes (${MAX_CURVE_PARTS.toLocaleString('en-GB')} a curve, ${MAX_FILE_CURVE_PARTS.toLocaleString('en-GB')} a file) to keep within ${tol} ${units === 'mm' ? 'mm' : 'in'}: simplified, so ${simplifiedCurves === 1 ? 'it strays' : 'they stray'} further from the true shape.`);
   for (const note of notes) report.push(note);
   if (ownColours) report.push(`${ownColours} item${ownColours === 1 ? ' has' : 's have'} a colour of its own in the file: CAD Draft draws every item in its layer's colour.`);
   if (ownLineTypes) report.push(`${ownLineTypes} item${ownLineTypes === 1 ? ' has' : 's have'} a line type of its own in the file (dashed, centre...): CAD Draft draws every item in its layer's line type.`);
   if (raised) report.push(`${raised} item${raised === 1 ? ' sits' : 's sit'} at a height (Z) other than 0: drawn flat, and a DXF output from here puts ${raised === 1 ? 'it' : 'them'} at 0. If the CAM program reads depth from Z, set it again there.`);
   if (thick) report.push(`${thick} item${thick === 1 ? ' has' : 's have'} a thickness (raised walls in 3D): drawn flat, and not kept.`);
+  if (cutShort) {
+    report.push(entitiesCut
+      ? 'The file is cut short: it stops part-way through its items (no end to its list of items, no end-of-file mark), so whatever came after the cut is missing.'
+      : 'The file is cut short: it has no end-of-file mark (EOF), so part of it may be missing.');
+  }
   const left = [...leftOut].reduce((t, [, c]) => t + c, 0);
   if (left) report.push(`Left out (CAD Draft does not draw these): ${[...leftOut].map(([kName, c]) => countOf(c, kName)).join(', ')}.`);
   const joined = [...new Set(joinedLayers)];
@@ -1706,7 +1800,7 @@ export function readDxf(bytes: Uint8Array): DxfRead {
     longText++;
   }
   if (longText) report.push(`${longText} text item${longText === 1 ? ' was' : 's were'} longer than ${MAX_TEXT_LENGTH.toLocaleString('en-GB')} letters: cut to that length.`);
-  return { drawing: d, report, leftOut: left, changed: ownColours + ownLineTypes + raised + thick + longText + exploded + curves + fitCurves + joined.length };
+  return { drawing: d, report, leftOut: left, changed: ownColours + ownLineTypes + raised + thick + longText + exploded + curves + fitCurves + joined.length + simplifiedCurves + (cutShort ? 1 : 0) };
 }
 
 /** Every number in a shape is a real number (not Infinity or NaN). */
@@ -1757,8 +1851,11 @@ function ownCurveOf(r: Rec): Shape | null {
   return tryFit(ends, false);
 }
 
-/** A SPLINE as a polyline of arcs from its control points; 'fit' when it has only fit points; null when unreadable. */
-function splineOf(r: Rec, tol: number): Shape | 'fit' | null {
+/**
+ * A SPLINE as a polyline of arcs from its control points; 'fit' when it has only fit points; null when unreadable.
+ * `cap.simplified` is set when it needed more than `cap.parts` arcs and was drawn with that many.
+ */
+function splineOf(r: Rec, tol: number, cap: { simplified: boolean; parts: number }): Shape | 'fit' | null {
   const degree = num(r, 71, 3);
   const knots = nums(r, 40);
   const weights = nums(r, 41);
@@ -1805,7 +1902,8 @@ function splineOf(r: Rec, tol: number): Shape | 'fit' | null {
   const pts: Pt[] = [];
   const bulges: number[] = [];
   for (let j = 0; j + 1 < cuts.length; j++) {
-    const part = curveToBulges(evalAt, cuts[j], cuts[j + 1], tol, 2);
+    const part = curveToBulges(evalAt, cuts[j], cuts[j + 1], tol, 2, Math.max(2, cap.parts - pts.length));
+    if (part.simplified) cap.simplified = true;
     if (!pts.length) pts.push(part.pts[0]);
     for (let q = 1; q < part.pts.length; q++) {
       pts.push(part.pts[q]);
@@ -1822,9 +1920,9 @@ function splineOf(r: Rec, tol: number): Shape | 'fit' | null {
 /**
  * A block's item placed where its insert puts it: the block's base point to `pos`, stretched sx across and sy up,
  * turned by rot. Stretched the same both ways, every shape stays exact; stretched more one way, round shapes are
- * redrawn as polylines of arcs within `tol`.
+ * redrawn as polylines of arcs within `tol`, with at most `maxParts` arcs a shape (`simplified` when more were needed).
  */
-export function placeShape(s: Shape, base: Pt, sx: number, sy: number, rot: number, pos: Pt, tol: number): { shapes: Shape[]; approximated: boolean } {
+export function placeShape(s: Shape, base: Pt, sx: number, sy: number, rot: number, pos: Pt, tol: number, maxParts = MAX_CURVE_PARTS): { shapes: Shape[]; approximated: boolean; simplified?: boolean } {
   const toPlace = (q: Pt) => add(pos, rotatePt(P((q.x - base.x) * sx, (q.y - base.y) * sy), P(0, 0), rot));
   if (Math.abs(Math.abs(sx) - Math.abs(sy)) < 1e-12 * Math.max(Math.abs(sx), 1)) {
     let t = moveShape(s, P(-base.x, -base.y));
@@ -1853,6 +1951,7 @@ export function placeShape(s: Shape, base: Pt, sx: number, sy: number, rot: numb
   const pieces = outlineOf(s);
   const mapped: Piece[] = [];
   const out = { pts: [] as Pt[], bulges: [] as number[] };
+  let simplified = false;
   for (const p of pieces) {
     if (p.k === 'seg') {
       mapped.push({ k: 'seg', a: toPlace(p.a), b: toPlace(p.b) });
@@ -1860,7 +1959,8 @@ export function placeShape(s: Shape, base: Pt, sx: number, sy: number, rot: numb
     }
     const dm = domain(p);
     if (!dm) continue;
-    const part = curveToBulges(t => toPlace(at(p, t)), dm[0], dm[1], tol, Math.max(2, Math.ceil(((dm[1] - dm[0]) / TAU) * 8)));
+    const part = curveToBulges(t => toPlace(at(p, t)), dm[0], dm[1], tol, Math.max(2, Math.ceil(((dm[1] - dm[0]) / TAU) * 8)), Math.max(2, maxParts - out.pts.length));
+    if (part.simplified) simplified = true;
     if (!out.pts.length) out.pts.push(part.pts[0]);
     out.pts.push(...part.pts.slice(1));
     out.bulges.push(...part.bulges);
@@ -1878,7 +1978,8 @@ export function placeShape(s: Shape, base: Pt, sx: number, sy: number, rot: numb
         bulges.push(0);
       } else {
         const dm = domain(p)!;
-        const part = curveToBulges(t => toPlace(at(p, t)), dm[0], dm[1], tol, 2);
+        const part = curveToBulges(t => toPlace(at(p, t)), dm[0], dm[1], tol, 2, Math.max(2, maxParts - pts.length));
+        if (part.simplified) simplified = true;
         if (!pts.length) pts.push(part.pts[0]);
         pts.push(...part.pts.slice(1));
         bulges.push(...part.bulges);
@@ -1886,10 +1987,10 @@ export function placeShape(s: Shape, base: Pt, sx: number, sy: number, rot: numb
     }
     if (s.closed && pts.length > 2 && dist(pts[0], pts[pts.length - 1]) < 1e-9) pts.pop();
     else bulges.push(0);
-    return { shapes: [{ type: 'poly', pts, bulges, closed: s.closed }], approximated: true };
+    return { shapes: [{ type: 'poly', pts, bulges, closed: s.closed }], approximated: true, simplified };
   }
   if (closed && out.pts.length > 2 && dist(out.pts[0], out.pts[out.pts.length - 1]) < 1e-9) out.pts.pop();
   else out.bulges.push(0);
-  return { shapes: [{ type: 'poly', pts: out.pts, bulges: out.bulges, closed }], approximated: true };
+  return { shapes: [{ type: 'poly', pts: out.pts, bulges: out.bulges, closed }], approximated: true, simplified };
 }
 

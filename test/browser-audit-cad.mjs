@@ -137,12 +137,23 @@ await step('CAD-P1-1: a radius typed with a decimal comma (12,5) is not taken as
 });
 
 await step('CAD-P1-2: drawing on the current layer while it is hidden says so (the new items cannot be seen)', async () => {
-  const tick = W().locator('.cad-layer', { hasText: 'Geometry' }).locator('input, button').first();
-  await tick.click();
+  // The layer list is now the Layer menu: each layer's line ("Geometry (1 item, hidden)") opens Hide / Show.
+  const layerDo = async action => {
+    await W().locator('.cbar-title[data-menu="Layer"]').click();
+    await page.locator('.menu').first().locator('.menu-item', { hasText: 'Geometry (' }).hover();
+    await page.locator('.menu').nth(1).locator('.menu-item', { has: page.locator('.menu-label', { hasText: new RegExp(`^${action}$`) }) }).click();
+  };
+  const countOnMenu = async () => {
+    await W().locator('.cbar-title[data-menu="Layer"]').click();
+    const label = await page.locator('.menu').first().locator('.menu-label', { hasText: 'Geometry (' }).first().innerText();
+    await page.keyboard.press('Escape');
+    return Number((/\(([\d,]+) items?/.exec(label) ?? [, 'NaN'])[1].replace(/,/g, ''));
+  };
+  await layerDo('Hide');
   await cmd('line', '0,0', '100,0', '');
   const words = await said(4);
-  const n = await count('Geometry');
-  await tick.click();
+  const n = await countOnMenu();
+  await layerDo('Show');
   await clearAll();
   eq(n, 1, 'the line was made');
   ok(/hidden/i.test(words), 'a line drawn onto the hidden Geometry layer, nothing said: ' + words);
