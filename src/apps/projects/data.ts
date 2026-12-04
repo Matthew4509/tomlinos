@@ -76,33 +76,74 @@ export function cleanProject(raw: unknown, giveId = false): Project | null {
   return { uid, name, site: text(r.site, 500).trim(), notes: text(r.notes, 20000), focus: r.focus === true, finished: r.finished === true, created };
 }
 
-/** The file's projects. A file that is not a list (damaged, or something else) throws, so it is never saved over. */
-export function parseProjects(textIn: string): Project[] {
-  if (!textIn.trim()) return [];
+/** The file read record by record: each project with the record it came from, and the records the app cannot show
+ *  (no name, a name that is not text, not a record at all) with where they stood, so a save writes them back as they
+ *  were. */
+function readProjects(textIn: string): { kept: { p: Project; raw: unknown }[]; other: { at: number; raw: unknown }[] } {
+  const kept: { p: Project; raw: unknown }[] = [];
+  const other: { at: number; raw: unknown }[] = [];
+  if (!textIn.trim()) return { kept, other };
   const data: unknown = JSON.parse(textIn);
   if (!Array.isArray(data)) throw new FsError('Projects.json is not a list of projects. It was left as it is; open it in Light Notes to look.');
-  const seen = new Map<string, Project>();
-  const out: Project[] = [];
-  for (const raw of data) {
+  const seen = new Map<string, { p: Project; raw: unknown }>();
+  data.forEach((raw: unknown, at) => {
     const p = cleanProject(raw, true);
-    if (!p) continue;
+    if (!p) return void other.push({ at, raw });
     const same = seen.get(p.uid);
     // The very same record twice is one project. A different project with a taken id (two files merged by hand) is
     // kept under an id of its own, the same one every time the file is read, so it is not lost on the next write.
-    if (same && JSON.stringify(same) === JSON.stringify(p)) continue;
+    if (same && JSON.stringify(same.p) === JSON.stringify(p)) {
+      // Shown once; a copy that differs only in what the app does not show is still written back as it was.
+      if (JSON.stringify(same.raw) !== JSON.stringify(raw)) other.push({ at, raw });
+      return;
+    }
     if (same) {
       let n = 2;
       const room = (k: number) => p.uid.slice(0, 64 - String(k).length - 1) + '-' + k;
       while (seen.has(room(n))) n++;
       p.uid = room(n);
     }
-    seen.set(p.uid, p);
-    out.push(p);
-  }
-  return out;
+    const item = { p, raw };
+    seen.set(p.uid, item);
+    kept.push(item);
+  });
+  return { kept, other };
 }
 
-export const writeProjects = (list: Project[]): string => JSON.stringify(list.map(p => cleanProject(p)).filter(Boolean), null, 1) + '\n';
+/** The file's projects. A file that is not a list (damaged, or something else) throws, so it is never saved over. */
+export function parseProjects(textIn: string): Project[] {
+  return readProjects(textIn).kept.map(k => k.p);
+}
+
+/**
+ * The file's text for `list`. Given the file as it was read (`previous`), nothing in it is lost: a record the app cannot
+ * show is written back as it was, where it stood; fields the app does not know stay on their project; notes longer
+ * than the app edits stay whole while they are not changed.
+ */
+export function writeProjects(list: Project[], previous: string | null = null): string {
+  let before: ReturnType<typeof readProjects> = { kept: [], other: [] };
+  try {
+    if (previous !== null) before = readProjects(previous);
+  } catch {
+    // A file that cannot be read is never saved over (recordFile refuses before this); nothing to carry through.
+  }
+  const raws = new Map(before.kept.map(k => [k.p.uid, k.raw]));
+  const out: unknown[] = [];
+  for (const item of list) {
+    const p = cleanProject(item);
+    if (!p) continue;
+    const raw = raws.get(p.uid);
+    if (!raw || typeof raw !== 'object') {
+      out.push(p);
+      continue;
+    }
+    const r = raw as Record<string, unknown>;
+    const notes = typeof r.notes === 'string' && r.notes.length > p.notes.length && r.notes.slice(0, p.notes.length) === p.notes && p.notes.length === 20000 ? r.notes : p.notes;
+    out.push({ ...r, ...p, notes });
+  }
+  for (const { at, raw } of before.other) out.splice(Math.min(at, out.length), 0, raw);
+  return JSON.stringify(out, null, 1) + '\n';
+}
 
 export function newProject(name: string, site: string, notes: string, now = Date.now()): Project {
   return { uid: crypto.randomUUID(), name: name.trim().slice(0, 200), site: site.trim().slice(0, 500), notes: notes.slice(0, 20000), focus: false, finished: false, created: now };

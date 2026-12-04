@@ -6,7 +6,7 @@
 import type { FileSystem, Entry } from '../../fs/fs.ts';
 import { baseName, joinPath, nameKey, parentPath, splitPath } from '../../fs/names.ts';
 import { formatSize } from '../../core/format.ts';
-import { destinationReason } from '../../shell/actions.ts';
+import { copyReason, destinationReason } from '../../shell/actions.ts';
 
 export interface Line {
   text: string;
@@ -201,6 +201,13 @@ export class TerminalShell {
     if (why) throw new Fail(`${said}: ${why}`);
   }
 
+  /** Refuses to read or copy the desktop's own System files (a remembered mailbox password is in one), as File
+   *  Explorer refuses to copy them, in the same words. The top folder itself is left to each command. */
+  private refuseOutOf(path: string, said: string): void {
+    const why = this.machine.pretend || splitPath(path).length === 0 ? null : copyReason(path);
+    if (why) throw new Fail(`${said}: ${why}`);
+  }
+
   get waiting(): boolean {
     return this.pending !== null;
   }
@@ -231,6 +238,7 @@ export class TerminalShell {
 
   private async readText(path: string, arg: string): Promise<string> {
     if (this.machine.virtual?.[path] !== undefined) return this.machine.virtual[path];
+    this.refuseOutOf(path, arg);
     const e = await this.mustStat(path, arg);
     if (e.kind === 'folder') throw new Fail(`${arg}: Is a directory`);
     if (e.size > MAX_READ) throw new Fail(`${arg}: too big to show here (${formatSize(e.size)}; the terminal shows up to 512 KB). Try head or open.`);
@@ -453,6 +461,7 @@ export class TerminalShell {
         if (!plain.length) throw new Fail('open: which file?');
         for (const a of plain) {
           const path = this.resolve(a);
+          this.refuseOutOf(path, `open: ${a}`);
           await this.mustStat(path, a);
           await this.machine.open(path);
         }
@@ -679,6 +688,12 @@ export class TerminalShell {
     const dest = this.resolve(destArg);
     const sources = plain.slice(0, -1).map(a => ({ a, path: this.resolve(a) }));
     for (const s of sources) {
+      // cp: what File Explorer will not copy (the top folder, the desktop's System files) is not copied here either.
+      // mv: the rule Explorer uses for cut (protectedReason, below) already keeps every System file where it is.
+      if (cmd === 'cp' && !this.machine.pretend) {
+        const why = copyReason(s.path);
+        if (why) throw new Fail(`cp: cannot copy '${s.a}': ${why}`);
+      }
       const e = await this.mustStat(s.path, `${cmd}: cannot stat '${s.a}'`);
       if (cmd === 'cp' && e.kind === 'folder' && !flags.has('r') && !flags.has('R')) throw new Fail(`cp: -r not specified; omitting directory '${s.a}'`);
       if (cmd === 'mv') {

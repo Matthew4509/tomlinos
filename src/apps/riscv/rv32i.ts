@@ -280,7 +280,9 @@ export function assemble(source: string): Assembled {
  const items: Item[] = [];
  const labels: Record<string, number> = {};
  const constants: Record<string, number> = {};
- const pendingLabels: { name: string; line: number; section: 'text' | 'data' }[] = [];
+ /* Labels waiting for the next item of their own section, one list per section: binding one takes that whole list
+    at once, so a long run of labels costs no more than its length (it was quadratic: 20,000 froze the page). */
+ const pendingLabels: Record<'text' | 'data', string[]> = { text: [], data: [] };
  /* GNU-style numeric local labels: `1:` may be defined many times; `1f` is
     the next definition after the reference, `1b` the last one before it. */
  const locals: { num: string; item: number }[] = [];
@@ -307,7 +309,7 @@ export function assemble(source: string): Assembled {
    if (declared.has(lm[1]) || Object.hasOwn(constants, lm[1])) return fail(line, `Label ${lm[1]} is defined twice.`);
    declared.add(lm[1]);
    if (registerIndex(lm[1]) !== null) return fail(line, `${lm[1]} is a register name and cannot be a label.`);
-   pendingLabels.push({ name: lm[1], line, section }); text = lm[2].trim();
+   pendingLabels[section].push(lm[1]); text = lm[2].trim();
   }
   if (text === '') continue;
   const om = /^([A-Za-z_.][\w.]*)\s*(.*)$/.exec(text);
@@ -341,9 +343,8 @@ export function assemble(source: string): Assembled {
   /* A label takes the next item in ITS OWN section: `buf:` written under .data and followed by .text used to land on
      the first instruction instead of on the data that came later. Labels of the other section stay pending. */
   function bindLabels(item: Item) {
-   const rest: typeof pendingLabels = [];
-   for (const p of pendingLabels) { if (p.section === item.section) (item as Item & { labels?: string[] }).labels = [...((item as Item & { labels?: string[] }).labels ?? []), p.name]; else rest.push(p); }
-   pendingLabels.splice(0, pendingLabels.length, ...rest);
+   const waiting = pendingLabels[item.section];
+   if (waiting.length) { (item as Item & { labels?: string[] }).labels = waiting; pendingLabels[item.section] = []; }
   }
  }
  /* Layout: text in order, then data in order, each aligned as asked. A label with nothing after it in its section
@@ -351,7 +352,7 @@ export function assemble(source: string): Assembled {
  let addr = TEXT_BASE;
  const place = (sec: 'text' | 'data') => {
   for (const it of items) { if (it.section !== sec) continue; if (it.size < 0) { const a = -it.size; addr = (addr + a - 1) & ~(a - 1); it.size = 0; } it.addr = addr; for (const l of (it as Item & { labels?: string[] }).labels ?? []) labels[l] = addr; addr += it.size; }
-  for (const p of pendingLabels) if (p.section === sec) labels[p.name] = addr;
+  for (const name of pendingLabels[sec]) labels[name] = addr;
  };
  place('text'); const textSize = addr - TEXT_BASE; addr = (addr + 3) & ~3; const dataStart = addr; place('data');
  const localAddr = (l: { item: number }) => l.item < items.length ? items[l.item].addr : addr;

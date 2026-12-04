@@ -34,11 +34,27 @@ export function parseNumber(text: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** How many decimal places a number holds as written at its shortest (0.1 → 1, 2.5e-7 → 8, 1e21 → 0). */
+function places(n: number): number {
+  const m = /^(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(String(Math.abs(n)));
+  return m ? Math.max(0, (m[2]?.length ?? 0) - Number(m[3] ?? 0)) : 0;
+}
+
+/**
+ * The exact answer of + − × has no more decimal places than its numbers justify (both added, or both multiplied
+ * together), so the binary rounding noise beyond them is taken off: 0.1 × 3 is 0.3, not 0.30000000000000004, and
+ * 99999999999999.9 − 99999999999999 is 0.9, not 0.90625. As Windows Calculator gives.
+ */
+function decimal(n: number, dp: number): number {
+  if (!Number.isFinite(n) || dp > 100) return n;
+  return Number(n.toFixed(dp));
+}
+
 export function apply(a: number, op: Op, b: number): number {
   switch (op) {
-    case '+': return a + b;
-    case '−': return a - b;
-    case '×': return a * b;
+    case '+': return decimal(a + b, Math.max(places(a), places(b)));
+    case '−': return decimal(a - b, Math.max(places(a), places(b)));
+    case '×': return decimal(a * b, places(a) + places(b));
     case '÷':
       if (b === 0) throw new CalcError(DIV_ZERO);
       return a / b;
