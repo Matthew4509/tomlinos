@@ -2,15 +2,41 @@
 // rewrites the ".ts" import endings to ".js", copies public/, and writes storage.json saying "browser" (a static copy
 // keeps its files in the browser; the dev server and the live server answer /storage.json themselves).
 // Run from the repository folder:  npm run build
+// Elsewhere (two builds side by side):  node tools/build.mjs --out <folder>. The folder is emptied first, so it must be
+// missing, empty, or an earlier build (it holds app/, index.html, storage.json and version.json); anything else is refused.
 import { stripTypeScriptTypes } from 'node:module';
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { checkFolder } from './check-owner-quotes.mjs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cspValue, outsideSources, why } from './headers.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const out = join(root, 'out');
+const out = outFolder(process.argv.slice(2));
+
+/** out/, or the folder after --out, checked so that emptying it cannot take anything but an earlier build. */
+function outFolder(args) {
+  const at = args.indexOf('--out');
+  if (at < 0) return join(root, 'out');
+  const given = args[at + 1];
+  if (!given || given.startsWith('--')) refuse('--out needs a folder: node tools/build.mjs --out <folder>');
+  const folder = resolve(given);
+  const inside = (parent, child) => child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
+  // Never the project itself, a folder that holds it, or one of its source folders.
+  if (inside(folder, root)) refuse(`${folder} holds the project; build into a folder of its own.`);
+  for (const keep of ['src', 'public', 'server', 'test', 'tools', '.git']) if (inside(join(root, keep), folder)) refuse(`${folder} is inside ${keep}/; build into a folder of its own.`);
+  if (!existsSync(folder)) return folder;
+  if (!statSync(folder).isDirectory()) refuse(`${folder} is a file, not a folder.`);
+  const names = readdirSync(folder);
+  const earlierBuild = ['app', 'index.html', 'storage.json', 'version.json'].every(name => names.includes(name));
+  if (names.length && !earlierBuild) refuse(`${folder} is not empty and is not an earlier build, so it is left alone. Pick an empty or new folder.`);
+  return folder;
+}
+
+function refuse(message) {
+  console.error(`Build stopped: ${message}`);
+  process.exit(2);
+}
 
 function* walk(dir) {
   for (const name of readdirSync(dir)) {
