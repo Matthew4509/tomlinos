@@ -7,7 +7,7 @@
 // "### You · <time>" or "### AI (<name>) · <time>". A line of the message itself that starts with "###" is written
 // with a backslash in front ("\###"), and one backslash is taken off such lines when read, so any text survives.
 import { cleanName, joinPath, uniqueName } from '../../fs/names.ts';
-import type { FileSystem } from '../../fs/fs.ts';
+import { FileChanged, FsError, type FileSystem } from '../../fs/fs.ts';
 
 export const AGENT_FOLDER = '/Documents/AI chats';
 const MARK = '<!-- TOMLIN OS AI chat. Each message starts with a "### " line; keep those lines as they are. -->';
@@ -101,21 +101,94 @@ export async function clearOldThreads(fs: FileSystem, days: number, now = Date.n
 }
 
 /**
+ * The copy of its file each thread in memory was read from or last written as: the copy's id, and its messages (as
+ * keys). A save replaces only that copy; another tab or window that saved in between is caught, and merged with.
+ */
+const copies = new WeakMap<AgentThread, { id: string; keys: Set<string> }>();
+
+/** A message as its file keeps it, so the same message read back, or from another tab, gives the same key. */
+const turnKey = (t: AgentTurn): string => [
+  t.role,
+  t.at,
+  t.role === 'user' ? '' : (t.by ?? 'AI').replace(/[()\n]/g, ' ').trim(),
+  t.text.replace(/\r\n?/g, '\n').trimEnd().replace(/^\n+/, ''),
+].join('\u0000');
+
+const keysOf = (turns: AgentTurn[]): Set<string> => new Set(turns.map(turnKey));
+
+export const CHANGED_ELSEWHERE = 'This thread was changed in another tab or window, and the two could not be put together, so it was not saved over. Your messages are still here; Save as... keeps a copy.';
+
+/**
+ * Puts into `thread` the messages another tab or window kept (`theirs`) since the copy this one read (`base`): every
+ * message from both, in time order. A message one side took out (Edit) stays out.
+ */
+function mergeTurns(thread: AgentThread, base: Set<string>, theirs: AgentTurn[]): void {
+  const mineKeys = keysOf(thread.turns);
+  const theirKeys = keysOf(theirs);
+  const kept = [
+    ...thread.turns.filter(t => !base.has(turnKey(t)) || theirKeys.has(turnKey(t))),
+    ...theirs.filter(t => !base.has(turnKey(t)) && !mineKeys.has(turnKey(t))),
+  ];
+  const seen = new Set<string>();
+  const merged = kept.filter(t => {
+    const k = turnKey(t);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  }).sort((a, b) => a.at - b.at);
+  thread.turns.splice(0, thread.turns.length, ...merged);
+}
+
+/**
  * Saves a thread. `was` is its file (null the first time): the first save picks a file name from the title, with
- * " (2)" when another thread has it; later saves write the same file. Returns the file name.
+ * " (2)" when another thread has it; later saves write the same file, over the copy this thread was read from or last
+ * saved as. When another tab or window saved the file in between, it is read again and its messages merged into
+ * `thread` (so `thread.turns` may grow), then saved. Returns the file name.
  */
 export async function saveThread(fs: FileSystem, thread: AgentThread, was: string | null): Promise<string> {
   await fs.ensureFolder(AGENT_FOLDER);
   let name = was;
-  if (!name) {
-    name = `${cleanName(thread.title.replace(/\.\.\.$/, '').slice(0, 60))}.md`;
-    const taken = (await listThreads(fs)).map(t => t.name);
-    if (taken.some(n => n.toLowerCase() === name!.toLowerCase())) name = uniqueName(name, taken);
+  // A kept thread whose copy is not known (opened some other way) is read first, so nothing on disk is lost.
+  let reread = !!was && !copies.has(thread);
+  for (let attempt = 1; ; attempt++) {
+    if (!name) {
+      name = `${cleanName(thread.title.replace(/\.\.\.$/, '').slice(0, 60))}.md`;
+      const taken = (await listThreads(fs)).map(t => t.name);
+      if (taken.some(n => n.toLowerCase() === name!.toLowerCase())) name = uniqueName(name, taken);
+    }
+    const path = joinPath(AGENT_FOLDER, name);
+    let copy = was ? copies.get(thread) : undefined;
+    if (reread) {
+      const entry = await fs.stat(path);
+      if (!entry) copy = undefined;
+      else {
+        const text = await fs.readText(path);
+        const theirs = threadFromText(text, threadLabel(name));
+        if (text.trim() && !theirs.turns.length) throw new FsError(CHANGED_ELSEWHERE);
+        mergeTurns(thread, copy?.keys ?? new Set(), theirs.turns);
+        copy = { id: entry.id, keys: keysOf(theirs.turns) };
+        copies.set(thread, copy);
+      }
+    }
+    try {
+      const entry = await fs.writeText(path, threadToText(thread), copy ? { replacing: copy.id } : { mustBeNew: true });
+      copies.set(thread, { id: entry.id, keys: keysOf(thread.turns) });
+      return name;
+    } catch (error) {
+      const raced = error instanceof FileChanged || (!copy && error instanceof FsError && (await fs.stat(path)) !== null);
+      if (!raced) throw error;
+      if (attempt >= 5) throw new FsError(CHANGED_ELSEWHERE);
+      // A new thread whose name another tab took in between gets another name; a kept one is read again and merged.
+      if (!was) name = null;
+      else reread = true;
+    }
   }
-  await fs.writeText(joinPath(AGENT_FOLDER, name), threadToText(thread));
-  return name;
 }
 
 export async function openThread(fs: FileSystem, name: string): Promise<AgentThread> {
-  return threadFromText(await fs.readText(joinPath(AGENT_FOLDER, name)), threadLabel(name));
+  const path = joinPath(AGENT_FOLDER, name);
+  const entry = await fs.stat(path);
+  const thread = threadFromText(await fs.readText(path), threadLabel(name));
+  if (entry?.kind === 'file') copies.set(thread, { id: entry.id, keys: keysOf(thread.turns) });
+  return thread;
 }

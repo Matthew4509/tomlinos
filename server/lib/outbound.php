@@ -56,10 +56,12 @@ function rate_take(string $dataDir, string $userId, string $bucket, int $max, in
 {
     return auth_locked($dataDir, static function () use ($dataDir, $userId, $bucket, $max, $window): int {
         $path = auth_dir($dataDir) . '/rates.json';
-        $all = auth_read_json($path, []);
+        // A damaged tries file is set aside and only forgets tries: it must not stop everyone's requests.
+        $all = auth_read_mendable($path, []);
         $now = time();
         $key = $bucket . ':' . $userId;
-        $uses = array_values(array_filter($all[$key] ?? [], static fn ($t) => is_int($t) && $now - $t < $window));
+        // A time dated ahead (a clock that ran fast once) counts as now, so it can never hold a person for a year.
+        $uses = array_values(array_filter(array_map(static fn ($t) => is_int($t) ? min($t, $now) : $t, (array) ($all[$key] ?? [])), static fn ($t) => is_int($t) && $now - $t < $window));
         if (count($uses) >= $max) {
             return max(1, $window - ($now - min($uses)));
         }

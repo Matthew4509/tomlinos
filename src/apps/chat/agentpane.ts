@@ -599,7 +599,9 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       live.feet.set(turn, footWords(pending, turn.at, perSecond, stopped));
     } else {
       // An unanswered question is taken back (the next answer then follows the right question) and put back in the box.
-      thread.turns.pop();
+      // (Found by itself: a message another tab kept may have been merged in after it.)
+      const at = question ? thread.turns.lastIndexOf(question) : -1;
+      if (at >= 0) thread.turns.splice(at, 1);
       box.value = text;
       if (!failed) failed = 'No answer came back.';
       if (device) trouble = { kind: lost ? 'lost' : 'empty', words: failed, question: { text, shown: live.labels.get(question) ?? shown }, agent };

@@ -241,7 +241,10 @@ function ai_book(string $dataDir, string $userId, string $reserveId, array $entr
             }
         }
         unset($l['unbooked']); // worked out on reading, never stored
-        $l['spent'] += (int) $entry['cost'];
+        // A cost below nothing (a token count or price below nothing from a provider, or a number too big that wrapped
+        // round) is booked as nothing: the month's spending never goes down, so the cap can never be lifted.
+        $entry['cost'] = max(0, (int) $entry['cost']);
+        $l['spent'] += $entry['cost'];
         $l['log'][] = ['at' => $now] + $entry;
         if (count($l['log']) > 3000) {
             $l['log'] = array_slice($l['log'], -3000);
@@ -260,6 +263,10 @@ function ai_client(string $key): Anthropic\Client
     // variable can do that (never a setting or a request), and only a 127.0.0.1 address is accepted.
     $test = (string) getenv('DESKTOP_AI_TEST_URL');
     $local = (bool) preg_match('#^http://127\.0\.0\.1:\d{2,5}$#', $test);
+    // Set but not a stand-in address: stop, rather than quietly send test traffic and keys to the real service.
+    if ($test !== '' && !$local) {
+        throw new RuntimeException('DESKTOP_AI_TEST_URL is set but is not an address on this computer (http://127.0.0.1:<port>), so nothing is sent.');
+    }
     $cafile = (string) ini_get('openssl.cafile');
     $http = new GuzzleHttp\Client([
         'connect_timeout' => 10,

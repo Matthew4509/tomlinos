@@ -56,6 +56,10 @@ function or_http(): GuzzleHttp\Client
 {
     $test = (string) getenv('DESKTOP_OR_TEST_URL');
     $local = (bool) preg_match('#^http://127\.0\.0\.1:\d{2,5}$#', $test);
+    // Set but not a stand-in address: stop, rather than quietly send test traffic and keys to the real service.
+    if ($test !== '' && !$local) {
+        throw new RuntimeException('DESKTOP_OR_TEST_URL is set but is not an address on this computer (http://127.0.0.1:<port>), so nothing is sent.');
+    }
     $cafile = (string) ini_get('openssl.cafile');
 
     return new GuzzleHttp\Client([
@@ -252,8 +256,8 @@ function or_read_stream(Psr\Http\Message\StreamInterface $body, callable $onText
                 $r['stop'] = $stop;
             }
             if (is_array($j['usage'] ?? null)) {
-                $r['in'] = (int) ($j['usage']['prompt_tokens'] ?? 0);
-                $r['out'] = (int) ($j['usage']['completion_tokens'] ?? 0);
+                $r['in'] = max(0, (int) ($j['usage']['prompt_tokens'] ?? 0));
+                $r['out'] = max(0, (int) ($j['usage']['completion_tokens'] ?? 0));
                 // A cost below nothing (a refund, a fault at OpenRouter) is booked as nothing: it must never lower the
                 // month's spending and so lift the cap.
                 $r['cost'] = is_numeric($j['usage']['cost'] ?? null) ? max(0.0, (float) $j['usage']['cost']) : null;

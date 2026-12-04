@@ -251,7 +251,7 @@ if ($r['out'] === 0 && $said !== '') {
 }
 unset($said);
 // OpenRouter's own figure when it sent one; otherwise worked out from the list prices.
-$cost = $r['cost'] !== null ? (int) ceil($r['cost'] * 1e6) : or_cost_micro($model, $r['in'], $r['out']);
+$cost = $r['cost'] !== null ? (int) min(1e15, ceil($r['cost'] * 1e6)) : or_cost_micro($model, $r['in'], $r['out']);
 if ($r['cost'] === null && $r['in'] === 0 && $r['out'] === 0 && !$r['aborted'] && $r['error'] === null && $r['stop'] !== '') {
     // Finished, but no count came and no words either (a model that only "thought"): booked at the most it could have
     // cost, never at nothing, so the monthly cap still holds.

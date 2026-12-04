@@ -137,8 +137,11 @@ export class LiveChat {
    */
   keep(fs: FileSystem, thread: AgentThread = this.thread): Promise<string> {
     const run = this.saving.then(async () => {
+      // Another tab or window that kept this thread in between is merged in (saveThread): every view shows its messages.
+      const before = thread.turns.slice();
       const name = await saveThread(fs, thread, this.files.get(thread) ?? null);
       this.files.set(thread, name);
+      if (thread === this.thread && (before.length !== thread.turns.length || before.some((t, i) => t !== thread.turns[i]))) this.tell('thread');
       return name;
     });
     this.saving = run.catch(() => undefined);

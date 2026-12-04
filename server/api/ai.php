@@ -206,9 +206,9 @@ try {
     foreach ($stream as $event) {
         if ($event instanceof Anthropic\Messages\RawMessageStartEvent) {
             $u = $event->message->usage;
-            $in = (int) $u->inputTokens;
-            $cacheWrite = (int) ($u->cacheCreationInputTokens ?? 0);
-            $cacheRead = (int) ($u->cacheReadInputTokens ?? 0);
+            $in = max(0, (int) $u->inputTokens);
+            $cacheWrite = max(0, (int) ($u->cacheCreationInputTokens ?? 0));
+            $cacheRead = max(0, (int) ($u->cacheReadInputTokens ?? 0));
         } elseif ($event instanceof Anthropic\Messages\RawContentBlockDeltaEvent && $event->delta instanceof Anthropic\Messages\TextDelta) {
             $emit(['t' => $event->delta->text]);
             $said .= $event->delta->text;
@@ -217,9 +217,9 @@ try {
                 break;
             }
         } elseif ($event instanceof Anthropic\Messages\RawMessageDeltaEvent) {
-            $out = (int) $event->usage->outputTokens;
+            $out = max(0, (int) $event->usage->outputTokens);
             $counted = true;
-            $in = (int) ($event->usage->inputTokens ?? $in);
+            $in = max(0, (int) ($event->usage->inputTokens ?? $in));
             $stop = (string) ($event->delta->stopReason ?? '');
         }
     }
