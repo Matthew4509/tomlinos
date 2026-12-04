@@ -8,8 +8,12 @@ import { formatSize, plural } from '../core/format.ts';
 import { baseName, parentPath } from '../fs/names.ts';
 import { pickFile, pickFolder, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
-import { detectEol, EOL_NAMES, fileBytes, hasBom, toBox, type Eol } from './notepad/text.ts';
-import { findInFolder, makePattern, type FileHits, type FindOptions } from './notepadpro/findfiles.ts';
+import { EOL_NAMES, type Eol } from './notepad/text.ts';
+import { findInFolder, makePattern, type FileHits, type FindOptions, type Hit } from './notepadpro/findfiles.ts';
+import { codeFileBytes, readCodeFile, savedEndings, type CodeFile, type Mixed } from './notepadpro/filetext.ts';
+import type { FoundMatch } from './notepadpro/regexjob.ts';
+import { RegexRunner, SupersededError, TOO_SLOW, TooSlowError } from './notepadpro/regexguard.ts';
+import { probeOf, searchGuard } from './notepadpro/searchguard.ts';
 import { langById, langFor, LANGS, type Bundle } from './notepadpro/languages.ts';
 import { renderMarkdown, toDom, type MarkdownParser } from './notepadpro/markdown.ts';
 import { APPS } from './catalog.ts';
@@ -32,6 +36,9 @@ const CODE_TYPES: FileTypeChoice[] = [
   { label: 'Python', ext: ['py'] },
 ];
 const ZOOMS = [60, 70, 80, 90, 100, 110, 125, 150, 175, 200];
+/** Time limits for pattern work in the worker: one file's search (or a Replace in open files), and the Find panel's check. */
+const SEARCH_MS = 3000;
+const PROBE_MS = 2000;
 
 let loading: Promise<Bundle> | null = null;
 /** The CodeMirror bundle, loaded once for every Light Code window. */
@@ -65,6 +72,13 @@ function savedSize(doc: any, d: { eol: Eol; bom: boolean }): number {
   return bytes;
 }
 
+/** Why a file's bytes may not be text, asked before opening it and before saving it back. */
+function oddText(name: string, odd: 'utf-16' | 'binary'): string {
+  return odd === 'utf-16'
+    ? `“${name}” looks like UTF-16 (“Unicode”) text saved without its mark. Light Code reads it as letters with a NUL between each, and saving it from here can damage it.`
+    : `“${name}” holds control bytes that text does not have, so it may not be text. Saving it from here can damage it.`;
+}
+
 /** A pattern replacement for one match, as String.replace reads it: $$, $&, $`, $', $1..$99 and $<name>. */
 function expand(template: string, m: RegExpMatchArray, text: string): string {
   return template.replace(/\$(\$|&|`|'|\d{1,2}|<([^>]*)>)/g, (all, what: string, name: string | undefined) => {
@@ -93,6 +107,11 @@ interface Doc {
   savedEol: Eol;
   /** The file started with the invisible UTF-8 mark (a BOM): it goes back on saving. */
   bom: boolean;
+  /** Mixed line endings: each line keeps its own on save. Null once one kind is picked (or the file has one kind). */
+  mixed: Mixed | null;
+  savedMixed: boolean;
+  /** The bytes may not be text (opened anyway after a warning): the first save asks before writing them back. */
+  odd: CodeFile['odd'];
   /** The id of the copy opened or last saved (every save makes a new one), so a save replaces only that copy. */
   fileId: string;
   lang: string;
@@ -214,6 +233,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   const setEol = (to: Eol) => {
     if (!active) return;
     active.eol = to;
+    active.mixed = null;
     refresh();
     shell.toast(`“${active.name}” will save with ${EOL_NAMES[active.eol]} line endings.`);
   };
@@ -278,7 +298,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       ] },
       { label: 'Format', items: [
         { label: 'Language', enabled: has, submenu: () => LANGS.map(l => ({ label: l.label, checked: () => active?.lang === l.id, action: () => setLang(l.id) })) },
-        { label: 'Line endings when saving', enabled: has, submenu: () => EOLS.map(e => ({ label: `${EOL_NAMES[e]} (${EOL_SHORT[e]})`, checked: () => active?.eol === e, action: () => setEol(e) })) },
+        { label: 'Line endings when saving', enabled: has, submenu: () => EOLS.map(e => ({ label: `${EOL_NAMES[e]} (${EOL_SHORT[e]})`, checked: () => !active?.mixed && active?.eol === e, action: () => setEol(e) })) },
       ] },
       helpMenu(shell),
     ],
@@ -327,9 +347,49 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     { key: 'Mod-PageUp', run: () => (cycle(-1), true) },
   ]);
 
+  // ---- Patterns run in workers with a time limit, never in the page (one that backtracks for ever froze it) ----
+  const filesRunner = new RegexRunner();
+  const panelRunner = new RegexRunner();
+  app.signal.addEventListener('abort', () => (filesRunner.close(), panelRunner.close()), { once: true });
+  /** A line in the Find/Replace panel saying why its pattern is not used ('' takes it away). */
+  const panelNote = (text: string) => {
+    const panel = view.dom.querySelector('.cm-search');
+    let note = panel?.querySelector('.npp-search-note');
+    if (!text) return note?.remove();
+    if (!panel) return;
+    if (!note) panel.append((note = h('div', { class: 'npp-search-note', role: 'alert' })));
+    note.textContent = text;
+  };
+  let probeTimer = 0;
+  let probeSeq = 0;
+  const guard = searchGuard(cm, (q, doc) => {
+    clearTimeout(probeTimer);
+    const seq = ++probeSeq;
+    panelRunner.stop();
+    panelNote('');
+    probeTimer = window.setTimeout(async () => {
+      if (!panelRunner.hasWorker()) {
+        // No worker allowed (see regexguard.ts): the panel works as it did before the check rather than not at all.
+        if (seq === probeSeq && view.state.doc === doc && guard.wanted(view.state) === q) guard.approve(spec => view.dispatch(spec), q, doc);
+        return;
+      }
+      try {
+        await panelRunner.run({ kind: 'probe', text: doc.toString(), ...probeOf(q) }, PROBE_MS);
+      } catch (error) {
+        if (seq === probeSeq && error instanceof TooSlowError && guard.wanted(view.state) === q) {
+          panelNote('This pattern takes too long on this text, so it was not run. A repeat inside a repeat, such as (a+)+, can take for ever: make the pattern simpler.');
+        }
+        return;
+      }
+      if (seq !== probeSeq || view.state.doc !== doc || guard.wanted(view.state) !== q) return;
+      panelNote('');
+      guard.approve(spec => view.dispatch(spec), q, doc);
+    }, 60);
+  }, () => panelNote(''));
+
   function extensions(lang: string) {
     return [
-      keys,
+      keys, guard.extension,
       cm.lineNumbers(), cm.highlightActiveLineGutter(), cm.gutter({ class: 'npp-marks', markers: (v: any) => v.state.field(marks) }),
       cm.foldGutter(), cm.highlightSpecialChars(), cm.history(), cm.drawSelection(), cm.dropCursor(), cm.indentOnInput(),
       cm.syntaxHighlighting(cm.defaultHighlightStyle, { fallback: true }), cm.bracketMatching(), cm.closeBrackets(),
@@ -353,7 +413,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
 
   const isDirty = (d: Doc) => {
     const state = d === active ? view.state : d.state;
-    return !state.doc.eq(d.saved) || d.eol !== d.savedEol;
+    return !state.doc.eq(d.saved) || d.eol !== d.savedEol || !!d.mixed !== d.savedMixed;
   };
 
   // ---- Markdown preview ----
@@ -389,7 +449,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     status.textContent = [
       `Ln ${line.number}, Col ${col}${chosen ? `, ${chosen} chosen` : ''}`,
       `${plural(state.doc.lines, 'line')}, ${formatSize(savedSize(state.doc, d))}`,
-      langById(d.lang).label, EOL_NAMES[d.eol], 'UTF-8', `${zoom}%`,
+      langById(d.lang).label, d.mixed ? 'Mixed line endings' : EOL_NAMES[d.eol], 'UTF-8', `${zoom}%`,
       count ? plural(count, 'bookmark') : '',
     ].filter(Boolean).join('  ·  ');
     langSelect.value = d.lang;
@@ -442,11 +502,14 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   }
 
   function activate(d: Doc) {
-    if (active && active !== d) active.state = view.state;
+    // The tab in front keeps the editor as it is: its stored state is from when it was last switched to, so putting
+    // that back would throw away everything typed since (a click on its own tab, closing it, Save on closing).
+    const switching = active !== d;
+    if (active && switching) active.state = view.state;
     active = d;
     host.hidden = false;
     // Settings chosen while this tab was in the background apply now.
-    view.setState(d.state);
+    if (switching) view.setState(d.state);
     view.dispatch({ effects: [wrapBox.reconfigure(wrap ? cm.EditorView.lineWrapping : []), spaceBox.reconfigure(spaces ? cm.highlightWhitespace() : []), zoomBox.reconfigure(fontTheme(zoom))] });
     for (const doc of docs) {
       doc.tab.classList.toggle('active', doc === d);
@@ -460,11 +523,11 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     bar.refresh();
   }
 
-  function addDoc(text: string, path: string | null, name: string, fileId = '', bom = false): Doc {
-    const eol = detectEol(text, '\n');
+  function addDoc(file: CodeFile, path: string | null, name: string, fileId = ''): Doc {
+    const { eol, bom, mixed, odd } = file;
     const lang = langFor(name).id;
-    const state = cm.EditorState.create({ doc: toBox(text), extensions: extensions(lang) });
-    const d: Doc = { id: nextId++, path, name, state, saved: state.doc, eol, savedEol: eol, bom, fileId, lang, tab: null as unknown as HTMLElement };
+    const state = cm.EditorState.create({ doc: file.text, extensions: extensions(lang) });
+    const d: Doc = { id: nextId++, path, name, state, saved: state.doc, eol, savedEol: eol, bom, mixed, savedMixed: !!mixed, odd, fileId, lang, tab: null as unknown as HTMLElement };
     d.tab = makeTab(d);
     docs.push(d);
     tabs.append(d.tab);
@@ -473,7 +536,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   }
 
   function newTab() {
-    addDoc('', null, `new ${untitled++}.txt`);
+    addDoc({ text: '', eol: '\n', bom: false, mixed: null, odd: null }, null, `new ${untitled++}.txt`);
   }
 
   async function openPath(path: string) {
@@ -487,10 +550,13 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
         return;
       }
       const bytes = await shell.fs.readFile(path);
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      const file = readCodeFile(bytes);
+      if (!file) throw new TypeError('not UTF-8');
+      // Bytes that read as UTF-8 but may not be text (UTF-16 with no mark is UTF-8 full of NULs) are asked about first.
+      if (file.odd && !(await shell.dialogs.confirm({ title: 'This may not be text', text: oddText(entry.name, file.odd), ok: 'Open anyway', cancel: 'Cancel' }))) return;
       // An untouched empty "new" tab is replaced, as in Notepad++.
       const spare = docs.length === 1 && !docs[0].path && !isDirty(docs[0]) && view.state.doc.length === 0 ? docs[0] : null;
-      addDoc(text, path, entry.name, entry.id, hasBom(bytes));
+      addDoc(file, path, entry.name, entry.id);
       if (spare) removeDoc(spare);
     } catch (error) {
       await shell.dialogs.alert('Could not open that', error instanceof TypeError
@@ -549,7 +615,17 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   // Taken when a save starts, from the tab being saved: typing (or switching tabs) while it is on its way does not count as saved.
   const snapshot = (d: Doc) => {
     const doc = d === active ? view.state.doc : d.state.doc;
-    return { doc, eol: d.eol, bytes: fileBytes(doc.toString(), d.eol, d.bom) };
+    const text: string = doc.toString();
+    // A file with mixed endings keeps each line's own; lines added in between get the file's main ending.
+    const ends = savedEndings(text, d.eol, d.mixed);
+    return { doc, text, eol: d.eol, ends, bytes: codeFileBytes(text, d.eol, d.bom, ends) };
+  };
+  /** A file opened after "may not be text": its first save asks before writing it back. */
+  const oddSaveOk = async (d: Doc) => {
+    if (!d.odd) return true;
+    const ok = await shell.dialogs.confirm({ title: 'Save this file?', text: `${oddText(d.name, d.odd)} Save it anyway?`, ok: 'Save anyway', cancel: 'Cancel', danger: true });
+    if (ok) d.odd = null;
+    return ok;
   };
   type Snapshot = ReturnType<typeof snapshot>;
 
@@ -558,6 +634,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     if (!d) return false;
     const target = await pickSave(shell, { title: 'Save as', folder: d.path ? parentPath(d.path) : '/Documents', name: d.name, types: CODE_TYPES });
     if (!target) return false;
+    if (!(await oddSaveOk(d))) return false;
     try {
       const snap = snapshot(d);
       const entry = await shell.fs.writeFile(target.path, snap.bytes, target.replace ? {} : { mustBeNew: true });
@@ -598,6 +675,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
 
   async function saveDoc(d: Doc): Promise<boolean> {
     if (!d.path) return d === active ? saveAs() : false;
+    if (!(await oddSaveOk(d))) return false;
     try {
       const snap = snapshot(d);
       const entry = await saveOver(shell, d.path, snap.bytes, d.fileId);
@@ -615,6 +693,9 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   function markSaved(d: Doc, snap: Snapshot) {
     d.saved = snap.doc;
     d.savedEol = snap.eol;
+    // The endings just written are the file's own now.
+    if (d.mixed && snap.ends) d.mixed = { text: snap.text, ends: snap.ends };
+    d.savedMixed = !!d.mixed;
     refresh();
   }
 
@@ -670,7 +751,8 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     fNote.textContent = 'Searching...';
     fGo.disabled = true;
     try {
-      const done = await findInFolder(shell.fs, fFolder.textContent!, query, findOptions(), ctl.signal, showFile);
+      const search = (text: string, q: string, options: FindOptions, limit: number) => filesRunner.run<Hit[]>({ kind: 'search', text, query: q, options, limit }, SEARCH_MS);
+      const done = await findInFolder(shell.fs, fFolder.textContent!, query, findOptions(), ctl.signal, showFile, search);
       if (ctl.signal.aborted) return;
       const hits = done.results.reduce((n, f) => n + f.hits.length, 0);
       fNote.textContent = [
@@ -679,6 +761,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
         done.stopped ?? '',
       ].filter(Boolean).join(' ');
     } catch (error) {
+      if (ctl.signal.aborted || error instanceof SupersededError) return;
       fNote.textContent = error instanceof Error ? error.message : 'The search stopped.';
     } finally {
       fGo.disabled = false;
@@ -703,10 +786,20 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     view.focus();
   }
 
-  async function replaceOpen() {
-    let re: RegExp;
+  /** Every match in each text, found in the worker; null (with the reason shown) when the pattern cannot be used. */
+  async function matchesIn(texts: string[], query: string, options: FindOptions): Promise<FoundMatch[][] | 'empty' | null> {
+    searching?.abort();
     try {
-      re = makePattern(fQuery.value, findOptions());
+      return await filesRunner.run<FoundMatch[][] | 'empty'>({ kind: 'matches', texts, query, options }, SEARCH_MS);
+    } catch (error) {
+      if (!(error instanceof SupersededError)) fNote.textContent = error instanceof TooSlowError ? `${TOO_SLOW} Nothing was replaced.` : (error as Error).message;
+      return null;
+    }
+  }
+
+  async function replaceOpen() {
+    try {
+      makePattern(fQuery.value, findOptions());
     } catch (error) {
       fNote.textContent = (error as Error).message;
       return;
@@ -715,30 +808,49 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       fNote.textContent = 'Type something to find.';
       return;
     }
-    if (re.test('')) {
+    const query = fQuery.value;
+    const options = findOptions();
+    if ((await matchesIn([], query, options)) === 'empty') {
       fNote.textContent = 'That pattern can match nothing at all, so it would change every position. Make it match at least one letter.';
       return;
     }
     // In pattern mode "$1" puts back a bracketed part; in plain mode a "$" is just a dollar sign.
-    const withText = fRegex.checked ? fReplace.value : fReplace.value.replace(/\$/g, '$$$$');
-    const ok = await shell.dialogs.confirm({ title: 'Replace in open files', text: `Replace every “${fQuery.value}” with “${fReplace.value}” in all ${plural(docs.length, 'open tab')}? Each tab can be undone with Ctrl+Z.`, ok: 'Replace all' });
+    const withText = options.regex ? fReplace.value : fReplace.value.replace(/\$/g, '$$$$');
+    const ok = await shell.dialogs.confirm({ title: 'Replace in open files', text: `Replace every “${query}” with “${fReplace.value}” in all ${plural(docs.length, 'open tab')}? Each tab can be undone with Ctrl+Z.`, ok: 'Replace all' });
     if (!ok) return;
+    if (active) active.state = view.state;
+    const tabsNow = docs.slice();
+    const texts: string[] = tabsNow.map(d => d.state.doc.toString());
+    fNote.textContent = 'Replacing...';
+    const found = await matchesIn(texts, query, options);
+    if (found === null || found === 'empty') return;
+    // The search ran beside the page: a tab typed in (or closed) meanwhile is left alone rather than given stale changes.
     if (active) active.state = view.state;
     let total = 0;
     let files = 0;
-    for (const d of docs) {
-      const text = d.state.doc.toString();
-      re.lastIndex = 0;
-      const n = [...text.matchAll(re)].length;
-      if (!n) continue;
-      total += n;
+    let skipped = 0;
+    tabsNow.forEach((d, i) => {
+      const text = texts[i];
+      const hits = found[i];
+      if (!hits.length) return;
+      if (!docs.includes(d) || d.state.doc.toString() !== text) {
+        skipped++;
+        return;
+      }
+      total += hits.length;
       files++;
       // One change per match, so bookmarks, folds and the caret on the lines around them stay where they were.
-      const changes = [...text.matchAll(re)].map(m => ({ from: m.index, to: m.index + m[0].length, insert: fRegex.checked ? expand(withText, m, text) : fReplace.value }));
+      const changes = hits.map(f => {
+        const m = Object.assign([...f.parts], { index: f.index, input: text, groups: f.groups }) as unknown as RegExpMatchArray;
+        return { from: f.index, to: f.index + (f.parts[0] ?? '').length, insert: options.regex ? expand(withText, m, text) : fReplace.value };
+      });
       d.state = d.state.update({ changes }).state;
-    }
+    });
     if (active) view.setState(active.state);
-    fNote.textContent = total ? `Replaced ${plural(total, 'match', 'matches')} in ${plural(files, 'tab')}. Nothing is saved until you save each tab.` : `Cannot find “${fQuery.value}” in the open tabs.`;
+    fNote.textContent = [
+      total ? `Replaced ${plural(total, 'match', 'matches')} in ${plural(files, 'tab')}. Nothing is saved until you save each tab.` : skipped ? '' : `Cannot find “${query}” in the open tabs.`,
+      skipped ? `${plural(skipped, 'tab')} changed while replacing and ${skipped === 1 ? 'was' : 'were'} left alone: press Replace again.` : '',
+    ].filter(Boolean).join(' ');
     refresh(true);
     renderPreview();
   }

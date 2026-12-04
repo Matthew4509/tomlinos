@@ -81,8 +81,14 @@ export interface FolderSearch {
   stopped: string | null;
 }
 
-/** Searches `folder` and every folder inside it. `onFile` sees each file with matches as it is found. */
-export async function findInFolder(fs: FileSystem, folder: string, query: string, options: FindOptions, signal: AbortSignal, onFile?: (f: FileHits) => void): Promise<FolderSearch> {
+/** Searches one file's text: searchText itself, or (Light Code) searchText run in a worker with a time limit. */
+export type SearchFn = (text: string, query: string, options: FindOptions, limit: number) => Hit[] | Promise<Hit[]>;
+
+/**
+ * Searches `folder` and every folder inside it. `onFile` sees each file with matches as it is found. `search` runs the
+ * pattern on each file; an error from it (a pattern that takes too long) stops the search with that error.
+ */
+export async function findInFolder(fs: FileSystem, folder: string, query: string, options: FindOptions, signal: AbortSignal, onFile?: (f: FileHits) => void, search: SearchFn = searchText): Promise<FolderSearch> {
   makePattern(query, options); // a bad pattern is reported before any reading
   const out: FolderSearch = { results: [], files: 0, skipped: 0, stopped: null };
   let total = 0;
@@ -112,7 +118,8 @@ export async function findInFolder(fs: FileSystem, folder: string, query: string
         out.skipped++;
         continue;
       }
-      const hits = searchText(text, query, options, MAX_HITS - total);
+      const hits = await search(text, query, options, MAX_HITS - total);
+      if (signal.aborted) return false;
       if (hits.length) {
         const found = { path: child, hits };
         out.results.push(found);

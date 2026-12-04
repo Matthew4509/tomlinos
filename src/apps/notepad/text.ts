@@ -103,6 +103,9 @@ export interface DecodedFile {
   bom: boolean;
 }
 
+/** Does the text hold control letters text never has (NUL and the like; tab, line ends, form feed and Escape are fine)? */
+export const hasControlBytes = (text: string) => /[\0-\x08\x0e-\x1a\x1c-\x1f]/.test(text);
+
 /**
  * The bytes as text, or null when they are not text. UTF-8 first (with or without its mark); a UTF-16 mark means
  * UTF-16; bytes that are not UTF-8 but read as Western text with no NULs or stray control bytes are Windows-1252.
@@ -112,7 +115,7 @@ export function decodeFile(bytes: Uint8Array): DecodedFile | null {
     const encoding: Encoding = bytes[0] === 0xff ? 'utf-16le' : 'utf-16be';
     try {
       const text = new TextDecoder(encoding, { fatal: true, ignoreBOM: true }).decode(bytes.subarray(2));
-      return /[\0-\x08\x0e-\x1a\x1c-\x1f]/.test(text) ? null : { text, encoding, bom: true };
+      return hasControlBytes(text) ? null : { text, encoding, bom: true };
     } catch {
       return null;
     }
