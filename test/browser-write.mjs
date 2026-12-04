@@ -92,6 +92,9 @@ async function reopen(name) {
   await page.locator('.menu').getByText('Open...', { exact: true }).click();
   await D().locator('.pick-row', { hasText: name }).first().dblclick();
   await page.waitForFunction(n => [...document.querySelectorAll('.win')].some(w => w.querySelector('.write .wp-doc') && w.textContent.includes(n)), name);
+  // Typing is held back while the new window checks for unsaved copies (aria-busy on the page): keys pressed meanwhile
+  // are dropped on purpose.
+  await page.waitForFunction(() => ![...document.querySelectorAll('.write .wp-doc')].some(d => d.getAttribute('aria-busy') === 'true'));
 }
 
 /** Every line of text on the paper, and the pages' writing areas: lines must sit inside one page's writing area. */
@@ -600,10 +603,14 @@ await step('a Word file with a link and a Heading 5 keeps both through a save; C
   await doc().locator('a.wp-link[href="https://example.com/"]', { hasText: 'our site' }).waitFor();
   await doc().locator('p.wp-h5', { hasText: 'Deep heading' }).waitFor();
   // Ctrl+K on chosen words: an email address becomes a mailto link.
+  // Each key waited for, so a key that did not land is named here rather than as a wrong link dialog later.
   await doc().focus();
   await page.keyboard.press('Control+End');
+  const paras = await doc().locator('p').count();
   await page.keyboard.press('Enter');
+  await page.waitForFunction(n => document.querySelectorAll('.wp-doc p').length > n, paras, { timeout: 5000 });
   await page.keyboard.type('Ask Ann');
+  await doc().locator('p', { hasText: /^Ask Ann$/ }).waitFor({ timeout: 5000 });
   await page.keyboard.press('Shift+Home');
   await page.keyboard.press('Control+k');
   await D().locator('input').fill('ann@example.com');

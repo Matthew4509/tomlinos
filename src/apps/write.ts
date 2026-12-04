@@ -681,7 +681,8 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       const windowKey = (event.ctrlKey || event.metaKey) && /^[sop]$/i.test(event.key);
       return !(moves || windowKey);
     },
-    attributes: () => ({ class: 'wp-doc', spellcheck: spell ? 'true' : 'false', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Document' }),
+    // aria-busy while typing is held back, so a screen reader (and a test) can tell the page is not taking words yet.
+    attributes: () => ({ class: 'wp-doc', spellcheck: spell ? 'true' : 'false', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Document', 'aria-busy': checkingCopies ? 'true' : 'false' }),
     nodeViews,
     // Ctrl+click on a link opens it in a new browser tab (a plain click puts the cursor there, as in Word).
     handleClick: (v: any, pos: number, event: MouseEvent) => {
