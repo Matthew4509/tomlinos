@@ -227,18 +227,25 @@ export function unsend(g: Game, f: Fleet): void {
   else g.planets[f.from].ships += f.ships;
 }
 
+/** Exchanges in one battle at most: far more than any real battle takes, few enough to end in a blink. */
+const MAX_ROUNDS = 2_000_000;
+/** Ships on one planet or in one fleet in a saved game, at most: far more than a whole game can build. */
+const MAX_SHIPS = 10_000_000;
+
 /** One battle, ship against ship. Returns the ships left on the winning side and who won. */
 export function battle(g: Game, attack: { ships: number; strength: number }, defend: { ships: number; strength: number }): { attackerWins: boolean; left: number } {
   let a = attack.ships;
   let d = defend.ships;
-  while (a > 0 && d > 0) {
+  // A real battle ends long before the cap; one that cannot end (both sides always hit, or never) or a crafted save with
+  // a vast number of ships stops there, and the defender holds.
+  for (let round = 0; a > 0 && d > 0 && round < MAX_ROUNDS; round++) {
     // Each exchange, the side whose roll beats the other's strength loses a ship.
     const aHits = random(g) < attack.strength;
     const dHits = random(g) < defend.strength;
     if (aHits && !dHits) d--;
     else if (dHits && !aHits) a--;
   }
-  return a > 0 ? { attackerWins: true, left: a } : { attackerWins: false, left: d };
+  return a > 0 && d <= 0 ? { attackerWins: true, left: a } : { attackerWins: false, left: d };
 }
 
 const nameOf = (g: Game, owner: number) => (owner < 0 ? 'nobody' : g.players[owner]?.name ?? '?');
@@ -419,8 +426,25 @@ export function loadGame(text: string): Game {
   const g = JSON.parse(text) as Game;
   const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   if (!g || !Array.isArray(g.planets) || !Array.isArray(g.players) || !Array.isArray(g.fleets) || !num(g.turn) || !num(g.rng)) throw new Error('This is not a Planetziods game.');
-  for (const p of g.planets) if (!num(p.x) || !num(p.y) || !num(p.ships) || !num(p.owner) || !num(p.production) || !num(p.strength)) throw new Error('This game file is damaged.');
-  for (const f of g.fleets) if (!num(f.ships) || !num(f.arrives) || !g.planets[f.to] || !g.planets[f.from]) throw new Error('This game file is damaged.');
+  const damaged = () => new Error('This game file is damaged.');
+  // Out of shape: the screen and the rules would fail on it, or (strengths, ship counts) a battle could never end.
+  const whole = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
+  const n = g.players.length;
+  const owner = (v: unknown) => whole(v, 0, n - 1);
+  const chance = (v: unknown) => num(v) && (v as number) > 0 && (v as number) < 1;
+  if (n < 2 || !g.players.some(p => p && p.ai === null) || !whole(g.width, 1, 100) || !whole(g.height, 1, 100)) throw damaged();
+  g.players.forEach((p, i) => {
+    if (!p || p.id !== i || typeof p.name !== 'string' || !(p.ai === null || p.ai === 'easy' || p.ai === 'normal' || p.ai === 'hard')) throw damaged();
+  });
+  g.planets.forEach((p, i) => {
+    if (!p || p.id !== i || typeof p.name !== 'string' || !num(p.x) || !num(p.y) || !whole(p.ships, 0, MAX_SHIPS) || !(p.owner === -1 || owner(p.owner))) throw damaged();
+    if (!num(p.production) || p.production < 0 || p.production > MAX_SHIPS || !chance(p.strength)) throw damaged();
+  });
+  for (const f of g.fleets) {
+    // A fleet with no strength at all takes its home planet's, as when it was sent.
+    if (f && f.strength === undefined && g.planets[f.from]) f.strength = g.planets[f.from].strength;
+    if (!f || !num(f.arrives) || !whole(f.ships, 0, MAX_SHIPS) || !owner(f.owner) || !chance(f.strength) || !g.planets[f.to] || !g.planets[f.from]) throw damaged();
+  }
   if (g.rules !== undefined) checkTradeSave(g, num);
   g.reports = Array.isArray(g.reports) ? g.reports.slice(-400) : [];
   return g;
@@ -1016,7 +1040,7 @@ function checkTradeSave(g: Game, num: (v: unknown) => boolean): void {
   for (const pl of g.players) if (pl.persona !== undefined && !PERSONAS.includes(pl.persona)) throw bad();
   for (const p of g.planets) {
     if (!num(p.iron) || !num(p.energy)) throw bad();
-    if (p.guests !== undefined && (!Array.isArray(p.guests) || !p.guests.every(x => x && num(x.owner) && num(x.ships) && g.players[x.owner]))) throw bad();
+    if (p.guests !== undefined && (!Array.isArray(p.guests) || !p.guests.every(x => x && num(x.owner) && Number.isInteger(x.ships) && x.ships >= 0 && x.ships <= MAX_SHIPS && g.players[x.owner]))) throw bad();
   }
   const okRoute = (r: Route | undefined) => !!r && !!g.planets[r.a] && !!g.planets[r.b] && (r.res === 'iron' || r.res === 'energy') && num(r.amount);
   if (!g.routes.every(okRoute)) throw bad();

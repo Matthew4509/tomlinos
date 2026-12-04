@@ -12,6 +12,7 @@ import {
 } from './planetziods/engine.ts';
 import { TEMPERS, mood } from './planetziods/trust.ts';
 import { APPS } from './catalog.ts';
+import { FileChanged, FsError } from '../fs/fs.ts';
 
 const SAVE_PATH = '/System/planetziods.json';
 const COLOURS = ['#3d8bfd', '#e5484d', '#30a46c', '#f5a524', '#a855f7', '#14b8a6'];
@@ -23,18 +24,128 @@ const RULES_TEXT: Record<Rules, string> = {
   trade: 'Each planet mines iron and energy; a ship takes one of each, so the scarcer one sets how many a planet builds. Trade evens them out, and both planets build more. Each computer player has a personality and an opinion of you from 0 to 10: attacks make enemies, and players nearby think less of you; trading and defending their planets build trust. At 7 or more they may ask to be allies. Allies win together by owning every planet.',
 };
 
+/** What one window knows of the save file, shared by its menu and match screens. */
+interface Store {
+  /** The id of the copy this window read or last wrote ('' = none was there), so a save replaces exactly that copy. */
+  id: string;
+  /**
+   * Before the next save, read what is there and keep a copy under this name ('kept': it could not be read when the game
+   * opened; 'damaged': it could not be continued); null = nothing to keep.
+   */
+  keepFirst: 'kept' | 'damaged' | null;
+  /** Why this window no longer saves (the match was played on in another window); null = it saves. */
+  hold: string | null;
+  /** A failed save has been told; told again only after one has worked. */
+  told: boolean;
+  /** The screen showing now (menu or match): ended, with all its listeners, when another is shown or the window closes. */
+  screen: AbortController | null;
+  /** The save under way, so saves run one after another. */
+  saving: Promise<unknown>;
+}
+
+const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** A controller that ends when `parent` does (or sooner, when aborted itself). */
+function chained(parent: AbortSignal): AbortController {
+  const c = new AbortController();
+  if (parent.aborted) c.abort();
+  else parent.addEventListener('abort', () => c.abort(), { once: true, signal: c.signal });
+  return c;
+}
+
+/** Ends the screen showing now and starts the next one: its signal ends with the window too. */
+function newScreen(app: AppHandle, store: Store): AbortSignal {
+  store.screen?.abort();
+  store.screen = chained(app.signal);
+  return store.screen.signal;
+}
+
+/** Keeps `text` (the save as it was) under another name; returns that name. */
+async function keepCopy(app: AppHandle, text: string, kind: string): Promise<string> {
+  const keptAs = `/System/planetziods.${kind}-${Date.now()}.json`;
+  await app.shell.fs.ensureFolder('/System', { hidden: true });
+  await app.shell.fs.writeText(keptAs, text, { hidden: true, mustBeNew: true });
+  return keptAs;
+}
+
+/**
+ * Saves the match over the copy this window read or last wrote. Returns '' when saved, or what to show when not: a
+ * refused save is told once (and tried again at the next turn); a copy saved meanwhile in another window is never
+ * written over, and this window stops saving.
+ */
+function saveGame(app: AppHandle, store: Store, g: Game): Promise<string> {
+  // One save at a time: a second one started meanwhile (Menu during End turn) would find the first one's copy and stop.
+  const run = store.saving.then(() => saveNow(app, store, g));
+  store.saving = run.catch(() => undefined);
+  return run;
+}
+
+async function saveNow(app: AppHandle, store: Store, g: Game): Promise<string> {
+  if (store.hold) return store.hold;
+  const fs = app.shell.fs;
+  const text = JSON.stringify(g);
+  if (store.keepFirst) {
+    try {
+      const entry = await fs.stat(SAVE_PATH);
+      if (entry) {
+        const keptAs = await keepCopy(app, await fs.readText(SAVE_PATH), store.keepFirst);
+        app.shell.toast(store.keepFirst === 'damaged' ? `The damaged saved match is kept as ${keptAs}.` : `The saved match that could not be read when Planetziods opened is kept as ${keptAs}.`);
+      }
+      store.id = entry?.id ?? '';
+      store.keepFirst = null;
+    } catch (error) {
+      return `Not saved: the saved match could not be read or kept (${reason(error)}), so nothing is saved over it. It is tried again at the next turn.`;
+    }
+  }
+  try {
+    await fs.ensureFolder('/System', { hidden: true });
+    const saved = await fs.writeText(SAVE_PATH, text, store.id ? { hidden: true, replacing: store.id } : { hidden: true, mustBeNew: true });
+    store.id = saved.id;
+    store.told = false;
+    return '';
+  } catch (error) {
+    const raced = error instanceof FileChanged || (!store.id && error instanceof FsError && (await fs.stat(SAVE_PATH).catch(() => null)) !== null);
+    if (raced) {
+      // Played on in another window: its newer turns stay; this window's turn is kept beside them, and it saves no more.
+      const keptAs = await keepCopy(app, text, 'other-window').catch(() => null);
+      store.hold = `This match was played on in another window, so this window no longer saves it (that would wipe out the newer turns).${keptAs ? ` This window's turn ${g.turn} is kept as ${keptAs}.` : ''} Open Planetziods again to continue from the newest turn.`;
+      app.shell.toast(store.hold);
+      return store.hold;
+    }
+    const said = `This turn could not be saved (${reason(error)}). It is tried again at the next turn.`;
+    if (!store.told) app.shell.toast(said);
+    store.told = true;
+    return said;
+  }
+}
+
 export const planetziodsApp: AppDef = {
   ...APPS.planetziods,
   async launch(app) {
     app.root.classList.add('pz');
+    const store: Store = { id: '', keepFirst: null, hold: null, told: false, screen: null, saving: Promise.resolve() };
     let saved: Game | null = null;
+    let note = '';
     try {
-      saved = loadGame(await app.shell.fs.readText(SAVE_PATH));
-      if (saved.over) saved = null;
-    } catch {
-      saved = null;
+      const entry = await app.shell.fs.stat(SAVE_PATH);
+      if (entry) {
+        store.id = entry.id;
+        const text = await app.shell.fs.readText(SAVE_PATH);
+        try {
+          saved = loadGame(text);
+          if (saved.over) saved = null;
+        } catch {
+          // Damaged: kept under another name at the first save of a new game (so opening the game twice keeps one copy).
+          store.keepFirst = 'damaged';
+          note = 'The saved match is damaged and cannot be continued. It is kept under another name in /System when a new game is saved.';
+        }
+      }
+    } catch (error) {
+      // There but not readable just now (the server busy, say): never written over until it has been read and kept.
+      store.keepFirst = 'kept';
+      note = `The saved match could not be read just now (${reason(error)}). Open Planetziods again to try again. A new game is saved only after the saved match has been read and a copy of it kept.`;
     }
-    showSetup(app, saved);
+    showSetup(app, store, saved, note);
   },
 };
 
@@ -48,7 +159,8 @@ function setupOf(g: Game): Setup {
   };
 }
 
-function showSetup(app: AppHandle, saved: Game | null): void {
+function showSetup(app: AppHandle, store: Store, saved: Game | null, note = ''): void {
+  const signal = newScreen(app, store);
   app.setTitle('Planetziods');
   const rules = h('select', { class: 'field', 'aria-label': 'Rules' }, h('option', { value: 'classic', selected: true }, 'Classic'), h('option', { value: 'trade' }, 'Trade & Trust'));
   const name = h('input', { type: 'text', class: 'field', value: 'You', maxlength: 20, 'aria-label': 'Your name' });
@@ -61,7 +173,7 @@ function showSetup(app: AppHandle, saved: Game | null): void {
   const grow = h('input', { type: 'checkbox', 'aria-label': 'Neutral planets make ships' });
   const start = h('button', { type: 'button', class: 'btn primary' }, 'New game');
   const cont = saved ? h('button', { type: 'button', class: 'btn' }, `Continue (turn ${saved.turn})${saved.rules === 'trade' ? ', Trade & Trust' : ''}`) : null;
-  const problem = h('p', { class: 'dialog-problem', role: 'alert' });
+  const problem = h('p', { class: 'dialog-problem', role: 'alert' }, note);
   const lead = h('p', { class: 'pz-lead' });
   const row = (label: string, el: HTMLElement) => h('label', { class: 'pz-row' }, h('span', {}, label), el);
   /** Trade & Trust always has a turn limit: two equal alliances can hold each other off for ever. */
@@ -76,7 +188,7 @@ function showSetup(app: AppHandle, saved: Game | null): void {
     limitNote.hidden = !trade;
   }
   showRules();
-  on(rules, 'change', showRules, app.signal);
+  on(rules, 'change', showRules, signal);
   app.root.replaceChildren(h('div', { class: 'pz-setup' },
     h('h1', {}, 'Planetziods'),
     lead,
@@ -92,16 +204,18 @@ function showSetup(app: AppHandle, saved: Game | null): void {
         neutral: Math.max(2, Math.min(30, Number(neutral.value) || 12)), width: w, height: hh, maxTurns: Number(limit.value), neutralProduction: grow.checked,
         rules: rules.value === 'trade' ? 'trade' : 'classic',
       });
-      void play(app, g);
+      void play(app, store, g);
     } catch (error) {
       problem.textContent = error instanceof Error ? error.message : 'The game could not start.';
     }
-  }, app.signal);
-  if (cont && saved) on(cont, 'click', () => void play(app, saved), app.signal);
+  }, signal);
+  if (cont && saved) on(cont, 'click', () => void play(app, store, saved), signal);
   start.focus();
 }
 
-async function play(app: AppHandle, g: Game): Promise<void> {
+async function play(app: AppHandle, store: Store, g: Game): Promise<void> {
+  // Everything this screen listens to ends with it (Menu, Restart, New game, close), so an earlier screen never plays on.
+  const signal = newScreen(app, store);
   const shell = app.shell;
   const human = g.players.find(p => p.ai === null)?.id ?? 0;
   const trade = g.rules === 'trade';
@@ -112,6 +226,12 @@ async function play(app: AppHandle, g: Game): Promise<void> {
   const orders: Array<(typeof g.fleets)[number]> = [];
   /** The answer to the last thing you did (a trade asked for, an offer answered). */
   let said = '';
+  /** Why the last turn was not saved ('' = it was). */
+  let unsaved = store.hold ?? '';
+  /** A turn is being finished: End turn waits (a double-click ends one turn). */
+  let busy = false;
+  /** The side panel's buttons, rebuilt on every refresh: their listeners end at the next rebuild. */
+  let panel = chained(signal);
 
   const canvas = h('canvas', { class: 'pz-map', 'aria-label': 'Galaxy map. Click a planet of yours, then a planet to send ships to.', tabindex: '0' });
   const ctx = canvas.getContext('2d')!;
@@ -126,6 +246,7 @@ async function play(app: AppHandle, g: Game): Promise<void> {
   const endBtn = h('button', { type: 'button', class: 'btn pz-end' }, 'End turn');
   const order = h('div', { class: 'pz-order' });
   const answer = h('div', { class: 'pz-answer', role: 'status' });
+  const saveNote = h('p', { class: 'pz-note', role: 'status' });
   const table = h('table', { class: 'pz-table' });
   const relations = h('div', { class: 'pz-relations' });
   const offers = h('div', { class: 'pz-offers' });
@@ -138,7 +259,7 @@ async function play(app: AppHandle, g: Game): Promise<void> {
   const bar = h('div', { class: 'pz-bar', role: 'toolbar', 'aria-label': 'Match' }, menuBtn, restartBtn, quitBtn);
   const side = h('div', { class: 'pz-side' }, bar, turnLine, table, ...(trade ? [offers] : []),
     h('h3', {}, 'Send a fleet'), order, h('div', { class: 'pz-send' }, ships, sendBtn, ...(trade ? [defendBtn] : []), undoBtn),
-    ...(trade ? [h('div', { class: 'pz-send' }, tradeBtn, endTradeBtn)] : []), answer, info, endBtn,
+    ...(trade ? [h('div', { class: 'pz-send' }, tradeBtn, endTradeBtn)] : []), answer, info, endBtn, saveNote,
     ...(trade ? [h('h3', {}, 'What they think of you'), relations] : []), h('h3', {}, 'News'), log);
   app.root.replaceChildren(h('div', { class: 'pz-game' }, h('div', { class: 'pz-stage' }, canvas), side));
 
@@ -363,7 +484,7 @@ async function play(app: AppHandle, g: Game): Promise<void> {
       on(ask, 'click', () => {
         said = proposeAlliance(g, human, p.id).text;
         refresh();
-      }, app.signal);
+      }, panel.signal);
       return h('tr', { class: p.out ? 'out' : '' },
         h('td', {}, chip, ` ${p.name}`, h('span', { class: 'pz-persona' }, ` ${TEMPERS[p.persona!].name}`)),
         h('td', { title: `${p.name} thinks ${op} of you (0 to 10)` }, `${op} ${mood(op)}`),
@@ -385,12 +506,12 @@ async function play(app: AppHandle, g: Game): Promise<void> {
         on(yes, 'click', () => {
           said = acceptOffer(g, o.id).text;
           refresh();
-        }, app.signal);
+        }, panel.signal);
         on(no, 'click', () => {
           rejectOffer(g, o.id);
           said = `You said no to ${g.players[o.from].name}.`;
           refresh();
-        }, app.signal);
+        }, panel.signal);
         return h('div', { class: 'pz-offer' }, h('p', {}, text), h('div', { class: 'pz-send' }, yes, no));
       }));
   }
@@ -416,12 +537,16 @@ async function play(app: AppHandle, g: Game): Promise<void> {
     tradeBtn.disabled = g.over;
     endTradeBtn.hidden = !trade || !a || a.owner !== human || !routeOf(g, a.id) || g.over;
     undoBtn.disabled = !orders.length;
-    endBtn.disabled = g.over;
+    endBtn.disabled = g.over || busy;
     answer.textContent = said;
     answer.hidden = !said;
+    saveNote.textContent = unsaved;
+    saveNote.hidden = !unsaved;
     const shown = hover !== null ? g.planets[hover] : b ?? a;
     info.textContent = shown ? planetText(shown) : 'Point at a planet to see it.';
     if (trade) {
+      panel.abort();
+      panel = chained(signal);
       relationsPanel();
       offersPanel();
     }
@@ -472,24 +597,24 @@ async function play(app: AppHandle, g: Game): Promise<void> {
       ships.select();
     }
     refresh();
-  }, app.signal);
+  }, signal);
   on(canvas, 'contextmenu', (e: MouseEvent) => {
     e.preventDefault();
     from = null;
     to = null;
     refresh();
-  }, app.signal);
+  }, signal);
   on(canvas, 'mousemove', (e: MouseEvent) => {
     const id = planetAt(e)?.id ?? null;
     if (id !== hover) {
       hover = id;
       refresh();
     }
-  }, app.signal);
+  }, signal);
   on(canvas, 'mouseleave', () => {
     hover = null;
     refresh();
-  }, app.signal);
+  }, signal);
 
   async function doSend(mode: 'attack' | 'defend' = 'attack') {
     if (from === null || to === null) return;
@@ -525,20 +650,22 @@ async function play(app: AppHandle, g: Game): Promise<void> {
     refresh();
   }
   async function finishTurn() {
-    if (g.over) return;
-    for (const p of g.players) if (p.ai) computerMoves(g, p.id);
-    endTurn(g);
-    orders.length = 0;
-    from = null;
-    to = null;
-    said = '';
-    refresh();
+    if (g.over || busy || signal.aborted) return;
+    busy = true;
     try {
-      await shell.fs.ensureFolder('/System', { hidden: true });
-      await shell.fs.writeText(SAVE_PATH, JSON.stringify(g), { hidden: true });
-    } catch {
-      // Saving is a convenience; the game carries on.
+      for (const p of g.players) if (p.ai) computerMoves(g, p.id);
+      endTurn(g);
+      orders.length = 0;
+      from = null;
+      to = null;
+      said = '';
+      refresh();
+      unsaved = await saveGame(app, store, g);
+    } finally {
+      busy = false;
     }
+    if (signal.aborted) return;
+    refresh();
     if (g.players[human].out && !g.over) {
       // Out of the game: the computers play to the end quickly.
       while (!g.over && g.turn < 1000) {
@@ -560,17 +687,17 @@ async function play(app: AppHandle, g: Game): Promise<void> {
         buttons: [{ label: 'New game', value: true, primary: true }, { label: 'Look at the map', value: false }],
         cancel: false,
       });
-      if (again) showSetup(app, null);
+      if (again && !signal.aborted) showSetup(app, store, null);
     }
   }
 
-  on(sendBtn, 'click', () => void doSend('attack'), app.signal);
-  on(defendBtn, 'click', () => void doSend('defend'), app.signal);
+  on(sendBtn, 'click', () => void doSend('attack'), signal);
+  on(defendBtn, 'click', () => void doSend('defend'), signal);
   on(tradeBtn, 'click', () => {
     if (from === null || to === null) return;
     said = proposeTrade(g, human, from, to).text;
     refresh();
-  }, app.signal);
+  }, signal);
   on(endTradeBtn, 'click', async () => {
     if (from === null) return;
     const r = routeOf(g, from);
@@ -581,42 +708,36 @@ async function play(app: AppHandle, g: Game): Promise<void> {
     cancelRoute(g, human, from);
     said = 'The trade route is closed.';
     refresh();
-  }, app.signal);
-  on(undoBtn, 'click', takeBack, app.signal);
-  on(endBtn, 'click', () => void finishTurn(), app.signal);
-  on(ships, 'keydown', (e: KeyboardEvent) => e.key === 'Enter' && (e.preventDefault(), void doSend()), app.signal);
-  const keep = async () => {
-    try {
-      await shell.fs.ensureFolder('/System', { hidden: true });
-      await shell.fs.writeText(SAVE_PATH, JSON.stringify(g), { hidden: true });
-    } catch {
-      // Saving is a convenience; Continue then offers the last turn saved.
-    }
-  };
+  }, signal);
+  on(undoBtn, 'click', takeBack, signal);
+  on(endBtn, 'click', () => void finishTurn(), signal);
+  on(ships, 'keydown', (e: KeyboardEvent) => e.key === 'Enter' && (e.preventDefault(), void doSend()), signal);
   on(menuBtn, 'click', async () => {
-    if (!g.over) await keep();
-    showSetup(app, g.over ? null : g);
-  }, app.signal);
+    // Saved first, so Continue offers this turn; a save that fails is told, and the match is still kept for Continue here.
+    if (!g.over) unsaved = await saveGame(app, store, g);
+    if (!signal.aborted) showSetup(app, store, g.over ? null : g);
+  }, signal);
   on(restartBtn, 'click', async () => {
     if (!g.over && !await shell.dialogs.confirm({ title: 'Restart', text: 'Start again with the same players and settings, on a new galaxy? This match ends.', ok: 'Restart' })) return;
-    void play(app, newGame(setupOf(g)));
-  }, app.signal);
+    void play(app, store, newGame(setupOf(g)));
+  }, signal);
   on(quitBtn, 'click', async () => {
     if (!g.over && !await shell.dialogs.confirm({ title: 'Quit match', text: 'End this match? It is not kept, so it cannot be continued.', ok: 'Quit match' })) return;
-    await shell.fs.remove([SAVE_PATH]).catch(() => undefined);
-    showSetup(app, null);
-  }, app.signal);
+    // A save this window may not write over (played on elsewhere, or not yet read) is not taken away either.
+    if (!store.hold && !store.keepFirst && await shell.fs.remove([SAVE_PATH]).then(() => true, () => false)) store.id = '';
+    if (!signal.aborted) showSetup(app, store, null);
+  }, signal);
   on(app.root, 'keydown', (e: KeyboardEvent) => {
-    if (e.target instanceof HTMLInputElement) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
     if (e.key === 'Escape') {
       from = null;
       to = null;
       refresh();
-    } else if (e.key.toLowerCase() === 'e' && !e.ctrlKey) void finishTurn();
-  }, app.signal);
+    } else if (e.key.toLowerCase() === 'e' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.repeat) void finishTurn();
+  }, signal);
   const ro = new ResizeObserver(layout);
   ro.observe(canvas.parentElement!);
-  app.signal.addEventListener('abort', () => ro.disconnect(), { once: true });
+  signal.addEventListener('abort', () => ro.disconnect(), { once: true });
   panels();
   layout();
   canvas.focus();
