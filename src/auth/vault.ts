@@ -194,9 +194,31 @@ export async function lockPending(userId: string): Promise<boolean> {
   }
 }
 
+/** A Sign out here that has not yet reached the server (see main.ts): kept beside the keys, and kept by forgetKeys. */
+const SIGN_OUT = 'signout';
+
+export async function markSignOutPending(pending: boolean): Promise<void> {
+  try {
+    if (pending) await withKeys('readwrite', s => s.put(Date.now(), SIGN_OUT));
+    else await withKeys('readwrite', s => s.delete(SIGN_OUT));
+  } catch {
+    // Storage refused (a private window): nothing is kept.
+  }
+}
+
+export async function signOutPending(): Promise<boolean> {
+  try {
+    return typeof (await withKeys<unknown>('readonly', s => s.get(SIGN_OUT))) === 'number';
+  } catch {
+    return false;
+  }
+}
+
 export async function forgetKeys(): Promise<void> {
+  const pending = await signOutPending();
   try {
     await withKeys('readwrite', s => s.clear());
+    if (pending) await markSignOutPending(true);
   } catch {
     // Nothing kept, or storage refused: nothing to forget.
   }
