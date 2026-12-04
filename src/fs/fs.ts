@@ -268,9 +268,15 @@ export class FileSystem {
       this.remember(ROOT_KEY, versions[ROOT_KEY], root);
       return { version: versions[ROOT_KEY], folder: root };
     } catch (error) {
-      // Another window created it at the same moment: use theirs.
-      if (error instanceof StoreConflict) return this.loadFolder(ROOT_KEY, true);
-      throw error;
+      // Another window created it at the same moment: use theirs. Read once, not through loadFolder: a top folder the
+      // store refuses as "already there" yet answers "not there" for (a proxy or a broken host answering 404) would
+      // otherwise send one save after another for ever.
+      if (!(error instanceof StoreConflict)) throw error;
+      const record = await this.store.get(ROOT_KEY);
+      if (!record) throw new FsError('The top folder of your files could not be read just now (the server answered "not there", yet it is there). Nothing was changed. Reload the page; if this keeps happening, the server needs looking at.');
+      const loaded = { version: record.version, folder: decodeFolder(ROOT_KEY, record.data) };
+      this.cache.set(ROOT_KEY, loaded);
+      return loaded;
     }
   }
 
@@ -405,6 +411,33 @@ export class FileSystem {
       }
       c.saveFolder(parentKey, folder);
       return { result: { ...entry }, changed: [parentPath(path)] };
+    });
+  }
+
+  /**
+   * Makes several new files in one folder in ONE change, so the folder's record is sent once for all of them, not once
+   * per file (the Archive Opener's Extract all: thousands of small files in one folder). All or nothing: a name already
+   * there, or used twice in the batch, refuses the whole batch, as writeFile with mustBeNew does for one file.
+   */
+  async writeFiles(folderPath: string, files: Array<{ name: string; data: Uint8Array }>): Promise<Entry[]> {
+    if (!files.length) return [];
+    for (const f of files) checkName(f.name);
+    return this.change(async c => {
+      const parentKey = await c.folderKey(folderPath);
+      const folder = await c.folder(parentKey);
+      const made: Entry[] = [];
+      const now = Date.now();
+      for (const f of files) {
+        const old = findEntry(folder, f.name);
+        if (old) throw new FsError(takenMessage(old, `There is already ${old.kind === 'folder' ? 'a folder' : 'a file'} called "${old.name}" here.`));
+        const id = newKey();
+        c.putBytes(id, f.data);
+        const entry: Entry = { name: f.name, id, kind: 'file', size: f.data.length, modified: now };
+        folder.entries.push(entry);
+        made.push({ ...entry });
+      }
+      c.saveFolder(parentKey, folder);
+      return { result: made, changed: [joinPath(folderPath)] };
     });
   }
 

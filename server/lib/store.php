@@ -46,6 +46,15 @@ final class StoreVaultChanged extends RuntimeException
     }
 }
 
+/**
+ * A record that is there but cannot be opened just now (held open by another program on Windows, wrong owner after a
+ * restore, out of file handles). Never a sign that it is missing: the answer is "try again", and a commit that expected
+ * it not to exist is refused, or the page would make a new empty one that replaces it once the hold ends.
+ */
+final class StoreUnreadable extends RuntimeException
+{
+}
+
 /** A save that would take a person past the number of files (and folders) their account may hold. */
 final class StoreFileLimit extends RuntimeException
 {
@@ -262,6 +271,9 @@ function store_get(string $dataDir, string $key): ?array
     $path = store_path($dataDir, $key);
     $raw = @file_get_contents($path);
     if ($raw === false) {
+        // Only a record that is not there is "not there"; one that is there but cannot be read just now throws.
+        store_unreadable_if_there($path, $key);
+
         return null;
     }
     if (strlen($raw) < STORE_VERSION_LEN) {
@@ -271,10 +283,23 @@ function store_get(string $dataDir, string $key): ?array
     return [substr($raw, 0, STORE_VERSION_LEN), substr($raw, STORE_VERSION_LEN)];
 }
 
+/** Throws StoreUnreadable when a record that could not be opened is there all the same (see StoreUnreadable). */
+function store_unreadable_if_there(string $path, string $key): void
+{
+    clearstatcache(true, $path);
+    if (file_exists($path)) {
+        throw new StoreUnreadable("record $key is there but cannot be read just now");
+    }
+}
+
 function store_version_of(string $dataDir, string $key): string
 {
-    $fh = @fopen(store_path($dataDir, $key), 'rb');
+    $path = store_path($dataDir, $key);
+    $fh = @fopen($path, 'rb');
     if ($fh === false) {
+        // "" means "no such record": never said of one that is there but held (a commit expecting none would pass).
+        store_unreadable_if_there($path, $key);
+
         return '';
     }
     $version = (string) fread($fh, STORE_VERSION_LEN);

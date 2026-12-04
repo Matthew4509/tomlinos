@@ -51,7 +51,7 @@ export class BrowserStore implements Store {
         reject(
           failure ??
             (tx.error?.name === 'QuotaExceededError'
-              ? new StoreError('This browser has run out of room for the desktop\'s files. Nothing was saved. Delete some files, then try again.')
+              ? new StoreError('This browser has run out of room for the desktop\'s files. Nothing was saved. Delete some files, then try again.', 507)
               : new StoreError('The browser stopped the save part-way, so nothing was saved. Try again.')),
         );
       // Check every expected version first; only then write. All of it happens in this one transaction.

@@ -4,7 +4,7 @@
 // there and are shown as "original location unknown"; nothing is lost with it.
 import { FileChanged, FsError, type Entry, type FileSystem } from '../fs/fs.ts';
 import { baseName, joinPath, parentPath, splitPath } from '../fs/names.ts';
-import { newKey } from '../store/store.ts';
+import { newKey, StoreError } from '../store/store.ts';
 
 export const TRASH_DIR = '/System/Trash';
 const META_PATH = '/System/trash.json';
@@ -31,6 +31,13 @@ interface Meta {
 export interface Failure {
   name: string;
   reason: string;
+  /** put(): the item's path, when it stayed where it was because storage is full (it can still be deleted for good). */
+  full?: string;
+}
+
+/** Storage is full (the server's quota or file limit, or the browser out of room): a bin slot cannot be made. */
+export function isStorageFull(error: unknown): boolean {
+  return error instanceof StoreError && error.status === 507;
 }
 
 export class RecycleBin {
@@ -181,7 +188,7 @@ export class RecycleBin {
         this.known.set(slot, name);
         added.push({ slot, name, from: joinPath(path), deleted: now });
       } catch (error) {
-        failures.push({ name, reason: error instanceof Error ? error.message : String(error) });
+        failures.push({ name, reason: error instanceof Error ? error.message : String(error), ...(isStorageFull(error) ? { full: path } : {}) });
       } finally {
         this.filling.delete(slot);
       }

@@ -87,8 +87,14 @@ try {
     api_fail(409, 'Encryption of your files was switched on or off in another window or on another device, so this was not saved. This page is catching up now: save again in a moment.', ['vault' => true]);
 } catch (StoreFileLimit $many) {
     api_fail(507, sprintf('You have %s files and folders, the most this desktop keeps for one person (%s). Empty the Recycle Bin or delete files you no longer need, then try again.', number_format($many->count), number_format($many->max)), ['quota' => true]);
+} catch (StoreUnreadable $busy) {
+    error_log('store.php: ' . $busy->getMessage());
+    header('Retry-After: 5');
+    api_fail(503, 'The server could not read your files just now (another program may have one open). Try again in a moment; nothing was changed.');
 } catch (StoreQuota $full) {
-    api_fail(507, sprintf('Your storage is full: you are using %.0f MB of %.0f MB, and this needs %.1f MB more. Empty the Recycle Bin or delete files you no longer need, then try again.', $full->used / 1048576, $full->quota / 1048576, $full->adding / 1048576), ['quota' => true]);
+    // Under 1 MB is said in KB: "needs 0.0 MB more" told the person nothing.
+    $needs = $full->adding < 1048576 ? sprintf('%d KB', (int) ceil($full->adding / 1024)) : sprintf('%.1f MB', $full->adding / 1048576);
+    api_fail(507, sprintf('Your storage is full: you are using %.0f MB of %.0f MB, and this needs %s more. Empty the Recycle Bin or delete files you no longer need, then try again.', $full->used / 1048576, $full->quota / 1048576, $needs), ['quota' => true]);
 } catch (InvalidArgumentException $bad) {
     api_fail(400, 'The desktop sent a request the store could not read: ' . $bad->getMessage() . '.');
 } catch (Throwable $error) {

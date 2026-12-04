@@ -8,7 +8,7 @@ import { baseName, cleanName, joinPath, nameKey, nameProblem, parentPath, splitP
 import { webAddress } from '../apps/link.ts';
 import { describeError } from './dialogs.ts';
 import { fileTypeOf } from './filetypes.ts';
-import type { Failure } from './trash.ts';
+import { isStorageFull, type Failure } from './trash.ts';
 import type { Shell } from './types.ts';
 
 const PROTECTED_TOP = ['Desktop', 'Documents', 'Pictures', 'Videos', 'Music', 'System'];
@@ -139,7 +139,35 @@ export class FileActions {
         }
       }
       if (!toBin.length) return done;
-      const { slots, failures } = await this.shell.bin.put(toBin);
+      let put: { slots: string[]; failures: Failure[] };
+      try {
+        put = await this.shell.bin.put(toBin);
+      } catch (error) {
+        // Storage full before anything could be moved (the bin's own folder could not be made): nothing went.
+        if (!isStorageFull(error)) throw error;
+        put = { slots: [], failures: toBin.map(p => ({ name: baseName(p), reason: error instanceof Error ? error.message : String(error), full: p })) };
+      }
+      const { slots } = put;
+      let failures = put.failures;
+      // With storage full the bin cannot take anything (each item needs a small new record there), so "Empty the Recycle
+      // Bin" may be no help at all: these can still be deleted for good, which frees room. Asked first, as always.
+      const full = failures.filter(f => f.full).map(f => f.full!);
+      if (full.length) {
+        const list = full.slice(0, 5).map(p => `“${baseName(p)}”`).join(', ') + (full.length > 5 ? ` and ${full.length - 5} more` : '');
+        const ok = await this.shell.dialogs.confirm({
+          title: 'Storage is full',
+          text: `Your storage is full, so ${list} cannot be moved to the Recycle Bin. Confirm delete: ${full.length === 1 ? 'it' : 'they'} will be deleted for good and cannot be restored.`,
+          ok: 'Delete for good',
+          danger: true,
+        });
+        if (ok) {
+          await this.shell.fs.remove(full);
+          this.shell.toast(`Deleted ${plural(full.length, 'item')} for good.`);
+          done.gone += full.length;
+          done.kept -= full.length;
+        }
+        failures = failures.filter(f => !f.full);
+      }
       done.binned = slots.length;
       done.kept -= slots.length;
       if (slots.length) {

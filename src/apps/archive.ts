@@ -16,6 +16,10 @@ const MAX_DEPTH = 64;
 
 const MAX_ARCHIVE_BYTES = 300 * 1024 * 1024;
 
+/** Extract all writes the files of one folder this many at a time (or this many bytes), one save per batch. */
+const BATCH_FILES = 500;
+const BATCH_BYTES = 4 * 1024 * 1024;
+
 interface Row {
   name: string;
   folder: boolean;
@@ -83,11 +87,14 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
   const allBtn = h('button', { type: 'button', class: 'tool wide', title: 'Unpack everything into a new folder, in a folder you choose' }, 'Extract all...');
   const someBtn = h('button', { type: 'button', class: 'tool wide', disabled: true, title: 'Unpack only the ticked items' }, 'Extract selected...');
   const upBtn = h('button', { type: 'button', class: 'tool wide', disabled: true, title: 'Up one folder', 'aria-label': 'Up one folder' }, '.. Up');
+  const stopBtn = h('button', { type: 'button', class: 'tool wide', title: 'Stop extracting; the files already extracted stay' }, 'Stop');
+  stopBtn.hidden = true;
+  let stopped = false;
   const where = h('span', { class: 'archive-where' });
   const list = h('div', { class: 'archive-list', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Inside the archive', tabindex: '0' });
   const files = entries.filter(e => !e.folder);
   const status = h('div', { class: 'statusbar', role: 'status' }, `${plural(files.length, 'file')}, ${formatSize(files.reduce((n, e) => n + e.size, 0))} unpacked`);
-  app.root.replaceChildren(h('div', { class: 'toolbar' }, allBtn, someBtn, upBtn, where), list, status);
+  app.root.replaceChildren(h('div', { class: 'toolbar' }, allBtn, someBtn, upBtn, stopBtn, where), list, status);
 
   const keyOf = (parts: string[]) => parts.map(nameKey).join('/');
   const under = (e: ArchiveEntry, parts: string[]) => e.parts.length > parts.length && parts.every((p, i) => nameKey(e.parts[i]) === nameKey(p));
@@ -234,7 +241,12 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
     }
     const name = uniqueName(archiveStem(archiveName), taken);
     allBtn.disabled = someBtn.disabled = true;
+    stopped = false;
+    stopBtn.hidden = false;
+    stopBtn.disabled = false;
     let done = 0;
+    // Files looked at so far (written, waiting in a batch, or left out), for "Extracting 12 of 300".
+    let reached = 0;
     let deep = 0;
     // What could not come out (locked, damaged), and what came out under another name, all said once at the end.
     const skipped: string[] = [];
@@ -272,8 +284,22 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
         }
         return real;
       };
+      // Files of one folder are written in batches, one save each, so the folder's list is sent once per batch, not once
+      // per file (which grew with the square of the count: thousands of files took hours). A batch is all or nothing.
+      let batch: Array<{ name: string; data: Uint8Array }> = [];
+      let batchDir = '';
+      let batchBytes = 0;
+      const flush = async () => {
+        if (!batch.length) return;
+        const files = batch;
+        batch = [];
+        batchBytes = 0;
+        await shell.fs.writeFiles(batchDir, files);
+        done += files.length;
+      };
       for (const e of pick) {
         if (app.signal.aborted) return;
+        if (stopped) break;
         if (e.parts.length > MAX_DEPTH) {
           deep++;
           continue;
@@ -283,7 +309,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
           continue;
         }
         const shownAs = e.parts.join('/');
-        status.textContent = `Extracting ${done + skipped.length + 1} of ${fileCount}: ${shownAs}`;
+        status.textContent = `Extracting ${++reached} of ${fileCount}: ${shownAs}`;
         if (e.locked) {
           skipped.push(`“${shownAs}” is locked with a password`);
           continue;
@@ -300,8 +326,19 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
         if (app.signal.aborted) return;
         const dir = await ensure(e.parts.slice(0, -1));
         const fileName = giveName(dir, e.parts[e.parts.length - 1], false, `“${shownAs}”`);
-        await shell.fs.writeFile(joinPath(root, ...dir, fileName), bytes, { mustBeNew: true });
-        done++;
+        const dirPath = joinPath(root, ...dir);
+        if (batch.length && batchDir !== dirPath) await flush();
+        batchDir = dirPath;
+        batch.push({ name: fileName, data: bytes });
+        batchBytes += bytes.length;
+        if (batch.length >= BATCH_FILES || batchBytes >= BATCH_BYTES) await flush();
+        if (stopped) break;
+      }
+      await flush();
+      if (stopped) {
+        status.textContent = `Stopped after ${plural(done, 'file')}, put in “${target}”.`;
+        shell.toast(`Stopped: ${plural(done, 'file')} of ${fileCount} were extracted into “${target}”.`, { label: 'Open folder', run: () => void shell.openPath(root) });
+        return;
       }
       const left = deep ? ` ${plural(deep, 'item')} nested more than ${MAX_DEPTH} folders deep ${deep === 1 ? 'was' : 'were'} left out.` : '';
       const notSkipped = skipped.length ? ` ${plural(skipped.length, 'file')} could not be extracted.` : '';
@@ -322,9 +359,14 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
     } finally {
       allBtn.disabled = false;
       someBtn.disabled = chosen.size === 0;
+      stopBtn.hidden = true;
     }
   }
 
+  on(stopBtn, 'click', () => {
+    stopped = true;
+    stopBtn.disabled = true;
+  }, app.signal);
   on(upBtn, 'click', goUp, app.signal);
   on(allBtn, 'click', () => void extract(entries), app.signal);
   on(someBtn, 'click', () => {
