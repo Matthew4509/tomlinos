@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { P, type Pt } from '../src/apps/cad/geom.ts';
 import { type Shape } from '../src/apps/cad/model.ts';
 import { areaOf } from '../src/apps/cad/modify.ts';
-import { scaleShape } from '../src/apps/cad/edit.ts';
+import { toUnits } from '../src/apps/cad/edit.ts';
 import { dimLabel, type DimShape } from '../src/apps/cad/notes.ts';
 
 test('CAD-P1-3: a closed curve through points has an area (Area says it is not closed)', () => {
@@ -21,10 +21,11 @@ test('CAD-P1-4: a polyline that crosses itself is not given an area of 0', () =>
   assert.ok(a === null || Math.abs(a - 50) < 1e-9, `a bow tie of two 25 triangles: got ${a}`);
 });
 
-test('CAD-P1-5: Units mm to inches keeps the precision a dimension showed (600 mm is 23.622 in, not 23.62)', { todo: 'P1, waiting on direction' }, () => {
+test('CAD-P1-5: Units mm to inches keeps the precision a dimension showed (600 mm is 23.622 in, not 23.62)', () => {
   const d: DimShape = { type: 'dim', kind: 'linear', pts: [P(0, 0), P(600, 0), P(300, 20)], dir: 0, h: 3.5, arrow: 2.5, dp: 2, text: '' };
   assert.equal(dimLabel(d), '600');
   // What Utils > Units > Inches with "Change the sizes too" does to each item (src/apps/cad.ts unitsDialog).
-  const inch = scaleShape(d, P(0, 0), 1 / 25.4);
+  // The window converts each item with toUnits (the plain Scale tool rightly keeps a dimension's places).
+  const inch = toUnits(d, 1 / 25.4) as DimShape;
   assert.equal(dimLabel(inch), '23.622', 'the inch default is 3 places; keeping 2 rounds away a hundredth of a millimetre-level size');
 });

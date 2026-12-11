@@ -102,7 +102,7 @@ test('CAD3-P0-4 (b): a DXF cut short inside a LINE (after its first point) does 
   assert.equal(made.length, 0, `a line from 40,5 to 0,0 was drawn from half a record: ${r.report.join(' ')}`);
 });
 
-test('CAD3-P1-1: a polyline arc that a DXF opens with (bulge 1e200) is either left out on opening or stops Save; it is not saved into a drawing that then opens without it', { todo: 'P1' }, () => {
+test('CAD3-P1-1: a polyline arc that a DXF opens with (bulge 1e200) is either left out on opening or stops Save; it is not saved into a drawing that then opens without it', () => {
   const r = readDxf(dxf(['0', 'LWPOLYLINE', '8', 'CUT', '90', '3', '70', '0', '10', '0', '20', '0', '42', '1e200', '10', '10', '20', '0', '10', '20', '20', '0']));
   if (!r.drawing.ents.length) return;
   if (tooBigToSave(r.drawing)) return;

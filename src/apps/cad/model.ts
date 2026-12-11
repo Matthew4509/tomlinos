@@ -73,6 +73,8 @@ export interface Workpiece {
  * straight).
  */
 export const STRAIGHT_BULGE = 1e-8;
+/** A bulge past this makes an arc whose size is beyond any number: a drawing with one is not opened or saved. */
+export const MAX_BULGE = 1e100;
 
 export const GEOMETRY = 'Geometry';
 export const CONSTRUCTION = 'Construction';
@@ -604,7 +606,7 @@ export function readTcad(text: string): { drawing: Drawing; skipped: number; dam
             const b = Array.isArray(r.bulges) ? r.bulges.map(num) : [];
             // A bulge is kept as saved, however near a full circle it makes its arc; only one so big the arc's size is
             // beyond any number is refused (and counted as damaged), never quietly straightened.
-            if (b.some(x => Math.abs(x) > 1e100)) throw new CadProblem('a polyline in it has an arc of impossible size');
+            if (b.some(x => Math.abs(x) > MAX_BULGE)) throw new CadProblem('a polyline in it has an arc of impossible size');
             s = { type: 'poly', pts: p, bulges: p.map((_, i) => b[i] ?? 0), closed: r.closed === true };
             break;
           }
