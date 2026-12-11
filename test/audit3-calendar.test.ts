@@ -9,7 +9,7 @@ import { addDays, eventsOn, eventsShownOn, importEvents, importSummary, parseIcs
 import { parseVcf } from '../src/core/vcard.ts';
 import { dueReminders } from '../src/shell/reminders.ts';
 import { readSettings, writeSettings, defaultSettings } from '../src/apps/calendar-sources.ts';
-import { formChanges, formValues } from '../src/apps/contacts.ts';
+import { formChanges, formValues, saveOnto } from '../src/apps/contacts.ts';
 
 const ics = (...events: string[][]) => ['BEGIN:VCALENDAR', 'VERSION:2.0', ...events.flatMap(e => ['BEGIN:VEVENT', ...e, 'END:VEVENT']), 'END:VCALENDAR', ''].join('\r\n');
 
@@ -101,22 +101,22 @@ test('CAL3-P1-3: the import report says which repeats are shown only on their fi
   assert.match(lines, /first day|only once|cannot show|not shown/i, `the report was: ${lines}`);
 });
 
-test('CAL3-P1-4: a 51st subscribed calendar is not dropped silently the next time the settings are read', { todo: 'P1' }, () => {
+test('CAL3-P1-4: a 51st subscribed calendar is not dropped silently the next time the settings are read', () => {
   const s = defaultSettings();
   for (let i = 0; i < 51; i++) s.subscriptions.push({ id: `s${i}`, name: `Cal ${i}`, url: `https://cal${i}.invalid/c.ics`, colour: 'blue', shown: true, every: 6, fetched: 1, problem: '' });
   // Add by link has no limit; the reader keeps 50.
   assert.equal(readSettings(writeSettings(s)).subscriptions.length, 51);
 });
 
-test('CAL3-P1-5: two Contacts windows each adding a phone number to one person keep both numbers', { todo: 'P1' }, () => {
+test('CAL3-P1-5: two Contacts windows each adding a phone number to one person keep both numbers', () => {
   const person = parseVcf('BEGIN:VCARD\r\nVERSION:3.0\r\nUID:p1\r\nFN:Sample Person\r\nTEL:0100\r\nEND:VCARD\r\n')[0];
   const opened = formValues(person);
   // Window A saved a second number first: the file now holds 0100 and 0200.
   const onDisk = { ...person, phones: ['0100', '0200'] };
-  // Window B, opened before that, adds 0300 and saves: what Save does (contacts.ts: { ...now, ...changes }).
+  // Window B, opened before that, adds 0300 and saves: what Save does (contacts.ts: saveOnto(now, opened, changes)).
   const changes = formChanges(opened, { ...opened, phones: '0100\n0300' });
   assert.equal(typeof changes, 'object');
-  const saved = { ...onDisk, ...(changes as object) } as typeof person;
+  const saved = saveOnto(onDisk, opened, changes as Partial<typeof person>);
   assert.deepEqual([...saved.phones].sort(), ['0100', '0200', '0300']);
 });
 

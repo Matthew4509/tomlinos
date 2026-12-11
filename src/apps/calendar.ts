@@ -21,7 +21,7 @@ import { MAX_RECORD_FILE, decodeText, recordFile } from '../shell/recordfile.ts'
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { helpMenu } from './classic-menus.ts';
-import { COLOURS, REFRESH_CHOICES, SETTINGS_PATH, SUBSCRIPTIONS_FOLDER, colourValue, fetchedLabel, holidayNotes, isDue, linkSite, normaliseLink, publicEvents, readSettings, schoolEvents, settingsDamaged, writeSettings, yearsAround, type CalendarSettings, type Subscription } from './calendar-sources.ts';
+import { COLOURS, MAX_SUBSCRIPTIONS, REFRESH_CHOICES, SETTINGS_PATH, SUBSCRIPTIONS_FOLDER, colourValue, fetchedLabel, holidayNotes, isDue, linkSite, normaliseLink, publicEvents, readSettings, schoolEvents, settingsDamaged, writeSettings, yearsAround, type CalendarSettings, type Subscription } from './calendar-sources.ts';
 
 export { CALENDAR_PATH };
 
@@ -795,6 +795,10 @@ export const calendarApp: AppDef = {
         await shell.dialogs.alert('Already added', 'That calendar is already in your list.');
         return;
       }
+      if (settings.subscriptions.length >= MAX_SUBSCRIPTIONS) {
+        await shell.dialogs.alert('Too many calendars', `The calendar keeps up to ${MAX_SUBSCRIPTIONS} calendars added by link. Remove one you no longer use, then add this one.`);
+        return;
+      }
       shell.toast('Fetching the calendar...');
       const got = await fetchLink(url);
       if ('problem' in got) {
@@ -812,7 +816,11 @@ export const calendarApp: AppDef = {
       }
       subEvents.set(id, list);
       const sub: Subscription = { id, name: values.name.trim() || calendarName(got.text) || linkSite(url) || 'Calendar', url, colour: values.colour, shown: true, every: values.every, fetched: Date.now(), problem: '' };
-      if (await changeSettings(s => void s.subscriptions.push(sub))) shell.toast(`Added “${sub.name}” with ${list.length} event${list.length === 1 ? '' : 's'}.`);
+      if (await changeSettings(s => {
+        // Another window may have added calendars meanwhile: one past the most is refused, never dropped on reading.
+        if (s.subscriptions.length >= MAX_SUBSCRIPTIONS) throw new Error(`The calendar keeps up to ${MAX_SUBSCRIPTIONS} calendars added by link. Remove one you no longer use, then add this one.`);
+        s.subscriptions.push(sub);
+      })) shell.toast(`Added “${sub.name}” with ${list.length} event${list.length === 1 ? '' : 's'}.`);
     }
 
     async function subscriptionSettings(id: string): Promise<void> {

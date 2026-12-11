@@ -121,7 +121,7 @@ echo json_encode(['res' => $res, 'text' => file_get_contents($m . '/models.json'
   assert.ok(r.res.error || r.text.includes(OTHER), 'Gemma\'s line was dropped: ' + r.text);
 });
 
-test('AM-P1-2: the 51st model added in Find AI models is not silently dropped from the list', { todo: 'P1' }, () => {
+test('AM-P1-2: the 51st model added in Find AI models is not silently dropped from the list', () => {
   const lib = MODEL_LIBS[0];
   const found = (i: number): Found => ({ repo: `someone/Model${i}-MLC`, downloads: 0, likes: 0, updated: '', name: `Model ${i}`, uploader: 'someone', bytes: 1, quant: lib.quant, type: lib.type, context: 4096, lib });
   const list = Array.from({ length: 51 }, (_, i) => toMyModel(found(i))!);

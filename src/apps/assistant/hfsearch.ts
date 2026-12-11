@@ -198,6 +198,9 @@ const libNamed = (url: string): ModelLib | undefined => {
 };
 
 /** Only rows that still make sense: a known MLC program (at its pinned address), a plain repository name. */
+/** The most models the person's list keeps. Adding one more is refused in words, so none is dropped on reading. */
+export const MAX_MY_MODELS = 200;
+
 export function cleanMyModels(raw: unknown): MyModel[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((r: Partial<MyModel>) => {
@@ -209,7 +212,7 @@ export function cleanMyModels(raw: unknown): MyModel[] {
       bytes: Number(r.bytes) || 0, vram: Number(r.vram) || 0, quant: String(r.quant ?? '').slice(0, 20),
       context: Number(r.context) || null, lib: lib.lib, added: Number(r.added) || 0,
     }];
-  }).slice(0, 50);
+  }).slice(0, MAX_MY_MODELS);
 }
 
 const myModelsFile = (fs: FileSystem) => jsonFile<MyModel[]>(fs, MY_MODELS_PATH, raw => (Array.isArray(raw) ? cleanMyModels(raw) : null), () => []);
@@ -228,7 +231,11 @@ export async function readMyModels(fs: FileSystem, strict = false): Promise<MyMo
 
 /** Reads the list again, applies one change and keeps it, so another window's additions are not lost. Returns the list kept. */
 export async function changeMyModels(fs: FileSystem, apply: (list: MyModel[]) => MyModel[]): Promise<MyModel[]> {
-  const list = await myModelsFile(fs).change(now => cleanMyModels(apply(now)));
+  const list = await myModelsFile(fs).change(now => {
+    const next = apply(now);
+    if (next.length > MAX_MY_MODELS && next.length > now.length) throw new Error(`Your list keeps up to ${MAX_MY_MODELS} models. Remove one you no longer use, then add this one.`);
+    return cleanMyModels(next);
+  });
   nameThem(list);
   return list;
 }
