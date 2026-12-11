@@ -205,17 +205,24 @@ test('AI3-P0-2: an OpenRouter answer with a token count below nothing and no cos
   assert.ok(after >= before, `spent went from $${before} to $${after}: the monthly cap was lifted by a figure from the provider`);
 });
 
-test('AI3-P1-1: an absurdly large cost from OpenRouter is booked as large, never wrapped round to nothing or below', { skip, todo: 'P1' }, async () => {
+test('AI3-P1-1: an absurdly large cost from OpenRouter is booked as large, never wrapped round to nothing or below', { skip }, async () => {
   const before = (await api('owner', 'openrouter', 'settings')).data.spent;
+  // The book is put back afterwards: booked as large, it rightly refuses every later question this month.
+  const book = join(accounts(), 'ai', `${who.owner.id}-or-cost-${month()}.json`);
+  const had = readFileSync(book);
   orMode = 'huge-cost';
-  const r = await ask('openrouter', 'hi');
-  orMode = 'ok';
-  assert.equal(r.status, 200);
-  const after = (await api('owner', 'openrouter', 'settings')).data.spent;
-  assert.ok(after > before, `spent went from $${before} to $${after} after a reported cost of $1e13`);
+  try {
+    const r = await ask('openrouter', 'hi');
+    assert.equal(r.status, 200);
+    const after = (await api('owner', 'openrouter', 'settings')).data.spent;
+    assert.ok(after > before, `spent went from $${before} to $${after} after a reported cost of $1e13`);
+  } finally {
+    orMode = 'ok';
+    writeFileSync(book, had);
+  }
 });
 
-test('CH-P1-2 (variant): an OpenRouter stream that simply ends before any words is not booked at $0', { skip, todo: 'P1' }, async () => {
+test('CH-P1-2 (variant): an OpenRouter stream that simply ends before any words is not booked at $0', { skip }, async () => {
   orMode = 'ends-before-words';
   const r = await ask('openrouter', 'x'.repeat(20000));
   orMode = 'ok';
@@ -226,7 +233,7 @@ test('CH-P1-2 (variant): an OpenRouter stream that simply ends before any words 
 
 // ---- Rule 3: a part answer is marked as part -------------------------------------------------------------------------
 
-test('AI3-P1-2: an OpenRouter answer that stops half way (no finish, no count, no [DONE]) is reported as cut short', { skip, todo: 'P1' }, async () => {
+test('AI3-P1-2: an OpenRouter answer that stops half way (no finish, no count, no [DONE]) is reported as cut short', { skip }, async () => {
   orMode = 'ends-mid-answer';
   const r = await ask('openrouter', 'tell me a story');
   orMode = 'ok';
@@ -294,13 +301,17 @@ test('AI3-P1-3: brake entries dated ahead (a clock that ran fast once) do not lo
   }
 });
 
-test('AI3-P1-4: a damaged Claude cost book is told in words with a way out, not an empty 500', { skip, todo: 'P1' }, async () => {
+test('AI3-P1-4: a damaged Claude cost book is told in words with a way out, not an empty 500', { skip }, async () => {
   const dir = join(accounts(), 'ai');
   const path = join(dir, `${who.owner.id}-cost-${month()}.json`);
+  const log = join(dir, `${who.owner.id}-cost-${month()}.log`);
   mkdirSync(dir, { recursive: true });
   const had = existsSync(path) ? readFileSync(path) : null;
-  // A byte-order mark in front, as Notepad saves it.
-  writeFileSync(path, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), had ?? Buffer.from('{"spent":0,"reserved":{},"log":[]}')]));
+  // No day log to rebuild from (see the next test), so the book cannot be read at all.
+  const hadLog = existsSync(log) ? readFileSync(log) : null;
+  rmSync(log, { force: true });
+  // Cut short (a write that never finished).
+  writeFileSync(path, '{"spent":0,"reserved":{},"lo');
   try {
     const s = await api('owner', 'ai', 'settings');
     const q = await ask('ai', 'hi');
@@ -310,5 +321,32 @@ test('AI3-P1-4: a damaged Claude cost book is told in words with a way out, not 
       `settings answered ${s.status} "${s.text.slice(0, 80)}", a question ${q.status} "${q.text.slice(0, 80)}"`);
   } finally {
     if (had) writeFileSync(path, had); else rmSync(path, { force: true });
+    if (hadLog) writeFileSync(log, hadLog); else rmSync(log, { force: true });
+  }
+});
+
+test('AI3-P1-4b: a damaged cost book is rebuilt from its day log (one line added per question), never read as $0', { skip }, async () => {
+  const dir = join(accounts(), 'ai');
+  const path = join(dir, `${who.owner.id}-cost-${month()}.json`);
+  const log = join(dir, `${who.owner.id}-cost-${month()}.log`);
+  mkdirSync(dir, { recursive: true });
+  const had = existsSync(path) ? readFileSync(path) : null;
+  const hadLog = existsSync(log) ? readFileSync(log) : null;
+  try {
+    const q0 = await ask('ai', 'hi');
+    assert.equal(q0.status, 200, q0.text.slice(0, 120));
+    assert.ok(existsSync(log), 'each question adds a line to the day log');
+    const before = JSON.parse(readFileSync(path, 'utf8')).spent as number;
+    assert.ok(before > 0, `something was spent (${before})`);
+    // The book is cut short, and so is the log's last line (a power cut in the middle of adding it).
+    writeFileSync(path, '{"spent":5,"reser');
+    writeFileSync(log, readFileSync(log, 'utf8') + '{"b":"x","co');
+    const q = await ask('ai', 'hi');
+    assert.equal(q.status, 200, `a question with a day log to rebuild from: ${q.status} "${q.text.slice(0, 120)}"`);
+    const now = JSON.parse(readFileSync(path, 'utf8'));
+    assert.ok(now.spent > before, `the book carries on from what the log holds (spent ${now.spent}, was ${before}), not from $0`);
+  } finally {
+    if (had) writeFileSync(path, had); else rmSync(path, { force: true });
+    if (hadLog) writeFileSync(log, hadLog); else rmSync(log, { force: true });
   }
 });

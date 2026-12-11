@@ -64,6 +64,26 @@ export function formChanges(opened: FormValues | null, now: FormValues): Partial
   return Object.fromEntries(FORM_FIELDS.filter(changed).map(f => [f, typed[f]]));
 }
 
+/**
+ * The contact Save writes: the changed fields put onto the contact as the file holds it now. A list (phones, emails,
+ * groups) is not replaced whole: what this form took out is taken out and what it added is added, so a number another
+ * window added since this form opened is kept.
+ */
+export function saveOnto(now: Contact, opened: FormValues | null, changes: Partial<Contact>): Contact {
+  const out: Contact = { ...now, ...changes };
+  if (!opened) return out;
+  const was = { phones: lines(opened.phones), emails: lines(opened.emails), groups: opened.groups.split(',').map(g => g.replace(/\s+/g, ' ').trim()).filter(Boolean) };
+  for (const f of ['phones', 'emails', 'groups'] as const) {
+    const typed = changes[f];
+    if (!typed) continue;
+    const removed = was[f].filter(x => !typed.includes(x));
+    const kept = now[f].filter(x => !removed.includes(x));
+    const merged = [...kept, ...typed.filter(x => !kept.includes(x))];
+    out[f] = f === 'groups' ? cleanGroups(merged) : merged;
+  }
+  return out;
+}
+
 /** What the list shows: everyone, the starred, or one group (by its name). */
 export type Show = { kind: 'all' } | { kind: 'favourites' } | { kind: 'group'; name: string };
 export type SortBy = 'first' | 'last' | 'company';
@@ -496,7 +516,9 @@ export const contactsApp: AppDef = {
           const now = list.find(x => x.uid === uid);
           // An edit of a contact someone deleted meanwhile (another window) is refused, not quietly put back.
           if (existing && !now) throw new FsError('This contact was deleted in another window, so your changes were not saved. Choose New contact to add it again.');
-          return [...list.filter(x => x.uid !== uid), { ...(now ?? c), ...changes }];
+          const saved = saveOnto(now ?? c, existing ? opened : null, changes);
+          if (saved.phones.length > 20 || saved.emails.length > 20) throw new FsError('With the numbers or addresses added in another window, this contact would have more than 20 phone numbers or email addresses. Take some out, then save again.');
+          return [...list.filter(x => x.uid !== uid), saved];
         }, [saveBtn, del])) {
           drawFilters();
           // A person saved out of the group being shown would vanish from the list: show everyone instead.

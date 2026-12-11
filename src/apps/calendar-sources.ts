@@ -98,6 +98,9 @@ function salvage(raw: string): unknown {
   return null;
 }
 
+/** The most calendars added by link that the settings keep. Add by link refuses one more, so none is dropped on reading. */
+export const MAX_SUBSCRIPTIONS = 200;
+
 /** Settings from the file's text, every value checked: anything broken or missing gets its usual value. A file cut
  *  short keeps what can still be read of it. */
 export function readSettings(raw: string | null): CalendarSettings {
@@ -115,7 +118,7 @@ export function readSettings(raw: string | null): CalendarSettings {
   }
   if (Array.isArray(data.subscriptions)) {
     const seen = new Set<string>();
-    for (const s of data.subscriptions.slice(0, 50)) {
+    for (const s of data.subscriptions.slice(0, MAX_SUBSCRIPTIONS)) {
       if (!s || typeof s !== 'object' || typeof s.id !== 'string' || !ID.test(s.id) || seen.has(s.id)) continue;
       const url = normaliseLink(text(s.url, 2000));
       if (typeof url !== 'string') continue;

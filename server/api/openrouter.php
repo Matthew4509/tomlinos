@@ -17,6 +17,7 @@ require __DIR__ . '/../lib/openrouter.php';
 
 api_headers();
 api_guard();
+ai_answer_damaged_books();
 
 $config = api_config();
 $root = rtrim((string) $config['data_dir'], '/\\');
@@ -186,7 +187,9 @@ $emit = static function (array $line) use (&$started): void {
     flush();
 };
 $note = '';
-$r = ['in' => 0, 'out' => 0, 'cost' => null, 'stop' => '', 'error' => null, 'aborted' => false];
+$r = ['in' => 0, 'out' => 0, 'cost' => null, 'stop' => '', 'error' => null, 'aborted' => false, 'done' => false];
+// True once OpenRouter took the request: from then on the model may have read the question and charged for it.
+$taken = false;
 try {
     $res = or_http()->post('chat/completions', [
         'headers' => ['Authorization' => 'Bearer ' . $key, 'Content-Type' => 'application/json', 'Accept' => 'text/event-stream'],
@@ -208,6 +211,7 @@ try {
         ai_book($root, $uid, $reserve, ['model' => $model['name'], 'in' => 0, 'out' => 0, 'cost' => 0, 'note' => 'refused (' . $status . ')'], null, OR_BOOK);
         api_fail($code, $words);
     }
+    $taken = true;
     $r = or_read_stream($res->getBody(), static function (string $t) use ($emit, &$said): void {
         $emit(['t' => $t]);
         $said .= $t;
@@ -218,12 +222,19 @@ try {
     if ($r['error'] !== null) {
         $note = 'broke off';
         $emit(['error' => or_error_words($r['error']['code'])[1]]);
+    } elseif (!$r['aborted'] && !$r['done'] && $r['stop'] === '') {
+        // No reason to stop, no count and no closing "[DONE]": the connection dropped part way, so what came is
+        // marked as a part, never shown as a finished answer.
+        $note = 'broke off';
+        $emit(['error' => 'The connection to OpenRouter broke off before the answer finished. The part that came is shown.']);
     }
 } catch (Throwable $e) {
     unset($key);
     error_log('TOMLIN OS OpenRouter: ' . get_class($e));
     if (!$started) {
-        ai_book($root, $uid, $reserve, ['model' => $model['name'], 'in' => 0, 'out' => 0, 'cost' => 0, 'note' => 'could not reach OpenRouter'], null, OR_BOOK);
+        // Not reached: nothing was charged. Reached, then lost before any words: the question may have been read and
+        // charged, so it is booked at the most it could have cost, never at nothing.
+        ai_book($root, $uid, $reserve, ['model' => $model['name'], 'in' => 0, 'out' => 0, 'cost' => $taken ? $worst : 0, 'note' => $taken ? 'broke off before any words: booked at the most it could cost' : 'could not reach OpenRouter'], null, OR_BOOK);
         api_fail(...or_error_words(0));
     }
     $note = 'broke off';
@@ -240,9 +251,10 @@ if ($r['out'] === 0 && $said !== '') {
 unset($said);
 // OpenRouter's own figure when it sent one; otherwise worked out from the list prices.
 $cost = $r['cost'] !== null ? (int) min(1e15, ceil($r['cost'] * 1e6)) : or_cost_micro($model, $r['in'], $r['out']);
-if ($r['cost'] === null && $r['in'] === 0 && $r['out'] === 0 && !$r['aborted'] && $r['error'] === null && $r['stop'] !== '') {
-    // Finished, but no count came and no words either (a model that only "thought"): booked at the most it could have
-    // cost, never at nothing, so the monthly cap still holds.
+if ($r['cost'] === null && $r['in'] === 0 && $r['out'] === 0) {
+    // No count came and no words either: a model that only "thought", or a stream that broke off or simply ended
+    // after the model had read the question. Booked at the most it could have cost, never at nothing, so the monthly
+    // cap still holds.
     $cost = $worst;
     $note = trim($note . ', no count sent: booked at the most it could cost', ', ');
 }

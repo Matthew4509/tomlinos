@@ -16,6 +16,7 @@ require __DIR__ . '/../lib/claude.php';
 
 api_headers();
 api_guard();
+ai_answer_damaged_books();
 
 $config = api_config();
 $root = rtrim((string) $config['data_dir'], '/\\');

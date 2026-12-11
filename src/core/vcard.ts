@@ -70,6 +70,8 @@ interface CardKeep {
   unlisted: Record<ListField, string[]>;
   /** Which copy this is, when the file gives several cards the same UID. */
   copy?: Copy;
+  /** The parts of the address shown (post box, extended, street, town, region, postcode, country), as the card gave them. */
+  adr?: string[];
 }
 
 const FAVOURITE = 'X-TOMLINOS-FAVOURITE';
@@ -119,12 +121,51 @@ function addTo(c: Contact, keep: CardKeep, field: ListField, value: string, raw:
   } else if (value) keep.unlisted[field].push(raw);
 }
 
+/** A line written fresh: its name and its value, in parts (N, ADR) or as one list (CATEGORIES, joined with commas). */
+type Fresh = (name: string, parts: string[], sep?: ';' | ',') => string;
+
+/** Text as quoted-printable (UTF-8 bytes; "=" and anything not plain ASCII as =XX), as vCard 2.1 writes such letters. */
+function quotedPrintable(text: string): string {
+  let out = '';
+  const bytes = new TextEncoder().encode(text);
+  bytes.forEach((b, i) => {
+    out += (b > 32 && b < 127 && b !== 61) || (b === 32 && i < bytes.length - 1) ? String.fromCharCode(b) : `=${b.toString(16).toUpperCase().padStart(2, '0')}`;
+  });
+  return out;
+}
+
+/**
+ * How a card writes a fresh line. vCard 3.0 and 4.0 escape commas, semicolons and line breaks with a backslash. A 2.1
+ * reader knows only a backslash before a semicolon between parts, and reads letters past plain ASCII, or a line break,
+ * only when the line says CHARSET=UTF-8 and quoted-printable, as phones that write 2.1 do.
+ */
+function freshFor(version: string): Fresh {
+  if (version !== '2.1') return (name, parts, sep = ';') => writeLine(name, parts.map(escapeValue).join(sep));
+  return (name, parts, sep = ';') => {
+    const text = parts.map(p => (sep === ';' && parts.length > 1 ? p.replace(/;/g, '\\;') : p)).join(sep);
+    return /^[\x20-\x7e]*$/.test(text) ? writeLine(name, text) : foldLine(`${name};CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:${quotedPrintable(text)}`);
+  };
+}
+
+/**
+ * An edited address as ADR parts. Typed back in as many pieces (between commas) as the card's own address had parts
+ * filled, each piece goes back to its own part (street, town, region, postcode, country); otherwise it is all the street.
+ */
+function adrParts(address: string, was: string[] | undefined): string[] {
+  const typed = oneLine(address).split(/\s*,\s*/).filter(Boolean);
+  const slots = (was ?? []).flatMap((p, i) => (p && i < 7 ? [i] : []));
+  const out = ['', '', '', '', '', '', ''];
+  if (slots.length > 1 && typed.length === slots.length) slots.forEach((slot, i) => (out[slot] = typed[i]));
+  else out[2] = address;
+  return out;
+}
+
 /** A list's lines: an unchanged number or address on its own line (keeping its type), a new one written fresh. */
-function listLines(c: Contact, field: ListField, name: string): string[] {
+function listLines(c: Contact, field: ListField, name: string, fresh: Fresh): string[] {
   const left = [...(c.keep?.listed[field] ?? [])];
   const lines = c[field].map(value => {
     const at = left.findIndex(l => l.value === value);
-    return at < 0 ? writeLine(name, escapeValue(value)) : foldLine(left.splice(at, 1)[0].raw);
+    return at < 0 ? fresh(name, [value]) : foldLine(left.splice(at, 1)[0].raw);
   });
   return [...lines, ...(c.keep?.unlisted[field].map(foldLine) ?? [])];
 }
@@ -187,7 +228,10 @@ function readVcf(text: string): { contacts: Contact[]; unread: string[][] } {
       else if (line.name === FAVOURITE) cur.favourite = /^\s*(1|true|yes)\s*$/i.test(value);
       else if (line.name === 'TEL') addTo(cur, keep, 'phones', v.trim().slice(0, 60), line.raw);
       else if (line.name === 'EMAIL') addTo(cur, keep, 'emails', v.trim().slice(0, 200), line.raw);
-      else if (line.name === 'ADR' && !cur.address) cur.address = splitParts(value).filter(Boolean).join(', ').slice(0, 500);
+      else if (line.name === 'ADR' && !cur.address) {
+        keep.adr = splitParts(value);
+        cur.address = keep.adr.filter(Boolean).join(', ').slice(0, 500);
+      }
       else if (line.name === 'BDAY') {
         const m = /^(\d{4})-?(\d{2})-?(\d{2})/.exec(value);
         if (m) cur.birthday = `${m[1]}-${m[2]}-${m[3]}`;
@@ -209,20 +253,24 @@ export function writeVcf(contacts: Contact[], previous?: string | null): string 
     const k = c.keep;
     // Unchanged here: the file's own lines for that field. Changed (or a card made here): written fresh.
     const kept = (f: Field): string[] | null => (k && k.raw[f]?.length && k.was[f] === valueOf(c, f) ? k.raw[f]!.map(foldLine) : null);
+    const fresh = freshFor(k?.version || '3.0');
     out.push('BEGIN:VCARD', `VERSION:${k?.version || '3.0'}`, writeLine('UID', k?.uid || c.uid));
+    // A card whose file gave no name (a company's card, or one with only a note) is shown under a name worked out
+    // here; while that is not changed, the card is written without one, as the file had it.
+    const unnamed = !!k && !k.raw.name?.length && k.was.name === valueOf(c, 'name');
     // N is required by the format; the whole name goes in the family-name part rather than guessing where it splits.
-    out.push(...(kept('name') ?? [writeLine('FN', escapeValue(c.name)), writeLine('N', `${escapeValue(c.name)};;;;`)]));
-    out.push(...(kept('org') ?? (c.org ? [writeLine('ORG', escapeValue(c.org))] : [])));
-    out.push(...(kept('title') ?? (c.title ? [writeLine('TITLE', escapeValue(c.title))] : [])));
-    out.push(...(kept('description') ?? (c.description ? [writeLine(DESCRIPTION, escapeValue(c.description))] : [])));
-    out.push(...(kept('groups') ?? (c.groups.length ? [writeLine('CATEGORIES', c.groups.map(escapeValue).join(','))] : [])));
+    out.push(...(kept('name') ?? (unnamed ? [] : [fresh('FN', [c.name]), fresh('N', [c.name, '', '', '', ''])])));
+    out.push(...(kept('org') ?? (c.org ? [fresh('ORG', [c.org])] : [])));
+    out.push(...(kept('title') ?? (c.title ? [fresh('TITLE', [c.title])] : [])));
+    out.push(...(kept('description') ?? (c.description ? [fresh(DESCRIPTION, [c.description])] : [])));
+    out.push(...(kept('groups') ?? (c.groups.length ? [fresh('CATEGORIES', c.groups, ',')] : [])));
     out.push(...(kept('favourite') ?? (c.favourite ? [`${FAVOURITE}:1`] : [])));
-    out.push(...(kept('phones') ?? listLines(c, 'phones', 'TEL')));
-    out.push(...(kept('emails') ?? listLines(c, 'emails', 'EMAIL')));
+    out.push(...(kept('phones') ?? listLines(c, 'phones', 'TEL', fresh)));
+    out.push(...(kept('emails') ?? listLines(c, 'emails', 'EMAIL', fresh)));
     // Only the first address is shown here: a changed one replaces it, and any others stay.
-    out.push(...(kept('address') ?? [...(c.address ? [writeLine('ADR', `;;${escapeValue(c.address)};;;;`)] : []), ...(k?.raw.address?.slice(1).map(foldLine) ?? [])]));
+    out.push(...(kept('address') ?? [...(c.address ? [fresh('ADR', adrParts(c.address, k?.adr))] : []), ...(k?.raw.address?.slice(1).map(foldLine) ?? [])]));
     out.push(...(kept('birthday') ?? (c.birthday ? [`BDAY:${c.birthday}`] : [])));
-    out.push(...(kept('notes') ?? (c.notes ? [writeLine('NOTE', escapeValue(c.notes))] : [])));
+    out.push(...(kept('notes') ?? (c.notes ? [fresh('NOTE', [c.notes])] : [])));
     for (const raw of k?.lines ?? []) out.push(foldLine(raw));
     out.push('END:VCARD');
   }

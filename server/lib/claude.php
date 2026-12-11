@@ -46,6 +46,32 @@ const AI_MAX_CAP_CENTS = 100000;
  */
 const AI_RESERVE_TTL = 900;
 
+/** A cost book that is there but damaged: the message is plain words for the person, with the way out. */
+final class AiBookDamaged extends RuntimeException
+{
+}
+
+/**
+ * For the AI request scripts: a damaged cost book is answered in words (409) rather than an empty 500. Anything else
+ * goes on as an uncaught error would: logged, and a 500.
+ */
+function ai_answer_damaged_books(): void
+{
+    set_exception_handler(static function (Throwable $e): void {
+        if ($e instanceof AiBookDamaged) {
+            if (headers_sent()) {
+                echo json_encode(['error' => $e->getMessage()]), "\n";
+                exit;
+            }
+            api_fail(409, $e->getMessage());
+        }
+        error_log('PHP Fatal error:  Uncaught ' . $e);
+        if (!headers_sent()) {
+            http_response_code(500);
+        }
+    });
+}
+
 /** The folder for the people's AI settings and cost logs. */
 function ai_dir(string $dataDir): string
 {
@@ -165,13 +191,88 @@ function ai_month(?int $now = null): string
 }
 
 /**
+ * A cost book's day log: the same name ending in .log, one line added per set-aside ("r") and per booking ("b"), never
+ * rewritten. Adding a line cannot damage the lines before it, so a damaged book can be rebuilt from it (ai_ledger_rebuild).
+ */
+function ai_ledger_log_path(string $bookPath): string
+{
+    return preg_replace('/\.json$/', '', $bookPath) . '.log';
+}
+
+/** Adds one line to a book's day log. A line that cannot be added is logged and passed over: the book still holds it. */
+function ai_ledger_log(string $bookPath, array $line): void
+{
+    $text = json_encode($line, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    if ($text === false || @file_put_contents(ai_ledger_log_path($bookPath), $text . "\n", FILE_APPEND | LOCK_EX) === false) {
+        error_log('TOMLIN OS: a line could not be added to a cost day log (' . basename($bookPath) . ')');
+    }
+}
+
+/**
+ * A book rebuilt from its day log, or null when there is no log. Spent is the sum of every booking; a set-aside with no
+ * booking stays set aside (and counts against the cap as one that died, once past its time). A line that does not read
+ * whole (the last one, cut short by a power cut) is passed over.
+ */
+function ai_ledger_rebuild(string $bookPath): ?array
+{
+    $log = ai_ledger_log_path($bookPath);
+    if (!is_file($log)) {
+        return null;
+    }
+    $lines = @file($log, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    if ($lines === false) {
+        return null;
+    }
+    $l = ['spent' => 0, 'reserved' => [], 'log' => []];
+    foreach ($lines as $line) {
+        $x = json_decode($line, true);
+        if (!is_array($x)) {
+            continue;
+        }
+        if (isset($x['r']) && is_string($x['r'])) {
+            $l['reserved'][$x['r']] = ['m' => (int) ($x['m'] ?? 0), 'at' => (int) ($x['at'] ?? 0)];
+        } elseif (isset($x['b']) && is_string($x['b'])) {
+            unset($l['reserved'][$x['b']]);
+            $entry = $x;
+            unset($entry['b']);
+            $l['spent'] += max(0, (int) ($entry['cost'] ?? 0));
+            $l['log'][] = $entry;
+        }
+    }
+    foreach ($l['reserved'] as $id => $r) {
+        if (time() - $r['at'] >= AI_RESERVE_TTL) {
+            $l['reserved'][$id]['unbooked'] = true;
+        }
+    }
+    $l['log'] = array_slice($l['log'], -3000);
+
+    return $l;
+}
+
+/**
  * One service's cost book for a month (`$book`: "cost" for Claude, "or-cost" for OpenRouter; each has its own cap).
  * 'unbooked' is the sum of the set-asides whose requests died without booking: counted against the cap with 'spent'.
  * @return array{spent: int, unbooked: int, reserved: array<string, array{m: int, at: int, unbooked?: bool}>, log: list<array>}
  */
 function ai_ledger_read(string $dataDir, string $userId, string $month, string $book = 'cost'): array
 {
-    $l = auth_read_json(ai_user_file($dataDir, $userId, $book . '-' . $month), []);
+    $path = ai_user_file($dataDir, $userId, $book . '-' . $month);
+    try {
+        $l = json_read_strict($path, []);
+    } catch (JsonFileUnreadable) {
+        throw new AuthFileUnreadable('an accounts file cannot be read just now (' . basename($path) . ')');
+    } catch (JsonFileDamaged) {
+        // Never read as empty: that would set the month's spending back to $0 and lift the cap. It is rebuilt from its
+        // day log instead (see ai_ledger_log). With no log, nothing is spent until the book is mended; the words say
+        // which file and what setting it aside would do.
+        $l = ai_ledger_rebuild($path);
+        if ($l !== null) {
+            error_log('TOMLIN OS: a damaged cost book (' . basename($path) . ') was rebuilt from its day log');
+        }
+    }
+    if (!isset($l)) {
+        throw new AiBookDamaged(sprintf('This month\'s %s cost book on the server is damaged, so your monthly limit cannot be checked and nothing is sent. The server\'s owner can mend the file accounts/ai/%s in the data folder, or move it aside (this month\'s spending then starts again from $0).', $book === 'cost' ? 'Claude' : 'OpenRouter', basename($path)));
+    }
     $reserved = is_array($l['reserved'] ?? null) ? array_filter($l['reserved'], 'is_array') : [];
     $unbooked = array_sum(array_map(static fn (array $r): int => !empty($r['unbooked']) ? (int) ($r['m'] ?? 0) : 0, $reserved));
 
@@ -224,6 +325,7 @@ function ai_reserve(string $dataDir, string $userId, int $capCents, int $worstMi
         }
         $id = bin2hex(random_bytes(8));
         $l['reserved'][$id] = ['m' => $worstMicro, 'at' => $now];
+        ai_ledger_log(ai_user_file($dataDir, $userId, $book . '-' . $month), ['r' => $id, 'm' => $worstMicro, 'at' => $now]);
         auth_write_json(ai_user_file($dataDir, $userId, $book . '-' . $month), $l);
 
         return $id;
@@ -257,6 +359,7 @@ function ai_book(string $dataDir, string $userId, string $reserveId, array $entr
         $entry['cost'] = max(0, (int) $entry['cost']);
         $l['spent'] += $entry['cost'];
         $l['log'][] = ['at' => $now] + $entry;
+        ai_ledger_log(ai_user_file($dataDir, $userId, $book . '-' . $month), ['b' => $reserveId, 'at' => $now] + $entry);
         if (count($l['log']) > 3000) {
             $l['log'] = array_slice($l['log'], -3000);
         }

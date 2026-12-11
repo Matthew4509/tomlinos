@@ -3262,7 +3262,10 @@ export class Workbook {
         // formatted numbers as shown.
         const style = typeof v === 'number' ? this.styleOf(this.sheets[s].cells.get(keyOf(col, row))) : undefined;
         const general = typeof v === 'number' && !style?.fmt;
-        let t = shown && !general ? this.display(s, col, row) : valueToText(v);
+        // A whole number is written with every digit it holds (1234567890123456, not 1234567890123460); only a number
+        // with a fraction has the binary noise that rounding to 15 digits takes away.
+        const whole = typeof v === 'number' && Number.isInteger(v) && Math.abs(v) < 1e21;
+        let t = shown && !general ? this.display(s, col, row) : whole ? String(v) : valueToText(v);
         // In a CSV, a number shown with fewer digits than it holds (3.14159 shown as 3.14) is written in full, so nothing is lost;
         // dates and times stay as shown, and so does a number whose shown text keeps all its digits ($1,234.50, 00501).
         if (delimiter === ',' && shown && typeof v === 'number' && !general && !isDateStyle(style) && !keepsDigits(t, v)) t = valueToText(v);
@@ -3270,11 +3273,15 @@ export class Workbook {
         // So is a number whose format shows text that would (a format such as "=1+"0 or 0"+A1"); a shown number that
         // reads back as a number (-5, -$1,234.50) is left as it is.
         if (runsAsFormula(t) && (typeof v === 'string' || (typeof v === 'number' && !readsAsNumber(t, this.dateOrder)))) t = `'${t}`;
+        // In a CSV, text that this spreadsheet would read back as something else (007 as 7, 1-2 as a date, 50% as a
+        // number, 'tis without its apostrophe) gets the same leading apostrophe, so opening the CSV here gives the text.
+        else if (delimiter === ',' && typeof v === 'string' && t !== '' && !readsAsSameText(t, this.dateOrder)) t = `'${t}`;
         // A copy (tab-separated): a cell with line breaks or tabs goes in quotes, as Excel copies it, so it pastes back
         // as one cell.
         if (delimiter === '\t') {
           if (/[\t\r\n]/.test(t) || t.startsWith('"')) t = `"${t.replace(/"/g, '""')}"`;
-        } else if (/[",\r\n]/.test(t)) t = `"${t.replace(/"/g, '""')}"`;
+          // A tab in a CSV field is quoted too: unquoted, it makes the reader take tab as the separator.
+        } else if (/[",\t\r\n]/.test(t)) t = `"${t.replace(/"/g, '""')}"`;
         fields.push(t);
       }
       lines.push(fields.join(delimiter));
@@ -3622,6 +3629,16 @@ export function pasteCopied(wb: Workbook, s: number, col: number, row: number, t
 }
 
 /** True when the text, typed in, would be a number (or a date or time), not text or a formula. */
+/** True when text typed (or read from a CSV) into a cell stays that very text. */
+function readsAsSameText(text: string, order: DateOrder): boolean {
+  try {
+    const cell = parseEntry(text, order).cell;
+    return cell?.f === undefined && cell?.v === text;
+  } catch {
+    return false;
+  }
+}
+
 function readsAsNumber(text: string, order: DateOrder): boolean {
   try {
     return typeof parseEntry(text, order).cell?.v === 'number';

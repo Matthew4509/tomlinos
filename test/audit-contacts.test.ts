@@ -105,20 +105,20 @@ test('CON-P1: a 2.1 AGENT card inside a card does not replace the outer person',
   assert.deepEqual(people.map(p => p.name), ['Boss']);
 });
 
-test('CON-P1: a name edited on a 2.1 card is written so 2.1 readers read it (no \\, escape, charset given)', { todo: 'P1' }, () => {
+test('CON-P1: a name edited on a 2.1 card is written so 2.1 readers read it (no \\, escape, charset given)', () => {
   const text = card('VERSION:2.1', 'FN:Old', 'N:Old;;;;');
   const [c] = parseVcf(text);
   const out = writeVcf([{ ...c, name: 'Müller, Jürgen' }], text);
   assert.ok(!out.includes(`${BS},`) && /CHARSET=UTF-8|VERSION:3\.0/.test(out), out);
 });
 
-test('CON-P1: a card with only a company is not given a person name equal to the company on an unrelated save', { todo: 'P1' }, () => {
+test('CON-P1: a card with only a company is not given a person name equal to the company on an unrelated save', () => {
   const text = card('VERSION:3.0', 'UID:o', 'ORG:Acme Ltd') + card('VERSION:3.0', 'UID:r', 'NOTE:nothing');
   const out = writeVcf(parseVcf(text), text);
   assert.ok(!out.includes('FN:Acme Ltd') && !out.includes('(no name)'), out);
 });
 
-test('CON-P1: an edited address is written in its parts, not all into the street', { todo: 'P1' }, () => {
+test('CON-P1: an edited address is written in its parts, not all into the street', () => {
   const text = card('VERSION:3.0', 'UID:b', 'FN:Bob', 'ADR;TYPE=home:;;1 Main St;Springfield;IL;62704;USA');
   const [c] = parseVcf(text);
   const out = writeVcf([{ ...c, address: '2 Main St, Springfield, IL, 62704, USA' }], text);

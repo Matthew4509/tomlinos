@@ -215,11 +215,12 @@ function or_error_words(int $status, string $message = ''): array
 /**
  * Reads an OpenRouter stream (server-sent events), calling $onText for each piece of the answer. Returns what the
  * last message said: token counts, OpenRouter's own cost (US dollars), why it stopped, and any error it reported.
- * @return array{in: int, out: int, cost: ?float, stop: string, error: ?array{code: int, message: string}, aborted: bool}
+ * 'done' is true only when the closing "[DONE]" came: a stream that simply ends without it was cut off on the way.
+ * @return array{in: int, out: int, cost: ?float, stop: string, error: ?array{code: int, message: string}, aborted: bool, done: bool}
  */
 function or_read_stream(Psr\Http\Message\StreamInterface $body, callable $onText, callable $shouldStop): array
 {
-    $r = ['in' => 0, 'out' => 0, 'cost' => null, 'stop' => '', 'error' => null, 'aborted' => false];
+    $r = ['in' => 0, 'out' => 0, 'cost' => null, 'stop' => '', 'error' => null, 'aborted' => false, 'done' => false];
     $buffer = '';
     $pieces = 0;
     while (!$body->eof()) {
@@ -233,6 +234,8 @@ function or_read_stream(Psr\Http\Message\StreamInterface $body, callable $onText
             }
             $data = trim(substr($line, 5));
             if ($data === '[DONE]') {
+                $r['done'] = true;
+
                 return $r;
             }
             $j = json_decode($data, true);

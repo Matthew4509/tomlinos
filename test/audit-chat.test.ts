@@ -203,7 +203,7 @@ test('CH-P1-1: a negative cost from OpenRouter never lowers the month\'s spendin
   assert.ok(after >= before, `spent went from ${before} to ${after}: the cap moved up by itself`);
 });
 
-test('CH-P1-2: an OpenRouter answer that breaks off before any words is not booked at $0', { skip, todo: 'P1' }, async () => {
+test('CH-P1-2: an OpenRouter answer that breaks off before any words is not booked at $0', { skip }, async () => {
   orMode = 'error-no-usage';
   const r = await ask('openrouter', 'x'.repeat(20000));
   orMode = 'ok';
@@ -238,7 +238,7 @@ test('Direct messages: a third conversation id, a forged sender or another perso
   void ko;
 });
 
-test('CH-P1-3: one person can push everyone else\'s General messages off the server with about 130 long messages', { skip, todo: 'P1' }, async () => {
+test('CH-P1-3: one person can push everyone else\'s General messages off the server with about 130 long messages', { skip }, async () => {
   // Only the shape of the scrambled text matters to the server; General needs a General key held by the sender.
   const st = await api('owner', 'chat', 'state');
   if (!st.data.general.started) {

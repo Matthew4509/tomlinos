@@ -59,8 +59,15 @@ export interface CellStyle {
 /** A border line: thin (true), medium, thick or double, as Excel draws them. */
 export type Line = true | 'medium' | 'thick' | 'double';
 
-/** Rounds away binary noise, so 0.1 + 0.2 is 0.3, the way a spreadsheet shows it. */
-export const clean = (n: number): number => (Number.isFinite(n) ? parseFloat(n.toPrecision(15)) : n);
+/**
+ * Rounds away binary noise, so 0.1 + 0.2 is 0.3, the way a spreadsheet shows it. A number so near the largest a cell
+ * holds that rounding would carry it past (1.7976931348623157e308) is left as it is, never turned into Infinity.
+ */
+export const clean = (n: number): number => {
+  if (!Number.isFinite(n)) return n;
+  const c = parseFloat(n.toPrecision(15));
+  return Number.isFinite(c) ? c : n;
+};
 
 export function formatGeneral(n: number): string {
   if (!Number.isFinite(n)) return '#NUM!';
