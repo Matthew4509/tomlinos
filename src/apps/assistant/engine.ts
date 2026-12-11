@@ -434,12 +434,19 @@ export class OnDevice {
     if (page.engine) {
       page.forget ||= forgetOld;
       await stopEngine('replaced');
+      // Another view may have begun starting its own model while the old one stopped: looked at again, so the two
+      // starts take turns instead of one being told the built-in AI runs in "another tab" (AST-P1-2).
+      return this.load(model, onProgress, forgetOld);
     }
     const progress = new Set([onProgress]);
+    // Only this start's own record is cleared when it ends; another start may have taken its place by then.
+    const endStart = () => {
+      if (page.starting?.progress === progress) page.starting = null;
+    };
     const done = (async () => {
       const release = await parts.claim();
       if (!release) {
-        page.starting = null;
+        endStart();
         changed();
         throw new Error(IN_ANOTHER_TAB);
       }
@@ -465,7 +472,7 @@ export class OnDevice {
         release();
         throw error;
       } finally {
-        page.starting = null;
+        endStart();
         changed();
       }
     })();

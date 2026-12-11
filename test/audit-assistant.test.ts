@@ -127,7 +127,7 @@ test('AST-P1-1: another view starting a different model waits for the answer bei
   }
 });
 
-test('AST-P1-2: two views starting two different models at once: one runs, no "another tab" message, no engine left running unseen', { todo: 'P1' }, async () => {
+test('AST-P1-2: two views starting two different models at once: one runs, no "another tab" message, no engine left running unseen', async () => {
   reset();
   const a = new OnDevice();
   const b = new OnDevice();
