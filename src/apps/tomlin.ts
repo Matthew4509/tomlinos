@@ -41,6 +41,9 @@ export function filesKeyStore(fs: FileSystem): KeyStore {
   };
 }
 
+/** Said each time the window opens while the person's files are not encrypted. */
+export const ENCRYPT_FIRST = 'Storing a key in plain text is not safe. With your files not encrypted, this link\'s keys are kept in plain text on this server, and anyone who can read the server\'s files could use them to read everything that passes between this desktop and your home PC, including the PIN or password as it is sent. We strongly recommend encrypting your files first. If you linked before encrypting, remove that link and connect again afterwards: its keys were kept in plain text.';
+
 /** The guide's last words: whether the server could read the link's keys depends on whether the person's files are encrypted. */
 export function serverWords(encrypted: boolean | null): string {
   const passes = 'This server only passes sealed boxes between your browser and the home PC.';
@@ -693,6 +696,23 @@ export const tomlinApp: AppDef = {
       });
     });
     app.signal.addEventListener('abort', unsubscribe);
+
+    // Every time the window opens with the person's files not encrypted: said plainly, with encrypting one click away.
+    if (!encrypted()) {
+      const choice = await shell.dialogs.ask<'encrypt' | 'continue' | 'close'>({
+        title: 'Your files are not encrypted',
+        text: ENCRYPT_FIRST,
+        buttons: [{ label: 'Encrypt my files now', value: 'encrypt', primary: true }, { label: 'Continue without encryption', value: 'continue', danger: true }],
+        // Escape closes the window and changes nothing.
+        cancel: 'close',
+      });
+      if (app.signal.aborted) return;
+      if (choice !== 'continue') {
+        if (choice === 'encrypt') void shell.openApp('account', 'encrypt');
+        app.close();
+        return;
+      }
+    }
 
     await start();
   },

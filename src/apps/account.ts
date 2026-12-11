@@ -28,13 +28,19 @@ export const accountApp: AppDef = {
   ...APPS.account,
   launch(app, arg) {
     app.root.classList.add('settings', 'account');
-    // Opened on a page when asked (Chat's "Add people..." opens People on this desktop).
-    const view = new AccountView(app, arg === 'people' ? 'people' : 'signin');
+    // Opened on a page when asked (Chat's "Add people..." opens People on this desktop; Tomlin's "Encrypt my files
+    // now" opens Your files with the form to encrypt them open).
+    const view = new AccountView(app, arg === 'people' ? 'people' : arg === 'encrypt' ? 'files' : 'signin');
     view.draw();
+    if (arg === 'encrypt') view.startEncrypting();
     // Opened again while open, with a page asked for: that page (a redraw keeps nothing typed on the old one, so only
     // when the page changes).
     app.onReopen(next => {
       if (next === 'people') view.goTo('people');
+      if (next === 'encrypt') {
+        view.goTo('files');
+        view.startEncrypting();
+      }
     });
   },
 };
@@ -47,6 +53,11 @@ class AccountView {
   constructor(app: AppHandle, page: AccountPage) {
     this.app = app;
     this.page = page;
+  }
+
+  /** Opens the form that turns encryption on, when the files are not encrypted and it is not open already. */
+  startEncrypting(): void {
+    if (this.page === 'files') this.app.root.querySelector<HTMLButtonElement>('button[data-act="encrypt"]')?.click();
   }
 
   /** Shows `page`, if it is not the one shown already. */
@@ -309,6 +320,7 @@ class AccountView {
           return false;
         });
       }, 'btn primary'));
+      box.lastElementChild!.setAttribute('data-act', 'encrypt');
     } else if (state === 'on') {
       box.append(this.button('Turn off encryption...', () => {
         const id = this.identity(user);
