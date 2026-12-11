@@ -4,8 +4,9 @@
 // boxes, the public halves of a linking, and the SHA-256 of each home PC's pass. It never holds a key, the linking
 // code or the PIN, and cannot read a request or an answer.
 // Always POST, ?op=<name>, JSON in and out. Every refusal is { "error": "<plain words>" } with 400 (the body does not
-// fit), 401 (no such link), 404 (no such pairId, or it has run out), 409 (the browser has not confirmed the link yet)
-// or 429 (too many tries: wait the "next" seconds given).
+// fit), 401 (no such link), 403 (to the home PC: the account it belongs to is switched off; keep the keys and ask again
+// later), 404 (no such pairId, or it has run out), 409 (the browser has not confirmed the link yet) or 429 (too many
+// tries: wait the "next" seconds given).
 //
 // From the browser (signed in, screen unlocked; these never take a token):
 //   op=open      { v:1, pairId, ask:{ v:1, pub, nonce, name, mac } }   one linking open per account; a new one replaces it
@@ -151,7 +152,11 @@ function tomlin_box(string $dir, string $hash): array
     $kept = [];
     foreach ((array) ($box['requests'] ?? []) as $id => $r) {
         $taken = (int) ($r['taken'] ?? 0);
-        $old = $taken > 0 ? $now - (int) ($r['last'] ?? $taken) > TOMLIN_ANSWERS_KEPT : $now - (int) ($r['at'] ?? 0) > TOMLIN_UNCOLLECTED;
+        $when = $taken > 0 ? (int) ($r['last'] ?? $taken) : (int) ($r['at'] ?? 0);
+        $life = $taken > 0 ? TOMLIN_ANSWERS_KEPT : TOMLIN_UNCOLLECTED;
+        // Dated further ahead than it could live (the server's clock ran fast, then was put right): run out, or it
+        // would be kept until the clock caught up.
+        $old = $now - $when > $life || $when - $now > $life;
         if (!$old) {
             $kept[(string) $id] = $r;
         }
@@ -187,11 +192,17 @@ function tomlin_pairings(string $dir): array
     return array_filter($all, static fn ($p): bool => is_array($p) && is_int($p['expires'] ?? null) && is_string($p['uid'] ?? null));
 }
 
+/** A linking has run out: its time is up, or it is dated further ahead than a code lasts (the clock was put back). */
+function tomlin_pairing_over(array $p): bool
+{
+    return (int) $p['expires'] < time() || (int) $p['expires'] > time() + TOMLIN_PAIR_SECONDS;
+}
+
 /** Linkings that have run out go, and with each the link it made if the browser never confirmed it. */
 function tomlin_sweep(string $dir): void
 {
     $pairings = tomlin_pairings($dir);
-    $gone = array_filter($pairings, static fn (array $p): bool => (int) $p['expires'] < time());
+    $gone = array_filter($pairings, 'tomlin_pairing_over');
     if (!$gone) {
         return;
     }
@@ -250,6 +261,11 @@ function tomlin_link_of(string $dir, array $body): array
     $link = auth_read_json("$dir/links.json", [])[$hash] ?? null;
     if ($link === null) {
         api_fail(401, 'No such link: it was removed in TOMLIN OS.');
+    }
+    // A switched-off account's home PC keeps its keys (403, not 401) and is let in again once the account is on.
+    $user = auth_users(dirname($dir))[(string) $link['uid']] ?? null;
+    if ($user !== null && !empty($user['disabled'])) {
+        api_fail(403, 'The TOMLIN OS account this link belongs to is switched off. Ask the owner of that TOMLIN OS to switch it on.', ['next' => 300]);
     }
 
     return [$hash, $link];
@@ -328,6 +344,12 @@ try {
                 if ($p === null || (string) $p['uid'] !== $uid) {
                     api_fail(404, 'No such code is waiting: it has run out, or was used.');
                 }
+                // The home PC took its answer back ("bye") before the browser confirmed: that linking is over.
+                if ($p['answer'] !== null && !isset(auth_read_json("$dir/links.json", [])[(string) $p['tokenHash']])) {
+                    unset($pairings[$pairId]);
+                    auth_write_json("$dir/pairings.json", $pairings);
+                    api_fail(404, 'No such code is waiting: it has run out, or was used.');
+                }
                 if ($op === 'pairing') {
                     return ['answer' => $p['answer']];
                 }
@@ -404,6 +426,13 @@ try {
             if (!tomlin_b64url($sealed, 38, TOMLIN_REQUEST_BOX) || !is_string($id) || $id !== substr($sealed, 0, 16)) {
                 api_fail(400, 'That request does not fit: its box is too large, or its id is not the box\'s own.');
             }
+            // Room for it first: a request refused for "too many waiting" must not use up the hour's count.
+            tomlin_locked($root, static function (string $dir) use ($uid, $body): void {
+                $box = tomlin_box($dir, tomlin_my_link($dir, $body, $uid));
+                if (count(array_filter($box['requests'], static fn (array $r): bool => empty($r['taken']))) >= TOMLIN_WAITING) {
+                    api_fail(429, 'Too many requests are waiting for the home PC. Is it switched on, with remote connections allowed?', ['next' => 10, 'wait' => 10]);
+                }
+            });
             $wait = rate_take($root, $uid, 'tomlin', TOMLIN_ASKS_AN_HOUR, 3600);
             if ($wait > 0) {
                 api_fail(429, 'That is a lot of requests to the home PC in an hour. Wait a few minutes, then carry on.', ['next' => $wait, 'wait' => $wait]);

@@ -62,7 +62,7 @@ test('address tries never touch rates.json, and the file is capped however many 
   mkdirSync(join(dir, 'accounts'), { recursive: true });
   writeFileSync(join(dir, 'accounts', 'rates-address.json'), JSON.stringify(full));
   const r = await php(dir, `echo json_encode(['wait' => rate_take_address($d, '198.51.100.7', 'tomlinpair', 10, 600), 'rates' => is_file(auth_dir($d) . '/rates.json')]);`);
-  assert.ok(r.wait > 0, 'a new address is refused while the file is full');
+  assert.equal(r.wait, 0, 'a new address is let in while the file is full: the stalest is let go (SRV3-P2-1)');
   assert.equal(r.rates, false, 'the shared rates.json was not written');
   assert.equal(Object.keys(JSON.parse(readFileSync(join(dir, 'accounts', 'rates-address.json'), 'utf8'))).length, 2000);
 });

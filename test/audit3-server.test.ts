@@ -594,7 +594,7 @@ test('SRV3-P1-9 (B13): a System folder that cannot be read does not look like "n
 
 // ---- P2 ---------------------------------------------------------------------------------------------------------------
 
-test('SRV3-P2-1: once 2,000 other addresses have tried linking, nobody can link for ten minutes', { skip: noPhp, todo: 'P2' }, async () => {
+test('SRV3-P2-1: once 2,000 other addresses have tried linking, a new one can still link (the stalest is let go)', { skip: noPhp }, async () => {
   forgetTries();
   const now = Math.floor(Date.now() / 1000);
   const seeded: Record<string, unknown> = {};

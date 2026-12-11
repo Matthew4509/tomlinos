@@ -239,6 +239,11 @@ export const tomlinApp: AppDef = {
         busy = false;
         bar.refresh();
       }
+      // The window was closed while Connect was at work: nothing is shown, and the code is dead at once.
+      if (app.signal.aborted) {
+        void link.cancelPairing();
+        return;
+      }
       // This code's life: New code, Cancel, linking or the window closing ends it.
       const round = new AbortController();
       pairing = round;
@@ -441,8 +446,10 @@ export const tomlinApp: AppDef = {
     }
 
     function lockNow(message: string): void {
+      // A chat still being answered is stopped at the home PC too, not only waited for no more here.
+      const chat = answering?.id;
       answering?.stop.abort();
-      link.lock();
+      link.lock(chat);
       if (link.linked && view !== 'loading' && view !== 'connect' && view !== 'code') void enter(message, false, false);
     }
 
@@ -608,12 +615,14 @@ export const tomlinApp: AppDef = {
       stopBtn.disabled = true;
       // Not sent yet, or the home PC cannot be asked: stop waiting here.
       if (!mine.id) return mine.stop.abort();
+      say('Asking the home PC to stop...');
       try {
         // The home PC ends the answer; its last part ("stopped") then ends the wait in sendTurn.
         if (!(await link.stopChat(mine.id)) && answering === mine) mine.stop.abort();
       } catch {
         if (answering === mine) mine.stop.abort();
       }
+      if (note.textContent === 'Asking the home PC to stop...') say('');
     }
 
     async function removeLink(): Promise<void> {
@@ -626,8 +635,9 @@ export const tomlinApp: AppDef = {
       });
       if (!yes) return;
       busy = true;
+      const chat = answering?.id;
       answering?.stop.abort();
-      link.lock();
+      link.lock(chat);
       try {
         await link.remove();
         home = null;
@@ -666,12 +676,21 @@ export const tomlinApp: AppDef = {
     app.signal.addEventListener('abort', () => {
       pairing?.abort();
       void link.cancelPairing();
+      const chat = answering?.id;
       answering?.stop.abort();
-      link.lock();
+      link.lock(chat);
     });
     // The screen locking is the app closing, as far as the home PC goes: the PIN is asked for again afterwards.
+    // Only a real lock: a screensaver that does not ask for the PIN, or its Preview, leaves the home PC open. Read a
+    // moment later, once the screensaver is drawn and knows whether it locks.
     const unsubscribe = shell.lockChanged.on(locked => {
-      if (locked && view === 'open') lockNow('The screen was locked.');
+      if (!locked) return;
+      queueMicrotask(() => {
+        if (app.signal.aborted || !shell.lock.locks) return;
+        // Digits typed and not sent are not left in the box behind the lock screen.
+        for (const box of body.querySelectorAll<HTMLInputElement>('input[data-pin]')) box.value = '';
+        if (view === 'open') lockNow('The screen was locked.');
+      });
     });
     app.signal.addEventListener('abort', unsubscribe);
 

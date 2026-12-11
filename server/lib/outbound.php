@@ -106,8 +106,8 @@ const RATE_ADDRESS_MAX_KEYS = 2000;
 /**
  * The same brake keyed by a network address (a stranger who is not signed in), kept apart from rates.json so that
  * tries from very many addresses can never grow the file every signed-in limit shares. Each entry is dropped once
- * its own window has passed, a time dated ahead counts as now, and at RATE_ADDRESS_MAX_KEYS addresses a new one is
- * refused (the seconds until the oldest entry runs out) instead of growing the file. Returns 0 and counts this use,
+ * its own window has passed, a time dated ahead counts as now, and at RATE_ADDRESS_MAX_KEYS addresses the one heard from longest
+ * ago is let go to make room, so the file never grows past it. Returns 0 and counts this use,
  * or the seconds to wait.
  */
 function rate_take_address(string $dataDir, string $address, string $bucket, int $max, int $window): int
@@ -118,7 +118,6 @@ function rate_take_address(string $dataDir, string $address, string $bucket, int
         $all = auth_read_mendable($path, []);
         $now = time();
         $kept = [];
-        $soonest = $window;
         foreach ($all as $k => $entry) {
             $w = is_array($entry) && is_int($entry['w'] ?? null) ? max(1, min(86400, $entry['w'])) : 0;
             $times = [];
@@ -129,7 +128,6 @@ function rate_take_address(string $dataDir, string $address, string $bucket, int
             }
             if ($times) {
                 $kept[(string) $k] = ['w' => $w, 't' => $times];
-                $soonest = min($soonest, $w - ($now - min($times)));
             }
         }
         $key = $bucket . ':' . $address;
@@ -140,9 +138,15 @@ function rate_take_address(string $dataDir, string $address, string $bucket, int
             return max(1, $window - ($now - min($uses)));
         }
         if (!isset($kept[$key]) && count($kept) >= RATE_ADDRESS_MAX_KEYS) {
-            auth_write_json($path, $kept);
-
-            return max(1, $soonest);
+            // Full: the address heard from longest ago is let go, so a flood of addresses never shuts out everyone
+            // else. Whoever floods already has more addresses than the cap, so this gives them nothing new.
+            $stalest = null;
+            foreach ($kept as $k => $entry) {
+                if ($stalest === null || max($entry['t']) < max($kept[$stalest]['t'])) {
+                    $stalest = $k;
+                }
+            }
+            unset($kept[$stalest]);
         }
         $uses[] = $now;
         $kept[$key] = ['w' => $window, 't' => $uses];

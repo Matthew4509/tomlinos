@@ -75,6 +75,7 @@ export const NO_ANSWER = 'The home PC did not answer. Check that it is switched 
 export const NO_MODEL = 'No model is loaded on the home PC. Connect one in TOMLIN there first: nothing loads by itself.';
 const REMOVED = 'The home PC removed this link (or it was removed on another device), so its keys were deleted here too. Connect again to make a new one.';
 const NOT_CHECKED = 'The desktop\'s server could not check the link just now. Nothing was changed here. Try again in a moment.';
+const NOT_THE_DOOR = 'The desktop\'s server answered with something that is not the link\'s own answer (a web host\'s page, perhaps), so nothing was changed. Try again in a moment.';
 const CODE_RAN_OUT = 'The codes ran out before the two were linked. A code lasts 10 minutes and works once: start again with new codes at both ends.';
 
 export interface LinkOptions {
@@ -214,7 +215,8 @@ export class HomeLink {
     const text = await this.store.read();
     if (text !== null) {
       try {
-        const k = JSON.parse(text) as Partial<Kept>;
+        // A byte-order mark in front (the file saved again by another editor, or a sync tool) is not part of it.
+        const k = JSON.parse(text.replace(/^\ufeff/, '')) as Partial<Kept>;
         if (k.v === 1 && typeof k.tokenHash === 'string' && /^[0-9a-f]{64}$/.test(k.tokenHash) && unb64url(k.toHome).length === 32 && unb64url(k.toWeb).length === 32) {
           kept = { v: 1, tokenHash: k.tokenHash, toHome: k.toHome!, toWeb: k.toWeb!, homeId: String(k.homeId ?? ''), homeName: cleanName(k.homeName) || 'Home PC', made: String(k.made ?? '') };
         }
@@ -256,7 +258,7 @@ export class HomeLink {
       let keptNow: unknown = null;
       try {
         const text = await this.store.read();
-        keptNow = text === null ? null : (JSON.parse(text) as { tokenHash?: unknown }).tokenHash;
+        keptNow = text === null ? null : (JSON.parse(text.replace(/^\ufeff/, '')) as { tokenHash?: unknown }).tokenHash;
       } catch {
         // Not a keys file: no link's keys.
       }
@@ -290,7 +292,12 @@ export class HomeLink {
     const c = await codeKeys(joinCodes(web.code, home));
     const { ask, priv } = await webAsk(c, webName);
     const r = await this.door('open', { v: LINK_VERSION, pairId: c.pairId, ask });
-    if (this.web !== web) throw new DOMException('Stopped', 'AbortError');
+    if (this.web !== web) {
+      // Cancelled (or a new code made) while the linking was being opened: it is refused on the server at once, not
+      // left there for its ten minutes.
+      await this.door('confirm', { pairId: c.pairId, ok: false }).catch(() => undefined);
+      throw new DOMException('Stopped', 'AbortError');
+    }
     // The ten minutes are counted on this device's clock, from when its code was made; the server counts its own. How
     // far the two clocks are apart is kept only to name the clock if the codes run out.
     const theirs = Date.parse(String(r.expires));
@@ -315,11 +322,12 @@ export class HomeLink {
         try {
           answer = (await this.door('pairing', { pairId })).answer;
         } catch (e) {
-          if (statusOf(e) === 404) throw new HomeSaid(ranOut(p.skew));
+          // Only the door's own 404 (its words with it) says the code is gone: a host's "not found" page is a stumble.
+          if (statusOf(e) === 404 && typeof (e as { data?: { error?: unknown } }).data?.error === 'string') throw new HomeSaid(ranOut(p.skew));
           // The server could not be reached just now, stumbled (5xx), asked for a pause (429) or has the screen locked
           // (423): looked for again while the code lasts. One stumble in some 300 looks must not spend both codes.
           const s = statusOf(e);
-          if ((s === 0 || s === 423 || s === 429 || s >= 500) && this.o.now() < p.expires) continue;
+          if ((s === 0 || s === 404 || s === 423 || s === 429 || s >= 500) && this.o.now() < p.expires) continue;
           throw e;
         }
         if (answer === null || answer === undefined) {
@@ -382,7 +390,8 @@ export class HomeLink {
     this.session = null;
     if (!k) return;
     try {
-      await this.door('remove', { tokenHash: k.tokenHash });
+      // Only the door's own "ok" says the link is gone there: anything else (a host's page) leaves the keys here.
+      if ((await this.door('remove', { tokenHash: k.tokenHash })).ok !== true) throw new HomeSaid(NOT_THE_DOOR, 'unchecked');
     } catch (e) {
       // Removed already (in another window, or at the home PC): only the keys here are left to go.
       if (!(statusOf(e) === 401 && (e as { data?: { link?: unknown } }).data?.link === 'gone')) throw e;
@@ -399,7 +408,7 @@ export class HomeLink {
     const text = await this.store.read();
     if (text === null) return;
     try {
-      if ((JSON.parse(text) as { tokenHash?: unknown }).tokenHash !== tokenHash) return;
+      if ((JSON.parse(text.replace(/^\ufeff/, '')) as { tokenHash?: unknown }).tokenHash !== tokenHash) return;
     } catch {
       // Not a keys file at all: no link's keys to keep, so it goes.
     }
@@ -453,6 +462,11 @@ export class HomeLink {
       let r: Record<string, unknown>;
       try {
         r = await this.door('answers', { tokenHash: k.tokenHash, id, after });
+        // Not the door's answer (a host's page that read as JSON): a stumble of the server's, not the home PC's silence.
+        if (!Array.isArray(r.parts) || typeof r.gone !== 'boolean') {
+          if (++faults < 8) continue;
+          throw new HomeSaid(NOT_THE_DOOR, 'unchecked');
+        }
         faults = 0;
       } catch (e) {
         // The server could not be reached, stumbled, or a guard in front of it (a host's flood guard) asked for a
@@ -471,7 +485,7 @@ export class HomeLink {
           n = part.n as number;
         }
         const opened = await openAnswerPart(keys, id, n, part.box);
-        if (!opened) throw new HomeSaid('An answer arrived that this link\'s keys could not open, so it was not shown. Try again; if it keeps happening, remove the link and connect again.');
+        if (!opened) throw new HomeSaid('An answer arrived that this link\'s keys could not open, so it was not shown. Try again in a moment.');
         const cut = n !== after + 1;
         after = n;
         last = this.o.now();
@@ -517,14 +531,20 @@ export class HomeLink {
     return { session: this.session, ...body };
   }
 
-  /** Shuts the opened app at the home PC. Sent and not waited for: it is called as the window closes. */
-  lock(): void {
+  /**
+   * Shuts the opened app at the home PC. Sent and not waited for: it is called as the window closes. `chatId`: a chat
+   * still being answered, which the home PC is asked to stop first (a lock alone does not end a running chat there).
+   */
+  lock(chatId?: string | null): void {
     const k = this.kept;
     const session = this.session;
     this.session = null;
     if (!k || !session) return;
-    void sealRequest({ toHome: unb64url(k.toHome) }, 'lock', { session }, this.o.now())
-      .then(q => this.door('ask', { tokenHash: k.tokenHash, id: q.id, box: q.box }))
+    const toHome = { toHome: unb64url(k.toHome) };
+    const send = (door: string, body: Record<string, unknown>) => sealRequest(toHome, door, body, this.o.now())
+      .then(q => this.door('ask', { tokenHash: k.tokenHash, id: q.id, box: q.box }));
+    void (chatId ? send('stop', { session, id: chatId }).catch(() => undefined) : Promise.resolve())
+      .then(() => send('lock', { session }))
       .catch(() => undefined);
   }
 

@@ -16,7 +16,7 @@ type Fault = { status: number } | null;
  * A desktop already linked to a stand-in home PC: `answer` says what the home PC sends back for each request (its
  * door, its body). `fault` can refuse any call to the server before it is looked at. `sent` keeps every request opened.
  */
-function linkedTo(answer: (door: string, body: Record<string, unknown>) => Part[], options: LinkOptions = {}, fault: (op: string) => Fault = () => null) {
+function linkedTo(answer: (door: string, body: Record<string, unknown>) => Part[], options: LinkOptions = {}, fault: (op: string) => Fault = () => null, swap: (op: string) => Record<string, unknown> | undefined = () => undefined) {
   const toHome = randomBytes(32);
   const toWeb = randomBytes(32);
   const tokenHash = randomBytes(32).toString('hex');
@@ -33,6 +33,8 @@ function linkedTo(answer: (door: string, body: Record<string, unknown>) => Part[
     calls.push({ op, at: Date.now() });
     const f = fault(op);
     if (f) throw Object.assign(new Error(String(f.status)), { status: f.status, data: {} });
+    const swapped = swap(op);
+    if (swapped) return swapped;
     if (op === 'links') return { links: [{ tokenHash, name: 'Stand-in PC', made: '', lastSeen: null, version: '2.2.2' }] };
     if (op === 'remove') return { ok: true };
     if (op === 'ask') {
@@ -83,7 +85,7 @@ test('B6: a device clock ten minutes or more out does not end the linking at onc
   };
   let looks = 0;
   const store = { read: async () => null, write: async () => undefined, remove: async () => undefined };
-  const waiting = new HomeLink(skewed(() => (looks++ < 3 ? { answer: null } : Promise.reject(Object.assign(new Error('404'), { status: 404, data: {} })) as never)), store, { pairEveryMs: 5 });
+  const waiting = new HomeLink(skewed(() => (looks++ < 3 ? { answer: null } : Promise.reject(Object.assign(new Error('404'), { status: 404, data: { error: 'No such code is waiting: it has run out, or was used.' } })) as never)), store, { pairEveryMs: 5 });
   await waiting.newWebCode();
   await waiting.startPairing('Sam', 'ABCD-EFGH-JKMN-PQRS');
   await assert.rejects(waiting.awaitPairing(), (e: unknown) => e instanceof HomeSaid && /clock/i.test(e.message) && looks > 3);
@@ -148,4 +150,83 @@ test('B13: Connect does not remove a link the server still lists without asking 
   assert.deepEqual(removed, [], 'nothing removed without asking');
   await link.newWebCode({ replace: true });
   assert.deepEqual(removed, [listed], 'removed once the person said so');
+});
+
+// ---- The audit's P2s on the window's side ----
+
+test('S3-27: Remove answered by something that is not the door\'s "ok" (a web host\'s page) keeps the keys and says so', async () => {
+  const { link, store } = linkedTo(opened(() => []), {}, () => null, op => (op === 'remove' ? { page: 'host' } : undefined));
+  await link.load();
+  const before = store.text;
+  await assert.rejects(link.remove(), (e: unknown) => e instanceof HomeSaid && /server/.test(e.message));
+  assert.equal(store.text, before, 'the keys are still here');
+  assert.equal(link.linked, true);
+});
+
+test('S3-32: a keys file with a byte-order mark in front still works', async () => {
+  const { link, store } = linkedTo(opened(() => []));
+  store.text = `\ufeff${store.text}`;
+  const loaded = await link.load();
+  assert.ok(loaded.home, `said instead: ${loaded.note}`);
+});
+
+test('S3-55: "answers" answered by something that is not the door\'s (a web host\'s page) blames the server, not the home PC', async () => {
+  const { link } = linkedTo(opened(() => [{ n: 0, event: 'result', data: { name: 'Stand-in PC', locked: false, models: [] }, done: true }]), {}, () => null,
+    op => (op === 'answers' ? { page: 'host' } : undefined));
+  await link.load();
+  await assert.rejects(link.request('hello', {}), (e: unknown) => e instanceof HomeSaid && e.code !== 'silent' && /server/.test(e.message) && !/home PC did not answer/.test(e.message));
+});
+
+test('S3-57: a 404 at "pairing" that is not the door\'s own (a host\'s page) does not end the linking as "the codes ran out"', async () => {
+  let looks = 0;
+  const stop = new AbortController();
+  const door: Door = async op => {
+    if (op === 'links') return { links: [] };
+    if (op === 'open') return { ok: true, expires: new Date(Date.now() + 600_000).toISOString() };
+    if (op === 'pairing') {
+      if (++looks >= 4) stop.abort();
+      throw Object.assign(new Error('The server answered with an error (404).'), { status: 404, data: {} });
+    }
+    return { ok: true };
+  };
+  const link = new HomeLink(door, { read: async () => null, write: async () => undefined, remove: async () => undefined }, { pairEveryMs: 5 });
+  await link.newWebCode();
+  await link.startPairing('Sam', 'ABCD-EFGH-JKMN-PQRS');
+  await assert.rejects(link.awaitPairing(stop.signal), (e: unknown) => (e as Error).name === 'AbortError');
+  assert.ok(looks >= 4, 'it kept looking');
+});
+
+test('S3-58: Cancel pressed while the linking is being opened leaves no linking on the server', async () => {
+  const confirms: unknown[] = [];
+  let link: HomeLink;
+  const door: Door = async (op, body) => {
+    if (op === 'links') return { links: [] };
+    if (op === 'open') {
+      await link.cancelPairing();
+      return { ok: true, expires: new Date(Date.now() + 600_000).toISOString() };
+    }
+    if (op === 'confirm') confirms.push(body);
+    return { ok: true };
+  };
+  link = new HomeLink(door, { read: async () => null, write: async () => undefined, remove: async () => undefined });
+  await link.newWebCode();
+  await assert.rejects(link.startPairing('Sam', 'ABCD-EFGH-JKMN-PQRS'), (e: unknown) => (e as Error).name === 'AbortError');
+  assert.equal(confirms.length, 1, 'the opened linking was refused on the server');
+  assert.equal((confirms[0] as { ok: unknown }).ok, false);
+});
+
+test('spec item 12: Lock with a chat running asks the home PC to stop that chat, then locks', async () => {
+  const { link, sent } = linkedTo(opened(() => []));
+  await link.load();
+  await link.unlock();
+  link.lock('abcdefghijklmnop');
+  for (let i = 0; i < 50 && sent.length < 3; i++) await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(sent.map(s => s.door), ['unlock', 'stop', 'lock']);
+  assert.equal(sent[1].body.id, 'abcdefghijklmnop');
+});
+
+test('UI: an answer the keys cannot open no longer tells the person to remove a good link', async () => {
+  const { link } = linkedTo(opened(() => []), {}, () => null, op => (op === 'answers' ? { parts: [{ n: 0, box: 'A'.repeat(60), done: true }], taken: true, gone: false } : undefined));
+  await link.load();
+  await assert.rejects(link.request('hello', {}), (e: unknown) => e instanceof HomeSaid && !/remove the link/i.test(e.message));
 });

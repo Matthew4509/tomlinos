@@ -22,7 +22,7 @@ export const APPS = {
   mail: { id: 'mail', title: 'Mail', icon: 'mail', size: [1120, 680], minSize: [520, 360], start: true, single: true },
   mailcompose: { id: 'mailcompose', title: 'New message', icon: 'mail', size: [720, 560], minSize: [420, 360] },
   chat: { id: 'chat', title: 'Chat', icon: 'chat', size: [460, 600], minSize: [320, 360], start: true, single: true },
-  tomlin: { id: 'tomlin', title: 'Tomlin - connect to local LLM network', icon: 'homelink', size: [560, 640], minSize: [340, 380], start: true, single: true, preview: 'Coming soon: still being tested.' },
+  tomlin: { id: 'tomlin', title: 'Tomlin - connect to local LLM network', icon: 'homelink', size: [560, 640], minSize: [340, 380], start: true, single: true, preview: 'Switched off on purpose: linking a PC at home to a website carries real risk.' },
   panel: { id: 'panel', title: 'Panel', icon: 'panel', size: [1180, 720], minSize: [640, 420], start: true, single: true },
   reader: { id: 'reader', title: 'Reader', icon: 'book', size: [1100, 720], minSize: [360, 380], start: true, single: true },
   appmanager: { id: 'appmanager', title: 'Application manager', icon: 'app', size: [860, 580], minSize: [380, 340], start: true, single: true },

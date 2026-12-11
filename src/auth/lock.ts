@@ -219,6 +219,14 @@ export class LockScreen {
     return this.previewing;
   }
 
+  /**
+   * The desktop is locked, or a screensaver is showing that asks for the PIN when woken: not a plain screensaver, nor a
+   * Preview. Read after `lockChanged` has fired (in a microtask), once the screensaver is drawn.
+   */
+  get locks(): boolean {
+    return !this.previewing && (this.serverLocked || this.phase === 'prompt' || (this.phase === 'saver' && this.saverLocks));
+  }
+
   /** The server said the session is locked (a request got 423): show the lock screen at once. */
   lockedByServer(): void {
     if (this.phase === 'prompt') return;

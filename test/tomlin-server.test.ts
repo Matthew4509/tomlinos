@@ -439,3 +439,78 @@ test('ending a link: removed in the browser the home PC gets 401; "bye" from the
   assert.deepEqual((await web('owner', 'links', {})).json.links, []);
   assert.equal((await poll(two.token)).status, 401);
 });
+
+// ---- The audit's P2s on the server's side ----
+
+test('S1-05: a linking dated further ahead than a code lasts (the clock was put back) has run out', { skip: noPhp }, async () => {
+  forgetTries();
+  const c = await codeKeys(newCode());
+  const { ask } = await webAsk(c, 'Sam at example.com');
+  assert.equal((await web('owner', 'open', { v: 1, pairId: c.pairId, ask })).status, 200);
+  const file = join(data, 'tomlin', 'pairings.json');
+  const all = JSON.parse(readFileSync(file, 'utf8'));
+  all[c.pairId].expires += 86_400;
+  writeFileSync(file, JSON.stringify(all));
+  assert.equal((await web('owner', 'pairing', { pairId: c.pairId })).status, 404);
+});
+
+test('S1-10: after "bye" for a link not yet confirmed, the browser is not handed that answer', { skip: noPhp }, async () => {
+  forgetTries();
+  const code = newCode();
+  const c = await codeKeys(code);
+  const { ask } = await webAsk(c, 'Sam at example.com');
+  assert.equal((await web('owner', 'open', { v: 1, pairId: c.pairId, ask })).status, 200);
+  const s = specCodeKeys(code);
+  const got = await home('pair-ask', { v: 1, pairId: s.pairId });
+  const made = specAnswer(s, got.json.ask, { id: 'home-id-0002', name: 'Workshop PC' })!;
+  assert.equal((await home('pair-answer', { v: 1, pairId: s.pairId, answer: made.answer })).status, 200);
+  assert.equal((await home('bye', { v: 1, token: made.keys.token })).status, 200);
+  assert.equal((await web('owner', 'pairing', { pairId: c.pairId })).status, 404);
+  assert.equal((await web('owner', 'confirm', { pairId: c.pairId, ok: true })).status, 404);
+});
+
+test('S1-11: a request dated far ahead (the clock was put back) is dropped, not kept for ever', { skip: noPhp }, async () => {
+  const { keys } = await linked();
+  const tokenHash = keys.tokenHash;
+  const q = await sealRequest(keys, 'status', {});
+  assert.equal((await web('owner', 'ask', { tokenHash, id: q.id, box: q.box })).status, 200);
+  const file = join(data, 'tomlin', `box-${tokenHash}.json`);
+  const kept = JSON.parse(readFileSync(file, 'utf8'));
+  kept.requests[q.id].at += 86_400;
+  writeFileSync(file, JSON.stringify(kept));
+  assert.equal((await web('owner', 'answers', { tokenHash, id: q.id, after: -1 })).json.gone, true);
+  assert.equal((await web('owner', 'remove', { tokenHash })).status, 200);
+});
+
+test('S2-19: the home PC of a switched-off account is told so (403, not 401: the keys are kept), and let in again once it is on', { skip: noPhp }, async () => {
+  const { token, keys } = await linked('sam');
+  const file = join(data, 'accounts', 'users.json');
+  const users = JSON.parse(readFileSync(file, 'utf8'));
+  const id = Object.keys(users).find(k => users[k].name === 'sam')!;
+  users[id].disabled = true;
+  writeFileSync(file, JSON.stringify(users));
+  try {
+    const off = await home('poll', { v: 1, token, name: 'Workshop PC', version: '2.1.18', wait: 0 });
+    assert.equal(off.status, 403);
+    assert.match(off.json.error, /switched off/);
+  } finally {
+    const again = JSON.parse(readFileSync(file, 'utf8'));
+    again[id].disabled = false;
+    writeFileSync(file, JSON.stringify(again));
+  }
+  assert.equal((await home('poll', { v: 1, token, name: 'Workshop PC', version: '2.1.18', wait: 0 })).status, 200);
+  assert.equal((await web('sam', 'remove', { tokenHash: keys.tokenHash })).status, 200);
+});
+
+test('S2-22: a request refused because twenty are waiting does not use up the hour\'s count', { skip: noPhp }, async () => {
+  const { keys } = await linked();
+  const tokenHash = keys.tokenHash;
+  const box = (len: number, start: string) => start + 'A'.repeat(len - start.length);
+  const idOf = (i: number) => `full${String(i).padStart(4, '0')}`.repeat(2);
+  for (let i = 0; i < 20; i++) assert.equal((await web('owner', 'ask', { tokenHash, id: idOf(i), box: box(60, idOf(i)) })).status, 200);
+  for (let i = 20; i < 25; i++) assert.equal((await web('owner', 'ask', { tokenHash, id: idOf(i), box: box(60, idOf(i)) })).status, 429);
+  const rates = JSON.parse(readFileSync(join(data, 'accounts', 'rates.json'), 'utf8'));
+  const counted = Object.entries<number[]>(rates).filter(([k]) => k.startsWith('tomlin:')).reduce((n, [, v]) => n + v.length, 0);
+  assert.equal(counted, 20);
+  assert.equal((await web('owner', 'remove', { tokenHash })).status, 200);
+});

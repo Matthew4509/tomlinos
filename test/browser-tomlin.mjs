@@ -464,7 +464,7 @@ await step('the dark theme: still readable', async () => {
   await closeApp();
 });
 
-await step('not let in to test it: greyed in Start with "Coming soon", and it does not open', async () => {
+await step('not let in to test it: greyed in Start with the reason, and it does not open', async () => {
   await page.goto(BASE);
   await page.locator('#desktop .item').first().waitFor({ timeout: 20000 });
   await page.locator('.start-btn').click();
@@ -472,7 +472,7 @@ await step('not let in to test it: greyed in Start with "Coming soon", and it do
   const item = page.locator('.start-item-preview', { hasText: TITLE }).first();
   await item.waitFor();
   eq(await item.getAttribute('aria-disabled'), 'true', 'marked as not available');
-  ok((await item.innerText()).includes('Coming soon'), 'says why');
+  ok((await item.innerText()).includes('Switched off on purpose'), 'says why');
   ok(Number(await item.evaluate(el => getComputedStyle(el).opacity)) < 1, 'greyed out');
   await item.click({ force: true });
   await page.waitForTimeout(400);
