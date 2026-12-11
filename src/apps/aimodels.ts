@@ -138,7 +138,8 @@ export const aiModelsApp: AppDef = {
         if (!row || mine.some(x => x.repo === m.repo)) return;
         await save(list => [...list.filter(x => x.repo !== row.repo), row], `${m.name} was added. Choose it in Chat › Agents.`);
       }, signal);
-      const why = !m.lib ? 'TOMLIN OS\'s engine has no program for this kind of model, so it cannot start here.' : builtIn ? 'This is one of the built-in models already.' : '';
+      const why = m.unreadable ? 'Its details could not be read from Hugging Face (offline?), so it cannot be added now. Search again to retry.'
+        : !m.lib ? 'TOMLIN OS\'s engine has no program for this kind of model, so it cannot start here.' : builtIn ? 'This is one of the built-in models already.' : '';
       return h('div', { class: 'aim-row', role: 'listitem' },
         h('div', { class: 'aim-main' },
           h('strong', {}, m.name),
