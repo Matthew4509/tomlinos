@@ -43,7 +43,7 @@ test('SET-P0-1 (variant): a picture chosen in one tab after another tab chose a 
   assert.deepEqual(saved.wallpaper, { kind: 'picture', path: '/Pictures/Sunset.png' });
 });
 
-test('SET-P1-1: a tab that changed a setting back to what it read still keeps it over another tab\'s change', { todo: 'P1' }, async () => {
+test('SET-P1-1: a tab that changed a setting back to what it read still keeps it over another tab\'s change', async () => {
   const { a, b } = twoTabs();
   const sa = new Session(a);
   const sb = new Session(b);
