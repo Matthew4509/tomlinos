@@ -29,7 +29,7 @@ test('every package the CodeMirror and ProseMirror lockfiles bundle is credited 
   }
 });
 
-test('AB-P1-2: About credits Composer\'s autoloader, which ships in server/vendor/composer', { todo: 'P1' }, () => {
+test('AB-P1-2: About credits Composer\'s autoloader, which ships in server/vendor/composer', () => {
   assert.ok(readdirSync(join(root, 'server', 'vendor', 'composer')).includes('ClassLoader.php'));
   const about = readFileSync(join(root, 'src', 'apps', 'about.ts'), 'utf8') + vendor('claude-php-LICENSES.txt');
   assert.ok(/Composer/i.test(about.replace(/composer\.lock|Composer packages/gi, '')), 'Composer (MIT, Nils Adermann and Jordi Boggiano) is not named');

@@ -49,7 +49,7 @@ export const CREDITS: Credit[] = [
   {
     name: 'Claude library for PHP, with Guzzle',
     what: "Connects Chat › Agents to Claude with a person's own API key. It runs on the server; none of it reaches the browser.",
-    author: 'Anthropic (the official library); Guzzle by Michael Dowling and contributors; helper packages by their authors',
+    author: "Anthropic (the official library); Guzzle by Michael Dowling and contributors; helper packages by their authors; Composer's class loader by Nils Adermann and Jordi Boggiano",
     licence: 'MIT (one helper package carries an Apache-2.0 licence file)',
     home: 'https://github.com/anthropics/anthropic-sdk-php',
     packages: 'vendor/claude-php-packages.json',
