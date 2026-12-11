@@ -19,7 +19,7 @@ test('a look-alike host is shown in its xn-- form, and only the first URL= line 
   assert.equal(linkTarget('javascript:alert(1)\nURL=https://ok.example')?.hostname, 'ok.example');
 });
 
-test('LK-P1-2: a user name before the host ("https://www.bank.com@evil.example") is not shown in the full address', { todo: 'P1' }, () => {
+test('LK-P1-2: a user name before the host ("https://www.bank.com@evil.example") is not shown in the full address', () => {
   const url = linkTarget('URL=https://www.bank.com@evil.example/')!;
   assert.equal(url.hostname, 'evil.example');
   assert.ok(!url.href.includes('bank.com'), `the second line reads ${url.href}`);

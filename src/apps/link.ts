@@ -18,10 +18,19 @@ export function webAddress(text: string): URL | null {
   }
 }
 
-/** The address in a .url file ("URL=" line), or a bare address on its own. */
+/**
+ * The address in a .url file ("URL=" line), or a bare address on its own. A user name or password before the host is
+ * taken off: in "https://www.bank.com@evil.example" the bank's name is only a user name, there to make the full line
+ * look like the bank's own address, and it is neither shown nor sent.
+ */
 export function linkTarget(text: string): URL | null {
   const line = /^\s*URL\s*=\s*(.+?)\s*$/im.exec(text);
-  return webAddress(line ? line[1] : text.split(/\r?\n/)[0] ?? '');
+  const url = webAddress(line ? line[1] : text.split(/\r?\n/)[0] ?? '');
+  if (url) {
+    url.username = '';
+    url.password = '';
+  }
+  return url;
 }
 
 export function openInNewTab(url: URL): void {
