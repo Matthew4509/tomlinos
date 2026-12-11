@@ -218,7 +218,17 @@ try {
                     api_fail(429, sprintf('Too many wrong tries. Wait %s, then try again, or use "Email me an unlock link".', wait_words($wait)), ['wait' => $wait, 'held' => true]);
                 }
             }
-            $user = auth_find_user(auth_users($dataDir), $name);
+            try {
+                $users = auth_users($dataDir);
+            } catch (AuthFileUnreadable $busy) {
+                // The server could not read its own people file, so no password was checked: the try charged above is
+                // given back (the answer is still "could not read its files") rather than counted as a wrong one.
+                if (!$linked) {
+                    auth_throttle_refund($dataDir, $ip, $charged);
+                }
+                throw $busy;
+            }
+            $user = auth_find_user($users, $name);
             // The same slow check runs for a name that does not exist, so the time taken does not tell which half was wrong.
             $ok = $user ? password_verify($password, $user['hash']) : (auth_hash_password($password) === '');
             // A switched-off account answers the same whether the password was right or not (after the same slow check), so

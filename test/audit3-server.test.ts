@@ -621,7 +621,7 @@ test('SRV3-P2-1: once 2,000 other addresses have tried linking, nobody can link 
   }
 });
 
-test('SRV3-P2-2: a sign-in answered "could not read its files" (people file held) still counts as a wrong try', { skip: noPhp || noWin, todo: 'P2' }, async () => {
+test('SRV3-P2-2: a sign-in answered "could not read its files" (people file held) still counts as a wrong try', { skip: noPhp || noWin }, async () => {
   forgetTries();
   const release = await hold(join(A, 'users.json'), 'None');
   try {
