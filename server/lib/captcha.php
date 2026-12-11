@@ -133,12 +133,12 @@ function captcha_cut(array $points): array
     return $pieces;
 }
 
-/** One piece as an SVG polyline, each point nudged by up to half a unit. */
+/** One piece as an SVG path of straight steps, each point nudged by up to half a unit. */
 function captcha_line(array $points, string $colour, float $width): string
 {
-    $text = implode(' ', array_map(static fn (array $p): string => sprintf('%.1f,%.1f', $p[0] + random_int(-5, 5) / 10, $p[1] + random_int(-5, 5) / 10), $points));
+    $text = 'M' . implode(' L', array_map(static fn (array $p): string => sprintf('%.1f %.1f', $p[0] + random_int(-5, 5) / 10, $p[1] + random_int(-5, 5) / 10), $points));
 
-    return sprintf('<polyline points="%s" fill="none" stroke="%s" stroke-width="%.1f" stroke-linecap="round" stroke-linejoin="round"/>', $text, $colour, $width);
+    return sprintf('<path d="%s" fill="none" stroke="%s" stroke-width="%.1f" stroke-linecap="round" stroke-linejoin="round"/>', $text, $colour, $width);
 }
 
 /** A new picture for this address: its id and SVG. The answer is kept only as a hash. */
