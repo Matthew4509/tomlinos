@@ -7,8 +7,74 @@
 // program keeps them or drops them, and the card is still a plain vCard.
 import { copiesInOrder, escapeValue, foldLine, idFromText, isQuotedPrintable, readLines, splitParts, unescapeValue, uniqueIds, writeLine, type ContentLine, type Copy } from './lines.ts';
 
+/**
+ * The file with its folded lines joined, before it is split into lines. A quoted-printable value goes on after an "="
+ * at a line's end; any other folded line starts with a space, which a vCard 2.1 card keeps in the value ("hello" +
+ * " world") and later versions drop. Pieces are joined once per line: joining each onto a growing line made a value
+ * with many soft line breaks take seconds.
+ */
+function unfold(text: string): string {
+  const lines: string[] = [];
+  let pieces: string[] = [];
+  let qp = false;
+  let keepSpace = false;
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const end = pieces.length ? pieces[pieces.length - 1] : '';
+    if (pieces.length && qp && end.endsWith('=')) {
+      pieces[pieces.length - 1] = end.slice(0, -1);
+      pieces.push(line);
+    } else if (pieces.length && (line.startsWith(' ') || line.startsWith('\t'))) pieces.push(keepSpace ? line : line.slice(1));
+    else {
+      if (pieces.length) lines.push(pieces.join(''));
+      pieces = [line];
+      qp = isQuotedPrintable(line);
+      if (/^BEGIN:VCARD\s*$/i.test(line)) keepSpace = false;
+      else if (/^VERSION:\s*2\.1\s*$/i.test(line)) keepSpace = true;
+    }
+  }
+  if (pieces.length) lines.push(pieces.join(''));
+  return lines.join('\n');
+}
+
+/**
+ * A line folded for a vCard 2.1 card: just before a space (which the 2.1 reader keeps), never inside a word; a line
+ * with no space to fold at stays long. A quoted-printable line folds its own way.
+ */
+function fold21(line: string): string {
+  if (isQuotedPrintable(line) || line.length <= 75) return foldLine(line);
+  const parts: string[] = [];
+  let rest = line;
+  while (rest.length > 75) {
+    const cut = rest.lastIndexOf(' ', 75);
+    if (cut <= 0) break;
+    parts.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  parts.push(rest);
+  return parts.join('\r\n');
+}
+
+/** A text value given in base64 (ENCODING=b in 3.0, ENCODING=BASE64 in 2.1), read in its CHARSET (UTF-8 if none). */
+function base64Text(value: string, charset: string | undefined): string | null {
+  try {
+    const bin = atob(value.replace(/\s+/g, ''));
+    const bytes = Uint8Array.from(bin, ch => ch.charCodeAt(0));
+    let decoder: TextDecoder;
+    try {
+      decoder = new TextDecoder(charset || 'utf-8');
+    } catch {
+      decoder = new TextDecoder('utf-8');
+    }
+    return decoder.decode(bytes).replace(/\r\n?/g, '\n');
+  } catch {
+    return null;
+  }
+}
+
 /** A line's value as text: a quoted-printable one (old phones: =C3=BC for ü) decoded in its CHARSET (UTF-8 if none). */
 function valueText(line: ContentLine): string {
+  // Only the fields shown here are decoded from base64; a photo stays as it is.
+  if (FIELD_OF[line.name] && /^(b|base64)$/i.test(line.params.ENCODING ?? '')) return base64Text(line.value, line.params.CHARSET) ?? line.value;
   if (!isQuotedPrintable(line.raw)) return line.value;
   const bytes: number[] = [];
   for (let i = 0; i < line.value.length; i++) {
@@ -42,7 +108,7 @@ export interface Contact {
   phones: string[];
   emails: string[];
   address: string;
-  /** YYYY-MM-DD or '' */
+  /** YYYY-MM-DD, --MM-DD for a birthday given without a year, or '' */
   birthday: string;
   notes: string;
   /** The card's own first and family names (its N line), when it says which is which; otherwise absent. */
@@ -143,7 +209,7 @@ function freshFor(version: string): Fresh {
   if (version !== '2.1') return (name, parts, sep = ';') => writeLine(name, parts.map(escapeValue).join(sep));
   return (name, parts, sep = ';') => {
     const text = parts.map(p => (sep === ';' && parts.length > 1 ? p.replace(/;/g, '\\;') : p)).join(sep);
-    return /^[\x20-\x7e]*$/.test(text) ? writeLine(name, text) : foldLine(`${name};CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:${quotedPrintable(text)}`);
+    return /^[\x20-\x7e]*$/.test(text) ? fold21(`${name}:${text}`) : foldLine(`${name};CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:${quotedPrintable(text)}`);
   };
 }
 
@@ -161,13 +227,13 @@ function adrParts(address: string, was: string[] | undefined): string[] {
 }
 
 /** A list's lines: an unchanged number or address on its own line (keeping its type), a new one written fresh. */
-function listLines(c: Contact, field: ListField, name: string, fresh: Fresh): string[] {
+function listLines(c: Contact, field: ListField, name: string, fresh: Fresh, fold: (line: string) => string): string[] {
   const left = [...(c.keep?.listed[field] ?? [])];
   const lines = c[field].map(value => {
     const at = left.findIndex(l => l.value === value);
-    return at < 0 ? fresh(name, [value]) : foldLine(left.splice(at, 1)[0].raw);
+    return at < 0 ? fresh(name, [value]) : fold(left.splice(at, 1)[0].raw);
   });
-  return [...lines, ...(c.keep?.unlisted[field].map(foldLine) ?? [])];
+  return [...lines, ...(c.keep?.unlisted[field].map(fold) ?? [])];
 }
 
 export function parseVcf(text: string): Contact[] {
@@ -184,7 +250,20 @@ function readVcf(text: string): { contacts: Contact[]; unread: string[][] } {
   let keep: CardKeep | null = null;
   let raw: string[] = [];
   let nameFromN = '';
-  for (const line of readLines(text)) {
+  // How deep inside a card given within this one (a vCard 2.1 AGENT: the person's assistant) the reader is: its lines
+  // are kept as they were, and it is not read as a person of its own.
+  let inner = 0;
+  let last = '';
+  for (const line of readLines(unfold(text))) {
+    const after = last;
+    last = line.name;
+    if (cur && keep && (inner || (after === 'AGENT' && line.name === 'BEGIN' && line.value.trim().toUpperCase() === 'VCARD'))) {
+      raw.push(line.raw);
+      keep.lines.push(line.raw);
+      if (line.name === 'BEGIN' && line.value.trim().toUpperCase() === 'VCARD') inner++;
+      else if (line.name === 'END' && line.value.trim().toUpperCase() === 'VCARD') inner--;
+      continue;
+    }
     if (line.name === 'BEGIN' && line.value.toUpperCase() === 'VCARD') {
       if (cur) unread.push(['BEGIN:VCARD', ...raw]);
       cur = emptyContact();
@@ -226,7 +305,8 @@ function readVcf(text: string): { contacts: Contact[]; unread: string[][] } {
       // A list split on unescaped commas; a card may have more than one CATEGORIES line.
       else if (line.name === 'CATEGORIES') cur.groups = cleanGroups([...cur.groups, ...value.split(/(?<!\\),/).map(unescapeValue)]);
       else if (line.name === FAVOURITE) cur.favourite = /^\s*(1|true|yes)\s*$/i.test(value);
-      else if (line.name === 'TEL') addTo(cur, keep, 'phones', v.trim().slice(0, 60), line.raw);
+      // A vCard 4.0 number may be a link (tel:+1-555-0100): the number is shown.
+      else if (line.name === 'TEL') addTo(cur, keep, 'phones', v.trim().replace(/^tel:/i, '').slice(0, 60), line.raw);
       else if (line.name === 'EMAIL') addTo(cur, keep, 'emails', v.trim().slice(0, 200), line.raw);
       else if (line.name === 'ADR' && !cur.address) {
         keep.adr = splitParts(value);
@@ -234,7 +314,10 @@ function readVcf(text: string): { contacts: Contact[]; unread: string[][] } {
       }
       else if (line.name === 'BDAY') {
         const m = /^(\d{4})-?(\d{2})-?(\d{2})/.exec(value);
+        // A vCard 4.0 birthday without a year (--0415 or --04-15) is kept as --04-15.
+        const noYear = /^--(\d{2})-?(\d{2})(?!\d)/.exec(value.trim());
         if (m) cur.birthday = `${m[1]}-${m[2]}-${m[3]}`;
+        else if (noYear) cur.birthday = `--${noYear[1]}-${noYear[2]}`;
       } else if (line.name === 'NOTE') cur.notes = v.slice(0, 20000);
       else if (!field) keep.lines.push(line.raw);
     }
@@ -252,7 +335,9 @@ export function writeVcf(contacts: Contact[], previous?: string | null): string 
   for (const c of copiesInOrder(contacts)) {
     const k = c.keep;
     // Unchanged here: the file's own lines for that field. Changed (or a card made here): written fresh.
-    const kept = (f: Field): string[] | null => (k && k.raw[f]?.length && k.was[f] === valueOf(c, f) ? k.raw[f]!.map(foldLine) : null);
+    // A 2.1 card's lines are folded as 2.1 reads them back (see unfold).
+    const fold = k?.version === '2.1' ? fold21 : foldLine;
+    const kept = (f: Field): string[] | null => (k && k.raw[f]?.length && k.was[f] === valueOf(c, f) ? k.raw[f]!.map(fold) : null);
     const fresh = freshFor(k?.version || '3.0');
     out.push('BEGIN:VCARD', `VERSION:${k?.version || '3.0'}`, writeLine('UID', k?.uid || c.uid));
     // A card whose file gave no name (a company's card, or one with only a note) is shown under a name worked out
@@ -265,13 +350,13 @@ export function writeVcf(contacts: Contact[], previous?: string | null): string 
     out.push(...(kept('description') ?? (c.description ? [fresh(DESCRIPTION, [c.description])] : [])));
     out.push(...(kept('groups') ?? (c.groups.length ? [fresh('CATEGORIES', c.groups, ',')] : [])));
     out.push(...(kept('favourite') ?? (c.favourite ? [`${FAVOURITE}:1`] : [])));
-    out.push(...(kept('phones') ?? listLines(c, 'phones', 'TEL', fresh)));
-    out.push(...(kept('emails') ?? listLines(c, 'emails', 'EMAIL', fresh)));
+    out.push(...(kept('phones') ?? listLines(c, 'phones', 'TEL', fresh, fold)));
+    out.push(...(kept('emails') ?? listLines(c, 'emails', 'EMAIL', fresh, fold)));
     // Only the first address is shown here: a changed one replaces it, and any others stay.
-    out.push(...(kept('address') ?? [...(c.address ? [fresh('ADR', adrParts(c.address, k?.adr))] : []), ...(k?.raw.address?.slice(1).map(foldLine) ?? [])]));
+    out.push(...(kept('address') ?? [...(c.address ? [fresh('ADR', adrParts(c.address, k?.adr))] : []), ...(k?.raw.address?.slice(1).map(fold) ?? [])]));
     out.push(...(kept('birthday') ?? (c.birthday ? [`BDAY:${c.birthday}`] : [])));
     out.push(...(kept('notes') ?? (c.notes ? [fresh('NOTE', [c.notes])] : [])));
-    for (const raw of k?.lines ?? []) out.push(foldLine(raw));
+    for (const raw of k?.lines ?? []) out.push(fold(raw));
     out.push('END:VCARD');
   }
   for (const fragment of typeof previous === 'string' ? readVcf(previous).unread : []) out.push(...fragment.map(foldLine));

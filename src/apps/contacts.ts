@@ -27,6 +27,14 @@ type FormField = 'name' | 'description' | 'org' | 'title' | 'groups' | 'favourit
 export type FormValues = Record<FormField, string>;
 const FORM_FIELDS: FormField[] = ['name', 'description', 'org', 'title', 'groups', 'favourite', 'phones', 'emails', 'address', 'birthday', 'notes'];
 
+/** A birthday in words: with its year, or day and month only for one given without a year (--04-15). */
+export function birthdayText(birthday: string): string {
+  const noYear = /^--(\d{2})-(\d{2})$/.exec(birthday);
+  const when = new Date(noYear ? `2000-${noYear[1]}-${noYear[2]}T12:00` : `${birthday}T12:00`);
+  if (Number.isNaN(when.getTime())) return birthday;
+  return when.toLocaleDateString(undefined, noYear ? { day: 'numeric', month: 'long' } : { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
 /**
  * What the form shows for a contact when it opens: the name without the spaces round it, and a birthday the date box
  * cannot hold (no year, not a real day) as an empty box, which Save leaves alone unless a date is put in.
@@ -341,7 +349,7 @@ export const contactsApp: AppDef = {
           ...row('Phone', p.phones),
           ...row('Email', p.emails),
           ...row('Address', p.address ? [p.address] : []),
-          ...row('Birthday', p.birthday ? [new Date(p.birthday + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })] : []),
+          ...row('Birthday', p.birthday ? [birthdayText(p.birthday)] : []),
           ...row('Notes', p.notes ? [p.notes] : [])),
         h('div', { class: 'row-buttons' }, edit, star),
       );

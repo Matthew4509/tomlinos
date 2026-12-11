@@ -120,7 +120,7 @@ test('CAL3-P1-5: two Contacts windows each adding a phone number to one person k
   assert.deepEqual([...saved.phones].sort(), ['0100', '0200', '0300']);
 });
 
-test('CAL3-P1-6: a vCard 2.1 AGENT card inside a card keeps the outer person and the lines after it', { todo: 'P1' }, () => {
+test('CAL3-P1-6: a vCard 2.1 AGENT card inside a card keeps the outer person and the lines after it', () => {
   const people = parseVcf(['BEGIN:VCARD', 'VERSION:2.1', 'FN:Outer Person', 'AGENT:', 'BEGIN:VCARD', 'FN:Assistant', 'END:VCARD', 'TEL:0100', 'END:VCARD', ''].join('\r\n'));
   assert.ok(people.some(p => p.name === 'Outer Person' && p.phones.includes('0100')), JSON.stringify(people.map(p => [p.name, p.phones])));
 });
