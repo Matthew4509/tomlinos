@@ -1,7 +1,7 @@
 // A picture's width and height, read from its first bytes, before anything decodes it. A small file can declare
 // an enormous picture (a 2 KB PNG of 60,000 x 60,000 pixels needs 14 GB to decode) and crash the tab; the apps that
 // show or edit pictures check this first and refuse with a reason.
-// Knows PNG, GIF, JPEG, WebP and BMP; anything else answers null (the browser's own limits then apply).
+// Knows PNG, GIF, JPEG, WebP, BMP and ICO; anything else answers null (the browser's own limits then apply).
 
 export interface ImageSize {
   width: number;
@@ -21,9 +21,8 @@ export function imageSize(b: Uint8Array): ImageSize | null {
   if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) {
     return { width: u32be(b, 16), height: u32be(b, 20) };
   }
-  if (b.length >= 10 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) {
-    return { width: u16le(b, 6), height: u16le(b, 8) };
-  }
+  if (b.length >= 10 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return gifSize(b);
+  if (b.length >= 22 && b[0] === 0 && b[1] === 0 && (b[2] === 1 || b[2] === 2) && b[3] === 0 && u16le(b, 4) > 0) return icoSize(b);
   if (b.length >= 26 && b[0] === 0x42 && b[1] === 0x4d) {
     // The header's own length at 14 says which layout follows: 12 is the old OS/2 one with 16-bit sizes at 18 and
     // 20; 40 or more has 32-bit sizes at 18 and 22 (a negative height means the rows run top-down).
@@ -68,6 +67,51 @@ export function imageSize(b: Uint8Array): ImageSize | null {
     return null;
   }
   return null;
+}
+
+/**
+ * A GIF's size is its "screen", but browsers grow the picture to fit the first frame when that frame is bigger, so a
+ * 1 x 1 screen can hold a 20,000 x 20,000 frame. The blocks are walked to the first frame and the larger size kept.
+ */
+function gifSize(b: Uint8Array): ImageSize {
+  let width = u16le(b, 6);
+  let height = u16le(b, 8);
+  let i = 13;
+  if (b[10] & 0x80) i += 3 * (1 << ((b[10] & 7) + 1));
+  const skipBlocks = () => {
+    while (i < b.length && b[i] !== 0) i += b[i] + 1;
+    i++;
+  };
+  while (i < b.length) {
+    if (b[i] === 0x21) {
+      i += 2;
+      skipBlocks();
+    } else if (b[i] === 0x2c && i + 9 < b.length) {
+      width = Math.max(width, u16le(b, i + 1) + u16le(b, i + 5));
+      height = Math.max(height, u16le(b, i + 3) + u16le(b, i + 7));
+      break;
+    } else break;
+  }
+  return { width, height };
+}
+
+/** An icon file holds several pictures, each a PNG or a bare bitmap; the biggest of them counts. */
+function icoSize(b: Uint8Array): ImageSize | null {
+  let best: ImageSize | null = null;
+  const count = Math.min(u16le(b, 4), 256);
+  for (let n = 0; n < count && 6 + 16 * n + 16 <= b.length; n++) {
+    const e = 6 + 16 * n;
+    const at = (b[e + 12] | (b[e + 13] << 8) | (b[e + 14] << 16) | (b[e + 15] << 24)) >>> 0;
+    let size: ImageSize = { width: b[e] || 256, height: b[e + 1] || 256 };
+    if (at + 24 <= b.length && b[at] === 0x89 && b[at + 1] === 0x50 && b[at + 2] === 0x4e && b[at + 3] === 0x47) {
+      size = { width: u32be(b, at + 16), height: u32be(b, at + 20) };
+    } else if (at + 12 <= b.length && i32le(b, at) >= 40) {
+      // A bare bitmap's height counts its see-through mask too, so it is twice the picture's.
+      size = { width: Math.abs(i32le(b, at + 4)), height: Math.abs(i32le(b, at + 8)) / 2 };
+    }
+    if (!best || size.width * size.height > best.width * best.height) best = size;
+  }
+  return best;
 }
 
 /** Why a picture of this size is refused, or null when it may be decoded. */

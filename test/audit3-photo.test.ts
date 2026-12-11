@@ -53,7 +53,7 @@ function gif(sw: number, sh: number, frames: Array<[number, number]>): Uint8Arra
 // PHO3-P1-1: imagesize.ts:23-25 reads a GIF's size from its logical screen only. Chrome grows the picture to the first
 // frame's own size, so a 1 x 1 screen holding a 20,000 x 20,000 frame passes the 50-million-pixel check: Pictures
 // showed it (400 million pixels) and Photo Editor decoded all of it (1.6 GB) before refusing it. [ran in Chrome]
-test('PHO3-P1-1 a GIF whose frame is bigger than its 1 x 1 screen is refused from its header like any huge picture', { todo: 'P1' }, () => {
+test('PHO3-P1-1 a GIF whose frame is bigger than its 1 x 1 screen is refused from its header like any huge picture', () => {
   const g = gif(1, 1, [[20000, 20000]]);
   assert.ok(pictureTooBig(g), `read as ${JSON.stringify(imageSize(g))}`);
 });
