@@ -73,9 +73,17 @@ function rate_take_counted(string $dataDir, string $userId, string $bucket, int 
         $all = auth_read_mendable($path, []);
         $now = time();
         $key = $bucket . ':' . $userId;
-        // A time dated ahead (a clock that ran fast once) counts as now, so it can never hold a person for a year.
+        // A time dated ahead (a clock that ran fast once) counts as now, so it can never hold a person for a year. It is
+        // written back as now even when this use is refused: kept as it was, it would count as now again at every
+        // look, and hold the person an hour at a time until the clock caught up.
+        $ahead = array_filter((array) ($all[$key] ?? []), static fn ($t) => is_int($t) && $t > $now) !== [];
         $uses = array_values(array_filter(array_map(static fn ($t) => is_int($t) ? min($t, $now) : $t, (array) ($all[$key] ?? [])), static fn ($t) => is_int($t) && $now - $t < $window));
         if (count($uses) >= $max) {
+            if ($ahead) {
+                $all[$key] = $uses;
+                auth_write_json($path, $all);
+            }
+
             return max(1, $window - ($now - min($uses)));
         }
         $uses[] = $now;

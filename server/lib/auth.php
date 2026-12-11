@@ -600,16 +600,27 @@ function auth_throttle_ip(string $ip): string
  * The sign-in brakes file, in the shape the brakes need: each address a list of times, each name a count, a last try
  * and maybe a hold's end. Any entry of another shape (a hand edit, an old version, a sync tool) is left out rather than
  * read: one bad line must never stop every sign-in for everyone. A damaged file is set aside (auth_read_mendable).
+ * A time dated ahead (booked while the server's clock ran fast) counts as now, and a hold never ends later than the
+ * longest hold its count has reached, counted from the last try: such a hold lasts the hold, not until the clock
+ * catches up. $ahead says whether anything was dated ahead (auth_throttle_wait then writes the file back corrected).
  */
-function auth_read_throttle(string $path): array
+function auth_read_throttle(string $path, ?bool &$ahead = null): array
 {
     $t = auth_read_mendable($path, []);
+    $now = time();
+    $ahead = false;
     $clean = ['ip' => [], 'name' => []];
     foreach (is_array($t['ip'] ?? null) ? $t['ip'] : [] as $ip => $times) {
         if (!is_array($times)) {
             continue;
         }
         $times = array_values(array_filter($times, static fn ($at) => is_int($at)));
+        foreach ($times as $i => $at) {
+            if ($at > $now) {
+                $times[$i] = $now;
+                $ahead = true;
+            }
+        }
         if ($times) {
             $clean['ip'][(string) $ip] = $times;
         }
@@ -618,9 +629,12 @@ function auth_read_throttle(string $path): array
         if (!is_array($n) || !is_int($n['count'] ?? null) || !is_int($n['last'] ?? null)) {
             continue;
         }
-        $entry = ['count' => $n['count'], 'last' => $n['last']];
+        $entry = ['count' => $n['count'], 'last' => min($n['last'], $now)];
         if (is_int($n['until'] ?? null)) {
-            $entry['until'] = $n['until'];
+            $entry['until'] = min($n['until'], $entry['last'] + auth_brake_longest($n['count']));
+        }
+        if ($entry['last'] !== $n['last'] || ($entry['until'] ?? null) !== ($n['until'] ?? null)) {
+            $ahead = true;
         }
         $clean['name'][(string) $key] = $entry;
     }
@@ -634,7 +648,19 @@ function auth_throttle_wait(string $dataDir, string $ip, string $name): int
         return 0;
     }
     $ip = auth_throttle_ip($ip);
-    $t = auth_read_throttle(auth_dir($dataDir) . '/throttle.json');
+    $path = auth_dir($dataDir) . '/throttle.json';
+    $t = auth_read_throttle($path, $ahead);
+    if ($ahead) {
+        // Written back corrected, so a hold dated ahead runs out from now instead of starting again at every look.
+        $t = auth_locked($dataDir, static function () use ($path): array {
+            $t = auth_read_throttle($path, $ahead);
+            if ($ahead) {
+                auth_write_json($path, $t);
+            }
+
+            return $t;
+        });
+    }
     $now = time();
     $wait = 0;
     $ipFails = array_filter($t['ip'][$ip] ?? [], static fn ($at) => $now - $at < 900);
@@ -1178,6 +1204,16 @@ function auth_brake_hold(int $count): int
     }
 
     return 3600 * min(AUTH_BRAKE_MAX_HOURS, 2 ** intdiv($count - AUTH_BRAKE_FIRST, AUTH_BRAKE_BETWEEN));
+}
+
+/** The longest hold a name's count has reached so far (0 before the first hold): no hold of it can run longer. */
+function auth_brake_longest(int $count): int
+{
+    if ($count < AUTH_BRAKE_FIRST) {
+        return 0;
+    }
+
+    return 3600 * min(AUTH_BRAKE_MAX_HOURS, 2 ** min(30, intdiv($count - AUTH_BRAKE_FIRST, AUTH_BRAKE_BETWEEN)));
 }
 
 /** An address the owner listed in config.php (trusted_ips): never held, never asked for the picture. */
