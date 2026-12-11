@@ -195,7 +195,7 @@ test('TOO3-P0-5b: cat does not print a remembered mailbox password from the Syst
   assert.ok(!out.includes('remembered-mailbox-password'), 'cat printed the saved password');
 });
 
-test('TOO3-P1-3: rm * leaves dot files alone, as bash does (it binned .env with the rest)', { todo: 'P1' }, async () => {
+test('TOO3-P1-3: rm * leaves dot files alone, as bash does (it binned .env with the rest)', async () => {
   const { fs, run, binned } = desktop();
   await fs.writeText('/Documents/a.txt', 'a');
   await fs.writeText('/Documents/.env', 'keep');
@@ -204,7 +204,7 @@ test('TOO3-P1-3: rm * leaves dot files alone, as bash does (it binned .env with 
   assert.deepEqual(binned.flat(), ['/Documents/a.txt']);
 });
 
-test('TOO3-P1-4: rm R* touches only names that start with a capital R, as bash does (it binned report-old.txt too)', { todo: 'P1' }, async () => {
+test('TOO3-P1-4: rm R* touches only names that start with a capital R, as bash does (it binned report-old.txt too)', async () => {
   const { fs, run, binned } = desktop();
   await fs.writeText('/Documents/Report.txt', 'a');
   await fs.writeText('/Documents/report-old.txt', 'b');
@@ -212,7 +212,7 @@ test('TOO3-P1-4: rm R* touches only names that start with a capital R, as bash d
   assert.deepEqual(binned.flat(), ['/Documents/Report.txt']);
 });
 
-test('TOO3-P1-5: && ; and | are refused, not taken as file names (rm -f old.txt && ls binned a file called "ls")', { todo: 'P1' }, async () => {
+test('TOO3-P1-5: && ; and | are refused, not taken as file names (rm -f old.txt && ls binned a file called "ls")', async () => {
   const { fs, run, binned } = desktop();
   await fs.writeText('/Documents/old.txt', 'a');
   await fs.writeText('/Documents/ls', 'keep me');
@@ -221,7 +221,7 @@ test('TOO3-P1-5: && ; and | are refused, not taken as file names (rm -f old.txt 
   assert.ok(!binned.flat().includes('/Documents/ls'), `binned ${JSON.stringify(binned)}`);
 });
 
-test('TOO3-P1-6: mv to a name the desktop refuses leaves the file where it was (it was moved, then left under its old name)', { todo: 'P1' }, async () => {
+test('TOO3-P1-6: mv to a name the desktop refuses leaves the file where it was (it was moved, then left under its old name)', async () => {
   const { fs, run } = desktop();
   await fs.writeText('/Documents/a.txt', 'a');
   await fs.mkdir('/Documents/b');

@@ -92,7 +92,7 @@ test('holds: a settings read refused by the server (503) is never taken as "none
   assert.equal(await fs0.readText(SESSION_PATH), REAL);
 });
 
-test('SHL3-P1-1: an app from the App Store whose id has a digit stays pinned to Start after a reload', { todo: 'P1' }, async () => {
+test('SHL3-P1-1: an app from the App Store whose id has a digit stays pinned to Start after a reload', async () => {
   // Store ids are /^[a-z][a-z0-9]{1,30}$/ (server/lib/appstore.php, src/shell/installed.ts); session.ts keeps only /^[a-z]{1,32}$/.
   const fs = await withSettings(REAL);
   const s = new Session(fs);
@@ -105,7 +105,7 @@ test('SHL3-P1-1: an app from the App Store whose id has a digit stays pinned to 
   assert.deepEqual(again.data.pinned, ['mail', 'sheet', 'write', 'tetris2']);
 });
 
-test('SHL3-P1-2: an app pinned in one tab and another pinned in a second tab are both pinned after a reload', { todo: 'P1' }, async () => {
+test('SHL3-P1-2: an app pinned in one tab and another pinned in a second tab are both pinned after a reload', async () => {
   const store = new MemoryStore();
   const a = new FileSystem(store);
   await a.ensureFolder('/System', { hidden: true });
@@ -125,7 +125,7 @@ test('SHL3-P1-2: an app pinned in one tab and another pinned in a second tab are
   assert.ok(fresh.data.pinned!.includes('calendar') && fresh.data.pinned!.includes('contacts'), `pinned now: ${JSON.stringify(fresh.data.pinned)}`);
 });
 
-test('SHL3-P1-3: a setting this version does not know (written by a newer version) survives a change made here', { todo: 'P1' }, async () => {
+test('SHL3-P1-3: a setting this version does not know (written by a newer version) survives a change made here', async () => {
   const fs = await withSettings(JSON.stringify({ ...JSON.parse(REAL), taskbarSide: 'left' }));
   const s = new Session(fs);
   await s.load();

@@ -200,7 +200,8 @@ export function readTar(b: Uint8Array): ArchiveEntry[] {
     longName = null;
     const parts = safeParts(raw);
     if (parts.length === 0) continue;
-    if (type === '5') entries.push({ parts, folder: true, size: 0, read: async () => new Uint8Array() });
+    // Old tar programs wrote a folder as an ordinary entry (type 0 or none) whose name ends in "/": a folder too.
+    if (type === '5' || ((type === '0' || type === '7') && /[\/\\]$/.test(raw))) entries.push({ parts, folder: true, size: 0, read: async () => new Uint8Array() });
     else if (type === '0' || type === '7') {
       total += size;
       if (total > MAX_TOTAL) throw new ArchiveError('This archive unpacks to more than 500 MB, which is more than this opener will unpack.');

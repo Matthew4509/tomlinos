@@ -207,14 +207,71 @@ export function parseSession(raw: unknown): SessionData {
   }
 
   if (Array.isArray(raw.pinned)) {
-    session.pinned = [...new Set(raw.pinned.filter((id): id is string => typeof id === 'string' && /^[a-z]{1,32}$/.test(id)))].slice(0, 40);
+    // App ids: the desktop's own (letters) and the App Store's, which may hold digits after the first letter (tetris2).
+    session.pinned = [...new Set(raw.pinned.filter((id): id is string => typeof id === 'string' && /^[a-z][a-z0-9]{0,31}$/.test(id)))].slice(0, 40);
   }
   if (typeof raw.aiHistoryDays === 'number' && AI_HISTORY_CHOICES.includes(raw.aiHistoryDays)) session.aiHistoryDays = raw.aiHistoryDays;
   return session;
 }
 
+/**
+ * The pinned apps to write when this page changed them: as this page has them, unless another tab or device changed
+ * them since this page read them; then theirs, less the apps unpinned here, plus the apps pinned here, so both tabs'
+ * pins are kept. (`base` null: this page started from the starting set, so what it took away is not known: its list.)
+ */
+function mergePinned(base: string[] | null, mine: string[] | null, theirs: string[] | null): string[] | null {
+  if (!base || !mine || !theirs || JSON.stringify(theirs) === JSON.stringify(base)) return mine;
+  const added = mine.filter(id => !base.includes(id));
+  const kept = theirs.filter(id => mine.includes(id) || !base.includes(id));
+  return [...kept, ...added.filter(id => !kept.includes(id))].slice(0, 40);
+}
+
 export class Session {
-  data: SessionData = defaultSession();
+  /** The settings as they are now, unwatched: what is read and written here. */
+  private raw: SessionData = defaultSession();
+  /** The same settings, watched: a setting given a new value through it is noted in `changedHere`, even if later set back. */
+  private watched: SessionData = this.watch(this.raw);
+  /**
+   * Settings (as Session.parts names them: "theme", "lock.idle", or "lock" for the whole group) given a new value here
+   * since they were last written. Without this, one changed and then changed back to what this page read (Glass, then
+   * Standard again) looked unchanged, and another tab's choice (Dark) was kept over the person's last click.
+   */
+  private changedHere = new Set<string>();
+
+  get data(): SessionData {
+    return this.watched;
+  }
+
+  set data(value: SessionData) {
+    this.raw = value;
+    this.watched = this.watch(value);
+  }
+
+  /** The settings, with each top-level setting and each field of a group noted in `changedHere` when given a new value. */
+  private watch(data: SessionData): SessionData {
+    const changed = () => this.changedHere;
+    const groups = new Map<object, object>();
+    const note = (target: Record<string, unknown>, key: string | symbol, value: unknown, name: string) => {
+      if (typeof key === 'string' && JSON.stringify(target[key]) !== JSON.stringify(value)) changed().add(name);
+    };
+    const group = (name: string, inner: Record<string, unknown>) =>
+      new Proxy(inner, {
+        set: (t, k, v) => (note(t, k, v, `${name}.${String(k)}`), Reflect.set(t, k, v)),
+        deleteProperty: (t, k) => (typeof k === 'string' && k in t && changed().add(`${name}.${k}`), Reflect.deleteProperty(t, k)),
+      });
+    return new Proxy(data as unknown as Record<string, unknown>, {
+      get: (t, k) => {
+        const v = t[k as string];
+        if (typeof k !== 'string' || k === 'wallpaper' || !isObject(v)) return v;
+        // One watcher per group object, so data.icons === data.icons.
+        if (!groups.has(v)) groups.set(v, group(k, v));
+        return groups.get(v);
+      },
+      set: (t, k, v) => (note(t, k, v, String(k)), Reflect.set(t, k, v)),
+      deleteProperty: (t, k) => (typeof k === 'string' && k in t && changed().add(k), Reflect.deleteProperty(t, k)),
+    }) as unknown as SessionData;
+  }
+
   private fs: FileSystem;
   private timer = 0;
   private waiting = false;
@@ -233,6 +290,7 @@ export class Session {
 
   async load(): Promise<void> {
     this.data = defaultSession();
+    this.changedHere.clear();
     this.unread = null;
     try {
       // A damaged file starts from the defaults too; the next save keeps it under another name first (setAside).
@@ -242,7 +300,7 @@ export class Session {
       // reach, say): the defaults for this page only, never saved over the person's real settings.
       if (!(error instanceof FsError) && !(error instanceof SyntaxError)) this.unread = error;
     }
-    this.base = Session.parts(this.data);
+    this.base = Session.parts(this.raw);
     this.loaded = true;
   }
 
@@ -313,13 +371,27 @@ export class Session {
    */
   private async write(): Promise<void> {
     await this.fs.ensureFolder('/System', { hidden: true });
+    const given = [...this.changedHere];
+    this.changedHere.clear();
+    try {
+      await this.writeOver(given);
+    } catch (error) {
+      for (const k of given) this.changedHere.add(k);
+      throw error;
+    }
+  }
+
+  private async writeOver(given: string[]): Promise<void> {
     const done = await changeFile(this.fs, SESSION_PATH, async () => {
-      const now = Session.parts(this.data);
-      // Changed here, or (a field of a group) taken away here: an icon's place forgotten, a folder's view dropped.
-      const mine = [...new Set([...Object.keys(now), ...Object.keys(this.base)])].filter(k => now[k] !== this.base[k]);
+      const now = Session.parts(this.raw);
+      const keys = [...new Set([...Object.keys(now), ...Object.keys(this.base)])];
+      // Changed here, or (a field of a group) taken away here: an icon's place forgotten, a folder's view dropped; or
+      // given a new value here and then set back to what was read (see `changedHere`): the person's last choice is this one.
+      const mine = keys.filter(k => now[k] !== this.base[k] || given.some(g => g === k || k.startsWith(g + '.')));
       if (!mine.length) return { id: '', text: null, result: null };
       const entry = await this.fs.stat(SESSION_PATH);
       let theirs: SessionData = defaultSession();
+      const unknown: Record<string, unknown> = {};
       if (entry) {
         const text = await this.fs.readText(SESSION_PATH);
         let raw: unknown;
@@ -330,12 +402,19 @@ export class Session {
         }
         // Damaged (cut short, or not settings at all): kept under another name first, and the person told, so the
         // theme, picture, pinned apps and lock settings in it are never written over by the defaults.
-        if (isObject(raw)) theirs = parseSession(raw);
-        else await this.setAside(text);
+        if (isObject(raw)) {
+          theirs = parseSession(raw);
+          // Settings this version does not know (written by a newer one) are kept as they are.
+          for (const [k, v] of Object.entries(raw)) if (!(k in theirs)) unknown[k] = v;
+        } else await this.setAside(text);
       }
-      const merged: Record<string, unknown> = { ...theirs };
+      const merged: Record<string, unknown> = { ...unknown, ...theirs };
       for (const k of mine) {
         const dot = k.indexOf('.');
+        if (k === 'pinned') {
+          merged.pinned = mergePinned(JSON.parse(this.base.pinned ?? 'null'), JSON.parse(now.pinned), theirs.pinned);
+          continue;
+        }
         if (dot < 0) {
           merged[k] = JSON.parse(now[k]);
           continue;
@@ -346,12 +425,18 @@ export class Session {
         else delete fields[field];
         merged[group] = fields;
       }
-      return { id: entry?.id ?? '', text: JSON.stringify(merged), result: { mine, now } };
+      const pinned = JSON.stringify(merged.pinned);
+      return { id: entry?.id ?? '', text: JSON.stringify(merged), result: { mine, now, pinned } };
     }, { hidden: true });
     if (!done) return;
     for (const k of done.mine) {
       if (k in done.now) this.base[k] = done.now[k];
       else delete this.base[k];
+    }
+    // The pinned apps written may hold another tab's too: shown here as well, and the base for the next change.
+    if (done.mine.includes('pinned') && done.pinned !== done.now.pinned) {
+      this.raw.pinned = JSON.parse(done.pinned);
+      this.base.pinned = done.pinned;
     }
   }
 
@@ -375,14 +460,14 @@ export class Session {
     } catch {
       return;
     }
-    const now = Session.parts(this.data);
+    const now = Session.parts(this.raw);
     const theirs = Session.parts(saved);
-    const record = this.data as unknown as Record<string, unknown>;
+    const record = this.raw as unknown as Record<string, unknown>;
     for (const k of Object.keys(theirs)) {
       if (!(k.startsWith('bin.') || k === 'aiHistoryDays')) continue;
       if (now[k] !== this.base[k]) continue; // changed here, not yet saved: this page's choice stands
       if (k === 'aiHistoryDays') record.aiHistoryDays = saved.aiHistoryDays;
-      else (this.data.bin as unknown as Record<string, unknown>)[k.slice(4)] = (saved.bin as unknown as Record<string, unknown>)[k.slice(4)];
+      else (this.raw.bin as unknown as Record<string, unknown>)[k.slice(4)] = (saved.bin as unknown as Record<string, unknown>)[k.slice(4)];
       this.base[k] = theirs[k];
     }
   }

@@ -140,7 +140,7 @@ test('FIL3-P1-8: a damaged Recycle Bin list is not written over: items binned be
   assert.equal(old?.from, '/Documents/Letters/old.txt', 'the next delete wrote a new list holding only new.txt: old.txt now restores to Documents as "origin unknown"');
 });
 
-test('FIL3-P1-9: a delete whose bin list could not be saved does not say "Could not delete" while the file is in the bin', { todo: 'P1' }, async () => {
+test('FIL3-P1-9: a delete whose bin list could not be saved does not say "Could not delete" while the file is in the bin', async () => {
   const mem = new MemoryStore();
   let refuseList = false;
   const store = {
@@ -163,7 +163,7 @@ test('FIL3-P1-9: a delete whose bin list could not be saved does not say "Could 
   assert.ok(!said.some(s => s.startsWith('Could not delete')), `told "${said.join(' | ')}", while the bin holds ${inBin.join(', ')} (its old place is lost)`);
 });
 
-test('FIL3-P1-10: the automatic clearing never deletes an item binned minutes ago on a device whose clock was behind', { todo: 'P1' }, async () => {
+test('FIL3-P1-10: the automatic clearing never deletes an item binned minutes ago on a device whose clock was behind', async () => {
   const fs = new FileSystem(new MemoryStore());
   const bin = new RecycleBin(fs);
   await fs.ensureFolder('/Documents');
@@ -200,7 +200,7 @@ function tarHeader(name: string, size: number, type: string): Uint8Array {
   return h;
 }
 
-test('FIL3-P1-11: an old-style tar folder (type 0, name ending "/") is a folder, not an empty file named after it', { todo: 'P1' }, async () => {
+test('FIL3-P1-11: an old-style tar folder (type 0, name ending "/") is a folder, not an empty file named after it', async () => {
   const body = new TextEncoder().encode('hello');
   const block = new Uint8Array(512);
   block.set(body);

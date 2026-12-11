@@ -4,7 +4,7 @@
 // pretend Debian machine that lives in this page's memory, for learning; it is labelled as pretend everywhere.
 // Pure of the page: output comes back as lines, so the unit tests can drive a whole session.
 import type { FileSystem, Entry } from '../../fs/fs.ts';
-import { baseName, joinPath, nameKey, parentPath, splitPath } from '../../fs/names.ts';
+import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath } from '../../fs/names.ts';
 import { formatSize } from '../../core/format.ts';
 import { copyReason, destinationReason } from '../../shell/actions.ts';
 
@@ -66,10 +66,13 @@ export const COMMANDS: Array<[string, string]> = [
   ['history, clear, date, whoami, hostname, uname -a, exit', ''],
 ];
 
-/** "*.txt", "report?.pdf" -> a case-insensitive whole-name pattern. */
-export function globToRegex(glob: string): RegExp {
+/**
+ * "*.txt", "report?.pdf" -> a whole-name pattern. Case-insensitive by default (find -name); the shell's own wildcards
+ * pass ignoreCase false, so rm R* touches only names that start with a capital R, as in bash.
+ */
+export function globToRegex(glob: string, ignoreCase = true): RegExp {
   const body = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
-  return new RegExp(`^${body}$`, 'i');
+  return new RegExp(`^${body}$`, ignoreCase ? 'i' : '');
 }
 const hasGlob = (s: string) => /[*?]/.test(s);
 
@@ -146,6 +149,57 @@ export function findRedirect(line: string): { before: string; path: string; appe
   const target = splitWordsQuoted(line.slice(at + 1));
   if (target.length !== 1 || !target[0].text) return null;
   return { before: line.slice(0, start - 1), path: target[0].text, append };
+}
+
+/** One pipeline of a command line (commands joined by |), and how it follows the one before (; && or ||). */
+export interface Pipeline {
+  after: ';' | '&&' | '||';
+  stages: string[];
+}
+
+/**
+ * Splits a command line at ; && || and |, outside quotes and backslash escapes, as bash does. A lone & (run in the
+ * background) is refused: this shell runs one thing at a time. Null when a command is missing (a | at the end, say).
+ */
+export function splitPipelines(line: string): Pipeline[] | null {
+  const out: Pipeline[] = [];
+  let stages: string[] = [];
+  let after: Pipeline['after'] = ';';
+  let start = 0;
+  let quote: string | null = null;
+  const cut = (i: number) => {
+    stages.push(line.slice(start, i).trim());
+  };
+  const end = (next: Pipeline['after']) => {
+    out.push({ after, stages });
+    stages = [];
+    after = next;
+  };
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote) {
+      if (c === quote) quote = null;
+      else if (c === '\\' && quote === '"') i++;
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === '\\') i++;
+    else if (c === ';' || c === '|' || c === '&') {
+      const two = line[i + 1] === c && c !== ';';
+      if (c === '&' && !two) throw new Fail('bash: & (run in the background) is not supported here: this terminal runs one thing at a time.');
+      cut(i);
+      if (c === '|' && !two) {
+        start = i + 1;
+        continue;
+      }
+      end(c === ';' ? ';' : c === '&' ? '&&' : '||');
+      if (two) i++;
+      start = i + 1;
+    }
+  }
+  cut(line.length);
+  // A ; at the very end is allowed, as in bash; any other empty command is not.
+  if (stages.length === 1 && stages[0] === '' && after === ';' && out.length) return out.some(p => p.stages.some(x => !x)) ? null : out;
+  out.push({ after, stages });
+  return out.some(p => p.stages.some(x => !x)) ? null : out;
 }
 
 /** The words alone. */
@@ -251,30 +305,63 @@ export class TerminalShell {
   }
 
   /**
-   * Expands *.txt style words against the folder they point into. A pattern matching nothing stays as typed, and so
-   * does one that was quoted or escaped (a Word marked literal).
+   * Expands wildcard words (*.txt, and a wildcard in a folder part too, as in Doc* followed by /x.txt) against the
+   * folders they point into, one part of the path at a time. A pattern matching nothing stays as typed, and so does
+   * one that was quoted or escaped (a Word marked literal), and an option (-r), unless `names` says every word is a
+   * name (the words after --).
    */
-  private async expand(words: Array<string | Word>): Promise<string[]> {
+  private async expand(words: Array<string | Word>, names = false): Promise<string[]> {
     const out: string[] = [];
     for (const word of words) {
       const w = typeof word === 'string' ? word : word.text;
-      if ((typeof word !== 'string' && word.literal) || !hasGlob(w.slice(w.lastIndexOf('/') + 1)) || w.startsWith('-')) {
+      if ((typeof word !== 'string' && word.literal) || !hasGlob(w) || (!names && w.startsWith('-'))) {
         out.push(w);
         continue;
       }
-      const slash = w.lastIndexOf('/');
-      const dirArg = slash >= 0 ? w.slice(0, slash) || '/' : '.';
-      const re = globToRegex(w.slice(slash + 1));
-      let names: string[] = [];
-      try {
-        names = (await this.machine.fs.list(this.resolve(dirArg))).map(e => e.name).filter(n => re.test(n)).sort((a, b) => a.localeCompare(b));
-      } catch {
-        // No such folder: leave the word as typed, the command will say so.
-      }
-      if (!names.length) out.push(w);
-      else for (const n of names) out.push(slash >= 0 ? `${w.slice(0, slash)}/${n}` : n);
+      const found = (await this.globPath(w)).sort((a, b) => a.localeCompare(b));
+      if (!found.length) out.push(w);
+      else out.push(...found);
     }
     return out;
+  }
+
+  /** The paths, as typed (relative stays relative), that a word with wildcards in any of its parts matches. */
+  private async globPath(w: string): Promise<string[]> {
+    const parts = w.split('/');
+    // Each partial path as it will be shown, starting from "" (relative) or "/" (absolute).
+    let shown: string[] = [w.startsWith('/') ? '/' : ''];
+    for (const [i, part] of parts.entries()) {
+      if (i === 0 && part === '' && w.startsWith('/')) continue;
+      const last = i === parts.length - 1;
+      if (!hasGlob(part)) {
+        shown = shown.map(p => (p === '' ? part : p.endsWith('/') ? p + part : `${p}/${part}`));
+        continue;
+      }
+      const re = globToRegex(part, false);
+      // As in bash, a wildcard does not match a name that starts with a dot (.env) unless the pattern does too.
+      const dots = part.startsWith('.');
+      const next: string[] = [];
+      for (const p of shown) {
+        let entries: Entry[] = [];
+        try {
+          entries = await this.machine.fs.list(this.resolve(p === '' ? '.' : p));
+        } catch {
+          continue; // No such folder: nothing here matches.
+        }
+        for (const e of entries) {
+          if (!re.test(e.name) || (!dots && e.name.startsWith('.'))) continue;
+          if (!last && e.kind !== 'folder') continue;
+          next.push(p === '' ? e.name : p.endsWith('/') ? p + e.name : `${p}/${e.name}`);
+        }
+      }
+      shown = next;
+      if (!shown.length) return [];
+    }
+    // Parts after the last wildcard were added as typed: only the paths that are there count (bash does the same).
+    if (hasGlob(parts[parts.length - 1])) return shown;
+    const there: string[] = [];
+    for (const p of shown) if (await this.stat(this.resolve(p))) there.push(p);
+    return there;
   }
 
   /** Runs one typed line. */
@@ -290,12 +377,57 @@ export class TerminalShell {
     this.history.push(line);
     if (this.history.length > 500) this.history.shift();
     this.lastYield = Date.now();
+    let list: Pipeline[] | null;
     try {
-      return await this.dispatch(line);
+      list = splitPipelines(line);
     } catch (error) {
-      if (error instanceof Fail) return error.message.split('\n').map((text, i): Line => ({ text, kind: i ? 'dim' : 'err' }));
-      return [{ text: error instanceof Error ? error.message : String(error), kind: 'err' }];
+      return this.said(error);
     }
+    if (!list) return [{ text: 'bash: syntax error: a command is missing next to ; && || or |', kind: 'err' }];
+    // ; runs the next pipeline anyway, && only when the last one went well, || only when it did not. Inside a pipeline,
+    // what each command prints is the text the next one reads when it is given no file (cat, head, tail, wc, grep).
+    const out: Line[] = [];
+    let ok = true;
+    for (const p of list) {
+      if ((p.after === '&&' && !ok) || (p.after === '||' && ok)) continue;
+      ok = true;
+      this.stdin = null;
+      for (const [i, stage] of p.stages.entries()) {
+        let said: Line[];
+        try {
+          said = await this.dispatch(stage);
+          ok = !said.some(l => l.kind === 'err');
+        } catch (error) {
+          said = this.said(error);
+          ok = false;
+        }
+        // One push per line: a spread of a quarter of a million lines overflows the call stack.
+        if (i === p.stages.length - 1) for (const l of said) out.push(l);
+        else {
+          for (const l of said) if (l.kind === 'err') out.push(l);
+          this.stdin = said.filter(l => l.kind !== 'err').map(l => l.text + '\n').join('');
+        }
+        // A question asked (a password for ssh, say) takes the next typed line: nothing after it runs now.
+        if (this.pending) break;
+      }
+      this.stdin = null;
+      if (this.pending) break;
+    }
+    return out;
+  }
+
+  /** What a command that failed says. */
+  private said(error: unknown): Line[] {
+    if (error instanceof Fail) return error.message.split('\n').map((text, i): Line => ({ text, kind: i ? 'dim' : 'err' }));
+    return [{ text: error instanceof Error ? error.message : String(error), kind: 'err' }];
+  }
+
+  /** The text piped in from the command before (cmd | grep x), or null when there is none. */
+  private stdin: string | null = null;
+
+  /** Piped text as lines, the way a file's are read. */
+  private stdinLines(): string[] {
+    return (this.stdin ?? '').replace(/\n$/, '').split('\n');
   }
 
   private async dispatch(line: string): Promise<Line[]> {
@@ -305,9 +437,15 @@ export class TerminalShell {
     if (found) line = found.before;
     const [first, ...raw] = splitWordsQuoted(line);
     const cmd = first.text;
-    const args = cmd === 'find' || cmd === 'grep' || cmd === 'echo' ? raw.map(w => w.text) : await this.expand(raw);
+    // "--" ends the options, as in every Debian command: rm -- -odd removes a file called -odd.
+    const dashes = cmd === 'echo' ? -1 : raw.findIndex(w => w.text === '--' && !w.literal);
+    const named = dashes >= 0 ? raw.slice(dashes + 1) : [];
+    const words = dashes >= 0 ? raw.slice(0, dashes) : raw;
+    const args = cmd === 'find' || cmd === 'grep' || cmd === 'echo' ? words.map(w => w.text) : await this.expand(words);
     const flags = new Set(args.filter(a => /^-[a-zA-Z]+$/.test(a)).flatMap(a => [...a.slice(1)]));
-    const plain = args.filter(a => !/^-[a-zA-Z]+$/.test(a));
+    const after = cmd === 'find' || cmd === 'grep' ? named.map(w => w.text) : await this.expand(named, true);
+    const plain = [...args.filter(a => !/^-[a-zA-Z]+$/.test(a)), ...after];
+    args.push(...after);
     if (cmd === 'rm' && flags.has('i')) throw new Fail('rm: option -i is not supported here: this terminal cannot ask before each item. Leave out -i.');
     if (OPTIONS[cmd] !== undefined) for (const f of flags) if (!OPTIONS[cmd].includes(f)) throw invalidOption(cmd, f);
     const path = redirect ? this.resolve(redirect.path) : '';
@@ -344,6 +482,7 @@ export class TerminalShell {
       case 'dir':
         return this.ls(plain.length ? plain : ['.'], flags);
       case 'cat': {
+        if (!plain.length && this.stdin !== null) return this.stdinLines().map(text => ({ text }));
         if (!plain.length) throw new Fail('cat: which file? (cat notes.txt)');
         const out: Line[] = [];
         // One push per line: spreading a file of 250,000 short lines overflowed the call stack.
@@ -368,6 +507,10 @@ export class TerminalShell {
           else if (a.length > 1 && a.startsWith('-')) throw invalidOption(cmd, a[1]);
           else files.push(a);
         }
+        if (!files.length && this.stdin !== null) {
+          const lines = this.stdinLines();
+          return (cmd === 'head' ? lines.slice(0, n) : n === 0 ? [] : lines.slice(-n)).map(text => ({ text }));
+        }
         if (!files.length) throw new Fail(`${cmd}: which file?`);
         const out: Line[] = [];
         for (const [i, f] of files.entries()) {
@@ -379,15 +522,16 @@ export class TerminalShell {
         return out;
       }
       case 'wc': {
-        if (!plain.length) throw new Fail('wc: which file?');
+        const piped = !plain.length && this.stdin !== null;
+        if (!plain.length && !piped) throw new Fail('wc: which file?');
         // -l, -w and -c pick the columns (lines, words, bytes); none means all three.
         const chosen = ['l', 'w', 'c'].filter(c => flags.has(c));
         const pick = (chosen.length ? chosen : ['l', 'w', 'c']) as Array<'l' | 'w' | 'c'>;
         const totals = { l: 0, w: 0, c: 0 };
-        const row = (n: typeof totals, label: string): Line => ({ text: `${pick.map(c => String(n[c]).padStart(7)).join(' ')} ${label}` });
+        const row = (n: typeof totals, label: string): Line => ({ text: `${pick.map(c => String(n[c]).padStart(7)).join(' ')} ${label}`.trimEnd() });
         const out: Line[] = [];
-        for (const a of plain) {
-          const t = await this.readText(this.resolve(a), a);
+        for (const a of piped ? [''] : plain) {
+          const t = piped ? (this.stdin ?? '') : await this.readText(this.resolve(a), a);
           // Lines are counted by their line ends, as every wc does: "one\ntwo" is 1, and an empty file is 0.
           const n = { l: t.split('\n').length - 1, w: t.split(/\s+/).filter(Boolean).length, c: new TextEncoder().encode(t).length };
           for (const c of pick) totals[c] += n[c];
@@ -583,13 +727,15 @@ export class TerminalShell {
   private async grep(args: string[]): Promise<Line[]> {
     const flags = new Set(args.filter(a => /^-[a-zA-Z]+$/.test(a)).flatMap(a => [...a.slice(1)]));
     const [pattern, ...targets] = args.filter(a => !/^-[a-zA-Z]+$/.test(a));
-    if (pattern === undefined || !targets.length) throw new Fail('grep: usage: grep [-i] [-r] [-n] [-v] [-c] [-l] text file-or-folder…');
+    // Given no file after a |, grep reads what the command before printed.
+    const piped = pattern !== undefined && !targets.length && this.stdin !== null;
+    if (pattern === undefined || (!targets.length && !piped)) throw new Fail('grep: usage: grep [-i] [-r] [-n] [-v] [-c] [-l] text file-or-folder…');
     const fold = flags.has('i');
     const invert = flags.has('v');
     const needle = fold ? pattern.toLowerCase() : pattern;
     const recursive = flags.has('r') || flags.has('R');
     const out: Line[] = [];
-    const files: Array<{ path: string; label: string }> = [];
+    const files: Array<{ path: string; label: string }> = piped ? [{ path: '', label: '(standard input)' }] : [];
     let cut = false;
     for (const t of await this.expand(targets)) {
       const path = this.resolve(t);
@@ -607,7 +753,7 @@ export class TerminalShell {
     for (const f of files) {
       let text: string;
       try {
-        text = await this.readText(f.path, f.label);
+        text = piped ? (this.stdin ?? '') : await this.readText(f.path, f.label);
       } catch {
         continue; // Pictures and other non-text files are skipped, as grep -I does.
       }
@@ -727,6 +873,9 @@ export class TerminalShell {
     if (sources.length > 1) throw new Fail(`${cmd}: target '${destArg}' is not a directory`);
     const src = sources[0].path;
     if (d) throw new Fail(`${cmd}: '${destArg}' already exists (nothing is overwritten here; remove it first)`);
+    // A name the desktop refuses is said before anything moves (mv used to move the file, then fail the rename).
+    const bad = nameProblem(baseName(dest));
+    if (bad) throw new Fail(`${cmd}: cannot ${cmd === 'cp' ? 'copy' : 'move'} '${sources[0].a}' to '${destArg}': ${bad}`);
     if ((await this.stat(parentPath(dest)))?.kind !== 'folder') throw new Fail(`${cmd}: cannot create '${destArg}': No such directory`);
     if (cmd === 'mv' && nameKey(parentPath(src)) === nameKey(parentPath(dest))) {
       await fs.rename(src, baseName(dest));
