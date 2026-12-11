@@ -4,7 +4,8 @@
 // Documents › Books, listed in a hidden index (/System/reader-books.json) with where it came from. Only this window's
 // own frame is answered: the lock screen's Reader gets nothing, so a locked screen shows no saved books.
 import { h, on } from '../core/dom.ts';
-import { cleanName, joinPath, uniqueName } from '../fs/names.ts';
+import { baseName, cleanName, joinPath, splitExtension, uniqueName } from '../fs/names.ts';
+import { extensionOf } from '../shell/filetypes.ts';
 import type { AppDef } from '../shell/types.ts';
 import { changeFile } from '../shell/jsonfile.ts';
 import { APPS } from './catalog.ts';
@@ -14,6 +15,8 @@ export const SHELF_PATH = '/System/reader-books.json';
 /** Where each Gutenberg book was left (chapter, how far through), kept with the person's files, not in the browser. */
 export const PLACES_PATH = '/System/reader-places.json';
 const PLACES_MAX = 500;
+/** The largest book file the Reader opens from the files. */
+const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
 interface SavedBook {
   id: number;
@@ -63,8 +66,15 @@ export const readerApp: AppDef = {
     const { shell, signal } = app;
     const fs = shell.fs;
     app.root.classList.add('reader-app');
+    // A path (a text file or an .epub from the files) is read here and handed to the Reader when it asks.
+    let filePath: string | null = null;
+    let opened = 0;
     // "library" opens the Gutenberg library; "work:<author>:<work>" one book (a store app asks for that, storeapp.ts).
     const queryFor = (a: string | undefined): string => {
+      if (a?.startsWith('/')) {
+        filePath = a;
+        return `?author=file&n=${++opened}`;
+      }
       const book = /^work:([a-z0-9-]{1,80}):([a-z0-9-]{0,80})$/.exec(a ?? '');
       return a === 'library' ? '?author=gutenberg' : book ? `?${new URLSearchParams(book[2] ? { author: book[1], work: book[2] } : { author: book[1] })}` : '';
     };
@@ -112,6 +122,23 @@ export const readerApp: AppDef = {
         throw new Error(`${what} (${path}) is damaged, so it was left as it is and nothing was changed.`);
       }
     }
+    /** The file the window was opened with, as a book: its title, author and plain text. */
+    async function readBookFile(): Promise<{ title: string; author: string; text: string }> {
+      if (!filePath) throw new Error('no file was opened');
+      const entry = await fs.stat(filePath);
+      if (!entry || entry.kind !== 'file') throw new Error('that file is not there any more');
+      if (entry.size > MAX_FILE_BYTES) throw new Error('that file is too big for the Reader');
+      const name = baseName(filePath);
+      const title = splitExtension(name)[0];
+      if (extensionOf(name) === 'epub') {
+        const { epubToText } = await import('./reader-epub.ts');
+        return epubToText(await fs.readFile(filePath), title);
+      }
+      // A saved book is named "Title - Author.txt".
+      const cut = title.lastIndexOf(' - ');
+      return cut > 0 ? { title: title.slice(0, cut), author: title.slice(cut + 3), text: await fs.readText(filePath) } : { title, author: '', text: await fs.readText(filePath) };
+    }
+
     async function readShelf(): Promise<SavedBook[]> {
       return cleanShelf(await readIndex(SHELF_PATH, 'The list of My books'));
     }
@@ -167,6 +194,8 @@ export const readerApp: AppDef = {
         inTurn(() => save((d.book ?? {}) as Record<string, unknown>)).then(() => reply({ ok: true }), fail);
       } else if (d.type === 'reader-shelf') {
         readShelf().then(books => reply({ books: books.map(({ path, ...rest }) => rest) }), fail);
+      } else if (d.type === 'reader-file') {
+        readBookFile().then(book => reply({ book }), fail);
       } else if (d.type === 'reader-load') {
         readShelf().then(async list => {
           const b = list.find(x => x.id === Number(d.id));

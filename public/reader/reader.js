@@ -227,7 +227,7 @@ const prev = () => !lines ? undefined : (page > 0 ? go(page - 1) : piece > 0 ? s
 function openBook(meta, text) {
   const { lines: bookLines, chapters } = parseGutenberg(text);
   const genres = meta.genres ?? [];
-  const a = { id: 'gutenberg', name: meta.author, years: meta.years ? `(${meta.years})` : '', about: `Project Gutenberg eBook #${meta.id}.${genres.length ? ` ${genres.slice(0, 3).join(', ')}.` : ''}` };
+  const a = { id: 'gutenberg', name: meta.author, years: meta.years ? `(${meta.years})` : '', about: meta.about ?? `Project Gutenberg eBook #${meta.id}.${genres.length ? ` ${genres.slice(0, 3).join(', ')}.` : ''}` };
   // Poems and plays keep their lines; everything else is prose, reflowed into paragraphs.
   const prose = !genres.some(g => g === 'Poetry' || g.startsWith('Plays'));
   const w = { id: `pg-${meta.id}`, title: meta.title, chapters, end: bookLines.length, prose };
@@ -438,6 +438,18 @@ async function start() {
   books = library({ h, ui, root, store, openBook, setCollections, setAddress });
   [extras.gutenberg, extras.shelf] = await Promise.all([libraryOpen(), shelf.available()]);
   // A Gutenberg book, the library or My books: ?author=gutenberg&work=pg-1342, ?author=gutenberg, ?author=shelf.
+  // A book file from the person's files (TOMLIN OS opened the Reader with it).
+  if (params.get('author') === 'file') {
+    root.dataset.view = 'home';
+    ui.home.replaceChildren(h('p', { class: 'r-note', text: 'Opening the book...' }));
+    try {
+      const b = await shelf.file();
+      await openBook({ id: 'file', title: b.title, author: b.author, about: 'From your files.' }, b.text);
+    } catch (e) {
+      ui.home.replaceChildren(h('p', { class: 'r-note', text: `Could not open that book: ${e.message}` }));
+    }
+    return;
+  }
   const pg = /^pg-(\d+)$/.exec(params.get('work') ?? '');
   if (params.get('author') === 'gutenberg' && pg && extras.gutenberg) {
     root.dataset.view = 'home';

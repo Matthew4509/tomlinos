@@ -9,7 +9,9 @@ export interface FileType {
   apps: string[];
 }
 
-const TEXT: FileType = { label: 'Text document', icon: 'text', apps: ['editor', 'notepadpro', 'write'] };
+// The Reader is offered last for text: a book saved from it is a .txt in Documents > Books.
+const TEXT: FileType = { label: 'Text document', icon: 'text', apps: ['editor', 'notepadpro', 'write', 'reader'] };
+const EPUB: FileType = { label: 'EPUB book', icon: 'book', apps: ['reader'] };
 const IMAGE: FileType = { label: 'Picture', icon: 'image', apps: ['photos', 'photoedit'] };
 /** OpenRaster: a zip of layers (GIMP, Krita and MyPaint use it). Only Photo Editor reads it; Photos does not list it. */
 const LAYERED: FileType = { label: 'Layered picture', icon: 'image', apps: ['photoedit'] };
@@ -59,6 +61,7 @@ const GROUPS: Array<[FileType, string[]]> = [
   [SUBTITLES, ['vtt', 'srt']],
   [ASM, ['s', 'asm']],
   [PDF, ['pdf']],
+  [EPUB, ['epub']],
   [SHEET, ['sheet', 'csv', 'tsv']],
   // Excel workbooks open in the Spreadsheet (an .xls, Excel's old binary kind, opens to a message saying how to convert it).
   [EXCEL, ['xlsx', 'xlsm', 'xls']],

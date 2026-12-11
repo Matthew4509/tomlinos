@@ -54,14 +54,14 @@ test('an ordinary book: headings found, contents list skipped', () => {
 
 // RD-P1-1: up to three lines before the first heading (a dedication, an epigraph, "Transcriber's note") are dropped
 // without a word: there is no "Opening pages" for them and no chapter starts at line 0.
-test('the lines before the first chapter heading are not lost', { todo: 'P1' }, () => {
+test('the lines before the first chapter heading are not lost', () => {
   const text = `${START}To my dear wife.\n\nCHAPTER I.\n\n${PARA}\nCHAPTER II.\n\n${PARA}${END}`;
   const { chapters } = parseGutenberg(text);
   assert.equal(chapters[0].line, 0, 'the first chapter starts at the top of the book');
 });
 
 // RD-P1-2: a stray END marker above the START marker (seen in hand-made and badly joined files) leaves no book at all.
-test('an END marker above the START marker does not empty the book', { todo: 'P1' }, () => {
+test('an END marker above the START marker does not empty the book', () => {
   const text = '*** END OF THE PROJECT GUTENBERG EBOOK OLD ***\nnotes\n*** START OF THE PROJECT GUTENBERG EBOOK X ***\nThe whole book.\n';
   const { lines } = parseGutenberg(text);
   assert.ok(lines.some((l: string) => l.includes('The whole book')));
@@ -69,12 +69,12 @@ test('an END marker above the START marker does not empty the book', { todo: 'P1
 
 // RD-P1-3: there is no EPUB support anywhere: an .epub in the person's files is "EPUB file" with no app, and the
 // Reader cannot open a file from the files at all (it reads only its own library and Gutenberg).
-test('an .epub opens in the Reader', { todo: 'P1' }, () => {
+test('an .epub opens in the Reader', () => {
   assert.ok(fileTypeOf('Book.epub').apps.includes('reader'));
 });
 
 // RD-P1-4: a book saved from the Reader is a .txt in Documents > Books, but double-clicking it opens Notepad: the Reader
 // is not even offered for it.
-test('a saved book in Documents > Books can be opened in the Reader', { todo: 'P1' }, () => {
+test('a saved book in Documents > Books can be opened in the Reader', () => {
   assert.ok(fileTypeOf('Pride and Prejudice - Jane Austen.txt').apps.includes('reader'));
 });
