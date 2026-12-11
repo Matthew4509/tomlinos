@@ -482,9 +482,8 @@ await step('not let in to test it: greyed in Start with the reason, and it does 
   await page.keyboard.press('Escape');
 });
 
-// Not yet passing: the second person's desktop does not come up in this suite (the step stops waiting for it), so it
-// runs only when asked for with TOMLIN_UNENCRYPTED=1 while that is worked out.
-if (process.env.TOMLIN_UNENCRYPTED === '1') await step('files not encrypted: every start warns, plainly; Continue opens the app; Encrypt my files now opens that form', async () => {
+// Last: it adds a second person and makes the sign-in page the front page.
+await step('files not encrypted: every start warns, plainly; Continue opens the app; Encrypt my files now opens that form', async () => {
   const made = await page.evaluate(([pass]) => fetch('api/auth.php?op=user-create', {
     method: 'POST', credentials: 'same-origin', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: 'robin', display: 'Robin', next: 'pebble-orchard-candle-44', password: pass }),
@@ -507,8 +506,11 @@ if (process.env.TOMLIN_UNENCRYPTED === '1') await step('files not encrypted: eve
   await p2.locator('.gate h1', { hasText: 'Your files' }).waitFor({ timeout: 20000 });
   await p2.locator('.gate-encrypt').uncheck();
   await p2.locator('.gate-go').click();
-  // A new person's desktop may have no icons yet: the gate going and the Start button are what count.
-  await p2.locator('.gate').first().waitFor({ state: 'detached', timeout: 30000 });
+  // Then their recovery key (for a forgotten password) is shown once, a few seconds later: the gate goes between the two
+  // screens, so waiting for it to go is not enough. A new person's desktop may have no icons yet: the Start button counts.
+  await p2.locator('.gate h1', { hasText: 'Your recovery key' }).waitFor({ timeout: 30000 });
+  await p2.locator('.gate .check-row input').check();
+  await p2.getByRole('button', { name: 'Continue' }).click();
   await p2.locator('.start-btn').waitFor({ timeout: 20000 });
   const tomlinWin = () => p2.locator('.win', { has: p2.locator('.tomlin') });
   const open = async () => {
@@ -527,6 +529,11 @@ if (process.env.TOMLIN_UNENCRYPTED === '1') await step('files not encrypted: eve
     await tomlinWin().locator('.win-close').first().click();
     await tomlinWin().waitFor({ state: 'detached' });
   }
+  // Escape closes the window and changes nothing.
+  await (await open()).waitFor({ timeout: 15000 });
+  await p2.keyboard.press('Escape');
+  await p2.locator('.dialog', { hasText: 'Your files are not encrypted' }).waitFor({ state: 'detached' });
+  await tomlinWin().waitFor({ state: 'detached' });
   const warn = await open();
   await warn.getByRole('button', { name: 'Encrypt my files now' }).click();
   await tomlinWin().waitFor({ state: 'detached', timeout: 10000 });
