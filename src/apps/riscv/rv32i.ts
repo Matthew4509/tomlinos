@@ -78,11 +78,13 @@ export class Cpu {
     case 0x17: x[rd] = (pc + (ins & 0xfffff000)) | 0; break;                      // auipc
     case 0x6f: {                                                                 // jal
      const imm = sext(((ins >>> 31) << 20) | (((ins >>> 12) & 0xff) << 12) | (((ins >>> 20) & 1) << 11) | (((ins >>> 21) & 0x3ff) << 1), 21);
-     x[rd] = next | 0; next = (pc + imm) | 0; break;
+     const target = (pc + imm) | 0; if (target & 3) return misaligned(pc, target);
+     x[rd] = next | 0; next = target; break;
     }
     case 0x67: {                                                                 // jalr
      if (funct3 !== 0) return illegal(pc, ins);
-     const target = ((x[rs1] + immI) | 0) & ~1; x[rd] = next | 0; next = target; break;
+     const target = ((x[rs1] + immI) | 0) & ~1; if (target & 3) return misaligned(pc, target);
+     x[rd] = next | 0; next = target; break;
     }
     case 0x63: {                                                                 // branches
      const imm = sext(((ins >>> 31) << 12) | (((ins >>> 7) & 1) << 11) | (((ins >>> 25) & 0x3f) << 5) | (((ins >>> 8) & 0xf) << 1), 13);
@@ -94,7 +96,7 @@ export class Cpu {
       case 6: take = (a >>> 0) < (b >>> 0); break; case 7: take = (a >>> 0) >= (b >>> 0); break;
       default: return illegal(pc, ins);
      }
-     if (take) next = (pc + imm) | 0; break;
+     if (take) { const target = (pc + imm) | 0; if (target & 3) return misaligned(pc, target); next = target; } break;
     }
     case 0x03: {                                                                 // loads
      const addr = (x[rs1] + immI) >>> 0;
@@ -182,6 +184,7 @@ function mulDiv(f3: number, a: number, b: number): number {
  }
 }
 
+const misaligned = (pc: number, target: number): Exec => ({ kind: 'fault', message: `Jump to a misaligned address at 0x${hex(pc)}: 0x${hex(target)} is not a multiple of 4.` });
 const illegal = (pc: number, ins: number): Exec => ({ kind: 'fault', message: `Illegal instruction at 0x${hex(pc)}: 0x${hex(ins)}.` });
 export const hex = (n: number, width = 8) => (n >>> 0).toString(16).padStart(width, '0');
 
@@ -223,7 +226,9 @@ export const PSEUDO: Record<string, { words: number; expands: string }> = {
  seqz: { words: 1, expands: 'sltiu rd, rs, 1' }, snez: { words: 1, expands: 'sltu rd, x0, rs' }, sltz: { words: 1, expands: 'slt rd, rs, x0' }, sgtz: { words: 1, expands: 'slt rd, x0, rs' },
  beqz: { words: 1, expands: 'beq rs, x0, label' }, bnez: { words: 1, expands: 'bne rs, x0, label' }, blez: { words: 1, expands: 'bge x0, rs, label' }, bgez: { words: 1, expands: 'bge rs, x0, label' }, bltz: { words: 1, expands: 'blt rs, x0, label' }, bgtz: { words: 1, expands: 'blt x0, rs, label' },
  bgt: { words: 1, expands: 'blt rt, rs, label' }, ble: { words: 1, expands: 'bge rt, rs, label' }, bgtu: { words: 1, expands: 'bltu rt, rs, label' }, bleu: { words: 1, expands: 'bgeu rt, rs, label' },
+ sgt: { words: 1, expands: 'slt rd, rt, rs' }, sgtu: { words: 1, expands: 'sltu rd, rt, rs' },
  j: { words: 1, expands: 'jal x0, label' }, jr: { words: 1, expands: 'jalr x0, 0(rs)' }, ret: { words: 1, expands: 'jalr x0, 0(ra)' }, call: { words: 2, expands: 'auipc ra, hi; jalr ra, lo(ra)' },
+ tail: { words: 2, expands: 'auipc t1, hi; jalr x0, lo(t1)' },
 };
 /* RARS writes loads and stores against a label (RARS PseudoOps.txt): "lw t1,label"
    is auipc t1 then lw t1 from it, the destination serving as the temporary;
@@ -243,17 +248,20 @@ export const IMAGE_LIMIT = 0x40000;
 
 type Item = { line: number; source: string; section: 'text' | 'data'; kind: 'ins' | 'data'; op: string; args: string[]; size: number; addr: number };
 
-/** Strips a comment, honouring quotes so a '#' inside a string survives. */
-function stripComment(raw: string): string {
- let out = '', quote: string | null = null;
+/** Strips a comment and splits the line into its statements: '#' starts a comment and ';' separates two statements,
+    as in GNU as. Quotes are honoured, so a '#' or ';' inside a string survives. */
+function statements(raw: string): string[] {
+ const out: string[] = []; let cur = '', quote: string | null = null;
  for (let i = 0; i < raw.length; i++) {
   const c = raw[i];
-  if (quote) { out += c; if (c === '\\' && i + 1 < raw.length) { out += raw[++i]; } else if (c === quote) quote = null; continue; }
-  if (c === '"' || c === "'") { quote = c; out += c; continue; }
-  if (c === '#' || c === ';') break;
-  out += c;
+  if (quote) { cur += c; if (c === '\\' && i + 1 < raw.length) { cur += raw[++i]; } else if (c === quote) quote = null; continue; }
+  if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+  if (c === '#') break;
+  if (c === ';') { out.push(cur.trim()); cur = ''; continue; }
+  cur += c;
  }
- return out.trim();
+ out.push(cur.trim());
+ return out;
 }
 /** Splits operands on commas outside quotes and parentheses. */
 function splitArgs(text: string): string[] {
@@ -270,13 +278,20 @@ function splitArgs(text: string): string[] {
  return args.filter(a => a !== '');
 }
 function unescape(s: string): string {
- return s.replace(/\\(n|t|r|0|\\|"|')/g, (_, c) => ({ n: '\n', t: '\t', r: '\r', '0': '\0', '\\': '\\', '"': '"', "'": "'" }[c as string] as string));
+ return s.replace(/\\(x[0-9a-fA-F]{1,2}|n|t|r|0|\\|"|')/g, (_, c: string) => c[0] === 'x' ? String.fromCharCode(parseInt(c.slice(1), 16)) : ({ n: '\n', t: '\t', r: '\r', '0': '\0', '\\': '\\', '"': '"', "'": "'" }[c] as string));
 }
 const utf8Bytes = (s: string): Uint8Array => new TextEncoder().encode(s);
+/** The bytes of a string literal's body: text as UTF-8, and each \xNN as exactly that one byte. */
+function stringBytes(body: string): Uint8Array {
+ const out: number[] = [];
+ for (const m of body.matchAll(/\\x([0-9a-fA-F]{1,2})|\\.|[^\\]+|\\$/gs)) { if (m[1] !== undefined) out.push(parseInt(m[1], 16)); else out.push(...utf8Bytes(unescape(m[0]))); }
+ return Uint8Array.from(out);
+}
 
 export function assemble(source: string): Assembled {
  const fail = (line: number, message: string): Assembled => ({ image: new Uint8Array(0), base: TEXT_BASE, textSize: 0, dataStart: TEXT_BASE, labels: {}, listing: [], error: { line, message } });
- const raw = source.replace(/\r/g, '').split('\n');
+ const raw: string[] = [], rawLine: number[] = [];
+ source.replace(/\r/g, '').split('\n').forEach((l, n) => { for (const st of statements(l)) { raw.push(st); rawLine.push(n + 1); } });
  const items: Item[] = [];
  const labels: Record<string, number> = {};
  const constants: Record<string, number> = {};
@@ -290,16 +305,16 @@ export function assemble(source: string): Assembled {
 
  /* Pass 0: constants. .equ, .set and RARS's .eqv may appear anywhere; the value is a number or an expression of constants defined above it. */
  for (let i = 0; i < raw.length; i++) {
-  const text = stripComment(raw[i]);
+  const text = raw[i];
   const m = /^\.(equ|set|eqv)\s+([A-Za-z_.$][\w.$]*)\s*(?:,\s*|\s+)(.+)$/.exec(text);
-  if (m) { const v = parseNumber(m[3].trim()) ?? evalExpr(m[3].trim(), constants, null); if (v === null) return fail(i + 1, `.${m[1]} needs a number: ${m[3]}`); constants[m[2]] = v; }
+  if (m) { const v = parseNumber(m[3].trim()) ?? evalExpr(m[3].trim(), constants, null); if (v === null) return fail(rawLine[i], `.${m[1]} needs a number: ${m[3]}`); constants[m[2]] = v; }
  }
 
  /* Pass 1: items and sizes. A label takes the address of the next item in its section. */
  const declared = new Set<string>();
  for (let i = 0; i < raw.length; i++) {
-  let text = stripComment(raw[i]);
-  const line = i + 1;
+  let text = raw[i];
+  const line = rawLine[i];
   const nm = /^(\d+)\s*:\s*(.*)$/.exec(text);
   if (nm) { locals.push({ num: nm[1], item: items.length }); text = nm[2].trim(); }
   const lm = /^([A-Za-z_.$][\w.$]*)\s*:\s*(.*)$/.exec(text);
@@ -321,7 +336,7 @@ export function assemble(source: string): Assembled {
    const args = splitArgs(rest);
    let size = 0;
    if (op === '.word') size = 4 * args.length; else if (op === '.half') size = 2 * args.length; else if (op === '.byte') size = args.length;
-   else if (op === '.string' || op === '.asciz' || op === '.ascii') { if (args.length !== 1 || !/^".*"$/.test(args[0])) return fail(line, `${op} needs one quoted string.`); size = utf8Bytes(unescape(args[0].slice(1, -1))).length + (op === '.ascii' ? 0 : 1); }
+   else if (op === '.string' || op === '.asciz' || op === '.ascii') { if (args.length !== 1 || !/^".*"$/.test(args[0])) return fail(line, `${op} needs one quoted string.`); size = stringBytes(args[0].slice(1, -1)).length + (op === '.ascii' ? 0 : 1); }
    else if (op === '.space' || op === '.zero') { const n = parseNumber(args[0] ?? ''); if (n === null || n < 0) return fail(line, `${op} needs a byte count.`); if (n > IMAGE_LIMIT) return fail(line, `${op} ${n} is larger than program memory (${IMAGE_LIMIT} bytes).`); size = n; }
    else if (op === '.align') { const n = parseNumber(args[0] ?? ''); if (n === null || n < 0 || n > 16) return fail(line, '.align needs a power of two exponent from 0 to 16.'); size = -(1 << n); }
    else return fail(line, `Unknown directive ${op}.`);
@@ -351,16 +366,23 @@ export function assemble(source: string): Assembled {
     takes the end of that section. */
  let addr = TEXT_BASE;
  const place = (sec: 'text' | 'data') => {
-  for (const it of items) { if (it.section !== sec) continue; if (it.size < 0) { const a = -it.size; addr = (addr + a - 1) & ~(a - 1); it.size = 0; } it.addr = addr; for (const l of (it as Item & { labels?: string[] }).labels ?? []) labels[l] = addr; addr += it.size; }
+  for (const it of items) { if (it.section !== sec) continue; if (it.size < 0) { const a = -it.size; (it as Item & { padFrom?: number }).padFrom = addr; addr = (addr + a - 1) & ~(a - 1); it.size = 0; } it.addr = addr; for (const l of (it as Item & { labels?: string[] }).labels ?? []) labels[l] = addr; addr += it.size; }
   for (const name of pendingLabels[sec]) labels[name] = addr;
  };
  place('text'); const textSize = addr - TEXT_BASE; addr = (addr + 3) & ~3; const dataStart = addr; place('data');
  const localAddr = (l: { item: number }) => l.item < items.length ? items[l.item].addr : addr;
- const resolveLocals = (text: string, at: number): string => text.replace(/(?<![\w$.])(\d+)([fb])(?![\w])/g, (m, num, dir) => {
-  const defs = locals.filter(l => l.num === num);
-  const hit = dir === 'f' ? defs.find(l => localAddr(l) > at) : [...defs].reverse().find(l => localAddr(l) <= at);
-  return hit ? String(localAddr(hit)) : m;
- });
+ /* Definitions of each number, in address order, searched by halves: a scan of every definition per reference took
+    seconds for a few thousand. */
+ const localsByNum = new Map<string, number[]>();
+ for (const l of locals) { const list = localsByNum.get(l.num) ?? []; list.push(localAddr(l)); localsByNum.set(l.num, list); }
+ for (const list of localsByNum.values()) list.sort((a, b) => a - b);
+ const resolveLocals = (text: string, at: number): string => /\d[fb]/.test(text) ? text.replace(/(?<![\w$.])(\d+)([fb])(?![\w])/g, (m, num, dir) => {
+  const defs = localsByNum.get(num); if (!defs) return m;
+  let lo = 0, hi = defs.length; // first index whose address is above `at`
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (defs[mid] > at) hi = mid; else lo = mid + 1; }
+  const hit = dir === 'f' ? defs[lo] : defs[lo - 1];
+  return hit === undefined ? m : String(hit);
+ }) : text;
  if (addr - TEXT_BASE > IMAGE_LIMIT) return fail(items.length ? items[items.length - 1].line : 1, `The program is ${addr - TEXT_BASE} bytes; program memory is ${IMAGE_LIMIT}.`);
  const image = new Uint8Array(addr - TEXT_BASE);
  const listing: Listing[] = [];
@@ -372,10 +394,14 @@ export function assemble(source: string): Assembled {
    let o = it.addr - TEXT_BASE;
    if (it.op === '.word' || it.op === '.half' || it.op === '.byte') {
     const width = it.op === '.word' ? 4 : it.op === '.half' ? 2 : 1;
-    for (const a of it.args) { const v = evalExpr(a, constants, labels); if (v === null) return fail(it.line, `Cannot read ${a} as a value.`); for (let k = 0; k < width; k++) image[o++] = (v >>> (8 * k)) & 0xff; }
+    for (const a of it.args) { const v = evalExpr(a, constants, labels); if (v === null) return fail(it.line, `Cannot read ${a} as a value.`); if (width < 4 && (v < -(1 << (8 * width - 1)) || v >= 1 << (8 * width))) return fail(it.line, `${it.op} ${a} does not fit in ${width === 1 ? 'a byte (-128 to 255)' : 'a half-word (-32768 to 65535)'}.`); for (let k = 0; k < width; k++) image[o++] = (v >>> (8 * k)) & 0xff; }
+   } else if (it.op === '.align' && it.section === 'text') {
+    /* Padding in code is nop, as GNU as pads it, so running through an .align does not hit a zero word. */
+    const from = ((it as Item & { padFrom?: number }).padFrom ?? it.addr);
+    for (let at = (from + 3) & ~3; at + 4 <= it.addr; at += 4) put32(at, NOP);
    } else if (it.op === '.string' || it.op === '.asciz' || it.op === '.ascii') {
     /* UTF-8 bytes, as every assembler writes them: "€" is three bytes, not one UTF-16 unit cut to its low byte. */
-    const s = utf8Bytes(unescape(it.args[0].slice(1, -1))); for (let k = 0; k < s.length; k++) image[o++] = s[k]; if (it.op !== '.ascii') image[o++] = 0;
+    const s = stringBytes(it.args[0].slice(1, -1)); for (let k = 0; k < s.length; k++) image[o++] = s[k]; if (it.op !== '.ascii') image[o++] = 0;
    }
    continue;
   }
@@ -386,6 +412,7 @@ export function assemble(source: string): Assembled {
  return { image, base: TEXT_BASE, textSize, dataStart, labels, listing, error: null };
 }
 
+const NOP = 0x00000013;
 const fits12 = (v: number) => v >= -2048 && v <= 2047;
 const hi20 = (v: number) => ((v + 0x800) >> 12) & 0xfffff;
 const lo12 = (v: number) => sext(v & 0xfff, 12);
@@ -419,7 +446,7 @@ export function evalExpr(text: string, constants: Record<string, number>, labels
  const hm = /^%(hi|lo)\((.+)\)$/.exec(s);
  if (hm) { const v = evalExpr(hm[2], constants, labels, nest + 1); if (v === null) return null; return hm[1] === 'hi' ? hi20(v) : lo12(v); }
  const terms: { sign: number; term: string }[] = []; let cur = '', sign = 1, depth = 0;
- for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '(') depth++; if (c === ')') depth--; if ((c === '+' || c === '-') && depth === 0 && cur.trim() !== '') { terms.push({ sign, term: cur }); cur = ''; sign = c === '-' ? -1 : 1; continue; } cur += c; }
+ for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '(') depth++; if (c === ')') depth--; if ((c === '+' || c === '-') && depth === 0 && cur.trim() !== '' && !/[*/<>]$/.test(cur.trim())) { terms.push({ sign, term: cur }); cur = ''; sign = c === '-' ? -1 : 1; continue; } cur += c; }
  terms.push({ sign, term: cur });
  const atom = (t: string): number | null => {
   t = t.trim(); if (t === '') return null;
@@ -427,10 +454,10 @@ export function evalExpr(text: string, constants: Record<string, number>, labels
   if (v === null) { if (Object.hasOwn(constants, t)) v = constants[t]; else if (labels && Object.hasOwn(labels, t)) v = labels[t]; else if (/^%(hi|lo)\(/.test(t)) v = evalExpr(t, constants, labels, nest + 1); else if (/^\(.*\)$/.test(t)) v = evalExpr(t.slice(1, -1), constants, labels, nest + 1); else return null; }
   return v;
  };
- /* A term is atoms joined by * and / - enough for 45*160+80 in a constant. */
+ /* A term is atoms joined by *, /, << and >> - enough for 45*160+80 or 1<<4 in a constant. */
  const product = (t: string): number | null => {
-  const parts = t.split(/([*/])/); let v = atom(parts[0]); if (v === null) return null;
-  for (let i = 1; i < parts.length; i += 2) { const w = atom(parts[i + 1]); if (w === null) return null; if (parts[i] === '*') v = Math.imul(v, w); else { if (w === 0) return null; v = (v / w) | 0; } }
+  const parts = t.split(/(\*|\/|<<|>>)/); let v = atom(parts[0]); if (v === null) return null;
+  for (let i = 1; i < parts.length; i += 2) { const w = atom(parts[i + 1]); if (w === null) return null; if (parts[i] === '*') v = Math.imul(v, w); else if (parts[i] === '<<') v = v << (w & 31); else if (parts[i] === '>>') v = v >> (w & 31); else { if (w === 0) return null; v = (v / w) | 0; } }
   return v;
  };
  let total = 0;
@@ -470,7 +497,7 @@ function encode(it: Item, constants: Record<string, number>, labels: Record<stri
    case 'B': { const e = need(3); if (e) return e; const rs1 = reg(args[0], 'rs1'), rs2 = reg(args[1], 'rs2'); if (typeof rs1 === 'string') return rs1; if (typeof rs2 === 'string') return rs2; const off = branchOff(args[2], 4096, 'branch'); if (typeof off === 'string') return off; return [B(off, rs2, rs1, base.f3!, base.op)]; }
    case 'U': { const e = need(2); if (e) return e; const rd = reg(args[0], 'rd'), imm = val(args[1], 'the upper immediate'); if (typeof rd === 'string') return rd; if (typeof imm === 'string') return imm; if (imm < 0 || imm > 0xfffff) return `${op}: the immediate must be 0..0xFFFFF (use %hi(value)).`; return [U(imm, rd, base.op)]; }
    case 'J': { if (args.length === 1) { const off = branchOff(args[0], 1 << 20, 'jal'); if (typeof off === 'string') return off; return [J(off, 1, base.op)]; } const e = need(2); if (e) return e; const rd = reg(args[0], 'rd'); if (typeof rd === 'string') return rd; const off = branchOff(args[1], 1 << 20, 'jal'); if (typeof off === 'string') return off; return [J(off, rd, base.op)]; }
-   case 'JR': { if (args.length === 1) { const rs = reg(args[0], 'rs'); if (typeof rs === 'string') return rs; return [I(0, rs, 0, 1, base.op)]; } const e = need(2); if (e) return e; const rd = reg(args[0], 'rd'); if (typeof rd === 'string') return rd; const m = memArg(args[1]); if (typeof m === 'string') return m; return [I(m.off, m.rs, 0, rd, base.op)]; }
+   case 'JR': { if (args.length === 1) { const rs = reg(args[0], 'rs'); if (typeof rs === 'string') return rs; return [I(0, rs, 0, 1, base.op)]; } if (args.length === 3) { const rd = reg(args[0], 'rd'), rs = reg(args[1], 'rs1'), imm = val(args[2], 'the offset'); if (typeof rd === 'string') return rd; if (typeof rs === 'string') return rs; if (typeof imm === 'string') return imm; if (!fits12(imm)) return `${op}: offset ${imm} does not fit in 12 bits.`; return [I(imm, rs, 0, rd, base.op)]; } const e = need(2); if (e) return e; const rd = reg(args[0], 'rd'); if (typeof rd === 'string') return rd; const m = memArg(args[1]); if (typeof m === 'string') return m; return [I(m.off, m.rs, 0, rd, base.op)]; }
    case 'N': { if (args.length && op !== 'fence') return `${op} takes no operands.`; return [op === 'ecall' ? 0x00000073 : op === 'ebreak' ? 0x00100073 : 0x0ff0000f]; }
   }
  }
@@ -498,6 +525,8 @@ function encode(it: Item, constants: Record<string, number>, labels: Record<stri
   case 'j': { const e = need(1); if (e) return e; const off = branchOff(args[0], 1 << 20, 'jump'); if (typeof off === 'string') return off; return [J(off, x0, 0x6f)]; }
   case 'jr': { const e = need(1); if (e) return e; const rs = reg(args[0], 'rs'); if (typeof rs === 'string') return rs; return [I(0, rs, 0, x0, 0x67)]; }
   case 'ret': { if (args.length) return 'ret takes no operands.'; return [I(0, ra, 0, x0, 0x67)]; }
+  case 'sgt': case 'sgtu': { const e = need(3); if (e) return e; const rd = reg(args[0], 'rd'), rs = reg(args[1], 'rs'), rt = reg(args[2], 'rt'); if (typeof rd === 'string') return rd; if (typeof rs === 'string') return rs; if (typeof rt === 'string') return rt; return [R(0, rs, rt, op === 'sgt' ? 2 : 3, rd, 0x33)]; }
+  case 'tail': { const e = need(1); if (e) return e; const v = evalExpr(args[0], constants, labels); if (v === null) return `tail: unknown label ${args[0]}.`; const off = (v - it.addr) | 0; return [U(hi20(off), 6, 0x17), I(lo12(off), 6, 0, x0, 0x67)]; }
   case 'call': { const e = need(1); if (e) return e; const v = evalExpr(args[0], constants, labels); if (v === null) return `call: unknown label ${args[0]}.`; const off = (v - it.addr) | 0; return [U(hi20(off), ra, 0x17), I(lo12(off), ra, 0, ra, 0x67)]; }
  }
  return `${op} is not implemented.`;
@@ -524,7 +553,8 @@ export function disassemble(ins: number): string {
   case 0x03: return `${['lb', 'lh', 'lw', '?', 'lbu', 'lhu'][f3] ?? '?'} ${r(rd)}, ${immI}(${r(rs1)})`;
   case 0x23: return `${['sb', 'sh', 'sw'][f3] ?? '?'} ${r(rs2)}, ${sext((f7 << 5) | rd, 12)}(${r(rs1)})`;
   case 0x13: return f3 === 1 ? `slli ${r(rd)}, ${r(rs1)}, ${rs2}` : f3 === 5 ? `${f7 ? 'srai' : 'srli'} ${r(rd)}, ${r(rs1)}, ${rs2}` : `${['addi', '?', 'slti', 'sltiu', 'xori', '?', 'ori', 'andi'][f3]} ${r(rd)}, ${r(rs1)}, ${immI}`;
-  case 0x33: if (f7 === 1) return `${['mul', 'mulh', 'mulhsu', 'mulhu', 'div', 'divu', 'rem', 'remu'][f3]} ${r(rd)}, ${r(rs1)}, ${r(rs2)}`;
+  case 0x33: if (f7 !== 0 && f7 !== 1 && !(f7 === 0x20 && (f3 === 0 || f3 === 5))) return `.word 0x${hex(ins)}`;
+   if (f7 === 1) return `${['mul', 'mulh', 'mulhsu', 'mulhu', 'div', 'divu', 'rem', 'remu'][f3]} ${r(rd)}, ${r(rs1)}, ${r(rs2)}`;
    return `${f7 === 0x20 ? (f3 === 0 ? 'sub' : 'sra') : ['add', 'sll', 'slt', 'sltu', 'xor', 'srl', 'or', 'and'][f3]} ${r(rd)}, ${r(rs1)}, ${r(rs2)}`;
   case 0x0f: return 'fence';
   case 0x73: return ins === 0x73 ? 'ecall' : ins === 0x100073 ? 'ebreak' : 'system';

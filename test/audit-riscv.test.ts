@@ -75,27 +75,27 @@ test('RV guard: an endless loop is held to the frame budget and pauses', () => {
 
 /* ---------- P1 findings ---------- */
 
-test('RV-P1-1: ";" separates two statements as in GNU as; it does not silently drop the second', { todo: 'P1' }, () => {
+test('RV-P1-1: ";" separates two statements as in GNU as; it does not silently drop the second', () => {
   const m = run('li t0, 1; li t1, 2\nebreak');
   assert.equal(m.cpu.x[6], 2, 'the second instruction on the line was thrown away as a comment');
 });
 
-test('RV-P1-2: .byte 300 and .half 70000 are refused (they were silently cut to 44 and 4464)', { todo: 'P1' }, () => {
+test('RV-P1-2: .byte 300 and .half 70000 are refused (they were silently cut to 44 and 4464)', () => {
   assert.notEqual(assemble('.data\n.byte 300').error, null);
   assert.notEqual(assemble('.data\n.half 70000').error, null);
 });
 
-test('RV-P1-3: a .string with "é" or "€" prints as written (the bytes are UTF-8; print reads them one by one as Latin-1)', { todo: 'P1' }, () => {
+test('RV-P1-3: a .string with "é" or "€" prints as written (the bytes are UTF-8; print reads them one by one as Latin-1)', () => {
   const m = run('.data\ns: .string "café €"\n.text\nla a0, s\nli a7, 4\necall\nebreak');
   assert.equal(m.output.join('\n'), 'café €');
 });
 
-test('RV-P1-4: .align inside .text pads with nop, so running through it does not fault', { todo: 'P1' }, () => {
+test('RV-P1-4: .align inside .text pads with nop, so running through it does not fault', () => {
   const m = run('nop\n.align 4\nli t0, 3\nebreak');
   assert.equal(m.state, 'halted', m.message);
 });
 
-test('RV-P1-5: common GNU forms assemble: jalr rd, rs1, imm; tail; sgt; \\x escapes; 1<<4 and 2*-3', { todo: 'P1' }, () => {
+test('RV-P1-5: common GNU forms assemble: jalr rd, rs1, imm; tail; sgt; \\x escapes; 1<<4 and 2*-3', () => {
   for (const src of ['la t0, x\njalr ra, t0, 0\nx: ebreak', 'tail x\nx: ebreak', 'sgt t0, t1, t2', '.data\n.string "\\x41"', 'li t0, 1<<4', 'li t0, 2*-3']) {
     assert.equal(assemble(src).error, null, src);
   }
@@ -103,7 +103,7 @@ test('RV-P1-5: common GNU forms assemble: jalr rd, rs1, imm; tail; sgt; \\x esca
   assert.equal(m.output.join(''), 'ABC');
 });
 
-test('RV-P1-6: CLOCK.MILLIS does not count the time the program sat paused', { todo: 'P1' }, () => {
+test('RV-P1-6: CLOCK.MILLIS does not count the time the program sat paused', () => {
   const m = new Machine();
   m.load('loop: li t0, 0x91000000\nlw a0, 0(t0)\nli t1, 0x91000008\nsw t1, 0(t1)\nj loop');
   m.start(0);
@@ -116,35 +116,35 @@ test('RV-P1-6: CLOCK.MILLIS does not count the time the program sat paused', { t
   assert.ok(m.cpu.x[10] < 1000, `MILLIS jumped to ${m.cpu.x[10]} across the pause`);
 });
 
-test('RV-P1-7: a jump to a misaligned target faults at the jump, with the line, and leaves rd alone', { todo: 'P1' }, () => {
+test('RV-P1-7: a jump to a misaligned target faults at the jump, with the line, and leaves rd alone', () => {
   const m = run('li t0, 0x10002\njalr ra, 0(t0)\nebreak');
   assert.equal(m.state, 'fault');
   assert.equal(m.cpu.x[1], 0, 'ra was written although the jump faulted');
   assert.match(m.message, /line 2/, m.message);
 });
 
-test('RV-P1-8: the Step trace does not name a reserved encoding as sra', { todo: 'P1' }, () => {
+test('RV-P1-8: the Step trace does not name a reserved encoding as sra', () => {
   assert.doesNotMatch(disassemble(0x40001033), /^sra/);
 });
 
-test('RV-P1-9: service 4 prints a string longer than 1024 bytes in full (it stopped at 1024 without a word)', { todo: 'P1' }, () => {
+test('RV-P1-9: service 4 prints a string longer than 1024 bytes in full (it stopped at 1024 without a word)', () => {
   const text = Array.from({ length: 20 }, () => 'x'.repeat(99)).join('\\n');
   const m = run(`.data\ns: .string "${text}"\n.text\nla a0, s\nli a7, 4\necall\nebreak`);
   assert.equal(m.output.join('\n').length, 20 * 99 + 19);
 });
 
-test('RV-P1-10: 8000 numbered local labels assemble in well under a second (6 s now: each 1b scans every 1:)', { todo: 'P1' }, () => {
+test('RV-P1-10: 8000 numbered local labels assemble in well under a second (6 s now: each 1b scans every 1:)', () => {
   const t = performance.now();
   assert.equal(assemble('1: nop\nj 1b\n'.repeat(8000)).error, null);
   assert.ok(performance.now() - t < 1000, `took ${Math.round(performance.now() - t)} ms, with the whole desktop frozen`);
 });
 
-test('RV-P1-11: the RARS services a first program expects exist: 36 print unsigned, 5/8/12 read input', { todo: 'P1' }, () => {
+test('RV-P1-11: the RARS services a first program expects exist: 36 print unsigned, 5/8/12 read input', () => {
   const m = run('li a0, -1\nli a7, 36\necall\nebreak');
   assert.equal(m.output.join(''), '4294967295');
 });
 
-test('RV-P1-12: fault messages end in one full stop, not ".."', { todo: 'P1' }, () => {
+test('RV-P1-12: fault messages end in one full stop, not ".."', () => {
   const m = run('.word 0');
   assert.doesNotMatch(m.message, /\.\.$/, m.message);
 });

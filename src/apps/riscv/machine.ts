@@ -22,6 +22,8 @@ export const FRAME_BUDGET = 40000;
 export const OUTPUT_LINES = 500;
 export const OUTPUT_LINE_MAX = 400;
 
+const UTF8 = new TextDecoder('utf-8');
+
 export const PALETTE = ['#000000', '#ffffff', '#ff3b30', '#34c759', '#3b6cff', '#ffd60a', '#5ac8fa', '#ff2d92', '#8e8e93', '#3a3a3c', '#ff9500', '#e9b46f', '#7bf4e8', '#0b1a3a', '#8b5a2b', '#ffb3c6'];
 export const PALETTE_NAMES = ['BLACK', 'WHITE', 'RED', 'GREEN', 'BLUE', 'YELLOW', 'CYAN', 'MAGENTA', 'GREY', 'DARK GREY', 'ORANGE', 'AMBER', 'SAT CYAN', 'NAVY', 'BROWN', 'PINK'];
 
@@ -72,13 +74,14 @@ const BY_ADDR = new Map(REGISTERS.map(r => [r.addr >>> 0, r]));
 
 export const SERVICES: Array<[number, string]> = [
   [1, 'print a0 as a number'],
-  [4, 'print the text at a0 (ends at a zero byte)'],
+  [4, 'print the text at a0 (ends at a zero byte; read as UTF-8)'],
   [10, 'exit'],
   [11, 'print a0 as one character'],
   [30, 'time: a0 low, a1 high milliseconds'],
   [32, 'sleep a0 milliseconds'],
   [34, 'print a0 in hex'],
   [35, 'print a0 in binary'],
+  [36, 'print a0 as an unsigned number'],
   [40, 'seed the random numbers with a1'],
   [41, 'a0 = a random number'],
   [42, 'a0 = a random number from 0 to a1 - 1'],
@@ -108,6 +111,7 @@ export class Machine {
   frames = 0;
   now = 0;
   private startedAt = 0;
+  private pausedAt = 0;
   private wakeAt = 0;
   private waitFrame = false;
   private debt = 0;
@@ -160,6 +164,8 @@ export class Machine {
     if (!this.assembled) return;
     if (this.state === 'halted' || this.state === 'fault') this.powerOn();
     if (this.state === 'ready') this.startedAt = now;
+    // The clock stands still while the program is paused: MILLIS counts only the time it ran.
+    if (this.state === 'paused') this.startedAt += Math.max(0, now - this.pausedAt);
     this.now = now;
     this.state = 'running';
     this.message = 'Running';
@@ -168,6 +174,7 @@ export class Machine {
   pause(): void {
     if (this.state !== 'running' && this.state !== 'waiting') return;
     this.state = 'paused';
+    this.pausedAt = this.now;
     this.message = `Paused at 0x${hex(this.cpu.pc)}${this.lineFor(this.cpu.pc)}`;
     this.keys = 0;
     this.events = [];
@@ -210,6 +217,7 @@ export class Machine {
     if (!this.assembled) return 'Nothing is assembled.';
     if (this.state === 'halted' || this.state === 'fault') return this.message;
     if (this.state === 'ready') this.startedAt = now;
+    if (this.state === 'paused') this.startedAt += Math.max(0, now - this.pausedAt);
     this.now = now;
     this.state = 'running';
     this.waitFrame = false;
@@ -223,6 +231,7 @@ export class Machine {
     const r = this.execute();
     if (r !== 'end') {
       this.state = 'paused';
+      this.pausedAt = now;
       this.message = `Stepped: 0x${hex(pc)}  ${disassemble(word)}`;
     }
     return `0x${hex(pc)}  ${disassemble(word)}${this.lineFor(pc)}`;
@@ -250,7 +259,7 @@ export class Machine {
     const ex = this.cpu.step(this.bus);
     if (ex.kind === 'ok') return this.state === 'waiting' ? 'wait' : 'ok';
     if (ex.kind === 'ebreak') return this.end('halted', `Stopped at ebreak (0x${hex(this.cpu.pc)}${this.lineFor(this.cpu.pc)}) after ${this.cpu.retired} instructions.`);
-    if (ex.kind === 'fault') return this.end('fault', `Fault: ${ex.message}${this.lineFor(this.cpu.pc)}.`);
+    if (ex.kind === 'fault') return this.end('fault', `Fault: ${ex.message.replace(/\.$/, '')}${this.lineFor(this.cpu.pc)}.`);
     const x = this.cpu.x;
     const a0 = x[10];
     const a7 = x[17];
@@ -259,9 +268,10 @@ export class Machine {
         this.print(String(a0));
         return 'ok';
       case 4: {
-        let s = '';
+        // Up to the zero byte, however long; running off the end of memory faults. The bytes are UTF-8, as .string writes them.
+        const bytes: number[] = [];
         let p = a0 >>> 0;
-        for (let i = 0; i < 1024; i++) {
+        for (;;) {
           let c: number;
           try {
             c = this.read(p++, 1);
@@ -269,10 +279,10 @@ export class Machine {
             return this.end('fault', `Fault: service 4 read past memory at 0x${hex(p - 1)}.`);
           }
           if (c === 0) break;
-          s += String.fromCharCode(c);
+          bytes.push(c);
         }
-        this.debt += s.length;
-        this.print(s);
+        this.debt += bytes.length;
+        this.print(UTF8.decode(new Uint8Array(bytes)));
         return 'ok';
       }
       case 10:
@@ -296,6 +306,9 @@ export class Machine {
       case 35:
         this.print((a0 >>> 0).toString(2).padStart(32, '0'));
         return 'ok';
+      case 36:
+        this.print(String(a0 >>> 0));
+        return 'ok';
       case 40:
         this.seed = (x[11] >>> 0) || 1;
         return 'ok';
@@ -315,16 +328,16 @@ export class Machine {
         const length = x[12] | 0;
         if (fd !== 1 && fd !== 2) return this.end('fault', `Fault: write (64) can only write to 1 (the screen) or 2 (errors); a0 was ${fd}.`);
         if (length < 0 || length > 4096) return this.end('fault', `Fault: write (64) takes 0 to 4096 bytes at a time; a2 was ${length}.`);
-        let s = '';
+        const bytes = new Uint8Array(length);
         for (let i = 0; i < length; i++) {
           try {
-            s += String.fromCharCode(this.read((x[11] + i) >>> 0, 1));
+            bytes[i] = this.read((x[11] + i) >>> 0, 1);
           } catch {
             return this.end('fault', `Fault: write (64) read past memory at 0x${hex((x[11] + i) >>> 0)}.`);
           }
         }
         this.debt += length;
-        this.print(s);
+        this.print(UTF8.decode(bytes));
         x[10] = length;
         return 'ok';
       }
