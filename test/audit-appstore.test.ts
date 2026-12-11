@@ -49,7 +49,8 @@ function publish(s: Srv, payload: unknown, key = keys.privateKey): void {
   const bytes = Buffer.from(JSON.stringify(payload));
   writeFileSync(join(s.zips, 'catalogue.json'), JSON.stringify({ catalogue: bytes.toString('base64'), sig: sign(null, bytes, key).toString('base64') }));
 }
-const catalogue = (s: Srv) => run(s, `echo json_encode(array_map(fn ($a) => $a['id'] . '@' . $a['version'], appstore_catalogue([])));`, { DESKTOP_APPSTORE_KEY: PUBLIC });
+// With the data folder in the config, as api/apps.php passes it: the newest catalogue read is remembered there.
+const catalogue = (s: Srv) => run(s, `echo json_encode(array_map(fn ($a) => $a['id'] . '@' . $a['version'], appstore_catalogue(['data_dir' => $data])));`, { DESKTOP_APPSTORE_KEY: PUBLIC });
 
 // ---- Path escapes and names a web server could run --------------------------------------------------
 
@@ -141,7 +142,7 @@ test('four downloads and a delete at once: each ends whole, the list names every
 // ---- Killed part-way (P1 findings) ------------------------------------------------------------------
 
 test('AS-P1-2: a download killed part-way leaves no 40 MB zip in the data folder nor a half folder in apps/ once the next store change has run',
-  { skip: noPhp, todo: 'P1', timeout: 180000 }, async () => {
+  { skip: noPhp, timeout: 180000 }, async () => {
     const s = server();
     try {
       const big = appZip(s, 'big', { 'index.html': 'B' }, '1.0', 2400, 16384);
@@ -161,7 +162,7 @@ test('AS-P1-2: a download killed part-way leaves no 40 MB zip in the data folder
   });
 
 test('AS-P1-3: killed between moving the old copy aside and putting the new one in, the app comes back rather than vanishing for everyone',
-  { skip: noPhp, todo: 'P1' }, () => {
+  { skip: noPhp }, () => {
     const s = server();
     try {
       assert.equal(run(s, download(appZip(s, 'tetris', { 'index.html': 'one' }))), 'tetris');
@@ -173,7 +174,7 @@ test('AS-P1-3: killed between moving the old copy aside and putting the new one 
 
 // ---- Versions going backwards (P1 findings) -----------------------------------------------------
 
-test('AS-P1-1a: an older version is never put over a newer one already on the server', { skip: noPhp, todo: 'P1' }, () => {
+test('AS-P1-1a: an older version is never put over a newer one already on the server', { skip: noPhp }, () => {
   const s = server();
   try {
     assert.equal(run(s, download(appZip(s, 'tetris', { 'index.html': 'two' }, '2.0'))), 'tetris');
@@ -183,7 +184,7 @@ test('AS-P1-1a: an older version is never put over a newer one already on the se
 });
 
 test('AS-P1-1b: an old signed catalogue served again after a newer one has been read is refused (replay of a withdrawn version)',
-  { skip: noPhp, todo: 'P1' }, () => {
+  { skip: noPhp }, () => {
     const s = server();
     try {
       const v1 = appZip(s, 'tetris', { 'index.html': 'one' }, '1.0');
@@ -196,11 +197,22 @@ test('AS-P1-1b: an old signed catalogue served again after a newer one has been 
   });
 
 test('AS-P1-4: a store app may not take a built-in app\'s id (the desktop hides it, so the owner can never delete it from the server)',
-  { skip: noPhp, todo: 'P1' }, () => {
+  { skip: noPhp }, () => {
     const s = server();
     try {
       const r = run(s, download(appZip(s, 'terminal', { 'index.html': 'fake' })));
       assert.match(r, /^ERR /, 'a store app named "terminal" was put on the server');
     } finally { done(s); }
   });
+
+test('AS-P1-4 (kept the same): the server\'s list of built-in ids names every app in src/apps/catalog.ts', () => {
+  const catalog = readFileSync(join(root, 'src', 'apps', 'catalog.ts'), 'utf8');
+  const body = catalog.slice(catalog.indexOf('export const APPS = {'), catalog.indexOf('\n};', catalog.indexOf('export const APPS = {')));
+  const builtIn = [...body.matchAll(/^ {2}([a-z0-9]+): \{/gm)].map(m => m[1]);
+  assert.ok(builtIn.length > 20, 'the built-in apps were found in catalog.ts');
+  const php = readFileSync(join(root, 'server', 'lib', 'appstore.php'), 'utf8');
+  const list = php.slice(php.indexOf('const APPSTORE_RESERVED_IDS'), php.indexOf('];', php.indexOf('const APPSTORE_RESERVED_IDS')));
+  const reserved = [...list.matchAll(/'([a-z0-9]+)'/g)].map(m => m[1]);
+  assert.deepEqual(builtIn.filter(id => !reserved.includes(id)), [], 'built-in apps missing from APPSTORE_RESERVED_IDS');
+});
 
