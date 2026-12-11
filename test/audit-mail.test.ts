@@ -50,18 +50,18 @@ test('P1 a mailto: link starts a new message with its address, subject and text,
   assert.equal(fromMailto('mailto:x@y.z?subject=a%0D%0ABcc:%20v@w.x').subject, 'a Bcc: v@w.x');
 });
 
-test('P1 a second HTML part (Apple Mail: text, picture, more text) is shown, not turned into "attachment-2"', { todo: 'P1, waiting on direction' }, () => {
+test('P1 a second HTML part (Apple Mail: text, picture, more text) is shown, not turned into "attachment-2"', () => {
   const m = mail(['Content-Type: multipart/mixed; boundary="B"', '', '--B', 'Content-Type: text/html', '', '<p>part one</p>', '--B', 'Content-Type: image/jpeg', 'Content-Disposition: inline; filename="p.jpg"', 'Content-Transfer-Encoding: base64', '', '/9j/', '--B', 'Content-Type: text/html', '', '<p>part two</p>', '--B--', '']);
   assert.ok(m.html?.includes('part two'), 'second HTML part missing from the body');
   assert.ok(!m.attachments.some(a => a.type === 'text/html'), 'second HTML part offered as a file');
 });
 
-test('P1 format=flowed text joins its soft-wrapped lines (RFC 3676)', { todo: 'P1, waiting on direction' }, () => {
+test('P1 format=flowed text joins its soft-wrapped lines (RFC 3676)', () => {
   const m = mail(['Content-Type: text/plain; charset=utf-8; format=flowed', '', 'This is a long line that was ', 'wrapped by the sender.', '']);
   assert.equal(m.text?.split(/\r?\n/)[0], 'This is a long line that was wrapped by the sender.');
 });
 
-test('P1 the reply heading has no empty "On ," when the message has no date', { todo: 'P1, waiting on direction' }, () => {
+test('P1 the reply heading has no empty "On ," when the message has no date', () => {
   const m = mail(['From: a@b.c', 'Subject: s', 'Content-Type: text/plain', '', 'x']);
   assert.ok(!quoteForReply(m, 'x').includes('On , '), quoteForReply(m, 'x'));
 });

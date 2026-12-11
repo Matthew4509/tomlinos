@@ -1,6 +1,7 @@
 // Reads an email as it arrives from the server: headers (with their encoded words), addresses, quoted-printable and
 // base64 bodies, character sets, and multipart messages with attachments. Our own code; no browser needed, so it is
-// tested in Node. Caps keep a hostile message from making it work forever: 12 levels of parts, 300 parts in all.
+// tested in Node. Caps keep a hostile message from making it work forever: 12 levels of parts, 2,000 parts in all
+// (parts past that are counted, so the reader can say some were left out).
 
 export interface Address {
   name: string;
@@ -32,10 +33,12 @@ export interface Message {
   text: string | null;
   html: string | null;
   attachments: Attachment[];
+  /** Parts past the cap (or nested too deep) that were not read; 0 when the whole message was. */
+  partsLeftOut?: number;
 }
 
 const MAX_DEPTH = 12;
-const MAX_PARTS = 300;
+const MAX_PARTS = 2000;
 
 /** Bytes to a "binary string" (one character per byte), which is how mail is split and scanned. */
 export function binary(bytes: Uint8Array): string {
@@ -291,10 +294,14 @@ export function parseMessage(bytes: Uint8Array): Message {
     text: null,
     html: null,
     attachments: [],
+    partsLeftOut: 0,
   };
   let parts = 0;
   const walk = (partBin: string, depth: number) => {
-    if (depth > MAX_DEPTH || ++parts > MAX_PARTS) return;
+    if (depth > MAX_DEPTH || ++parts > MAX_PARTS) {
+      msg.partsLeftOut = (msg.partsLeftOut ?? 0) + 1;
+      return;
+    }
     const [ph, body] = splitHead(partBin);
     const headers = parseHeaders(ph);
     const ct = parseContentType(first(headers, 'content-type') || 'text/plain; charset=us-ascii');
@@ -321,12 +328,16 @@ export function parseMessage(bytes: Uint8Array): Message {
     const named = depth > 0 && !!(disp.params.filename ?? ct.params.name);
     const isBody = disp.type !== 'attachment' && !(named && !first(headers, 'content-disposition')) && (ct.type === 'text/plain' || ct.type === 'text/html');
     if (isBody && ct.type === 'text/plain') {
-      const text = decodeCharset(bytesOf(data), ct.params.charset ?? 'us-ascii');
+      let text = decodeCharset(bytesOf(data), ct.params.charset ?? 'us-ascii');
+      if ((ct.params.format ?? '').toLowerCase() === 'flowed') text = unflow(text, (ct.params.delsp ?? '').toLowerCase() === 'yes');
       msg.text = msg.text === null ? text : `${msg.text}\n\n${text}`;
       return;
     }
-    if (isBody && msg.html === null) {
-      msg.html = decodeCharset(bytesOf(data), ct.params.charset ?? 'us-ascii');
+    if (isBody && ct.type === 'text/html') {
+      // Apple Mail sends a letter with a picture in the middle as HTML, the picture, then more HTML: each later HTML
+      // part is more of the letter, added after what came before, not a file.
+      const html = decodeCharset(bytesOf(data), ct.params.charset ?? 'us-ascii');
+      msg.html = msg.html === null ? html : `${msg.html}\n${/<body[^>]*>([\s\S]*?)(?:<\/body>|$)/i.exec(html)?.[1] ?? html}`;
       return;
     }
     const cid = first(headers, 'content-id').replace(/^<|>$/g, '') || null;
@@ -341,6 +352,36 @@ export function parseMessage(bytes: Uint8Array): Message {
   };
   walk(bin, 0);
   return msg;
+}
+
+/**
+ * "format=flowed" text (RFC 3676) joined back into its paragraphs: a line ending in a space was wrapped by the sender
+ * and runs on into the next line of the same quote depth. A leading space put in front for sending is taken off, and
+ * the signature line "-- " is left alone. With delsp=yes the space at the wrap is the sender's, so it goes too.
+ */
+function unflow(text: string, delsp: boolean): string {
+  const nl = text.includes('\r\n') ? '\r\n' : '\n';
+  const out: string[] = [];
+  let open: { depth: number; line: string } | null = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const depth = /^>*/.exec(raw)![0].length;
+    let line = raw.slice(depth);
+    if (line.startsWith(' ')) line = line.slice(1);
+    const soft = line.endsWith(' ') && line !== '-- ';
+    if (open && open.depth === depth) open.line += line;
+    else {
+      if (open) out.push('>'.repeat(open.depth) + (open.depth ? ' ' : '') + open.line);
+      open = { depth, line };
+    }
+    if (soft) {
+      if (delsp) open.line = open.line.slice(0, -1);
+    } else {
+      out.push('>'.repeat(open.depth) + (open.depth ? ' ' : '') + open.line);
+      open = null;
+    }
+  }
+  if (open) out.push('>'.repeat(open.depth) + (open.depth ? ' ' : '') + open.line);
+  return out.join(nl);
 }
 
 export function parseDate(raw: string): Date | null {
@@ -366,8 +407,9 @@ export function summary(headBin: string): { from: Address[]; to: Address[]; subj
 /** The quoted text under a reply: "On <date>, <name> wrote:" and each line with "> ". */
 export function quoteForReply(m: Message, plain: string): string {
   const who = m.from[0] ? (m.from[0].name || m.from[0].email) : 'someone';
-  const when = m.date ? m.date.toLocaleString() : '';
-  return `\n\nOn ${when}, ${who} wrote:\n` + plain.replace(/\r\n/g, '\n').split('\n').map(l => `> ${l}`).join('\n');
+  // With no date the heading is just "<name> wrote:", not "On , <name> wrote:".
+  const heading = m.date ? `On ${m.date.toLocaleString()}, ${who} wrote:` : `${who[0].toUpperCase()}${who.slice(1)} wrote:`;
+  return `\n\n${heading}\n` + plain.replace(/\r\n/g, '\n').split('\n').map(l => `> ${l}`).join('\n');
 }
 
 /** "Re: " once, never "Re: Re: Re:". */

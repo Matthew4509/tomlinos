@@ -452,6 +452,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
         carryOn,
         toggle),
       ...(chips.length ? [h('div', { class: 'mail-atts' }, ...chips)] : []),
+      ...(m.partsLeftOut ? [h('p', { class: 'mail-blocked' }, `This message has more parts than this reader opens: ${plural(m.partsLeftOut, 'part')} ${m.partsLeftOut === 1 ? 'was' : 'were'} left out.`)] : []),
       ...(blockedNote ? [blockedNote] : []),
       body);
     reader.scrollTop = 0;
