@@ -104,8 +104,14 @@ export interface LinkKeys {
   tokenHash: string;
 }
 
+/**
+ * Half a letter (a lone surrogate, left by the cut at 60 or there already): JSON writes it as \udXXX, which the server's
+ * PHP refuses, so linking would be turned away. Taken out, as TOMLIN does with its own names.
+ */
+const LONE_HALF = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 /** A name as either end may show it: 1 to 60 characters, no bar (it would break the signed words), no control characters. */
-export const cleanName = (v: unknown): string => String(v ?? '').replace(/[|\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim();
+export const cleanName = (v: unknown): string =>
+  String(v ?? '').replace(LONE_HALF, ' ').replace(/[|\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).replace(LONE_HALF, '').trim();
 const isName = (v: unknown): v is string => typeof v === 'string' && v.length >= 1 && v.length <= 60 && cleanName(v) === v;
 const isPub = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{87}$/.test(v);
 const isId = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{8,40}$/.test(v);

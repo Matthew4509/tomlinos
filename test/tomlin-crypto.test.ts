@@ -197,3 +197,15 @@ test('against TOMLIN\'s own remotelink.ts: two codes joined give the same pairId
   assert.equal(JSON.parse((await openBox(done.keys.toHome, theirQ.box, 'request'))!).door, 'hello');
   assert.deepEqual(await rl.openAnswerPart(made.keys, 'abcdefghijklmnop', 0, await sealBox(done.keys.toWeb, JSON.stringify({ event: 'end', data: {} }), 'answer|abcdefghijklmnop|0')), { event: 'end', data: {} });
 });
+
+test('a name never keeps half a letter: cut at 60 through an emoji, or a lone half typed in, PHP\'s JSON would refuse it', async () => {
+  const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+  const cut = cleanName('x'.repeat(59) + '\u{1F600}');
+  assert.equal(cut, 'x'.repeat(59));
+  assert.equal(cleanName('a\ud83db c\ude00d'), 'a b c d');
+  assert.equal(cleanName('Robin \u{1F600} at host'), 'Robin \u{1F600} at host');
+  // The ask sent to the server: its JSON has no lone half, so PHP's json_decode takes it.
+  const { ask } = await webAsk(await codeKeys(CODE), 'x'.repeat(59) + '\u{1F600} at 127.0.0.1');
+  assert.ok(!lone.test(ask.name), JSON.stringify(ask.name));
+  assert.ok(!/\\ud[89ab]/i.test(JSON.stringify(ask)));
+});
