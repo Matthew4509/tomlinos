@@ -1,17 +1,17 @@
-// What a PNG, JPEG or WebP file holds that Photo Editor's canvas cannot keep, read from its bytes (no decoding):
+// What a PNG, JPEG, WebP or GIF file holds that Photo Editor's canvas cannot keep, read from its bytes (no decoding):
 // frames after the first, the details a camera stores (EXIF / XMP: date, camera, sometimes the place; PNG text notes,
 // JPEG IPTC and comments: a caption, a copyright line), the print size,
-// a colour profile, 16-bit or CMYK colour. Saving over the file would take these out of it, so Save asks first.
+// a colour profile or gamma note, 16-bit or CMYK colour. Saving over the file would take these out of it, so Save asks first.
 // No browser needed. Every walk is capped, so a damaged or crafted file only ends the walk early.
 
 export interface FileFacts {
-  /** More than one frame (an animated PNG or WebP). */
+  /** More than one frame (an animated GIF, PNG or WebP). */
   animated: boolean;
   /** EXIF or XMP details. */
   details: boolean;
   /** A print size (dots per inch). */
   printSize: boolean;
-  /** An embedded colour profile. */
+  /** An embedded colour profile (or a PNG gamma note). */
   profile: boolean;
   /** More than 8 bits a colour. */
   deep: boolean;
@@ -38,7 +38,8 @@ function png(b: Uint8Array): FileFacts {
     else if (type === 'eXIf') f.details = true;
     // XMP, and text notes of any other kind (a caption, a copyright line, the settings a generator used).
     else if (type === 'tEXt' || type === 'zTXt' || type === 'iTXt') f.details = true;
-    else if (type === 'iCCP') f.profile = true;
+    // A gamma note (gAMA) changes how the colours are shown much as a profile does; the saved file has none.
+    else if (type === 'iCCP' || type === 'gAMA') f.profile = true;
     // Unit 1 = per metre: a real print size (unit 0 is only a shape).
     else if (type === 'pHYs' && data + 9 <= b.length && b[data + 8] === 1) f.printSize = true;
     else if (type === 'IEND') break;
@@ -99,10 +100,40 @@ function webp(b: Uint8Array): FileFacts {
   return f;
 }
 
+/** A GIF moves when it holds more than one picture (frame). */
+function gif(b: Uint8Array): FileFacts {
+  const f = { ...NONE };
+  // Header and screen, then the shared colour table when there is one.
+  let at = 13 + (b[10] & 0x80 ? 3 << ((b[10] & 7) + 1) : 0);
+  // The data blocks after a frame or an extension, each led by its length, ended by a zero.
+  const skipBlocks = () => {
+    for (let n = 0; n < MAX_PARTS * 100 && at < b.length && b[at] !== 0; n++) at += b[at] + 1;
+    at++;
+  };
+  let frames = 0;
+  for (let n = 0; n < MAX_PARTS && at < b.length; n++) {
+    const kind = b[at];
+    if (kind === 0x21) {
+      at += 2;
+      skipBlocks();
+    } else if (kind === 0x2c) {
+      if (++frames > 1) {
+        f.animated = true;
+        break;
+      }
+      const flags = b[at + 9];
+      at += 10 + (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0) + 1;
+      skipBlocks();
+    } else break;
+  }
+  return f;
+}
+
 /** What this file holds that a canvas does not keep (all false for a kind it does not read, or a damaged start). */
 export function factsOf(b: Uint8Array): FileFacts {
   if (b.length >= 8 && b[0] === 0x89 && ascii(b, 1, 3) === 'PNG') return png(b);
   if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) return jpeg(b);
+  if (b.length >= 13 && ascii(b, 0, 4) === 'GIF8') return gif(b);
   if (b.length >= 12 && ascii(b, 0, 4) === 'RIFF' && ascii(b, 8, 4) === 'WEBP') return webp(b);
   return { ...NONE };
 }

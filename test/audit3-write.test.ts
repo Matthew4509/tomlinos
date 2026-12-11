@@ -106,7 +106,7 @@ test('WRI3-P1-4: absurd sizes in a file (a 50-million-point letter, spacing of 8
 
 // ---- P2 -------------------------------------------------------------------------------------------------------------
 
-test('WRI3-P2-1: spaces at the start of a paragraph are said before a Markdown save leaves them out', { todo: 'P2' }, () => {
+test('WRI3-P2-1: spaces at the start of a paragraph are said before a Markdown save leaves them out', () => {
   const doc: NodeJSON = { type: 'doc', content: [{ type: 'paragraph', attrs: { style: 'normal' }, content: [{ type: 'text', text: '    four spaces' }] }] };
   assert.ok(markdownLoses(doc).length > 0 || writeMarkdown(doc).startsWith('    ') === false && plainText(readMarkdown(writeMarkdown(doc))) === '    four spaces');
 });
