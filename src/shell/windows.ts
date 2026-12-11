@@ -359,6 +359,18 @@ export class WindowManager {
     return true;
   }
 
+  /** Ends a window at once, without asking or waiting for its own close check: for a close that never answers. */
+  forceClose(win: Win): void {
+    if (!this.wins.has(win.id)) return;
+    this.wins.delete(win.id);
+    this.order = this.order.filter(w => w !== win);
+    win.abort.abort();
+    win.el.remove();
+    const next = this.front();
+    if (next) this.focus(next);
+    else this.changed.emit();
+  }
+
   windowMenu(win: Win): MenuItem[] {
     return [
       { label: 'Restore', disabled: win.state === 'normal' || win.fixed, action: () => (win.state === 'min' ? this.focus(win) : this.toggleMax(win)) },
