@@ -434,12 +434,19 @@ export class OnDevice {
     if (page.engine) {
       page.forget ||= forgetOld;
       await stopEngine('replaced');
+      // Another view may have begun starting its own model while the old one stopped: looked at again, so the two
+      // starts take turns instead of one being told the built-in AI runs in "another tab" (AST-P1-2).
+      return this.load(model, onProgress, forgetOld);
     }
     const progress = new Set([onProgress]);
+    // Only this start's own record is cleared when it ends; another start may have taken its place by then.
+    const endStart = () => {
+      if (page.starting?.progress === progress) page.starting = null;
+    };
     const done = (async () => {
       const release = await parts.claim();
       if (!release) {
-        page.starting = null;
+        endStart();
         changed();
         throw new Error(IN_ANOTHER_TAB);
       }
@@ -465,7 +472,7 @@ export class OnDevice {
         release();
         throw error;
       } finally {
-        page.starting = null;
+        endStart();
         changed();
       }
     })();
@@ -581,19 +588,25 @@ export function visibleText(raw: string): string {
 
 /**
  * A small model can fall into a loop, writing the same paragraph again and again until its allowance runs out (one
- * test: the same paragraph, eight times). Returns the answer cut before the repeat once a finished
- * paragraph comes round a second time, or a sentence a third time; null while it is not repeating.
+ * test: the same paragraph, eight times). Returns the answer cut before the repeat once a finished paragraph comes
+ * straight after itself, or two finished paragraphs come round again in the same order, or a sentence a third time;
+ * null while it is not repeating. A song's chorus between different verses is not a loop.
  */
 export function repeatCut(text: string): string | null {
   const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
   // Paragraphs: all but the last are finished.
   const paras = text.split(/\n\s*\n/);
-  const seen = new Set<string>();
-  for (let i = 0; i < paras.length - 1; i++) {
-    const p = norm(paras[i]);
+  const finished = paras.slice(0, -1).map(norm);
+  const pairs = new Set<string>();
+  for (let i = 0; i < finished.length; i++) {
+    const p = finished[i];
     if (p.length < 30) continue;
-    if (seen.has(p)) return paras.slice(0, i).join('\n\n').trimEnd();
-    seen.add(p);
+    if (i > 0 && finished[i - 1] === p) return paras.slice(0, i).join('\n\n').trimEnd();
+    if (i + 1 < finished.length) {
+      const pair = `${p}\u0000${finished[i + 1]}`;
+      if (pairs.has(pair)) return paras.slice(0, i).join('\n\n').trimEnd();
+      pairs.add(pair);
+    }
   }
   // Sentences (a loop inside one paragraph).
   const counts = new Map<string, number>();
@@ -643,7 +656,8 @@ export function trimHistory(turns: ChatTurn[], maxChars = 10000, now = new Date(
   for (let i = turns.length - 1; i >= 0; i--) {
     used += turns[i].content.length;
     if (used > maxChars && out.length) break;
-    out.unshift(turns[i]);
+    // The newest turn alone too long for the model is cut to what it can read, not sent whole.
+    out.unshift(used > maxChars ? { ...turns[i], content: fitText(turns[i].content, maxChars).text } : turns[i]);
   }
   return [{ role: 'system', content: systemPrompt(now) }, ...out];
 }

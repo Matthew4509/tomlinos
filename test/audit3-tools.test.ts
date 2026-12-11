@@ -69,7 +69,7 @@ test('TOO3-P0-2: a 14-digit number with a decimal keeps its decimal in the next 
   assert.equal(keys('99999999999999.9 − 99999999999999 ='), '0.9');
 });
 
-test('TOO3-P1-1: a digit typed after = with no sum starts a new number (5 = 3 showed 53; Windows Calculator shows 3)', { todo: 'P1' }, () => {
+test('TOO3-P1-1: a digit typed after = with no sum starts a new number (5 = 3 showed 53; Windows Calculator shows 3)', () => {
   assert.equal(keys('5 = 3'), '3');
 });
 

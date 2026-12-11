@@ -80,16 +80,18 @@ test('RB-P1-4: Empty deletes only what the person was told it would (not items b
   assert.deepEqual(left, ['new.txt'], 'empty() lists the bin again and deletes the item the person was never asked about');
 });
 
-test('RB-P1-5: a restore whose origin is unknown is not reported as "the original folder is gone"', { todo: 'P1' }, async () => {
+test('RB-P1-5: a restore whose origin is unknown is not reported as "the original folder is gone"', async () => {
   const fs = new FileSystem(new MemoryStore());
   const bin = new RecycleBin(fs);
   await fs.ensureFolder('/Pictures');
   await fs.writeText('/Pictures/cat.png', 'png');
   const { slots } = await bin.put(['/Pictures/cat.png']);
-  await fs.remove(['/System/trash.json']); // the list of origins lost: the slot remains
+  // The list of origins lost, and the slot's own note of it too (the slot alone would still know): the slot remains.
+  await fs.remove(['/System/trash.json', `${TRASH_DIR}/${slots[0]}.json`]);
   const { restored } = await bin.restore(slots);
   // actions.ts says "The original folder of “cat.png” is gone"; /Pictures is still there, the origin was just not known.
   assert.equal(restored[0].fallback, true);
   assert.ok(await fs.exists('/Pictures'));
-  assert.fail('restoreFromBin (actions.ts) tells the person the folder is gone; it should say the original place is not known');
+  // restoreFromBin (actions.ts) says "is not known" for these, and "is gone" only for a known folder that went.
+  assert.equal(restored[0].unknown, true, 'the restore does not tell an unknown origin from a folder that is gone');
 });

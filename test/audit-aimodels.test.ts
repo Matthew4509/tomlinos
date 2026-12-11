@@ -130,7 +130,7 @@ test('AM-P1-2: the 51st model added in Find AI models is not silently dropped fr
   assert.ok(back.some(m => m.repo === 'someone/Model50-MLC'), 'the newest one is gone after a reload, though the page said it was added');
 });
 
-test('AM-P1-3: a model whose details could not be read (offline) is told apart from one the engine cannot run', { todo: 'P1' }, async () => {
+test('AM-P1-3: a model whose details could not be read (offline) is told apart from one the engine cannot run', async () => {
   const offline = async () => {
     throw new TypeError('Failed to fetch');
   };

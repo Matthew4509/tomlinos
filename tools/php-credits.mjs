@@ -21,6 +21,9 @@ const texts = packages.map(p => {
   if (found && !p.license.includes(found)) p.license = `${p.license} in its package record; its licence file is ${found}`;
   return `${p.name} ${p.version} (${p.license})\n${'-'.repeat(60)}\n${body}\n`;
 });
+// Composer's own class loader (server/vendor/composer) ships too, though it is not a package in composer.lock.
+const loader = join(root, 'server', 'vendor', 'composer', 'LICENSE');
+if (existsSync(loader)) texts.push(`Composer class loader, server/vendor/composer (MIT)\n${'-'.repeat(60)}\n${readFileSync(loader, 'utf8').trim()}\n`);
 writeFileSync(join(root, 'public', 'vendor', 'claude-php-packages.json'), JSON.stringify(packages, null, 1) + '\n');
 writeFileSync(join(root, 'public', 'vendor', 'claude-php-LICENSES.txt'), texts.join('\n'));
 console.log(`${packages.length} PHP packages credited.`);

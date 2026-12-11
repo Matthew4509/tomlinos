@@ -66,7 +66,7 @@ test('GAM3-P0-10c: a saved game with a trillion ships on a planet under attack i
   assert.notEqual(await endTurnInWorker(landing({ ships: 1e12 }, { ships: 1e12 })), 'hung', 'End turn ran one exchange per ship: a trillion ships froze the page');
 });
 
-test('GAM3-P1-2: a saved game with values out of shape is refused when read', { todo: 'P1' }, () => {
+test('GAM3-P1-2: a saved game with values out of shape is refused when read', () => {
   const bad: Array<[string, (o: any) => void]> = [
     ['a planet owned by a player who does not exist', o => { o.planets[2].owner = 99; }],
     ['an owner that is not a whole number', o => { o.planets[2].owner = 0.5; }],

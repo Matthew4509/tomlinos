@@ -66,6 +66,13 @@ export const COMMANDS: Array<[string, string]> = [
   ['history, clear, date, whoami, hostname, uname -a, exit', ''],
 ];
 
+/** The command words Tab offers on the first word: the commands this shell runs, and nothing else. */
+const TYPED_COMMANDS = [
+  'cat', 'cd', 'clear', 'cp', 'date', 'dir', 'du', 'echo', 'exit', 'find', 'grep', 'head', 'help', 'history', 'hostname',
+  'logout', 'ls', 'mkdir', 'mv', 'nano', 'open', 'pwd', 'rm', 'rmdir', 'scp', 'ssh', 'tail', 'touch', 'tree', 'uname',
+  'vi', 'vim', 'wc', 'whoami',
+];
+
 /**
  * "*.txt", "report?.pdf" -> a whole-name pattern. Case-insensitive by default (find -name); the shell's own wildcards
  * pass ignoreCase false, so rm R* touches only names that start with a capital R, as in bash.
@@ -290,11 +297,31 @@ export class TerminalShell {
     return e;
   }
 
-  private async readText(path: string, arg: string): Promise<string> {
+  /**
+   * A text file's contents. head and tail of a file over MAX_READ get only its first or last MAX_READ bytes, cut at
+   * whole lines, so the start or end of a big log can still be seen.
+   */
+  private async readText(path: string, arg: string, end?: 'head' | 'tail'): Promise<string> {
     if (this.machine.virtual?.[path] !== undefined) return this.machine.virtual[path];
     this.refuseOutOf(path, arg);
     const e = await this.mustStat(path, arg);
     if (e.kind === 'folder') throw new Fail(`${arg}: Is a directory`);
+    if (e.size > MAX_READ && end) {
+      const bytes = await this.machine.fs.readFile(path);
+      try {
+        if (end === 'head') {
+          const t = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, MAX_READ), { stream: true });
+          return t.slice(0, t.lastIndexOf('\n') + 1);
+        }
+        let from = bytes.length - MAX_READ;
+        while (from < bytes.length && (bytes[from] & 0xc0) === 0x80) from++;
+        const t = utf8.decode(bytes.subarray(from));
+        return t.slice(t.indexOf('\n') + 1);
+      } catch (error) {
+        if (error instanceof TypeError) throw new Fail(`${arg}: not a text file (try: open ${arg})`);
+        throw error;
+      }
+    }
     if (e.size > MAX_READ) throw new Fail(`${arg}: too big to show here (${formatSize(e.size)}; the terminal shows up to 512 KB). Try head or open.`);
     try {
       return utf8.decode(await this.machine.fs.readFile(path));
@@ -452,7 +479,8 @@ export class TerminalShell {
     if (redirect) this.refuseInto(parentPath(path), `bash: ${redirect.path}`);
     const out = await this.command(cmd, args, flags, plain);
     if (!redirect) return out;
-    const text = out.filter(l => l.kind !== 'err').map(l => l.text).join('\n') + '\n';
+    // echo -n leaves off the line end, in a file as on screen.
+    const text = out.filter(l => l.kind !== 'err').map(l => l.text).join('\n') + (cmd === 'echo' && args[0] === '-n' ? '' : '\n');
     const e = await this.stat(path);
     if (e?.kind === 'folder') throw new Fail(`${redirect.path}: Is a directory`);
     const before = redirect.append && e ? await this.readText(path, redirect.path) : '';
@@ -486,7 +514,11 @@ export class TerminalShell {
         if (!plain.length) throw new Fail('cat: which file? (cat notes.txt)');
         const out: Line[] = [];
         // One push per line: spreading a file of 250,000 short lines overflowed the call stack.
-        for (const a of plain) for (const text of (await this.readText(this.resolve(a), a)).replace(/\n$/, '').split('\n')) out.push({ text });
+        for (const a of plain) {
+          const t = await this.readText(this.resolve(a), a);
+          // An empty file prints nothing, not one blank line.
+          if (t) for (const text of t.replace(/\n$/, '').split('\n')) out.push({ text });
+        }
         return out;
       }
       case 'head':
@@ -515,7 +547,8 @@ export class TerminalShell {
         const out: Line[] = [];
         for (const [i, f] of files.entries()) {
           if (files.length > 1) out.push({ text: `${i ? '\n' : ''}==> ${f} <==`, kind: 'dim' });
-          const lines = (await this.readText(this.resolve(f), f)).replace(/\n$/, '').split('\n');
+          const t = await this.readText(this.resolve(f), f, cmd);
+          const lines = t ? t.replace(/\n$/, '').split('\n') : [];
           // slice(-0) is the whole file, so "tail -n 0" is spelt out: nothing.
           for (const text of cmd === 'head' ? lines.slice(0, n) : n === 0 ? [] : lines.slice(-n)) out.push({ text });
         }
@@ -599,7 +632,8 @@ export class TerminalShell {
         return said ? [{ text: said, kind: 'dim' }] : [];
       }
       case 'echo':
-        return [{ text: args.join(' ') }];
+        // -n (no line end) is understood rather than printed.
+        return [{ text: (args[0] === '-n' ? args.slice(1) : args).join(' ') }];
       case 'open': {
         if (!this.machine.open) throw new Fail('open: there are no desktop apps on the training machine (exit first)');
         if (!plain.length) throw new Fail('open: which file?');
@@ -687,7 +721,8 @@ export class TerminalShell {
     const queue = [root];
     for (let q = 0; q < queue.length; q++) {
       const folder = queue[q];
-      for (const entry of await this.machine.fs.list(folder)) {
+      // Hidden files are included, as find, du and grep -r include dot files on Debian.
+      for (const entry of await this.machine.fs.list(folder, true)) {
         if (items.length >= MAX_WALK) return { items, cut: true };
         const path = joinPath(folder, entry.name);
         items.push({ path, entry });
@@ -977,11 +1012,15 @@ export class TerminalShell {
 
   /** Tab: completes the last word against the folder it points into; returns the new line, or the choices. */
   async complete(line: string): Promise<{ line: string; choices: string[] }> {
-    const at = line.lastIndexOf(' ') + 1;
-    const word = line.slice(at);
+    // The word starts after the last space that is not escaped: "My\ F" is one word, My F.
+    let at = 0;
+    for (let i = 0; i < line.length; i++) {
+      if (line[i] === '\\') i++;
+      else if (/\s/.test(line[i])) at = i + 1;
+    }
+    const word = line.slice(at).replace(/\\(.)/g, '$1');
     if (at === 0) {
-      const names = COMMANDS.flatMap(([c]) => c.split(/[\s,/]+/)).filter(w => /^[a-z]+$/.test(w));
-      const hits = [...new Set(['help', ...names])].filter(n => n.startsWith(word)).sort();
+      const hits = TYPED_COMMANDS.filter(n => n.startsWith(word));
       return hits.length === 1 ? { line: hits[0] + ' ', choices: [] } : { line, choices: hits };
     }
     const slash = word.lastIndexOf('/');
@@ -996,12 +1035,12 @@ export class TerminalShell {
     const quote = (s: string) => s.replace(/([\s'"\\])/g, '\\$1');
     if (entries.length === 1) {
       const e = entries[0];
-      return { line: line.slice(0, at) + (slash >= 0 ? word.slice(0, slash + 1) : '') + quote(e.name) + (e.kind === 'folder' ? '/' : ' '), choices: [] };
+      return { line: line.slice(0, at) + (slash >= 0 ? quote(word.slice(0, slash + 1)) : '') + quote(e.name) + (e.kind === 'folder' ? '/' : ' '), choices: [] };
     }
     // Several: fill in what they all share, and list them.
     let common = entries[0]?.name ?? '';
     for (const e of entries) while (!e.name.toLowerCase().startsWith(common.toLowerCase())) common = common.slice(0, -1);
-    const filled = common.length > stem.length ? line.slice(0, at) + (slash >= 0 ? word.slice(0, slash + 1) : '') + quote(common) : line;
+    const filled = common.length > stem.length ? line.slice(0, at) + (slash >= 0 ? quote(word.slice(0, slash + 1)) : '') + quote(common) : line;
     return { line: filled, choices: entries.map(e => e.name + (e.kind === 'folder' ? '/' : '')).sort() };
   }
 }

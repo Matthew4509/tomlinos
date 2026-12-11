@@ -199,7 +199,12 @@ export class Calculator {
   }
 
   equals(): void {
-    if (this.error || this.op === null) return;
+    if (this.error) return;
+    // = with no sum waiting settles the number on the display: the next digit starts a new one, as on Windows.
+    if (this.op === null) {
+      this.fresh = true;
+      return;
+    }
     this.values.push(this.value);
     try {
       this.result(run(this.values, this.ops));

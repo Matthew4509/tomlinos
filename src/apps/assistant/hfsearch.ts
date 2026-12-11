@@ -59,8 +59,10 @@ export interface Found extends Listed {
   quant: string;
   type: string;
   context: number | null;
-  /** The MLC program that runs it; null when none does (it cannot start in TOMLIN OS). */
+  /** The MLC program that runs it; null when none does (it cannot start in TOMLIN OS), or its details were not read. */
   lib: ModelLib | null;
+  /** Its details could not be read (offline, or Hugging Face did not answer): whether it can run here is not known. */
+  unreadable?: boolean;
 }
 
 type Fetch = (url: string) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
@@ -127,7 +129,10 @@ export function niceName(repo: string): string {
   return base.replace(/[-_]MLC$/i, '').replace(/[-_]q\d+f\d+(_\d+)?$/i, '').replace(/-(\d+(\.\d+)?[BM])\b/g, ' $1').replace(/[-_]+/g, ' ').trim() || base;
 }
 
-/** Reads a found repository's config and size. A repository that cannot be read comes back with no program. */
+/**
+ * Reads a found repository's config and size. One whose config could not be read (offline, or an error other than
+ * "not there") comes back with no program and marked unreadable, so it is not shown as one that can never run.
+ */
 export async function describe(item: Listed, fetchFn: Fetch = fetch): Promise<Found> {
   const [uploader] = item.repo.split('/');
   const found: Found = { ...item, name: niceName(item.repo), uploader, bytes: 0, quant: '', type: '', context: null, lib: null };
@@ -136,6 +141,8 @@ export async function describe(item: Listed, fetchFn: Fetch = fetch): Promise<Fo
       fetchFn(`${HF}/${item.repo}/resolve/main/mlc-chat-config.json`),
       fetchFn(`${HF}/api/models/${item.repo}/tree/main`),
     ]);
+    // 404: the repository has no MLC config, so no program runs it. Any other refusal says nothing about the model.
+    if (!cfgRes.ok && cfgRes.status !== 404) found.unreadable = true;
     if (cfgRes.ok) {
       const config = (await cfgRes.json()) as Parameters<typeof libKey>[0] & { context_window_size?: unknown };
       found.quant = String(config.quantization ?? '');
@@ -151,7 +158,8 @@ export async function describe(item: Listed, fetchFn: Fetch = fetch): Promise<Fo
       }
     }
   } catch {
-    // Unreadable: shown as one that cannot start.
+    // Unreadable (offline, say): shown as not read, not as a kind of model that cannot start.
+    found.unreadable = true;
   }
   return found;
 }

@@ -18,10 +18,17 @@ export const isAppShortcut = (name: string): boolean => splitExtension(name)[1].
 export const shortcutLabel = (name: string): string => (isAppShortcut(name) ? splitExtension(name)[0] : name);
 
 /** The shortcut file's name for an app: its title, made usable as a file name (a store app's title may hold ":" or "?"). */
-export const shortcutFileName = (title: string): string => cleanName(`${title}${SHORTCUT_EXTENSION}`);
+export function shortcutFileName(title: string): string {
+  const name = cleanName(`${title}${SHORTCUT_EXTENSION}`);
+  // An empty title would leave ".desktop", a hidden file with no extension: it gets a plain name instead.
+  return isAppShortcut(name) ? name : `App${SHORTCUT_EXTENSION}`;
+}
 
 export function shortcutText(app: Pick<AppMeta, 'id' | 'title'>): string {
-  return ['[Desktop Entry]', 'Type=Application', `Name=${app.title}`, `X-TomlinOS-App=${app.id}`, ''].join('\r\n');
+  // A line break in the title would start a new line of the file (a second X-TomlinOS-App= could come first), so
+  // line breaks and other control characters become spaces.
+  const name = app.title.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim();
+  return ['[Desktop Entry]', 'Type=Application', `Name=${name}`, `X-TomlinOS-App=${app.id}`, ''].join('\r\n');
 }
 
 /** The app id a shortcut file names, or null when it names none (or not in a shape TOMLIN OS accepts). */

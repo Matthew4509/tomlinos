@@ -217,10 +217,14 @@ export class FileActions {
       const { restored, failures } = await this.shell.bin.restore(slots);
       const moved = restored.filter(r => r.fallback);
       if (moved.length) {
-        await this.shell.dialogs.alert(
-          'Restored to a different folder',
-          `The original folder of ${moved.map(m => `“${m.name}”`).join(', ')} is gone, so it was put in ${moved[0].to.slice(1)}.`,
-        );
+        // Two reasons, said apart: the folder it came from is gone, or where it came from was never known.
+        const gone = moved.filter(m => !m.unknown);
+        const unknown = moved.filter(m => m.unknown);
+        const names = (list: typeof moved) => list.map(m => `“${m.name}”`).join(', ');
+        await this.shell.dialogs.alert('Restored to a different folder', [
+          gone.length ? `The original folder of ${names(gone)} is gone, so it was put in ${gone[0].to.slice(1)}.` : '',
+          unknown.length ? `Where ${names(unknown)} came from is not known, so it was put in ${unknown[0].to.slice(1)}.` : '',
+        ].filter(Boolean).join(' '));
       } else if (restored.length) {
         this.shell.toast(restored.length === 1 ? `Restored “${restored[0].name}”.` : `Restored ${plural(restored.length, 'item')}.`);
       }

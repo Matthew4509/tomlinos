@@ -38,7 +38,7 @@ test('P1: a project typed into Projects.json by hand with no id is kept (given a
   assert.notEqual(two[0].uid, two[1].uid);
 });
 
-test('P1: a cancelled entry is not listed in a project\'s log as if it happened', { todo: 'P1' }, () => {
+test('P1: a cancelled entry is not listed in a project\'s log as if it happened', () => {
   const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:b', 'SUMMARY:Call off', 'DTSTART:20261101T090000', 'STATUS:CANCELLED',
     'X-TOMLINOS-PROJECT:p1', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
   const { past } = projectEntries(parseIcs(ics), 'p1', '2026-11-26');

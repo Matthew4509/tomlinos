@@ -93,7 +93,7 @@ test('T-P0-4: du, find and grep -r count everything past 5000 items, or say they
 
 // ---- P1 (reported, not failed) -----------------------------------------------------------------------------------
 
-test('T-P1-1: Tab on the command word offers only commands (it offered "file", "text", "to", "training")', { todo: 'P1' }, async () => {
+test('T-P1-1: Tab on the command word offers only commands (it offered "file", "text", "to", "training")', async () => {
   const { sh } = await desktop();
   assert.deepEqual((await sh.complete('fi')).choices, []);
   assert.equal((await sh.complete('fi')).line, 'find ');
@@ -101,7 +101,7 @@ test('T-P1-1: Tab on the command word offers only commands (it offered "file", "
   assert.equal((await sh.complete('nan')).line, 'nano ');
 });
 
-test('T-P1-2: Tab completes a name after an escaped space', { todo: 'P1' }, async () => {
+test('T-P1-2: Tab completes a name after an escaped space', async () => {
   const { fs, sh } = await desktop();
   await fs.mkdir('/Documents/My Folder');
   await fs.writeText('/Documents/My Folder/inside.txt', 'x');
@@ -157,19 +157,19 @@ test('T-P1-6: mv refuses to move the folder you are standing in (rm already does
   assert.equal(sh.cwd, '/Documents/W/X');
 });
 
-test('T-P1-7: find, du and grep -r include hidden files (find /System printed nothing)', { todo: 'P1' }, async () => {
+test('T-P1-7: find, du and grep -r include hidden files (find /System printed nothing)', async () => {
   const { fs, run } = await desktop();
   await fs.writeText('/System/session.json', '{}', { hidden: true });
   assert.deepEqual(await run('find /System'), ['/System/session.json']);
 });
 
-test('T-P1-8: head shows the start of a file over 512 KB (the refusal says "Try head", and head refuses too)', { todo: 'P1' }, async () => {
+test('T-P1-8: head shows the start of a file over 512 KB (the refusal says "Try head", and head refuses too)', async () => {
   const { fs, run } = await desktop();
   await fs.writeText('/Documents/big.log', 'line\n'.repeat(200000));
   assert.deepEqual(await run('head -n 2 Documents/big.log'), ['line', 'line']);
 });
 
-test('T-P1-9: cat of an empty file prints nothing; echo -n is understood; touch with no name says so', { todo: 'P1' }, async () => {
+test('T-P1-9: cat of an empty file prints nothing; echo -n is understood; touch with no name says so', async () => {
   const { fs, run } = await desktop();
   await fs.writeText('/Documents/empty.txt', '');
   assert.deepEqual(await run('cat Documents/empty.txt'), []);
@@ -177,7 +177,7 @@ test('T-P1-9: cat of an empty file prints nothing; echo -n is understood; touch 
   assert.match((await run('touch'))[0] ?? '', /missing/);
 });
 
-test('T-P1-10: wc -l prints only the line count; head -n 3 a b shows both files', { todo: 'P1' }, async () => {
+test('T-P1-10: wc -l prints only the line count; head -n 3 a b shows both files', async () => {
   const { fs, run } = await desktop();
   await fs.writeText('/Documents/twelve.txt', twelve);
   assert.match((await run('wc -l Documents/twelve.txt'))[0], /^\s*12 Documents\/twelve\.txt$/);

@@ -11,12 +11,12 @@ test('a shortcut never runs Exec and only names an app id of the accepted shape'
   assert.equal(shortcutApp(''), null);
 });
 
-test('SC-P1-1: an app title holding a line break cannot make its shortcut open a different app', { todo: 'P1' }, () => {
+test('SC-P1-1: an app title holding a line break cannot make its shortcut open a different app', () => {
   const text = shortcutText({ id: 'notepad', title: 'Notes\nX-TomlinOS-App=terminal' });
   assert.equal(shortcutApp(text), 'notepad', 'the Name= line is written raw and the first X-TomlinOS-App= line wins');
 });
 
-test('SC-P1-2: a shortcut made for an app with an empty title is still a shortcut', { todo: 'P1' }, () => {
+test('SC-P1-2: a shortcut made for an app with an empty title is still a shortcut', () => {
   const name = shortcutFileName('');
   assert.ok(isAppShortcut(name), `"${name}" is read as a hidden file with no extension, not as a shortcut`);
 });

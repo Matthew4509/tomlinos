@@ -25,7 +25,7 @@ test('LK-P1-2: a user name before the host ("https://www.bank.com@evil.example")
   assert.ok(!url.href.includes('bank.com'), `the second line reads ${url.href}`);
 });
 
-test('LK-P1-3: a link to this desktop\'s own server is not offered as an outside web page', { todo: 'P1' }, () => {
+test('LK-P1-3: a link to this desktop\'s own server is not offered as an outside web page', () => {
   // Opened in a new tab as the signed-in person (a GET to an /api/ address, say). The Link window cannot know the
   // origin in a node test, so this records the gap: linkTarget accepts it.
   assert.equal(linkTarget('URL=http://127.0.0.1:3142/api/session'), null);
