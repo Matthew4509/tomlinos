@@ -1209,10 +1209,16 @@ export function readDxf(bytes: Uint8Array): DxfRead {
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, 32));
   if (head.startsWith('AutoCAD Binary DXF')) throw new CadProblem('This is a binary DXF. Save it again as an ASCII (text) DXF in the program that made it, then open that.');
   let text: string;
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    text = new TextDecoder('windows-1252').decode(bytes);
+  // A DXF saved as UTF-16 starts with its byte-order mark: read it as such.
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : null;
+  if (utf16) {
+    text = new TextDecoder(utf16).decode(bytes);
+  } else {
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      text = new TextDecoder('windows-1252').decode(bytes);
+    }
   }
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const lines = text.split(/\r\n|\r|\n/);

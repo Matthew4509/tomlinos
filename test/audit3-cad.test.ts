@@ -117,7 +117,7 @@ test('CAD3-P2-1: a coordinate under 0.00000000005 (5e-11) keeps its value throug
   assert.equal(back.a.x, 3e-11);
 });
 
-test('CAD3-P2-2: a UTF-16 DXF is read, or refused with a message that says why (not "line 1 should be a group code number")', { todo: 'P2' }, () => {
+test('CAD3-P2-2: a UTF-16 DXF is read, or refused with a message that says why (not "line 1 should be a group code number")', () => {
   const s = ['0', 'SECTION', '2', 'ENTITIES', '0', 'LINE', '8', '0', '10', '0', '20', '0', '11', '1', '21', '1', '0', 'ENDSEC', '0', 'EOF'].join('\r\n');
   const u = new Uint8Array(2 + s.length * 2);
   u[0] = 0xff;
