@@ -45,13 +45,19 @@ export function typeChoices(types: FileTypeChoice[] | undefined, accept: string[
   return exts.map(e => ({ label: typeLabel(e), ext: [e] }));
 }
 
-/** The entry selected at the start: the first, unless the suggested name's ending belongs to a later one. */
+/**
+ * The entry selected at the start: the first, unless the suggested name's ending belongs to a later one. A name with
+ * no ending, or one no entry names (README, conf.json), starts on "All files" when there is one, so it is saved as
+ * it is, with no ending added.
+ */
 export function startingType(choices: FileTypeChoice[], name: string | null): number {
   if (name === null) return 0;
   const ext = extensionOf(name);
-  if (!ext || choices[0].ext.includes(ext)) return 0;
-  const i = choices.findIndex(t => t.ext.includes(ext));
-  return i >= 0 ? i : 0;
+  if (ext && choices[0].ext.includes(ext)) return 0;
+  const i = ext ? choices.findIndex(t => t.ext.includes(ext)) : -1;
+  if (i >= 0) return i;
+  const any = choices.findIndex(t => t.ext.length === 0);
+  return any >= 0 ? any : 0;
 }
 
 /** Whether a file of this name is listed under the choice. */
