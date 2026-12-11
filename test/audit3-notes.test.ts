@@ -198,7 +198,7 @@ test('NOT3 guard: Light Notes, an edit to one line of a mixed-endings file keeps
 
 // ---- Rule 7: a binary file is warned about ----
 
-test('NOT3-P1-1: Light Notes warns before opening a file with NUL bytes (UTF-16 with no mark, or binary that happens to be valid UTF-8)', { todo: 'P1' }, () => {
+test('NOT3-P1-1: Light Notes warns before opening a file with NUL bytes (UTF-16 with no mark, or binary that happens to be valid UTF-8)', () => {
   // decodeFile() checks control bytes only for UTF-16 and Windows-1252; a UTF-8 decode that works is taken as text.
   const file = decodeFile(Uint8Array.from(Buffer.from('hi\r\nyo\r\n', 'utf16le')));
   assert.ok(file === null || file.encoding !== 'utf-8', 'opened as UTF-8 text full of NULs, with no word that it may not be text');
@@ -206,7 +206,7 @@ test('NOT3-P1-1: Light Notes warns before opening a file with NUL bytes (UTF-16 
 
 // ---- Interop: files from Windows Notepad, VS Code, Notepad++ ----
 
-test('NOT3-P1-2: Light Code opens a UTF-16 file from Windows Notepad ("Unicode") and an ANSI (Windows-1252) file, as Light Notes does', { todo: 'P1' }, () => {
+test('NOT3-P1-2: Light Code opens a UTF-16 file from Windows Notepad ("Unicode") and an ANSI (Windows-1252) file, as Light Notes does', () => {
   const utf16 = Uint8Array.from([0xff, 0xfe, ...Buffer.from('Grüße\r\n', 'utf16le')]);
   const ansi = Uint8Array.from([0x63, 0x61, 0x66, 0xe9, 0x0d, 0x0a]);
   assert.notEqual(lightCodeRoundTrip(utf16), null, 'UTF-16 file refused as "does not look like text"');

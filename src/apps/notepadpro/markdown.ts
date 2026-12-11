@@ -120,7 +120,10 @@ export function renderMarkdown(text: string, parser: MarkdownParser): MdNode[] {
         const textFrom = marks[0]?.to ?? node.from;
         const textTo = marks[1]?.from ?? node.to;
         const kids = inline(node, textFrom, textTo);
-        const href = url ? safeHref(slice(url.from, url.to)) : null;
+        // A reference link ([text][name], [name][] or [name]) takes its address from a "[name]: address" line.
+        const label = children(node).find(c => c.name === 'LinkLabel');
+        const name = label && label.to - label.from > 2 ? slice(label.from, label.to) : slice(textFrom, textTo);
+        const href = url ? safeHref(slice(url.from, url.to)) : (refs.get(refKey(name)) ?? null);
         return href ? [{ tag: 'a', attrs: { href, target: '_blank', rel: 'noopener noreferrer' }, kids }] : kids;
       }
       case 'Autolink':
@@ -167,7 +170,27 @@ export function renderMarkdown(text: string, parser: MarkdownParser): MdNode[] {
     return { tag: 'tr', kids: children(r).filter(c => c.name === 'TableCell').map(c => ({ tag: cell, kids: trimEnds(inline(c)) })) };
   }
 
-  return one(parser.parse(src).topNode);
+  const top = parser.parse(src).topNode;
+  // The "[name]: address" lines, wherever they are (in a quote or a list too); the first one for a name counts.
+  const refs = new Map<string, string>();
+  const collect = (node: SyntaxNode): void => {
+    for (const c of children(node)) {
+      if (c.name === 'LinkReference') {
+        const label = children(c).find(k => k.name === 'LinkLabel');
+        const url = children(c).find(k => k.name === 'URL');
+        const href = url ? safeHref(slice(url.from, url.to)) : null;
+        const key = label ? refKey(slice(label.from, label.to)) : '';
+        if (key && href && !refs.has(key)) refs.set(key, href);
+      } else if (/^(Blockquote|BulletList|OrderedList|ListItem)$/.test(c.name)) collect(c);
+    }
+  };
+  collect(top);
+  return one(top);
+}
+
+/** A reference's name as links look it up: no brackets, any case, runs of spaces as one. */
+function refKey(label: string): string {
+  return label.replace(/^\[|\]$/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 /** Leading and trailing spaces in a heading or paragraph are layout, not content. */

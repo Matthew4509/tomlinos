@@ -2,8 +2,8 @@
 // temporary address; the media type comes from our table by file extension.
 import { h } from '../core/dom.ts';
 import { formatSize } from '../core/format.ts';
-import { baseName } from '../fs/names.ts';
-import { fileTypeOf } from '../shell/filetypes.ts';
+import { baseName, joinPath, parentPath, splitExtension } from '../fs/names.ts';
+import { extensionOf, fileTypeOf } from '../shell/filetypes.ts';
 import { icon } from '../shell/icons.ts';
 import type { FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
@@ -21,21 +21,83 @@ export const playerApp: AppDef = {
   },
 };
 
-const VIDEO = ['mp4', 'webm', 'm4v', 'mov', 'ogv'];
-const MUSIC = ['mp3', 'wav', 'ogg', 'oga', 'm4a', 'flac', 'aac', 'opus'];
+const VIDEO = ['mp4', 'webm', 'm4v', 'mov', 'ogv', 'mkv'];
+const MUSIC = ['mp3', 'wav', 'ogg', 'oga', 'm4a', 'flac', 'aac', 'opus', 'weba', 'mka'];
+const PLAYLISTS = ['m3u', 'm3u8'];
 const MEDIA_TYPES: FileTypeChoice[] = [
-  { label: 'All media', ext: [...VIDEO, ...MUSIC] },
+  { label: 'All media', ext: [...VIDEO, ...MUSIC, ...PLAYLISTS] },
   { label: 'Video', ext: VIDEO },
   { label: 'Music', ext: MUSIC },
+  { label: 'Playlist', ext: PLAYLISTS },
 ];
+const MAX_PLAYLIST_ITEMS = 2000;
+const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024;
+
+/** The files a playlist names, as full paths. Web addresses, comment lines and paths that climb out of the top are skipped. */
+export function playlistPaths(text: string, folder: string): string[] {
+  const paths: string[] = [];
+  for (const raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const line = raw.trim().replace(/\\/g, '/');
+    if (!line || line.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(line)) continue;
+    const parts: string[] = line.startsWith('/') ? [] : folder.split('/').filter(Boolean);
+    let ok = true;
+    for (const part of line.split('/')) {
+      if (part === '' || part === '.') continue;
+      if (part === '..') { if (!parts.pop()) { ok = false; break; } } else parts.push(part);
+    }
+    if (ok && parts.length) paths.push('/' + parts.join('/'));
+    if (paths.length >= MAX_PLAYLIST_ITEMS) break;
+  }
+  return paths;
+}
+
+/** SubRip (.srt) subtitles in the WebVTT form the browser shows: a header line and dots for the commas in times. */
+export function srtToVtt(text: string): string {
+  const body = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+    .replace(/(\d{1,2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+  return body.startsWith('WEBVTT') ? body : 'WEBVTT\n\n' + body;
+}
 
 async function play(app: AppHandle, arg: string | undefined): Promise<void> {
-  const shell = app.shell;
   const message = (text: string) => app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
   if (!arg) {
     app.setTitle(APPS.player.title);
     return message('Use File > Open to choose music or a video.');
   }
+  if (PLAYLISTS.includes(extensionOf(arg))) return playList(app, arg);
+  return playOne(app, arg);
+}
+
+async function playList(app: AppHandle, path: string): Promise<void> {
+  const message = (text: string) => app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
+  let items: string[];
+  try {
+    items = playlistPaths(await app.shell.fs.readText(path), parentPath(path)).filter(p => mediaTypeOf(p));
+  } catch (error) {
+    await app.shell.report('Could not open the playlist', error);
+    return message('This playlist could not be opened.');
+  }
+  if (app.signal.aborted) return;
+  if (!items.length) return message('This playlist names no music or video files in your files.');
+  let at = 0;
+  let track: AbortController | null = null;
+  const next = (): void => {
+    track?.abort();
+    if (at >= items.length || app.signal.aborted) return;
+    track = new AbortController();
+    const signal = AbortSignal.any([app.signal, track.signal]);
+    const index = at++;
+    void playOne(app, items[index], { signal, onEnded: next, place: `${index + 1} of ${items.length} in ${baseName(path)}` });
+  };
+  next();
+}
+
+interface TrackOptions { signal: AbortSignal; onEnded: () => void; place: string }
+
+async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promise<void> {
+  const shell = app.shell;
+  const signal = list?.signal ?? app.signal;
+  const message = (text: string) => app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
   const name = baseName(arg);
   app.setTitle(name);
   const kind = fileTypeOf(name);
@@ -48,22 +110,49 @@ async function play(app: AppHandle, arg: string | undefined): Promise<void> {
     if (!entry || entry.kind !== 'file') return message('That file is not there any more. It may have been moved or deleted.');
     if (entry.size > MAX_MEDIA_BYTES) return message(`This file is ${formatSize(entry.size)}. The player opens files up to ${formatSize(MAX_MEDIA_BYTES)}. You can download it from File Explorer.`);
     const bytes = await shell.fs.readFile(arg);
-    if (app.signal.aborted) return;
+    if (signal.aborted) return;
     const url = blobUrl(bytes, type);
-    app.signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
+    signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
     const isVideo = type.startsWith('video/');
     const media = isVideo
       ? h('video', { class: 'player-media', controls: true, src: url, 'aria-label': name })
       : h('audio', { class: 'player-audio', controls: true, src: url, 'aria-label': name });
     // Opening another file takes this one off the page; a taken-off player would go on sounding.
-    app.signal.addEventListener('abort', () => media.pause(), { once: true });
+    signal.addEventListener('abort', () => media.pause(), { once: true });
     const status = h('div', { class: 'statusbar', role: 'status' }, `${kind.label}, ${formatSize(entry.size)}`);
     // Locking the screen stops the sound too; it does not start again by itself.
-    app.shell.lockChanged.on(locked => locked && media.pause(), app.signal);
-    media.addEventListener('error', () => (status.textContent = 'The browser cannot play this file. It may be damaged or in a format this browser does not know.'), { signal: app.signal });
+    app.shell.lockChanged.on(locked => locked && media.pause(), signal);
+    media.addEventListener('error', () => (status.textContent = 'The browser cannot play this file. It may be damaged or in a format this browser does not know.'), { signal });
+    if (isVideo) await addSubtitles(app, arg, media as HTMLVideoElement, signal);
+    if (signal.aborted) return;
+    if (list) {
+      status.textContent += `, ${list.place}`;
+      media.addEventListener('ended', list.onEnded, { signal });
+      (media as HTMLMediaElement).autoplay = true;
+    }
     app.root.replaceChildren(isVideo ? media : h('div', { class: 'player-stage' }, icon('music', 96), h('div', { class: 'player-name' }, name), media), status);
   } catch (error) {
     await shell.report('Could not open the file', error);
     message('This file could not be opened.');
+  }
+}
+
+/** Subtitles named like the video (film.mp4 with film.vtt or film.srt) in the same folder are shown with it. */
+async function addSubtitles(app: AppHandle, videoPath: string, video: HTMLVideoElement, signal: AbortSignal): Promise<void> {
+  const stem = splitExtension(baseName(videoPath))[0];
+  for (const ext of ['vtt', 'srt']) {
+    const path = joinPath(parentPath(videoPath), `${stem}.${ext}`);
+    try {
+      const entry = await app.shell.fs.stat(path);
+      if (!entry || entry.kind !== 'file' || entry.size > MAX_SUBTITLE_BYTES) continue;
+      const text = await app.shell.fs.readText(path);
+      if (signal.aborted) return;
+      const url = URL.createObjectURL(new Blob([ext === 'srt' ? srtToVtt(text) : text], { type: 'text/vtt' }));
+      signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
+      video.append(h('track', { kind: 'subtitles', label: 'Subtitles', src: url, default: true }));
+      return;
+    } catch {
+      // Subtitles that cannot be read are left off; the video still plays.
+    }
   }
 }

@@ -1,0 +1,90 @@
+// An EPUB book as plain text for the Reader: the zip is read, its contents list (the OPF file) gives the order of the
+// pages, and each page's words are taken out paragraph by paragraph. Nothing in the book is run or shown as a page:
+// only its text is kept.
+import { readZip } from './archive/read.ts';
+
+export interface PlainBook { title: string; author: string; text: string }
+
+const MAX_BOOK_TEXT = 20 * 1024 * 1024;
+const BLOCKS = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote', 'pre', 'tr', 'section', 'article', 'header', 'footer', 'dt', 'dd', 'figcaption']);
+
+/** A path inside the zip, from a link relative to the file that holds it ("../Text/ch1.xhtml#top"). */
+function resolve(fromFile: string, href: string): string {
+  const parts = fromFile.split('/').slice(0, -1);
+  let link = href.split('#')[0];
+  try { link = decodeURIComponent(link); } catch { /* left as it is */ }
+  for (const part of link.split('/')) {
+    if (part === '..') parts.pop();
+    else if (part && part !== '.') parts.push(part);
+  }
+  return parts.join('/');
+}
+
+/** The words of one page, a blank line between paragraphs; a heading stands on its own. */
+function pageText(doc: Document): string {
+  const out: string[] = [];
+  let line = '';
+  const flush = () => {
+    const t = line.replace(/\s+/g, ' ').trim();
+    if (t) out.push(t);
+    line = '';
+  };
+  const walk = (node: Node) => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 3) line += child.nodeValue ?? '';
+      else if (child.nodeType === 1) {
+        const name = (child as Element).localName.toLowerCase();
+        if (name === 'script' || name === 'style' || name === 'head') continue;
+        if (name === 'br') { line += ' '; continue; }
+        const block = BLOCKS.has(name);
+        if (block) flush();
+        walk(child);
+        if (block) flush();
+      }
+    }
+  };
+  walk(doc.body ?? doc.documentElement);
+  flush();
+  return out.join('\n\n');
+}
+
+function parseXml(text: string, type: DOMParserSupportedType): Document {
+  return new DOMParser().parseFromString(text, type);
+}
+
+export async function epubToText(bytes: Uint8Array, fallbackTitle: string): Promise<PlainBook> {
+  const entries = new Map(readZip(bytes).filter(e => !e.folder).map(e => [e.parts.join('/'), e]));
+  const decode = async (path: string): Promise<string | null> => {
+    const entry = entries.get(path);
+    return entry && !entry.locked ? new TextDecoder().decode(await entry.read()) : null;
+  };
+  const container = await decode('META-INF/container.xml');
+  if (!container) throw new Error('This is not an EPUB book (it has no META-INF/container.xml).');
+  const opfPath = parseXml(container, 'application/xml').querySelector('rootfile')?.getAttribute('full-path') ?? '';
+  const opfText = await decode(opfPath);
+  if (!opfText) throw new Error('This EPUB book has no list of its pages.');
+  const opf = parseXml(opfText, 'application/xml');
+  const meta = (name: string) => opf.getElementsByTagNameNS('*', name)[0]?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+  const manifest = new Map<string, string>();
+  for (const item of Array.from(opf.getElementsByTagNameNS('*', 'item'))) {
+    const id = item.getAttribute('id');
+    const href = item.getAttribute('href');
+    if (id && href) manifest.set(id, resolve(opfPath, href));
+  }
+  const pages: string[] = [];
+  let size = 0;
+  for (const ref of Array.from(opf.getElementsByTagNameNS('*', 'itemref'))) {
+    const path = manifest.get(ref.getAttribute('idref') ?? '');
+    const page = path ? await decode(path) : null;
+    if (!page) continue;
+    let doc = parseXml(page, 'application/xhtml+xml');
+    if (doc.getElementsByTagName('parsererror').length) doc = parseXml(page, 'text/html');
+    const text = pageText(doc);
+    if (!text) continue;
+    pages.push(text);
+    size += text.length;
+    if (size > MAX_BOOK_TEXT) break;
+  }
+  if (!pages.length) throw new Error('This EPUB book has no text the Reader can show (it may be locked or only pictures).');
+  return { title: meta('title') || fallbackTitle, author: meta('creator'), text: pages.join('\n\n\n') };
+}

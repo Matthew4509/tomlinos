@@ -315,6 +315,8 @@ export const shelf = (() => {
       if (HOST_ONLY) return null;
       return (await tx('readonly', s => s.get(id)))?.text ?? null;
     },
+    /** The file TOMLIN OS opened the Reader with (a text file or an .epub): {title, author, text}. */
+    async file() { await ready; if (!host) throw new Error('there is no file to open here'); return (await ask('reader-file')).book; },
     async remove(id) { await ready; return host ? ask('reader-remove', { id }) : tx('readwrite', s => s.delete(id)); },
     /** Inside TOMLIN OS, places in Gutenberg books are kept by TOMLIN OS (the person's own files), never in this browser. */
     keepsPlaces: () => HOST_ONLY,
@@ -355,7 +357,8 @@ function titleCase(t) {
 export function parseGutenberg(text) {
   const all = text.replace(/\r\n?/g, '\n').split('\n');
   const s = all.findIndex(l => /^\*\*\*\s*START OF (THE|THIS) PROJECT GUTENBERG/i.test(l));
-  const e = all.findIndex(l => /^\*\*\*\s*END OF (THE|THIS) PROJECT GUTENBERG/i.test(l));
+  // Only an END marker below the START marker ends the book: a stray one above it would leave nothing.
+  const e = all.findIndex((l, i) => i > s && /^\*\*\*\s*END OF (THE|THIS) PROJECT GUTENBERG/i.test(l));
   const lines = all.slice(s < 0 ? 0 : s + 1, e < 0 ? all.length : e);
   const blank = i => i < 0 || i >= lines.length || !lines[i].trim();
   const found = [];
@@ -400,7 +403,8 @@ export function parseGutenberg(text) {
       if (bareNumber && next && next.length < 60 && blank(j + 1) && !HEADING.test(next) && !/^[[(*]/.test(next) && !/[,;]$/.test(next)) title = `${title}: ${titleCase(next.replace(/\.$/, ''))}`;
       return { title, line: at };
     });
-    if (textBetween(-1, heads[0]) > 3) chapters.unshift({ title: 'Opening pages', line: 0 });
+    // Any text before the first heading (a dedication, an epigraph, a note) gets its own place in the contents.
+    if (textBetween(-1, heads[0]) > 0) chapters.unshift({ title: 'Opening pages', line: 0 });
   } else {
     // No headings found: parts of about 300 lines, each starting at a paragraph. A text with no blank lines (a
     // paragraph a line) or with very long paragraphs is cut by size too, at the end of a line.

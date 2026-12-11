@@ -50,7 +50,7 @@ test('QN-5: a case-blind Find next in a 4.9 MB text answers within 300 ms', () =
   assert.ok(ms < 300, `took ${Math.round(ms)} ms`);
 });
 
-test('QN-4: Save as of a file Light Notes opened keeps its name (conf.json, README), no ".txt" added', { todo: 'P1' }, () => {
+test('QN-4: Save as of a file Light Notes opened keeps its name (conf.json, README), no ".txt" added', () => {
   for (const name of ['conf.json', 'README', 'notes.ini']) {
     const index = startingType(SAVE_TYPES, name);
     assert.equal(finalSaveName(name, SAVE_TYPES, index).name, name);

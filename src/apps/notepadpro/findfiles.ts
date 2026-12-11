@@ -3,6 +3,8 @@
 // 1,000 matches stop the search and say so.
 import type { FileSystem } from '../../fs/fs.ts';
 import { joinPath } from '../../fs/names.ts';
+import { extensionOf } from '../../shell/filetypes.ts';
+import { LANGS } from './languages.ts';
 
 export interface FindOptions {
   matchCase: boolean;
@@ -69,8 +71,14 @@ export function searchText(text: string, query: string, options: FindOptions, li
 /** Files whose names say they are text (the same list the text apps open). */
 const TEXT_EXT = /\.(txt|md|markdown|log|ini|cfg|conf|json|xml|html?|js|mjs|cjs|ts|tsx|jsx|css|scss|php|py|rb|go|rs|java|c|h|cpp|hpp|cs|sh|bash|ps1|bat|sql|ya?ml|toml|csv|tsv|s|asm|ics|vcf|url|svg)$/i;
 
+/** And every ending Light Code opens and colours (.vue, .kt, .lua and the rest). */
+let langExts: Set<string> | null = null;
+
 export function isTextName(name: string): boolean {
-  return TEXT_EXT.test(name);
+  if (TEXT_EXT.test(name)) return true;
+  langExts ??= new Set(LANGS.flatMap(l => l.exts.map(e => e.toLowerCase())));
+  const ext = extensionOf(name);
+  return ext !== '' && langExts.has(ext);
 }
 
 export interface FolderSearch {

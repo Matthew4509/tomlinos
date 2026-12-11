@@ -106,6 +106,28 @@ export interface DecodedFile {
 /** Does the text hold control letters text never has (NUL and the like; tab, line ends, form feed and Escape are fine)? */
 export const hasControlBytes = (text: string) => /[\0-\x08\x0e-\x1a\x1c-\x1f]/.test(text);
 
+/** UTF-16 written with no mark (at least a quarter NULs, and it reads as clean text that way), or null. */
+export function utf16WithoutMark(bytes: Uint8Array): 'utf-16le' | 'utf-16be' | null {
+  let nul = 0;
+  for (const b of bytes) if (b === 0) nul++;
+  if (bytes.length === 0 || bytes.length % 2 !== 0 || nul * 4 < bytes.length) return null;
+  for (const encoding of ['utf-16le', 'utf-16be'] as const) {
+    try {
+      if (!hasControlBytes(new TextDecoder(encoding, { fatal: true, ignoreBOM: true }).decode(bytes))) return encoding;
+    } catch {
+      // not that one
+    }
+  }
+  return null;
+}
+
+/** More than one letter in ten is a control letter: binary, not text. */
+export function mostlyControl(text: string): boolean {
+  let control = 0;
+  for (let i = 0; i < text.length; i++) if (hasControlBytes(text[i])) control++;
+  return control * 10 > text.length;
+}
+
 /**
  * The bytes as text, or null when they are not text. UTF-8 first (with or without its mark); a UTF-16 mark means
  * UTF-16; bytes that are not UTF-8 but read as Western text with no NULs or stray control bytes are Windows-1252.
@@ -122,7 +144,16 @@ export function decodeFile(bytes: Uint8Array): DecodedFile | null {
   }
   const bom = hasBom(bytes);
   try {
-    return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), encoding: 'utf-8', bom };
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    if (!hasControlBytes(text)) return { text, encoding: 'utf-8', bom };
+    // Valid UTF-8 full of NULs: Windows "Unicode" (UTF-16) saved with no mark, read as such; binary is not text. A
+    // stray control letter or two in real text is left alone.
+    const wide = bom ? null : utf16WithoutMark(bytes);
+    if (wide) return { text: new TextDecoder(wide, { fatal: true, ignoreBOM: true }).decode(bytes), encoding: wide, bom: false };
+    // Binary needs a fair number of them, so a short text with a stray NUL still opens.
+    let control = 0;
+    for (let i = 0; i < text.length; i++) if (hasControlBytes(text[i])) control++;
+    return control >= 16 && control * 10 > text.length ? null : { text, encoding: 'utf-8', bom };
   } catch {
     if (bom) return null;
   }
@@ -165,14 +196,18 @@ export function encodeFile(text: string, encoding: Encoding, bom: boolean): Uint
     }
     return out;
   }
-  const out = new Uint8Array(2 + text.length * 2);
+  // UTF-16 gets its mark back only when it had one (a file saved with no mark stays that way).
+  const head = bom ? 2 : 0;
+  const out = new Uint8Array(head + text.length * 2);
   const le = encoding === 'utf-16le';
-  out[0] = le ? 0xff : 0xfe;
-  out[1] = le ? 0xfe : 0xff;
+  if (bom) {
+    out[0] = le ? 0xff : 0xfe;
+    out[1] = le ? 0xfe : 0xff;
+  }
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
-    out[2 + i * 2 + (le ? 0 : 1)] = c & 0xff;
-    out[2 + i * 2 + (le ? 1 : 0)] = c >> 8;
+    out[head + i * 2 + (le ? 0 : 1)] = c & 0xff;
+    out[head + i * 2 + (le ? 1 : 0)] = c >> 8;
   }
   return out;
 }
@@ -180,7 +215,7 @@ export function encodeFile(text: string, encoding: Encoding, bom: boolean): Uint
 /** How many bytes encodeFile would give, counted without building them. */
 export function encodedSize(text: string, encoding: Encoding, bom: boolean): number {
   if (encoding === 'utf-8') return fileSize(text, '\n', bom);
-  return encoding === 'windows-1252' ? text.length : 2 + text.length * 2;
+  return encoding === 'windows-1252' ? text.length : (bom ? 2 : 0) + text.length * 2;
 }
 
 const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;

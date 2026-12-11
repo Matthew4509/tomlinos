@@ -1,6 +1,9 @@
 // Light Code's file text: what it reads from a file's bytes and the bytes it writes back. The line-ending and
 // control-letter sums are Light Notes' own (../notepad/text.ts), so both editors keep a file's bytes the same way.
-import { detectEol, fileBytes, hasBom, hasControlBytes, keptEndings, lineEndings, toBox, withEndings, type Eol } from '../notepad/text.ts';
+import {
+  cannotHold, decodeFile, detectEol, encodeFile, fileBytes, hasBom, hasControlBytes, keptEndings, lineEndings, mostlyControl, toBox, toFile, utf16WithoutMark,
+  withEndings, type Encoding, type Eol,
+} from '../notepad/text.ts';
 
 /** A file with mixed line endings: the editor text it was opened (or last saved) with, and each line's own ending. */
 export interface Mixed {
@@ -14,6 +17,8 @@ export interface CodeFile {
   /** The ending most lines use: lines the person adds get it. */
   eol: Eol;
   bom: boolean;
+  /** How the file is stored: UTF-8, or UTF-16 or Windows-1252 from older programs (saved back the same way). */
+  encoding: Encoding;
   /** Null when every line ends the same way. */
   mixed: Mixed | null;
   /** Why the bytes may not be text (asked about before opening), or null. */
@@ -26,33 +31,29 @@ export interface CodeFile {
  */
 export function oddBytes(bytes: Uint8Array, text: string): CodeFile['odd'] {
   if (!hasControlBytes(text)) return null;
-  let nul = 0;
-  for (const b of bytes) if (b === 0) nul++;
-  if (bytes.length % 2 === 0 && nul * 4 >= bytes.length) {
-    for (const encoding of ['utf-16le', 'utf-16be']) {
-      try {
-        if (!hasControlBytes(new TextDecoder(encoding, { fatal: true, ignoreBOM: true }).decode(bytes))) return 'utf-16';
-      } catch {
-        // not that one
-      }
-    }
-  }
-  let control = 0;
-  for (let i = 0; i < text.length; i++) if (hasControlBytes(text[i])) control++;
-  return control * 10 > text.length ? 'binary' : null;
+  if (utf16WithoutMark(bytes)) return 'utf-16';
+  return mostlyControl(text) ? 'binary' : null;
 }
 
-/** The file's bytes read as Light Code's text, or null when they are not UTF-8. */
+/**
+ * The file's bytes read as Light Code's text, or null when they are not text. UTF-8 first; failing that, a UTF-16 file
+ * with its mark (Windows Notepad's "Unicode") or Western text from an older program, read as Light Notes reads them.
+ */
 export function readCodeFile(bytes: Uint8Array): CodeFile | null {
   let raw: string;
+  let encoding: Encoding = 'utf-8';
+  let bom: boolean;
   try {
     raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    bom = hasBom(bytes);
   } catch {
-    return null;
+    const file = decodeFile(bytes);
+    if (!file) return null;
+    ({ text: raw, encoding, bom } = file);
   }
   const text = toBox(raw);
   const ends = lineEndings(raw);
-  return { text, eol: detectEol(raw, '\n'), bom: hasBom(bytes), mixed: ends ? { text, ends } : null, odd: oddBytes(bytes, raw) };
+  return { text, eol: detectEol(raw, '\n'), bom, encoding, mixed: ends ? { text, ends } : null, odd: encoding === 'utf-8' ? oddBytes(bytes, raw) : null };
 }
 
 /** Each "\n" of the editor's text as it is written: kept from the file when it had mixed endings, otherwise `eol`. */
@@ -61,6 +62,11 @@ export function savedEndings(text: string, eol: Eol, mixed: Mixed | null): Eol[]
 }
 
 /** The bytes Save writes. */
-export function codeFileBytes(text: string, eol: Eol, bom: boolean, ends: Eol[] | null): Uint8Array {
-  return ends ? fileBytes(withEndings(text, ends, eol), '\n', bom) : fileBytes(text, eol, bom);
+export function codeFileBytes(text: string, eol: Eol, bom: boolean, ends: Eol[] | null, encoding: Encoding = 'utf-8'): Uint8Array {
+  // Western text that now holds a letter Windows-1252 has no byte for is written as UTF-8, so no letter is lost.
+  if (encoding !== 'utf-8' && !(encoding === 'windows-1252' && cannotHold(text, encoding))) {
+    return encodeFile(ends ? withEndings(text, ends, eol) : toFile(text, eol), encoding, bom);
+  }
+  const utf8Bom = encoding === 'utf-8' ? bom : false;
+  return ends ? fileBytes(withEndings(text, ends, eol), '\n', utf8Bom) : fileBytes(text, eol, utf8Bom);
 }
