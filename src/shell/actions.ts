@@ -139,7 +139,7 @@ export class FileActions {
         }
       }
       if (!toBin.length) return done;
-      let put: { slots: string[]; failures: Failure[] };
+      let put: { slots: string[]; failures: Failure[]; unplaced?: string[] };
       try {
         put = await this.shell.bin.put(toBin);
       } catch (error) {
@@ -179,6 +179,10 @@ export class FileActions {
         );
       }
       if (failures.length) await this.failed('Some items could not be deleted', failures);
+      if (put.unplaced?.length) {
+        const names = put.unplaced.slice(0, 5).map(n => `“${n}”`).join(', ') + (put.unplaced.length > 5 ? ` and ${put.unplaced.length - 5} more` : '');
+        await this.shell.dialogs.alert('Moved to the Recycle Bin', `${names} ${put.unplaced.length === 1 ? 'is' : 'are'} in the Recycle Bin, but where ${put.unplaced.length === 1 ? 'it' : 'they'} came from could not be saved, so Restore will put ${put.unplaced.length === 1 ? 'it' : 'them'} in Documents.`);
+      }
     } catch (error) {
       await this.shell.report('Could not delete', error);
     }

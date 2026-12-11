@@ -273,7 +273,7 @@ class DesktopShell implements Shell {
     const cutoff = purgeCutoff(clear, days);
     if (cutoff === null) return true;
     try {
-      const due = (await this.bin.list()).filter(i => i.deleted < cutoff);
+      const due = await this.bin.dueBefore(cutoff);
       if (!due.length) return true;
       if (ask) {
         const ok = await this.dialogs.confirm({

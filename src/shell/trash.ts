@@ -29,6 +29,12 @@ export interface BinItem {
 interface Meta {
   v: 1;
   items: Array<{ slot: string; name: string; from: string; deleted: number }>;
+  /**
+   * By slot: when the automatic clearing first saw the item, on the clock of the device that clears. An item goes only
+   * when both this and its "deleted" time are past the cutoff, so a device whose clock was behind when it binned
+   * something cannot make it look old enough to delete for good.
+   */
+  seen?: Record<string, number>;
 }
 
 type MetaItem = Meta['items'][number];
@@ -38,7 +44,11 @@ const isMetaItem = (i: any): i is MetaItem => !!i && typeof i.slot === 'string' 
 function cleanMeta(raw: unknown): Meta | null {
   const r = raw as { v?: unknown; items?: unknown } | null;
   if (!r || r.v !== 1 || !Array.isArray(r.items)) return null;
-  return { v: 1, items: r.items.filter(isMetaItem).map(({ slot, name, from, deleted }) => ({ slot, name, from, deleted })) };
+  const items = r.items.filter(isMetaItem).map(({ slot, name, from, deleted }) => ({ slot, name, from, deleted }));
+  const raw2 = (r as { seen?: unknown }).seen;
+  const seen: Record<string, number> = {};
+  if (raw2 && typeof raw2 === 'object' && !Array.isArray(raw2)) for (const [k, t] of Object.entries(raw2)) if (typeof t === 'number' && Number.isFinite(t)) seen[k] = t;
+  return Object.keys(seen).length ? { v: 1, items, seen } : { v: 1, items };
 }
 
 /** The whole item lines that can still be read from a damaged list (one cut short, say). */
@@ -187,13 +197,18 @@ export class RecycleBin {
     return (await this.slotFolders()).length;
   }
 
-  /** Moves paths into the bin one at a time, so one failure does not stop the rest. Returns what happened. */
-  async put(paths: string[]): Promise<{ slots: string[]; failures: Failure[] }> {
+  /**
+   * Moves paths into the bin one at a time, so one failure does not stop the rest. Returns what happened. `unplaced`:
+   * the names of items that are in the bin but whose old place could not be saved at all (neither the list nor their
+   * own note), so a restore would send them to Documents.
+   */
+  async put(paths: string[]): Promise<{ slots: string[]; failures: Failure[]; unplaced?: string[] }> {
     await this.ensureDir();
     const slots: string[] = [];
     const failures: Failure[] = [];
     const now = Date.now();
     const added: Meta['items'] = [];
+    const noted = new Set<string>();
     for (const path of paths) {
       const name = baseName(path);
       const slot = newKey();
@@ -210,16 +225,28 @@ export class RecycleBin {
         this.known.set(slot, name);
         added.push({ slot, name, from: joinPath(path), deleted: now });
         // The slot's own note of where it came from, kept beside it: the list below can be lost or damaged.
-        await this.fs.writeText(originPath(slot), JSON.stringify({ from: joinPath(path), deleted: now }), { hidden: true, mustBeNew: true }).catch(() => {
-          // The list still holds it.
-        });
+        await this.fs.writeText(originPath(slot), JSON.stringify({ from: joinPath(path), deleted: now }), { hidden: true, mustBeNew: true }).then(
+          () => void noted.add(slot),
+          () => {
+            // The list still holds it.
+          },
+        );
       } catch (error) {
         failures.push({ name, reason: error instanceof Error ? error.message : String(error), ...(isStorageFull(error) ? { full: path } : {}) });
       } finally {
         this.filling.delete(slot);
       }
     }
-    if (added.length) await this.changeMeta(meta => void meta.items.push(...added));
+    if (added.length) {
+      try {
+        await this.changeMeta(meta => void meta.items.push(...added));
+      } catch {
+        // The items are in the bin whatever happened to the list (the server busy, say), so this is not a failed
+        // delete; each slot's own note still says where its item came from. Only an item with no note is said.
+        const unplaced = added.filter(a => !noted.has(a.slot)).map(a => a.name);
+        if (unplaced.length) return { slots, failures, unplaced };
+      }
+    }
     return { slots, failures };
   }
 
@@ -268,7 +295,7 @@ export class RecycleBin {
         failures.push({ name, reason: error instanceof Error ? error.message : String(error) });
       }
     }
-    if (done.length) await this.changeMeta(m => void (m.items = m.items.filter(i => !done.includes(i.slot))));
+    if (done.length) await this.changeMeta(m => void (m.items = m.items.filter(i => !done.includes(i.slot)), forget(m, done)));
     return { restored, failures };
   }
 
@@ -285,16 +312,46 @@ export class RecycleBin {
         failures.push({ name: this.known.get(slot) ?? 'An item', reason: error instanceof Error ? error.message : String(error) });
       }
     }
-    if (gone.length) await this.changeMeta(m => void (m.items = m.items.filter(i => !gone.includes(i.slot))));
+    if (gone.length) await this.changeMeta(m => void (m.items = m.items.filter(i => !gone.includes(i.slot)), forget(m, gone)));
     return { failures };
   }
 
-  /** Destroys items deleted before the cutoff (ms since 1970). Returns how many went. Two requests when nothing is due. */
-  async purgeBefore(cutoff: number): Promise<number> {
+  /**
+   * The items the automatic clearing would destroy at this cutoff (ms since 1970): deleted before it, and also first
+   * seen here (see Meta.seen) before it, because the "deleted" time comes from the clock of the device that binned the
+   * item, which may have been behind. Items not seen before are noted now and kept. Two requests when nothing is new.
+   */
+  async dueBefore(cutoff: number): Promise<string[]> {
     const slots = await this.slotFolders();
-    if (!slots.length) return 0;
+    if (!slots.length) return [];
     const meta = await this.readMeta();
-    const old = slots.filter(s => (meta.items.find(i => i.slot === s.name)?.deleted ?? s.modified) < cutoff).map(s => s.name);
+    let seen = meta.seen ?? {};
+    const unseen = slots.filter(s => typeof seen[s.name] !== 'number').map(s => s.name);
+    if (unseen.length) {
+      const now = Date.now();
+      const there = new Set(slots.map(s => s.name));
+      try {
+        const written = await this.meta.change(m => {
+          const next: Record<string, number> = {};
+          // Only slots still in the bin keep a line, so the list does not grow with items long gone.
+          for (const [k, t] of Object.entries(m.seen ?? {})) if (there.has(k)) next[k] = t;
+          for (const k of unseen) next[k] ??= now;
+          m.seen = next;
+        });
+        seen = written.seen ?? {};
+      } catch {
+        // Not noted (the server busy, say): those items are taken as seen just now, so none of them goes this time.
+        seen = { ...seen };
+        for (const k of unseen) seen[k] ??= now;
+      }
+    }
+    const due = (slot: Entry) => (meta.items.find(i => i.slot === slot.name)?.deleted ?? slot.modified) < cutoff && (seen[slot.name] ?? Infinity) < cutoff;
+    return slots.filter(due).map(s => s.name);
+  }
+
+  /** Destroys the items dueBefore() gives. Returns how many went. */
+  async purgeBefore(cutoff: number): Promise<number> {
+    const old = await this.dueBefore(cutoff);
     if (!old.length) return 0;
     const { failures } = await this.destroy(old);
     return old.length - failures.length;
@@ -310,6 +367,13 @@ export class RecycleBin {
     const there = new Set((await this.slotFolders()).map(s => s.name));
     return this.destroy(slots.filter(s => there.has(s)));
   }
+}
+
+/** Drops the "first seen" times of slots that are gone from the bin. */
+function forget(meta: Meta, slots: string[]): void {
+  if (!meta.seen) return;
+  for (const s of slots) delete meta.seen[s];
+  if (!Object.keys(meta.seen).length) delete meta.seen;
 }
 
 /** When the bin's automatic clearing would delete an item deleted at some time: items older than this go. */
