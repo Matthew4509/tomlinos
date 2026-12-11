@@ -183,7 +183,7 @@ test('T-P1-10: wc -l prints only the line count; head -n 3 a b shows both files'
   assert.match((await run('wc -l Documents/twelve.txt'))[0], /^\s*12 Documents\/twelve\.txt$/);
 });
 
-test('T-P1-11: rm -- -name and globs in folder parts (*/x.txt) work', { todo: 'P1' }, async () => {
+test('T-P1-11: rm -- -name and globs in folder parts (*/x.txt) work', async () => {
   const { fs, run } = await desktop();
   await fs.writeText('/Documents/x.txt', 'x');
   assert.deepEqual(await run('ls */x.txt'), ['Documents/x.txt']);
@@ -191,7 +191,7 @@ test('T-P1-11: rm -- -name and globs in folder parts (*/x.txt) work', { todo: 'P
   assert.deepEqual(await run('rm -- Documents/-odd'), ['Moved to the Recycle Bin.']);
 });
 
-test('T-P1-12: pipes and ; are understood (cat a | grep x said "|: No such file")', { todo: 'P1' }, async () => {
+test('T-P1-12: pipes and ; are understood (cat a | grep x said "|: No such file")', async () => {
   const { fs, run } = await desktop();
   await fs.writeText('/Documents/twelve.txt', twelve);
   assert.deepEqual(await run('cat Documents/twelve.txt | grep L12'), ['L12']);
