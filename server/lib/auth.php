@@ -207,7 +207,9 @@ function auth_password_problem(string $password, string $name): ?string
     if (in_array($plain, AUTH_COMMON, true)) {
         return 'That password is on every guessing list. Add a few words of your own, or press Suggest one.';
     }
-    if ($name !== '' && rtrim($plain, '0123456789') === strtolower($name)) {
+    // The name itself, or the name with digits added or changed at its end ("sam1" for "sam", "sam1" for "sam1").
+    $base = rtrim(strtolower($name), '0123456789');
+    if ($name !== '' && ($plain === strtolower($name) || ($base !== '' && rtrim($plain, '0123456789') === $base))) {
         return 'That password is your user name. Choose something else, or press Suggest one.';
     }
 

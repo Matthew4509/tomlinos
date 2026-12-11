@@ -124,7 +124,7 @@ test('ACC-P0-1 (edge, held for a decision): a switched-off account answers a wro
 // ---- P1 ------------------------------------------------------------------------------------------------------------
 
 test('ACC-P1-5: a password that is the user name is refused, also when the name ends in digits',
-  { skip: noPhp, todo: 'P1' }, async () => {
+  { skip: noPhp }, async () => {
     const r = await owner.call('user-create', { name: 'sampleuser1', display: 'S', next: 'sampleuser1', password: PASS });
     assert.equal(r.status, 400, 'the password "sampleuser1" for the user "sampleuser1" was taken: ' + JSON.stringify(r.json));
   });
@@ -221,7 +221,7 @@ test('ACC-P1-3 (no replay): one recovery code opens two resets, but only the fir
   });
 
 test('ACC-P1-4: a right password waiting for its two-step code is written in the sign-in history',
-  { skip: noPhp, todo: 'P1' }, async () => {
+  { skip: noPhp }, async () => {
     clearBrakes();
     const before = (await owner.call('history')).json.history.length;
     const thief = new Client();
@@ -233,7 +233,7 @@ test('ACC-P1-4: a right password waiting for its two-step code is written in the
   });
 
 test('ACC-P1-6: the picture check cannot be read off the SVG text by matching the fixed digit paths',
-  { skip: noPhp, todo: 'P1' }, async () => {
+  { skip: noPhp }, async () => {
     const src = readFileSync('server/lib/captcha.php', 'utf8');
     const glyphs = Object.fromEntries([...src.matchAll(/'(\d)' => '([^']+)'/g)].map(m => [m[2], m[1]]));
     const c = await new Client().call('captcha');
@@ -242,14 +242,21 @@ test('ACC-P1-6: the picture check cannot be read off the SVG text by matching th
   });
 
 test('ACC-P1-7: the owner can remove a person (and so free a place under max_users and the user name)',
-  { skip: noPhp, todo: 'P1' }, async () => {
+  { skip: noPhp }, async () => {
     clearBrakes();
-    const r = await owner.call('user-delete', { id: bobId, password: PASS, code: recovery[3] });
+    // A person made for this test only: the checks below still sign in as bob.
+    const made = await owner.call('user-create', { name: 'carol', display: 'Carol', next: 'carols-good-pass-42', password: PASS, code: recovery[3] });
+    assert.equal(made.status, 200, JSON.stringify(made.json));
+    const r = await owner.call('user-delete', { id: made.json.user.id, password: PASS, code: recovery[6] });
     assert.notEqual(r.status, 404, 'there is no way to remove a person: ' + r.json?.error);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const users = (await owner.call('users')).json.users.map((u: { name: string }) => u.name);
+    assert.ok(!users.includes('carol'), 'carol is off the list');
+    assert.equal((await new Client().call('login', { name: 'carol', password: 'carols-good-pass-42' })).status, 401, 'carol can no longer sign in');
   });
 
 test('ACC-P1-8: signing out one device, and signing out, end the session file under the accounts lock',
-  { skip: noPhp, todo: 'P1' }, () => {
+  { skip: noPhp }, () => {
     // auth_sessions_end_all explains why: a "last seen" refresh part-way (read, then write back) would otherwise write a
     // just-ended session back. The single-device revoke and logout unlink without that lock.
     const api = readFileSync('server/api/auth.php', 'utf8');

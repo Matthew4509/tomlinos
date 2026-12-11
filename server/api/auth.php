@@ -5,7 +5,7 @@
 //   lock  unlock                  the screen lock, held here so a reload cannot skip it
 //   password  pin  totp-begin  totp-enable  totp-disable  recovery-new    the account manager
 //   sessions  revoke  history     signed-in devices and sign-in history
-//   users  user-create  user-password  user-disable  user-2fa-off        the owner's list of people
+//   users  user-create  user-password  user-disable  user-2fa-off  user-delete   the owner's list of people
 //   recovery-key  vault  vault-rewrap  vault-abandon  recover-start  recover-finish   recovery key, encryption, forgotten password
 //   captcha  unlock-mail  unlock-link  unlock-email   the picture check; the emailed unlock link, and its address
 declare(strict_types=1);
@@ -256,6 +256,9 @@ try {
             set_session_cookie($token, $days);
             auth_sessions_of($dataDir, ''); // sweeps expired session files, so the folder stays small
             if ($two) {
+                // Written now, not only once the code is right: someone who has the password and gets no further must
+                // still show in the person's sign-in history.
+                auth_history_add($dataDir, $user['id'], $linked ? 'Password right, waiting for the two-step code (unlock link)' : 'Password right, waiting for the two-step code');
                 api_json(['signedIn' => false, 'stage' => '2fa']);
             }
             auth_history_add($dataDir, $user['id'], $linked ? 'Signed in (unlock link)' : 'Signed in');
@@ -332,7 +335,9 @@ try {
                 auth_history_add($dataDir, $current[2]['id'], 'Signed out');
             }
             if ($token !== '') {
-                auth_session_end($dataDir, $token);
+                // Under the accounts lock, as in auth_sessions_end_all: a "last seen" refresh part-way must not write
+                // the ended session back.
+                auth_locked($dataDir, static fn () => auth_session_end($dataDir, $token));
             }
             set_session_cookie('', $days);
             api_json(['signedIn' => false]);
@@ -782,12 +787,17 @@ try {
             if ($which === 'others') {
                 $n = auth_sessions_end_all($dataDir, $user['id'], $mine);
             } else {
-                $n = 0;
-                foreach (array_keys(auth_sessions_of($dataDir, $user['id'])) as $id) {
-                    if (strlen($which) === 12 && str_starts_with($id, $which) && $id !== $mine && @unlink(auth_dir($dataDir) . '/sessions/' . $id . '.json')) {
-                        $n++;
+                // Under the accounts lock, as in auth_sessions_end_all.
+                $n = auth_locked($dataDir, static function () use ($dataDir, $user, $which, $mine): int {
+                    $n = 0;
+                    foreach (array_keys(auth_sessions_of($dataDir, $user['id'])) as $id) {
+                        if (strlen($which) === 12 && str_starts_with($id, $which) && $id !== $mine && @unlink(auth_dir($dataDir) . '/sessions/' . $id . '.json')) {
+                            $n++;
+                        }
                     }
-                }
+
+                    return $n;
+                });
             }
             auth_history_add($dataDir, $user['id'], $n === 1 ? 'Signed out 1 other device' : "Signed out $n other devices");
             api_json(['ok' => true, 'ended' => $n]);
@@ -928,6 +938,43 @@ try {
             });
             auth_history_add($dataDir, $user['id'], 'Account created by ' . $me['name']);
             api_json(['ok' => true, 'user' => auth_public_user($user)]);
+        }
+
+        case 'user-delete': {
+            // {id, password, code}: takes a person off this desktop, which frees their place under max_users and their
+            // user name. Their files and sign-in history are left on the server as they are (data/users/<id>); nothing
+            // of theirs is deleted here. The owner's own password (and code) first, as for the other changes below.
+            $body = api_body();
+            [, , $me] = require_full($dataDir);
+            require_admin($me);
+            $id = body_str($body, 'id');
+            if ($id === $me['id']) {
+                api_fail(400, 'You cannot remove your own account.');
+            }
+            $proof = confirm_identity($dataDir, $me, $body, false);
+            $meId = $me['id'];
+            $gone = auth_locked($dataDir, static function () use ($dataDir, $id, $proof, $meId): array {
+                $users = auth_users($dataDir);
+                if (!isset($users[$id])) {
+                    api_fail(404, 'That person is not on this desktop any more.');
+                }
+                if (!empty($users[$id]['admin'])) {
+                    api_fail(400, 'The owner of this desktop cannot be removed.');
+                }
+                $spent = isset($users[$meId]) ? auth_proof_spend($users[$meId], $proof) : null;
+                if ($spent === null) {
+                    api_fail(403, AUTH_CODE_USED);
+                }
+                $users[$meId] = $spent;
+                $gone = $users[$id];
+                unset($users[$id]);
+                auth_save_users($dataDir, $users);
+                auth_sessions_end_all($dataDir, $id);
+
+                return $gone;
+            });
+            auth_history_add($dataDir, $id, 'Account removed by ' . $me['name']);
+            api_json(['ok' => true, 'removed' => auth_public_user($gone)]);
         }
 
         case 'user-password':
