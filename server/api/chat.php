@@ -200,6 +200,45 @@ function chat_vanish_days(string $dir): int
  * A conversation, without the messages older than the owner's "vanish after" setting. 'pruned' says some were dropped
  * just now: a caller holding the lock writes the conversation back, so they leave the server's disk too.
  */
+/**
+ * Keeps a conversation within CHAT_KEEP messages and CHAT_KEEP_BYTES. Over a limit, the sender holding the most (bytes
+ * for the size limit, messages for the count) loses their own oldest message first, so one person sending a great deal
+ * pushes off only their own older messages, never everyone else's.
+ * @param list<array{from: string, ct: string}> $messages oldest first
+ * @return list<array> oldest first
+ */
+function chat_trim_fair(array $messages): array
+{
+    $bytes = [];
+    $count = [];
+    $allBytes = 0;
+    foreach ($messages as $x) {
+        $from = (string) ($x['from'] ?? '');
+        $bytes[$from] = ($bytes[$from] ?? 0) + strlen((string) $x['ct']);
+        $count[$from] = ($count[$from] ?? 0) + 1;
+        $allBytes += strlen((string) $x['ct']);
+    }
+    $left = count($messages);
+    while ($left > 1 && ($left > CHAT_KEEP || $allBytes > CHAT_KEEP_BYTES)) {
+        $weigh = $left > CHAT_KEEP ? $count : $bytes;
+        arsort($weigh);
+        $who = (string) array_key_first($weigh);
+        foreach ($messages as $i => $x) {
+            if ((string) ($x['from'] ?? '') === $who) {
+                $size = strlen((string) $x['ct']);
+                $bytes[$who] -= $size;
+                $count[$who]--;
+                $allBytes -= $size;
+                $left--;
+                unset($messages[$i]);
+                break;
+            }
+        }
+    }
+
+    return array_values($messages);
+}
+
 function chat_read_conv(string $dir, string $conv): array
 {
     $c = auth_read_json("$dir/conv-$conv.json", ['next' => 1, 'messages' => []]);
@@ -417,13 +456,7 @@ try {
             $m['id'] = $c['next'];
             $c['next']++;
             $c['messages'][] = $m;
-            if (count($c['messages']) > CHAT_KEEP) {
-                $c['messages'] = array_slice($c['messages'], -CHAT_KEEP);
-            }
-            $bytes = array_sum(array_map(static fn (array $x): int => strlen($x['ct']), $c['messages']));
-            while ($bytes > CHAT_KEEP_BYTES && count($c['messages']) > 1) {
-                $bytes -= strlen(array_shift($c['messages'])['ct']);
-            }
+            $c['messages'] = chat_trim_fair($c['messages']);
             chat_write_conv($dir, $conv, $c);
             // Sending is reading: your own message never counts as unread, and nor does anything above it.
             $reads = auth_read_json("$dir/reads.json", []);
