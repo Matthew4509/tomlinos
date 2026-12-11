@@ -161,7 +161,7 @@ export const calendarApp: AppDef = {
     function within(list: CalEvent[], from: string, to: string): CalEvent[] {
       const a = addDays(from, -1);
       const b = addDays(to, 1);
-      return list.filter(e => e.repeat !== 'none' || !!e.keep?.rule.length || (e.date <= b && (e.endDate ?? e.date) >= a));
+      return list.filter(e => e.repeat !== 'none' || !!e.keep?.rule.length || !!e.keep?.extra?.length || (e.date <= b && (e.endDate ?? e.date) >= a));
     }
 
     const sourceFor = (e: CalEvent): Source => sourceOf.get(e.of ?? e) ?? ownSource();
