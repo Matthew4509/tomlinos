@@ -121,7 +121,7 @@ test('SHE3-P0-5: copying between two Spreadsheet windows keeps every value (text
   assert.equal(val(to, 'A6'), 'TRUE', 'the text TRUE became the logical value TRUE');
 });
 
-test('SHE3-P0-6: Save as CSV keeps every digit of a 16-digit number (the .sheet and .xlsx files keep it)', { todo: 'P1: held by design, like SH-1b' }, () => {
+test('SHE3-P0-6: Save as CSV keeps every digit of a 16-digit number (the .sheet and .xlsx files keep it)', () => {
   // Rule: a number keeps every digit it had through a CSV. 1234567890123456 is written as 1234567890123460.
   const wb = book({ A1: '1234567890123456', A2: '9007199254740991' });
   const csv = wb.exportText(0, { c0: 0, r0: 0, c1: 0, r1: 1 }, ',').split('\r\n');
@@ -195,7 +195,7 @@ test('SHE3-P1-2: rows hidden by hand stay where they are when the block is sorte
   assert.equal(val(wb, 'A2'), 'secret', `the hidden row 2 now holds ${JSON.stringify(val(wb, 'A2'))}`);
 });
 
-test('SHE3-P1-3: the Spreadsheet reads back its own CSV the same: text that looks like a number, a date or starts with an apostrophe stays text', { todo: 'P1' }, () => {
+test('SHE3-P1-3: the Spreadsheet reads back its own CSV the same: text that looks like a number, a date or starts with an apostrophe stays text', () => {
   // Save as CSV, then open that CSV here: "007" comes back as 7, "1-2" as a date, "'tis" as "tis". (Excel reads 007
   // and 1-2 the same way when it opens a CSV, so this is P1; the apostrophe loss is this spreadsheet's own.)
   const from = book({ A1: "'007", A2: "'1-2", A3: "''tis", A4: "'50%" });
@@ -205,7 +205,7 @@ test('SHE3-P1-3: the Spreadsheet reads back its own CSV the same: text that look
   assert.deepEqual([val(to, 'A1'), val(to, 'A2'), val(to, 'A3'), val(to, 'A4')], ['007', '1-2', "'tis", '50%']);
 });
 
-test('SHE3-P1-4: a cell holding a tab does not change how this spreadsheet splits its own CSV', { todo: 'P1' }, () => {
+test('SHE3-P1-4: a cell holding a tab does not change how this spreadsheet splits its own CSV', () => {
   // The CSV writer does not quote a field with a tab in it; the reader then guesses tab as the separator from the first
   // line, and every column after it moves.
   const wb = book({ A1: 'a\tb', B1: 'c', A2: '1', B2: '2' });
@@ -214,7 +214,7 @@ test('SHE3-P1-4: a cell holding a tab does not change how this spreadsheet split
   assert.deepEqual([val(back, 'A1'), val(back, 'B1'), val(back, 'B2')], ['a\tb', 'c', 2]);
 });
 
-test('SHE3-P1-5: the largest number a cell holds is shown and saved as a number, not as the word Infinity', { todo: 'P1' }, () => {
+test('SHE3-P1-5: the largest number a cell holds is shown and saved as a number, not as the word Infinity', () => {
   const wb = book({ A1: '1.7976931348623157e308' });
   assert.notEqual(shown(wb, 'A1'), 'Infinity');
   const back = new Workbook();
