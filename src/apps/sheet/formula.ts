@@ -803,8 +803,8 @@ export class Ev {
     if (b instanceof CellError) return b;
     switch (op) {
       // Too big for a number is the error #NUM!, not Infinity (which ISERROR would not see and a saved file cannot hold).
-      case '+': return fits(a + b);
-      case '-': return fits(a - b);
+      case '+': return fits(cancel(a, b));
+      case '-': return fits(cancel(a, -b));
       case '*': return fits(a * b);
       case '/': return b === 0 ? E.DIV0 : fits(a / b);
       case '^': return fits(Math.pow(a, b));
@@ -816,6 +816,14 @@ export class Ev {
 // Each step keeps the full double, as Excel does: cutting every step to 15 digits made =INT(10/3*3) give 9. Display and
 // comparisons still round to 15 digits (see compare and the number formats).
 const fits = (v: number): Value => (Number.isFinite(v) ? v : E.NUM);
+
+/** a + b, but 0 when the two cancel out to within the last bits a double holds: =0.1+0.2-0.3 is 0, as Excel and
+ * LibreOffice show it, not 5.55E-17 (left over from 0.1 and 0.2 having no exact binary form). */
+const cancel = (a: number, b: number): number => {
+  const sum = a + b;
+  if (sum !== 0 && Math.sign(a) !== Math.sign(b) && Math.abs(sum) < Math.abs(a) * 2 ** -48) return 0;
+  return sum;
+};
 
 function unary(op: '-' | '+' | '%', v: Value): Value {
   if (v instanceof CellError) return v;

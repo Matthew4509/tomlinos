@@ -4,6 +4,7 @@
 // tables; PNG and JPEG pictures. Read only: Write saves it as a Word document. Our own reader; no browser needed except
 // to keep the pictures (images.ts). An .rtf is read character by character, never with patterns that could run long.
 import { addPicture } from './images.ts';
+import { fontPt, spacePt } from './docx.ts';
 import { linkHref, STYLES, type MarkJSON, type NodeJSON } from './model.ts';
 
 export class RtfProblem extends Error {}
@@ -130,6 +131,11 @@ export function readRtf(bytes: Uint8Array): RtfRead {
   let tableRows: NodeJSON[] = [];
   let edges: number[] = [];
   let pendingEdges: number[] = [];
+  // Cells joined down: the mark (\clvmgf first, \clvmrg joined to the one above) of each cell edge, and of each cell read.
+  let vmerge: 'first' | 'joined' | null = null;
+  let merges: Array<'first' | 'joined' | null> = [];
+  let pendingMerges: Array<'first' | 'joined' | null> = [];
+  const cellMerge = new Map<NodeJSON, 'first' | 'joined'>();
   // Pictures: the hex and the size of the one being read.
   let pict = { kind: '', hex: [] as string[], w: 0, h: 0, sx: 100, sy: 100 };
   // A font or colour table entry being read.
@@ -149,7 +155,7 @@ export function readRtf(bytes: Uint8Array): RtfRead {
     const out: MarkJSON[] = [];
     const face = fonts.get(c.font);
     if (face && face.toLowerCase() !== STYLES.normal.face.toLowerCase() && /^[A-Za-z0-9][A-Za-z0-9 \-]{0,30}$/.test(face)) out.push({ type: 'font', attrs: { face } });
-    if (c.size / 2 !== STYLES.normal.size) out.push({ type: 'size', attrs: { pt: c.size / 2 } });
+    if (c.size / 2 !== STYLES.normal.size) out.push({ type: 'size', attrs: { pt: fontPt(c.size / 2) } });
     const col = colours[c.colour];
     if (c.colour > 0 && col && col !== '#000000') out.push({ type: 'color', attrs: { value: col } });
     const hl = colours[c.highlight];
@@ -222,8 +228,8 @@ export function readRtf(bytes: Uint8Array): RtfRead {
     const s = STYLES.normal;
     const a: Record<string, unknown> = { style: 'normal' };
     if (para.align) a.align = para.align;
-    if (para.sb / 20 !== s.before) a.before = para.sb / 20;
-    if (para.sa / 20 !== s.after) a.after = para.sa / 20;
+    if (para.sb / 20 !== s.before) a.before = spacePt(para.sb / 20);
+    if (para.sa / 20 !== s.after) a.after = spacePt(para.sa / 20);
     if (para.sl > 0 && para.slmult) {
       const line = Math.round((para.sl / 240) * 100) / 100;
       if (line !== s.line && line >= 0.5 && line <= 5) a.line = line;
@@ -241,6 +247,26 @@ export function readRtf(bytes: Uint8Array): RtfRead {
     // As for Word files: padding rows to the widest could make millions of cells from a small file.
     if (widest > 63 || tableRows.length * widest > 40000) throw new RtfProblem('This RTF file has a table bigger than Write opens (more than 63 columns or 40,000 cells). Nothing was changed.');
     for (const r of tableRows) while (r.content!.length < widest) r.content!.push({ type: 'table_cell', attrs: { colspan: 1, rowspan: 1, colwidth: null, background: null }, content: [{ type: 'paragraph' }] });
+    // A cell joined to the one above it is part of that cell, as Word shows it: the top cell reaches down one more row.
+    const owner: Array<NodeJSON | undefined> = [];
+    for (const r of tableRows) {
+      const kept: NodeJSON[] = [];
+      r.content!.forEach((cell, col) => {
+        const mark = cellMerge.get(cell);
+        const top = owner[col];
+        if (mark === 'joined' && top) {
+          top.attrs!.rowspan = Number(top.attrs!.rowspan ?? 1) + 1;
+          // Words in a joined cell (Word keeps them) go on at the foot of the top cell.
+          const words = cell.content!.filter(b => b.type !== 'paragraph' || b.content?.length);
+          if (words.length) top.content!.push(...words);
+          return;
+        }
+        owner[col] = mark === 'first' ? cell : undefined;
+        kept.push(cell);
+      });
+      r.content = kept;
+    }
+    cellMerge.clear();
     blocks.push({ type: 'table', attrs: { borders: true }, content: tableRows });
     tableRows = [];
   };
@@ -284,7 +310,10 @@ export function readRtf(bytes: Uint8Array): RtfRead {
     if (runs.length || !cellBlocks.length) endParagraph();
     const i = rowCells.length;
     const w = edges[i] !== undefined ? edges[i] - (edges[i - 1] ?? 0) : 0;
-    rowCells.push({ type: 'table_cell', attrs: { colspan: 1, rowspan: 1, colwidth: w > 0 ? [Math.max(20, Math.round(w / 15))] : null, background: null }, content: cellBlocks.length ? cellBlocks : [{ type: 'paragraph' }] });
+    const cell: NodeJSON = { type: 'table_cell', attrs: { colspan: 1, rowspan: 1, colwidth: w > 0 ? [Math.max(20, Math.round(w / 15))] : null, background: null }, content: cellBlocks.length ? cellBlocks : [{ type: 'paragraph' }] };
+    const mark = merges[i];
+    if (mark) cellMerge.set(cell, mark);
+    rowCells.push(cell);
     cellBlocks = [];
   };
   const endRow = (): void => {
@@ -369,9 +398,23 @@ export function readRtf(bytes: Uint8Array): RtfRead {
         break;
       case 'sect': endParagraph(); closeTable(); blocks.push({ type: 'page_break' }); break;
       // Tables.
-      case 'trowd': edges = []; pendingEdges = []; break;
-      case 'cellx': pendingEdges.push(param ?? 0); edges = pendingEdges; break;
+      case 'trowd': edges = []; pendingEdges = []; merges = []; pendingMerges = []; vmerge = null; break;
+      case 'clvmgf': vmerge = 'first'; break;
+      case 'clvmrg': vmerge = 'joined'; break;
+      case 'cellx':
+        pendingEdges.push(param ?? 0);
+        edges = pendingEdges;
+        pendingMerges.push(vmerge);
+        merges = pendingMerges;
+        vmerge = null;
+        break;
       case 'cell': endCell(); break;
+      // A cell of a table inside a table cell: Write has no tables inside RTF table cells, so each inner cell's words
+      // are a paragraph of their own in the outer cell, not run together with the next.
+      case 'nestcell':
+        endParagraph();
+        dropped.add('tables inside table cells (their cells are shown as lines of the outer cell)');
+        break;
       case 'row': endRow(); break;
       // Characters.
       case 'plain': if (st.dest !== 'listmark') st.chars = plainChars(defSize, defFont); break;

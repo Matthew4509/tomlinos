@@ -179,14 +179,14 @@ test('SHE3 guard: a circular chain across sheets, a self-pointing INDIRECT and a
 
 // ---- P1 ------------------------------------------------------------------------------------------------------------
 
-test('SHE3-P1-1: =0.1+0.2-0.3 shows 0, as Excel and LibreOffice do (and as =SUM(0.1,0.2)-0.3 already does here)', { todo: 'P1' }, () => {
+test('SHE3-P1-1: =0.1+0.2-0.3 shows 0, as Excel and LibreOffice do (and as =SUM(0.1,0.2)-0.3 already does here)', () => {
   const wb = book({ A1: '=0.1+0.2-0.3', A2: '=SUM(0.1,0.2)-0.3', A3: '=IF(0.1+0.2-0.3=0,"zero","not zero")' });
   assert.equal(val(wb, 'A2'), 0);
   assert.equal(val(wb, 'A1'), 0, `shows ${shown(wb, 'A1')}`);
   assert.equal(val(wb, 'A3'), 'zero');
 });
 
-test('SHE3-P1-2: rows hidden by hand stay where they are when the block is sorted (Excel does not move hidden rows)', { todo: 'P1' }, () => {
+test('SHE3-P1-2: rows hidden by hand stay where they are when the block is sorted (Excel does not move hidden rows)', () => {
   // Here they are sorted with the rest, while the hidden mark stays on the row number: a hidden row's data comes into
   // view and a shown row's data is hidden.
   const wb = book({ A1: 'c', A2: 'secret', A3: 'a', A4: 'b' });

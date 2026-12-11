@@ -1838,8 +1838,11 @@ export class Workbook {
       throw new SyntaxProblem('A formula in these cells fills the cells around it (a list), and such cells cannot be sorted. Sort the cells it reads instead, or wrap its formula in SORT( ).');
     }
     if (!keys.length) return;
+    // Rows hidden by hand stay where they are, as in Excel: only the shown rows (and rows the filter hides, which the
+    // filter's own sort moves with the rest) take part, each sorted row going to the next of their places.
+    const sheet = this.sheets[s];
     const rows: number[] = [];
-    for (let row = r.r0; row <= r.r1; row++) rows.push(row);
+    for (let row = r.r0; row <= r.r1; row++) if (!sheet.hiddenRows.has(row) || this.filterHides(s, row)) rows.push(row);
     const rank = (v: Value) => (v === null ? 4 : typeof v === 'number' ? 0 : typeof v === 'boolean' ? 2 : v instanceof CellError ? 3 : 1);
     const values = new Map(rows.map(row => [row, keys.map(k => this.value(s, k.col, row))]));
     const sorted = [...rows].sort((a, b) => {
@@ -1864,7 +1867,7 @@ export class Workbook {
     const changes: Change[] = [];
     const cells = this.sheets[s].cells;
     sorted.forEach((fromRow, i) => {
-      const toRow = r.r0 + i;
+      const toRow = rows[i];
       for (let col = r.c0; col <= r.c1; col++) {
         const src = cells.get(keyOf(col, fromRow));
         let after: Cell | undefined;

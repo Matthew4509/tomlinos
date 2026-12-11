@@ -18,6 +18,14 @@ import {
 export class DocxProblem extends Error {}
 
 const MAX_TABLE_COLUMNS = 63;
+/** The largest letter (points) and the most space before or after a paragraph (points) the editor offers; a file's
+ * bigger values are held to these, so one absurd number cannot make a page that will not lay out. */
+export const MAX_FONT_PT = 400;
+export const MAX_SPACE_PT = 200;
+/** A size the editor offers: from 1 to MAX_FONT_PT points, in half points. */
+export const fontPt = (pt: number): number => Math.min(MAX_FONT_PT, Math.max(1, Math.round(pt * 2) / 2));
+/** A space before or after a paragraph the editor offers: from 0 to MAX_SPACE_PT points, in tenths. */
+export const spacePt = (pt: number): number => Math.min(MAX_SPACE_PT, Math.max(0, Math.round(pt * 10) / 10));
 const MAX_TABLE_CELLS = 40000;
 
 /** A .docx bigger than this once unpacked is refused (a small zip can unpack to gigabytes). */
@@ -1162,7 +1170,7 @@ function marksFor(look: RunLook, style: StyleId): MarkJSON[] {
   const face = look.face ?? 'Times New Roman';
   if (face.toLowerCase() !== s.face.toLowerCase() && /^[A-Za-z0-9][A-Za-z0-9 \-]{0,30}$/.test(face)) marks.push({ type: 'font', attrs: { face } });
   const size = look.size ?? 10;
-  if (!near(size, s.size)) marks.push({ type: 'size', attrs: { pt: Math.round(size * 2) / 2 } });
+  if (!near(size, s.size)) marks.push({ type: 'size', attrs: { pt: fontPt(size) } });
   const colour = look.colour ?? '#000000';
   if (colour !== (s.colour ?? '#000000')) marks.push({ type: 'color', attrs: { value: colour } });
   if (look.highlight) marks.push({ type: 'highlight', attrs: { value: look.highlight } });
@@ -1537,8 +1545,8 @@ export async function readDocx(bytes: Uint8Array): Promise<DocxRead> {
     const attrs: Record<string, unknown> = { style };
     if (look.align) attrs.align = look.align;
     const contextual = inList && look.contextual;
-    if (!contextual && look.before !== undefined && !near(look.before, s.before)) attrs.before = Math.max(0, Math.round(look.before * 10) / 10);
-    if (!contextual && look.after !== undefined && !near(look.after, s.after)) attrs.after = Math.max(0, Math.round(look.after * 10) / 10);
+    if (!contextual && look.before !== undefined && !near(look.before, s.before)) attrs.before = spacePt(look.before);
+    if (!contextual && look.after !== undefined && !near(look.after, s.after)) attrs.after = spacePt(look.after);
     if (look.line !== undefined && !near(look.line, s.line) && look.line >= 0.5 && look.line <= 5) attrs.line = Math.round(look.line * 100) / 100;
     if (!inList) {
       if (look.indent && look.indent > 0) attrs.indent = Math.round(look.indent * 10) / 10;
@@ -1667,25 +1675,25 @@ export async function readDocx(bytes: Uint8Array): Promise<DocxRead> {
     // For each grid column, the cell that started a run of merged rows there.
     const merging = new Map<number, NodeJSON>();
     // A row can sit inside a content control (a repeating section).
-    const trs: XmlEl[] = [];
-    for (const k of tbl.kids) {
-      if (k.name === 'tr') trs.push(k);
-      else if (k.name === 'sdt') {
-        rd.dropped.add(CONTROLS);
-        trs.push(...children(child(k, 'sdtContent'), 'tr'));
+    // Rows and cells can also sit inside custom XML (Word 2007 files), which Word shows as if it were not there.
+    const within = (parent: XmlEl, name: string, out: XmlEl[], depth = 0): XmlEl[] => {
+      for (const k of parent.kids) {
+        if (k.name === name) out.push(k);
+        else if (depth > 20) continue;
+        else if (k.name === 'customXml') within(k, name, out, depth + 1);
+        else if (k.name === 'sdt') {
+          rd.dropped.add(CONTROLS);
+          const inner = child(k, 'sdtContent');
+          if (inner) within(inner, name, out, depth + 1);
+        }
       }
-    }
+      return out;
+    };
+    const trs = within(tbl, 'tr', []);
     for (const tr of trs) {
       const cells: NodeJSON[] = [];
       let col = num(at(child(child(tr, 'trPr'), 'gridBefore'), 'val')) ?? 0;
-      const trCells: XmlEl[] = [];
-      for (const k of tr.kids) {
-        if (k.name === 'tc') trCells.push(k);
-        else if (k.name === 'sdt') {
-          rd.dropped.add(CONTROLS);
-          trCells.push(...children(child(k, 'sdtContent'), 'tc'));
-        }
-      }
+      const trCells = within(tr, 'tc', []);
       for (const tc of trCells) {
         const tcPr = child(tc, 'tcPr');
         const span = Math.max(1, Math.min(63, num(at(child(tcPr, 'gridSpan'), 'val')) ?? 1));
