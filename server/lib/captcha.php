@@ -27,28 +27,118 @@ function captcha_file(string $dataDir): string
     return auth_dir($dataDir) . '/captcha.json';
 }
 
-/** The picture for an answer, as SVG text. */
+/**
+ * The picture for an answer, as SVG text. A program must look at the picture to read it, not at its text: each digit's
+ * strokes are worked out here into points (bent, turned and placed, each point nudged a little), cut into two or three
+ * pieces, and every piece is written in a random order among the stray lines, all of them alike. So no piece of text
+ * is the same from one picture to the next, nothing says where a digit sits, and the order says nothing either.
+ */
 function captcha_svg(string $answer): string
 {
     $parts = [];
     $x = 14;
     foreach (str_split($answer) as $digit) {
-        $angle = random_int(-22, 22);
+        $angle = deg2rad(random_int(-22, 22));
         $scale = random_int(170, 215) / 100;
         $y = random_int(12, 22);
-        $skew = random_int(-12, 12);
+        $skew = tan(deg2rad(random_int(-12, 12)));
         $colour = sprintf('#%02x%02x%02x', random_int(20, 90), random_int(20, 90), random_int(40, 110));
-        $parts[] = sprintf('<path d="%s" transform="translate(%d %d) rotate(%d 5 8) skewX(%d) scale(%.2f)" fill="none" stroke="%s" stroke-width="%.1f" stroke-linecap="round" stroke-linejoin="round"/>',
-            CAPTCHA_GLYPHS[$digit], $x, $y, $angle, $skew, $scale, $colour, random_int(10, 14) / 10);
+        $width = random_int(10, 14) / 10;
+        // As the transform translate(x y) rotate(angle 5 8) skewX(skew) scale(scale) would draw it.
+        $place = static function (array $p) use ($x, $y, $angle, $scale, $skew): array {
+            $px = $p[0] * $scale;
+            $py = $p[1] * $scale;
+            $px += $skew * $py;
+            $dx = $px - 5;
+            $dy = $py - 8;
+
+            return [$x + 5 + $dx * cos($angle) - $dy * sin($angle), $y + 8 + $dx * sin($angle) + $dy * cos($angle)];
+        };
+        foreach (captcha_strokes(CAPTCHA_GLYPHS[$digit]) as $stroke) {
+            foreach (captcha_cut(array_map($place, $stroke)) as $piece) {
+                $parts[] = captcha_line($piece, $colour, $width);
+            }
+        }
         $x += random_int(30, 36);
     }
     // Stray lines across the digits, so the strokes cannot simply be read off one by one.
     for ($i = 0; $i < 6; $i++) {
-        $parts[] = sprintf('<path d="M%d %d C%d %d %d %d %d %d" fill="none" stroke="#8a93a6" stroke-width="%.1f"/>',
-            random_int(0, 40), random_int(5, 65), random_int(40, 90), random_int(0, 70), random_int(100, 160), random_int(0, 70), random_int(160, 200), random_int(5, 65), random_int(8, 14) / 10);
+        $stray = captcha_points([random_int(0, 40), random_int(5, 65)], [random_int(40, 90), random_int(0, 70)], [random_int(100, 160), random_int(0, 70)], [random_int(160, 200), random_int(5, 65)], 12);
+        $parts[] = captcha_line($stray, '#8a93a6', random_int(8, 14) / 10);
     }
+    shuffle($parts);
 
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 70" width="200" height="70"><rect width="200" height="70" fill="#f4f1e8"/>' . implode('', $parts) . '</svg>';
+}
+
+/**
+ * A glyph's strokes (M, L and C commands on its grid) as lists of points, curves worked out into short straight steps.
+ *
+ * @return list<list<array{0: float, 1: float}>>
+ */
+function captcha_strokes(string $d): array
+{
+    preg_match_all('/([MLC])([^MLC]*)/', $d, $m, PREG_SET_ORDER);
+    $strokes = [];
+    $at = [0.0, 0.0];
+    foreach ($m as [, $cmd, $args]) {
+        $n = array_map('floatval', preg_split('/\s+/', trim($args)) ?: []);
+        if ($cmd === 'M') {
+            $at = [$n[0], $n[1]];
+            $strokes[] = [$at];
+        } elseif ($cmd === 'L') {
+            $at = [$n[0], $n[1]];
+            $strokes[count($strokes) - 1][] = $at;
+        } else {
+            $points = captcha_points($at, [$n[0], $n[1]], [$n[2], $n[3]], [$n[4], $n[5]], 6);
+            array_shift($points);
+            array_push($strokes[count($strokes) - 1], ...$points);
+            $at = [$n[4], $n[5]];
+        }
+    }
+
+    return $strokes;
+}
+
+/** A curve from $a to $d (control points $b, $c) as $steps + 1 points. */
+function captcha_points(array $a, array $b, array $c, array $d, int $steps): array
+{
+    $out = [];
+    for ($i = 0; $i <= $steps; $i++) {
+        $t = $i / $steps;
+        $u = 1 - $t;
+        $out[] = [
+            $u * $u * $u * $a[0] + 3 * $u * $u * $t * $b[0] + 3 * $u * $t * $t * $c[0] + $t * $t * $t * $d[0],
+            $u * $u * $u * $a[1] + 3 * $u * $u * $t * $b[1] + 3 * $u * $t * $t * $c[1] + $t * $t * $t * $d[1],
+        ];
+    }
+
+    return $out;
+}
+
+/** A stroke cut into one to three pieces that meet end to end, at random places. */
+function captcha_cut(array $points): array
+{
+    $pieces = [];
+    while (count($points) > 3 && random_int(0, 2) > 0) {
+        $at = random_int(1, count($points) - 2);
+        $pieces[] = array_slice($points, 0, $at + 1);
+        $points = array_slice($points, $at);
+        if (count($pieces) === 2) {
+            break;
+        }
+    }
+    $pieces[] = $points;
+
+    return $pieces;
+}
+
+/** One piece as an SVG path of straight steps, each point nudged by up to half a unit. */
+function captcha_line(array $points, string $colour, float $width): string
+{
+    $text = 'M' . implode(' L', array_map(static fn (array $p): string => sprintf('%.1f %.1f', $p[0] + random_int(-5, 5) / 10, $p[1] + random_int(-5, 5) / 10), $points));
+
+    return sprintf('<path d="%s" fill="none" stroke="%s" stroke-width="%.1f" stroke-linecap="round" stroke-linejoin="round"/>', $text, $colour, $width);
 }
 
 /** A new picture for this address: its id and SVG. The answer is kept only as a hash. */

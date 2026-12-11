@@ -51,8 +51,21 @@ function outbound_get_json(string $url, int $timeout = 10): array
 /**
  * A per-person brake: at most $max uses of $bucket in $window seconds. Returns 0 and counts this use, or the seconds
  * to wait (nothing counted). Kept in the accounts folder under the accounts lock, so parallel requests are counted.
+ * When the tries file is held by another program for a moment, the request is answered 503 "try again" in words here,
+ * since the pages that call this (Calendar, Books, Mail and others) have no catch of their own for it.
  */
 function rate_take(string $dataDir, string $userId, string $bucket, int $max, int $window): int
+{
+    try {
+        return rate_take_counted($dataDir, $userId, $bucket, $max, $window);
+    } catch (AuthFileUnreadable $busy) {
+        error_log('rate_take: ' . $busy->getMessage());
+        header('Retry-After: 5');
+        api_fail(503, 'The server could not read its files just now. Try again in a moment; nothing was changed.');
+    }
+}
+
+function rate_take_counted(string $dataDir, string $userId, string $bucket, int $max, int $window): int
 {
     return auth_locked($dataDir, static function () use ($dataDir, $userId, $bucket, $max, $window): int {
         $path = auth_dir($dataDir) . '/rates.json';
@@ -60,9 +73,17 @@ function rate_take(string $dataDir, string $userId, string $bucket, int $max, in
         $all = auth_read_mendable($path, []);
         $now = time();
         $key = $bucket . ':' . $userId;
-        // A time dated ahead (a clock that ran fast once) counts as now, so it can never hold a person for a year.
+        // A time dated ahead (a clock that ran fast once) counts as now, so it can never hold a person for a year. It is
+        // written back as now even when this use is refused: kept as it was, it would count as now again at every
+        // look, and hold the person an hour at a time until the clock caught up.
+        $ahead = array_filter((array) ($all[$key] ?? []), static fn ($t) => is_int($t) && $t > $now) !== [];
         $uses = array_values(array_filter(array_map(static fn ($t) => is_int($t) ? min($t, $now) : $t, (array) ($all[$key] ?? [])), static fn ($t) => is_int($t) && $now - $t < $window));
         if (count($uses) >= $max) {
+            if ($ahead) {
+                $all[$key] = $uses;
+                auth_write_json($path, $all);
+            }
+
             return max(1, $window - ($now - min($uses)));
         }
         $uses[] = $now;

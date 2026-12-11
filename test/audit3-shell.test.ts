@@ -420,7 +420,7 @@ test('SHL3-P0-4: a damaged sign-in history file does not stop that person signin
   }
 });
 
-test('SHL3-P1-4: a damaged picture-check file (captcha.json) does not stop sign-in after one wrong try', { skip: noPhp, todo: 'P1' }, async () => {
+test('SHL3-P1-4: a damaged picture-check file (captcha.json) does not stop sign-in after one wrong try', { skip: noPhp }, async () => {
   clearBrakes();
   const c = new Client();
   await c.call('captcha');
@@ -451,7 +451,7 @@ test('holds: a damaged people file (users.json) never offers the set-up again (a
   assert.equal((await owner.call('status')).json.signedIn, true);
 });
 
-test('SHL3-P1-5: a hold dated ahead (a server clock that ran fast once) lasts no longer than the hold itself', { skip: noPhp, todo: 'P1' }, async () => {
+test('SHL3-P1-5: a hold dated ahead (a server clock that ran fast once) lasts no longer than the hold itself', { skip: noPhp }, async () => {
   clearBrakes();
   const now = Math.floor(Date.now() / 1000);
   // Five wrong tries for Bob from this address, booked while the clock read a year ahead; the clock is right again now.

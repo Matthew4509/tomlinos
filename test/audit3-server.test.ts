@@ -421,7 +421,7 @@ test('SRV3-P0-1: a sign-in brake file of the wrong shape stops every sign-in for
 
 // ---- P1 ---------------------------------------------------------------------------------------------------------------
 
-test('SRV3-P1-1: a people file saved with a byte-order mark (Notepad) stops every sign-in with "could not finish"', { skip: noPhp, todo: 'P1' }, async () => {
+test('SRV3-P1-1: a people file saved with a byte-order mark (Notepad) stops every sign-in with "could not finish"', { skip: noPhp }, async () => {
   forgetTries();
   const users = readFileSync(join(A, 'users.json'));
   writeFileSync(join(A, 'users.json'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), users]));
@@ -434,7 +434,7 @@ test('SRV3-P1-1: a people file saved with a byte-order mark (Notepad) stops ever
   }
 });
 
-test('SRV3-P1-2: a session file another program holds for a moment is deleted by someone else\'s sign-in, signing that person out', { skip: noPhp || noWin, todo: 'P1' }, async () => {
+test('SRV3-P1-2: a session file another program holds for a moment is deleted by someone else\'s sign-in, signing that person out', { skip: noPhp || noWin }, async () => {
   forgetTries();
   const jar: Jar = { c: '' };
   assert.equal((await signIn(jar, 'bob', BOB_PASS)).status, 200);
@@ -449,7 +449,7 @@ test('SRV3-P1-2: a session file another program holds for a moment is deleted by
   assert.equal((await call(jar, 'auth.php?op=status')).json.signedIn, true, 'bob is still signed in');
 });
 
-test('SRV3-P1-3: with the tries file held for a moment, Calendar, Books and Mail answer 500 with an empty page instead of "try again"', { skip: noPhp || noWin, todo: 'P1' }, async () => {
+test('SRV3-P1-3: with the tries file held for a moment, Calendar, Books and Mail answer 500 with an empty page instead of "try again"', { skip: noPhp || noWin }, async () => {
   forgetTries();
   writeFileSync(join(A, 'rates.json'), '{}');
   const release = await hold(join(A, 'rates.json'), 'None');
@@ -466,7 +466,7 @@ test('SRV3-P1-3: with the tries file held for a moment, Calendar, Books and Mail
   assert.deepEqual(got, ['calendar.php?op=fetch 503 words', 'books.php?path=book/11 503 words', 'mail.php?op=folders 503 words']);
 });
 
-test('SRV3-P1-4: a cut-short linking file stops every HomeLink call, every account and every home PC, until mended by hand', { skip: noPhp, todo: 'P1' }, async () => {
+test('SRV3-P1-4: a cut-short linking file stops every HomeLink call, every account and every home PC, until mended by hand', { skip: noPhp }, async () => {
   const { token, tokenHash } = await makeLink(owner);
   writeFileSync(join(data, 'tomlin', 'pairings.json'), '{"abc');
   try {
@@ -479,7 +479,7 @@ test('SRV3-P1-4: a cut-short linking file stops every HomeLink call, every accou
   }
 });
 
-test('SRV3-P1-5: a save over a file a scanner holds answers "nothing was lost; try again", blocks every other read, then lands by itself, and the retry is told another window changed it', { skip: noPhp || noWin, todo: 'P1' }, async () => {
+test('SRV3-P1-5: a save over a file a scanner holds answers "nothing was lost; try again", blocks every other read, then lands by itself, and the retry is told another window changed it', { skip: noPhp || noWin }, async () => {
   const key = crypto.randomUUID();
   const other = crypto.randomUUID();
   const put = await call(owner, 'store.php?op=commit', commit([{ op: 1, key, expect: '', data: 'one' }, { op: 1, key: other, expect: '', data: 'other' }]));
@@ -501,7 +501,7 @@ test('SRV3-P1-5: a save over a file a scanner holds answers "nothing was lost; t
   assert.notEqual(retry.status, 409, 'the retry of the person\'s own save is not a conflict with "another window"');
 });
 
-test('SRV3-P1-6: deleting a file a scanner holds is answered "done", the totals drop, and the file stays on the server for good', { skip: noPhp || noWin, todo: 'P1' }, async () => {
+test('SRV3-P1-6: deleting a file a scanner holds is answered "done", the totals drop, and the file stays on the server for good', { skip: noPhp || noWin }, async () => {
   const key = crypto.randomUUID();
   const put = await call(owner, 'store.php?op=commit', commit([{ op: 1, key, expect: '', data: 'to be deleted' }]));
   const v = put.json.versions[key];
@@ -517,7 +517,7 @@ test('SRV3-P1-6: deleting a file a scanner holds is answered "done", the totals 
   assert.ok(del!.status !== 200 || !still, `answered ${del!.status} yet the record is ${still ? 'still on disk' : 'gone'}`);
 });
 
-test('SRV3-P1-7: the picture check can be read off its own SVG text by a program', { skip: noPhp, todo: 'P1 (open since the November audit)' }, async () => {
+test('SRV3-P1-7: the picture check can be read off its own SVG text by a program', { skip: noPhp }, async () => {
   forgetTries();
   const pic = (await call(null, 'auth.php?op=captcha')).json;
   // Each digit is drawn from one fixed path; read them left to right.
@@ -535,7 +535,7 @@ test('SRV3-P1-7: the picture check can be read off its own SVG text by a program
   assert.notEqual(read, pic.answer, 'a program read the picture');
 });
 
-test('SRV3-P1-8: a cut-short list of store apps loses every other app from the list when the owner deletes one (run by PHP directly)', { skip: noPhp, todo: 'P1' }, () => {
+test('SRV3-P1-8: a cut-short list of store apps loses every other app from the list when the owner deletes one (run by PHP directly)', { skip: noPhp }, () => {
   const dir = tempDir('desktop-audit3-apps-').replace(/\\/g, '/');
   const out = execFileSync(PHP, ['-r', `
 require 'server/lib/http.php'; require 'server/lib/auth.php'; require 'server/lib/outbound.php'; require 'server/lib/appstore.php';

@@ -442,6 +442,17 @@ function store_publish(string $dataDir, array $final, int $quotaBytes, int $maxF
     if ($check !== null) {
         $check($final);
     }
+    // Every record this commit replaces or deletes must be free to move before anything is written down. Windows
+    // refuses to replace or delete a file another program (a virus scanner, a backup) holds open; found only half-way
+    // through the moves, the save was answered "try again" yet landed later by itself, and a delete was answered "done"
+    // while the file stayed. Renaming a file to its own name asks the same question and changes nothing (on Linux it
+    // always succeeds).
+    foreach ($final as $key => $o) {
+        $path = store_path($dataDir, $key);
+        if ($o['op'] !== STORE_OP_CHECK && is_file($path) && !store_rename($path, $path)) {
+            throw new StoreUnreadable("record $key is held by another program just now");
+        }
+    }
     // What the commit adds or frees. Only a commit that grows the store can be refused, so deleting always works.
     $delta = 0;
     $added = 0;

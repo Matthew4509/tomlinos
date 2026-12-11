@@ -27,6 +27,15 @@ const APPSTORE_MAX_FILES = 3000;
 const APPSTORE_TYPES = ['html', 'js', 'mjs', 'css', 'json', 'txt', 'md', 'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'ico',
     'woff', 'woff2', 'ttf', 'otf', 'mp3', 'ogg', 'oga', 'wav', 'm4a', 'mp4', 'webm', 'wasm', 'csv', 'xml', 'pdf'];
 const APPSTORE_KINDS = ['games', 'office', 'system'];
+/**
+ * The ids of the apps built into TOMLIN OS (src/apps/catalog.ts, kept the same by test/audit-appstore.test.ts), and
+ * "constructor", which the desktop's own check (id in APPS) takes for a built-in too. A store app by one of these names
+ * would be hidden by the desktop, so the owner could never see it to delete it: it is never listed nor put on the server.
+ */
+const APPSTORE_RESERVED_IDS = ['explorer', 'editor', 'notepadpro', 'calculator', 'photoedit', 'photos', 'player', 'pdf', 'sheet',
+    'write', 'cad', 'calendar', 'projects', 'contacts', 'mail', 'mailcompose', 'chat', 'tomlin', 'panel', 'reader', 'appmanager',
+    'aimodels', 'archive', 'riscv', 'planetziods', 'printer', 'terminal', 'link', 'trash', 'taskmanager', 'settings', 'account',
+    'shortcuts', 'about', 'constructor'];
 
 /** The first $n characters of a text, without needing the mbstring extension (it is optional on a host). */
 function appstore_cut(string $text, int $n): string
@@ -54,7 +63,7 @@ function appstore_public_key(): string
 /** One catalogue entry made safe to use, or null when it is not one. */
 function appstore_clean_app(mixed $a): ?array
 {
-    if (!is_array($a) || !appstore_valid_id((string) ($a['id'] ?? '')) || !preg_match('/^\d+\.\d+(\.\d+)?$/', (string) ($a['version'] ?? ''))
+    if (!is_array($a) || !appstore_valid_id((string) ($a['id'] ?? '')) || in_array($a['id'], APPSTORE_RESERVED_IDS, true) || !preg_match('/^\d+\.\d+(\.\d+)?$/', (string) ($a['version'] ?? ''))
         || !preg_match('/^[0-9a-f]{64}$/', (string) ($a['sha256'] ?? '')) || !is_array($a['zips'] ?? null)) {
         return null;
     }
@@ -79,8 +88,11 @@ function appstore_clean_app(mixed $a): ?array
     ];
 }
 
-/** Checks a signed catalogue's signature and reads its apps. Throws RuntimeException with words for the owner. */
-function appstore_read_signed(array $signed): array
+/**
+ * Checks a signed catalogue's signature and reads its apps. Throws RuntimeException with words for the owner. $made is
+ * set to the time the catalogue says it was made (0 when it says none).
+ */
+function appstore_read_signed(array $signed, ?int &$made = null): array
 {
     if (!extension_loaded('sodium')) {
         throw new RuntimeException('This server\'s PHP has no sodium extension, so the app store\'s signature cannot be checked. The owner can switch it on in the host\'s PHP settings.');
@@ -96,6 +108,7 @@ function appstore_read_signed(array $signed): array
     if (!is_array($data) || !is_array($data['apps'] ?? null)) {
         throw new RuntimeException('The app list could not be read.');
     }
+    $made = is_string($data['made'] ?? null) ? max(0, (int) strtotime($data['made'])) : 0;
     $apps = [];
     foreach ($data['apps'] as $a) {
         $clean = appstore_clean_app($a);
@@ -107,6 +120,28 @@ function appstore_read_signed(array $signed): array
     return array_values($apps);
 }
 
+/**
+ * A signed catalogue older than the newest one this server has read is refused: it is still signed, so whoever sits
+ * between this server and the store could otherwise serve an old one again, bringing back a version that was withdrawn.
+ * The newest "made" time read is kept in the data folder (appstore-seen.json). Without a data folder, nothing is kept.
+ */
+function appstore_fresh_enough(array $config, int $made): void
+{
+    $dataDir = rtrim((string) ($config['data_dir'] ?? ''), '/\\');
+    if ($dataDir === '') {
+        return;
+    }
+    $path = $dataDir . '/appstore-seen.json';
+    $seen = json_read_mendable($path, []);
+    $newest = is_int($seen['made'] ?? null) ? $seen['made'] : 0;
+    if ($made < $newest) {
+        throw new RuntimeException('the app list it gave is older than one this server has already read');
+    }
+    if ($made > $newest) {
+        json_write_atomic($path, ['made' => $made]);
+    }
+}
+
 /** The catalogue, from the first source that gives a signed one. Throws RuntimeException naming why none did. */
 function appstore_catalogue(array $config): array
 {
@@ -114,8 +149,10 @@ function appstore_catalogue(array $config): array
     $local = (string) getenv('DESKTOP_APPSTORE_DIR');
     if ($local !== '') {
         $signed = json_decode((string) @file_get_contents($local . '/catalogue.json'), true);
+        $apps = appstore_read_signed(is_array($signed) ? $signed : [], $made);
+        appstore_fresh_enough($config, $made);
 
-        return appstore_read_signed(is_array($signed) ? $signed : []);
+        return $apps;
     }
     $sources = array_values(array_filter(array_map('strval', (array) ($config['app_sources'] ?? APPSTORE_SOURCES)), fn ($u) => str_starts_with($u, 'https://')));
     if (!$sources) {
@@ -129,7 +166,10 @@ function appstore_catalogue(array $config): array
                 throw new RuntimeException('it answered ' . (int) $signed['_status']);
             }
 
-            return appstore_read_signed($signed);
+            $apps = appstore_read_signed($signed, $made);
+            appstore_fresh_enough($config, $made);
+
+            return $apps;
         } catch (RuntimeException $e) {
             $why = $e->getMessage();
         }
@@ -140,18 +180,33 @@ function appstore_catalogue(array $config): array
 /**
  * What is on this server now: id => {id, title, icon, kind, version, size}. Apps whose folder has gone are left out.
  * With $toChange (the list is about to be written back), a damaged list is set aside as appstore.damaged-<time>.json
- * rather than written over, and one that cannot be read just now throws instead of reading as empty.
+ * rather than written over, and one that cannot be read just now throws instead of reading as empty. The list written
+ * back after a damaged one is made again from the app folders on the server (their names and versions are lost; the
+ * name shown is the id), so deleting or adding one app never drops every other app from the list.
  */
 function appstore_here(string $dataDir, string $webRoot, bool $toChange = false): array
 {
     $path = $dataDir . '/appstore.json';
     if ($toChange) {
         try {
-            $list = json_read_mendable($path, []);
+            $list = json_read_strict($path, []);
+        } catch (JsonFileDamaged) {
+            json_set_aside($path);
+            $list = [];
+            foreach (glob("$webRoot/apps/*/index.html") ?: [] as $page) {
+                $list[basename(dirname($page))] = [];
+            }
         } catch (JsonFileUnreadable) {
             throw new RuntimeException('The list of apps on this server could not be read just now. Nothing was changed. Try again in a moment.');
         }
     } else {
+        // An app left moved aside by an update that was stopped part-way is put back first (under the lock).
+        foreach (glob("$webRoot/apps/*.old", GLOB_ONLYDIR) ?: [] as $old) {
+            if (!is_dir(substr($old, 0, -4))) {
+                appstore_locked($dataDir, static fn () => appstore_mend($dataDir, $webRoot));
+                break;
+            }
+        }
         $list = json_read_loose($path, []);
     }
     $out = [];
@@ -189,6 +244,27 @@ function appstore_locked(string $dataDir, callable $fn): mixed
     } finally {
         flock($lock, LOCK_UN);
         fclose($lock);
+    }
+}
+
+/**
+ * Tidies what a download or update stopped part-way (the process killed, the power gone) left behind. Run holding the
+ * app store's lock, so no download is under way: an old copy moved aside whose new one never went in is put back, and
+ * a half-unpacked folder (apps/<id>.new) and a downloaded zip in the data folder are removed.
+ */
+function appstore_mend(string $dataDir, string $webRoot): void
+{
+    foreach (glob("$webRoot/apps/*.old", GLOB_ONLYDIR) ?: [] as $old) {
+        $final = substr($old, 0, -4);
+        if (appstore_valid_id(basename($final)) && !is_dir($final)) {
+            @rename($old, $final);
+        }
+    }
+    foreach (glob("$webRoot/apps/*.new", GLOB_ONLYDIR) ?: [] as $fresh) {
+        appstore_rmdir($fresh);
+    }
+    foreach (glob("$dataDir/appstore-download-*.zip") ?: [] as $zip) {
+        @unlink($zip);
     }
 }
 
@@ -248,6 +324,10 @@ function appstore_download(array $app, string $dataDir, string $webRoot, ?callab
 
 function appstore_download_locked(array $app, string $dataDir, string $webRoot, ?callable $commit = null): array
 {
+    if (in_array($app['id'], APPSTORE_RESERVED_IDS, true)) {
+        throw new RuntimeException('"' . $app['title'] . '" has the name of an app built into TOMLIN OS, so it was not put on this server.');
+    }
+    appstore_mend($dataDir, $webRoot);
     foreach (['zip' => 'zip (opens the app)', 'openssl' => 'openssl (secure downloads)'] as $ext => $why) {
         if (!extension_loaded($ext)) {
             throw new RuntimeException("The PHP extension $why is off on this server. The owner can switch it on in the host's PHP settings.");
@@ -276,6 +356,12 @@ function appstore_download_locked(array $app, string $dataDir, string $webRoot, 
     } catch (RuntimeException $e) {
         appstore_rmdir($fresh);
         throw $e;
+    }
+    // Never back: a version older than the one on this server (an old catalogue, or an old entry in a new one) is refused.
+    $have = (string) ($here[$app['id']]['version'] ?? '');
+    if ($have !== '' && version_compare($app['version'], $have, '<')) {
+        appstore_rmdir($fresh);
+        throw new RuntimeException('"' . $app['title'] . '" ' . $have . ' is on this server already, newer than ' . $app['version'] . '. Nothing was changed.');
     }
     if ($commit !== null) {
         try {
@@ -375,6 +461,7 @@ function appstore_unpack(array $app, string $zipPath, string $to): void
 function appstore_delete(string $id, string $dataDir, string $webRoot, ?callable $commit = null): void
 {
     appstore_locked($dataDir, static function () use ($id, $dataDir, $webRoot, $commit): void {
+        appstore_mend($dataDir, $webRoot);
         $here = appstore_here($dataDir, $webRoot, true);
         $folder = "$webRoot/apps/$id";
         $going = "$folder.deleting";

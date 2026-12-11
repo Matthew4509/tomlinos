@@ -278,7 +278,7 @@ test('AI3-P0-3: a damaged shared request-brake file (accounts/rates.json) does n
   }
 });
 
-test('AI3-P1-3: brake entries dated ahead (a clock that ran fast once) do not lock a person out for longer than the brake\'s hour', { skip, todo: 'P1' }, async () => {
+test('AI3-P1-3: brake entries dated ahead (a clock that ran fast once) do not lock a person out for longer than the brake\'s hour', { skip }, async () => {
   const path = join(accounts(), 'rates.json');
   const kept = readFileSync(path);
   const all = JSON.parse(kept.toString('utf8'));
