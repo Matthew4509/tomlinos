@@ -592,6 +592,8 @@ export async function openXlsx(wb: Workbook, bytes: Uint8Array): Promise<XlsxRep
   let cut = 0;
   let oldDates = 0;
   let oddNumbers = 0;
+  let badAddresses = 0;
+  let tooBig = 0;
   let otherErrors = 0;
   let hiddenSheets = 0;
   let customFilters = 0;
@@ -673,11 +675,15 @@ export async function openXlsx(wb: Workbook, bytes: Uint8Array): Promise<XlsxRep
       let colNo = -1;
       for (const c of children(rowEl, 'c')) {
         const at = c.attrs.r ? cellAddress(c.attrs.r) : { col: colNo + 1, row: rowNo };
-        if (!at) continue;
-        colNo = at.col;
         const fEl = child(c, 'f');
         const vText = child(c, 'v')?.text;
         const t = c.attrs.t ?? 'n';
+        // A cell at an address no sheet has (A0, or one that cannot be read) is left out and said; the rest still opens.
+        if (!at || at.row < 0 || at.col < 0) {
+          if (vText !== undefined || fEl || t === 'inlineStr') badAddresses++;
+          continue;
+        }
+        colNo = at.col;
         const xf = Number(c.attrs.s ?? 0);
         if (at.row >= MAX_ROWS || at.col >= MAX_COLS) {
           if (vText !== undefined || fEl || t === 'inlineStr') offSheet++;
@@ -705,6 +711,7 @@ export async function openXlsx(wb: Workbook, bytes: Uint8Array): Promise<XlsxRep
           if (PLAIN_NUMBER.test(vText.trim())) {
             const n = Number(vText);
             v = Number.isFinite(n) ? n : null;
+            if (v === null) tooBig++;
           } else {
             v = vText;
             oddNumbers++;
@@ -1024,6 +1031,8 @@ export async function openXlsx(wb: Workbook, bytes: Uint8Array): Promise<XlsxRep
   say(cut, `the end of ${plural(cut, 'very long text')} (over ${MAX_TEXT.toLocaleString()} characters)`);
   say(oldDates, `${plural(oldDates, 'date')} before ${date1904 ? 1904 : 1900}, which this spreadsheet cannot count as ${oldDates === 1 ? 'a date' : 'dates'}: kept as text`);
   say(oddNumbers, `${plural(oddNumbers, 'number')} not written as a plain number (such as 0x10): kept as text`);
+  say(tooBig, `${plural(tooBig, 'number')} too large for a cell to hold (such as 1E+400): left empty`);
+  say(badAddresses, `${plural(badAddresses, 'cell')} at an address no sheet has (such as A0): left out`);
   say(otherErrors, `${plural(otherErrors, 'error')} this spreadsheet does not have (such as #BLOCKED!): kept as text`);
   // Named ranges and values: kept (with the sheet they belong to); Excel's own hidden ones (_xlnm., _xlfn.) are not names.
   const namesOut: Array<{ name: string; ref: string; scope?: string; comment?: string }> = [];

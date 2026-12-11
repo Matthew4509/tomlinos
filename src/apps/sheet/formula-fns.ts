@@ -1284,6 +1284,8 @@ export function moreFunctions(h: Helpers): { fns: Record<string, Fn>; lists: Rec
       const approx = optBool(ev, a, 3, d, true);
       if (key instanceof CellError) return key;
       if (table instanceof CellError) return table;
+      // A table that holds the formula's own cell (or another cell of a loop) is circular, as Excel warns.
+      if (table.some(line => line.includes(E.CIRC))) return E.CIRC;
       if (row instanceof CellError) return row;
       if (approx instanceof CellError) return approx;
       const r = Math.trunc(row);

@@ -224,33 +224,33 @@ test('SHE3-P1-5: the largest number a cell holds is shown and saved as a number,
 
 // ---- P2 ------------------------------------------------------------------------------------------------------------
 
-test('SHE3-P2-1: 0^0 and POWER(0,0) give #NUM!, as in Excel (here 1)', { todo: 'P2' }, () => {
+test('SHE3-P2-1: 0^0 and POWER(0,0) give #NUM!, as in Excel (here 1)', () => {
   const wb = book({ A1: '=0^0', A2: '=POWER(0,0)' });
   assert.deepEqual([val(wb, 'A1'), val(wb, 'A2')], ['#NUM!', '#NUM!']);
 });
 
-test('SHE3-P2-2: an .xlsx with one cell at the odd address A0 opens with that cell left out and said, not refused whole', { todo: 'P2' }, async () => {
+test('SHE3-P2-2: an .xlsx with one cell at the odd address A0 opens with that cell left out and said, not refused whole', async () => {
   const wb = new Workbook();
   const report = await openXlsx(wb, xlsx('<row r="1"><c r="A0"><v>5</v></c><c r="B1"><v>6</v></c></row>'));
   assert.equal(wb.value(0, 1, 0), 6);
   assert.ok(report.dropped.length > 0);
 });
 
-test('SHE3-P2-3: an .xlsx number cell that cannot be held (1E+400) is said in the report, not silently emptied', { todo: 'P2' }, async () => {
+test('SHE3-P2-3: an .xlsx number cell that cannot be held (1E+400) is said in the report, not silently emptied', async () => {
   const wb = new Workbook();
   const report = await openXlsx(wb, xlsx('<row r="1"><c r="A1"><v>1E+400</v></c></row>'));
   assert.ok(wb.sheets[0].cells.has(keyOf(0, 0)) || report.dropped.length > 0, 'A1 was emptied without a word');
 });
 
-test('SHE3-P2-4: =MAX() and =PRODUCT() with nothing inside are refused as Excel refuses them (here they give 0)', { todo: 'P2' }, () => {
+test('SHE3-P2-4: =MAX() and =PRODUCT() with nothing inside are refused as Excel refuses them (here they give 0)', () => {
   assert.throws(() => book({ A1: '=MAX()' }));
 });
 
-test('SHE3-P2-6: a VLOOKUP whose table holds its own cell is said to be circular (Excel warns); here it gives an answer', { todo: 'P2' }, () => {
+test('SHE3-P2-6: a VLOOKUP whose table holds its own cell is said to be circular (Excel warns); here it gives an answer', () => {
   const wb = book({ A1: 'k', C1: '9', B1: '=VLOOKUP("k",A1:C1,3,FALSE)' });
   assert.equal(val(wb, 'B1'), '#CIRC!');
 });
 
-test('SHE3-P2-5: a small number joined to text is written as Excel writes it ("x"&1E-7 is x1E-07)', { todo: 'P2' }, () => {
+test('SHE3-P2-5: a small number joined to text is written as Excel writes it ("x"&1E-7 is x1E-07)', () => {
   assert.equal(val(book({ A1: '="x"&1E-7' }), 'A1'), 'x1E-07');
 });

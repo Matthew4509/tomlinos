@@ -56,6 +56,9 @@ export interface Box {
 /** Functions whose answer can be a reference to cells, so a range can be made with them (A1:INDEX(...)). */
 const REF_FUNCTIONS = new Set(['INDEX', 'OFFSET', 'INDIRECT']);
 
+/** Functions that need at least one argument: =MAX() is refused when typed, as in Excel. */
+const NEEDS_ONE_ARG = new Set(['SUM', 'PRODUCT', 'MAX', 'MIN', 'MAXA', 'MINA', 'AVERAGE', 'AVERAGEA', 'COUNT', 'COUNTA']);
+
 // ---- Parsing -------------------------------------------------------------------------------------------------------
 
 export function parseFormula(text: string): Node {
@@ -206,6 +209,8 @@ export function parseFormula(text: string): Node {
           }
         }
         const call: Node = { t: 'call', name: t.text.toUpperCase().replace(/^(_XL(FN|WS)\.)+/, ''), args };
+        // Excel refuses these with nothing in the brackets ("too few arguments") rather than giving 0.
+        if (!args.length && NEEDS_ONE_ARG.has(call.name)) fail(`${call.name} needs at least one value in its brackets.`);
         // INDEX(...):A9 or OFFSET(...):INDEX(...): a range between references the functions work out.
         if (toks[p]?.type === 'colon' && REF_FUNCTIONS.has(call.name)) {
           p++;
@@ -807,7 +812,8 @@ export class Ev {
       case '-': return fits(cancel(a, -b));
       case '*': return fits(a * b);
       case '/': return b === 0 ? E.DIV0 : fits(a / b);
-      case '^': return fits(Math.pow(a, b));
+      // 0^0 is #NUM! in Excel, not 1.
+      case '^': return a === 0 && b === 0 ? E.NUM : fits(Math.pow(a, b));
     }
     return E.VALUE;
   }
@@ -851,7 +857,8 @@ export function text(v: Value): string {
   if (v === null) return '';
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
   // Every digit, as a spreadsheet joins a number into text (="Ref "&A1 with 123456789012 keeps all twelve).
-  if (typeof v === 'number') return String(clean(v)).replace('e', 'E');
+  // A tiny or huge one takes a two-digit power as Excel writes it: 1E-07, 1E+21.
+  if (typeof v === 'number') return String(clean(v)).replace(/e([+-])(\d)$/, 'e$10$2').replace('e', 'E');
   if (v instanceof CellError) return v.code;
   return v;
 }
@@ -1057,7 +1064,14 @@ function exactly(v: Value, key: Value): boolean {
 
 function lookupTable(ev: Ev, args: Node[], depth: number): Grid | CellError {
   void depth;
-  return grid(ev, args[1]);
+  return loopIn(grid(ev, args[1]));
+}
+
+/** A lookup table that holds a cell of a loop (the formula's own cell, say) is #CIRC!, as Excel warns of it. */
+function loopIn(table: Grid | CellError): Grid | CellError {
+  if (table instanceof CellError) return table;
+  for (const row of table) for (const v of row) if (v === E.CIRC) return E.CIRC;
+  return table;
 }
 
 const FUNCTIONS: Record<string, Fn> = {
@@ -1095,6 +1109,7 @@ const FUNCTIONS: Record<string, Fn> = {
     const y = num1(ev, a, 1, d);
     if (x instanceof CellError) return x;
     if (y instanceof CellError) return y;
+    if (x === 0 && y === 0) return E.NUM;
     const v = Math.pow(x, y);
     return Number.isFinite(v) ? clean(v) : E.NUM;
   },
