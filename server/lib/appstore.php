@@ -140,14 +140,22 @@ function appstore_catalogue(array $config): array
 /**
  * What is on this server now: id => {id, title, icon, kind, version, size}. Apps whose folder has gone are left out.
  * With $toChange (the list is about to be written back), a damaged list is set aside as appstore.damaged-<time>.json
- * rather than written over, and one that cannot be read just now throws instead of reading as empty.
+ * rather than written over, and one that cannot be read just now throws instead of reading as empty. The list written
+ * back after a damaged one is made again from the app folders on the server (their names and versions are lost; the
+ * name shown is the id), so deleting or adding one app never drops every other app from the list.
  */
 function appstore_here(string $dataDir, string $webRoot, bool $toChange = false): array
 {
     $path = $dataDir . '/appstore.json';
     if ($toChange) {
         try {
-            $list = json_read_mendable($path, []);
+            $list = json_read_strict($path, []);
+        } catch (JsonFileDamaged) {
+            json_set_aside($path);
+            $list = [];
+            foreach (glob("$webRoot/apps/*/index.html") ?: [] as $page) {
+                $list[basename(dirname($page))] = [];
+            }
         } catch (JsonFileUnreadable) {
             throw new RuntimeException('The list of apps on this server could not be read just now. Nothing was changed. Try again in a moment.');
         }

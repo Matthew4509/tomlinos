@@ -122,7 +122,7 @@ test('when the list of apps cannot be read just now, nothing is downloaded into 
   }
 });
 
-test('a damaged list of apps is set aside, not written over, and the next download starts a new list', { skip: noPhp }, () => {
+test('a damaged list of apps is set aside, not written over, and the next download makes the list again from the app folders (SRV3-P1-8)', { skip: noPhp }, () => {
   const s = server();
   try {
     assert.equal(store(s, download(appZip(s, 'tetris', { 'index.html': 'T' }))), 'tetris');
@@ -134,7 +134,7 @@ test('a damaged list of apps is set aside, not written over, and the next downlo
     const aside = readdirSync(s.data).filter(n => /^appstore\.damaged-\d+\.json$/.test(n));
     assert.equal(aside.length, 1, 'the damaged list was not set aside');
     assert.equal(readFileSync(join(s.data, aside[0]), 'utf8'), '{"tetris": {"title": "Tet', 'the damaged copy was changed');
-    assert.deepEqual(here(s), ['snake']);
+    assert.deepEqual(here(s), ['tetris', 'snake']);
   } finally {
     rmSync(s.base, { recursive: true, force: true });
   }

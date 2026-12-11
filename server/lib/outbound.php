@@ -51,8 +51,21 @@ function outbound_get_json(string $url, int $timeout = 10): array
 /**
  * A per-person brake: at most $max uses of $bucket in $window seconds. Returns 0 and counts this use, or the seconds
  * to wait (nothing counted). Kept in the accounts folder under the accounts lock, so parallel requests are counted.
+ * When the tries file is held by another program for a moment, the request is answered 503 "try again" in words here,
+ * since the pages that call this (Calendar, Books, Mail and others) have no catch of their own for it.
  */
 function rate_take(string $dataDir, string $userId, string $bucket, int $max, int $window): int
+{
+    try {
+        return rate_take_counted($dataDir, $userId, $bucket, $max, $window);
+    } catch (AuthFileUnreadable $busy) {
+        error_log('rate_take: ' . $busy->getMessage());
+        header('Retry-After: 5');
+        api_fail(503, 'The server could not read its files just now. Try again in a moment; nothing was changed.');
+    }
+}
+
+function rate_take_counted(string $dataDir, string $userId, string $bucket, int $max, int $window): int
 {
     return auth_locked($dataDir, static function () use ($dataDir, $userId, $bucket, $max, $window): int {
         $path = auth_dir($dataDir) . '/rates.json';

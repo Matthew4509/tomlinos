@@ -515,13 +515,19 @@ function auth_session_end(string $dataDir, string $token): void
 
 /**
  * Every live session of one person: [file id => session]. The id is the first 12 characters of the file name.
- * Expired or unreadable session files met on the way are deleted, so the folder cannot grow for ever.
+ * Expired or damaged session files met on the way are deleted, so the folder cannot grow for ever. A file that is there
+ * but cannot be read just now (another program holds it for a moment) is left alone, since it may be someone's live
+ * session; only $dropUnreadable (signing a person out everywhere, which must not miss one) deletes those too.
  */
-function auth_sessions_of(string $dataDir, string $userId): array
+function auth_sessions_of(string $dataDir, string $userId, bool $dropUnreadable = false): array
 {
     $out = [];
     foreach (glob(auth_dir($dataDir) . '/sessions/*.json') ?: [] as $file) {
-        $s = json_decode((string) @file_get_contents($file), true);
+        $raw = @file_get_contents($file);
+        if ($raw === false && !$dropUnreadable) {
+            continue;
+        }
+        $s = json_decode((string) $raw, true);
         if (!is_array($s) || auth_session_expired($s)) {
             @unlink($file);
             continue;
@@ -544,7 +550,7 @@ function auth_sessions_end_all(string $dataDir, string $userId, ?string $keep = 
 {
     return auth_locked($dataDir, static function () use ($dataDir, $userId, $keep): int {
         $n = 0;
-        foreach (array_keys(auth_sessions_of($dataDir, $userId)) as $id) {
+        foreach (array_keys(auth_sessions_of($dataDir, $userId, true)) as $id) {
             if ($id !== $keep && @unlink(auth_dir($dataDir) . '/sessions/' . $id . '.json')) {
                 $n++;
             }

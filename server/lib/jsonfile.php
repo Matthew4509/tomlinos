@@ -30,6 +30,10 @@ function json_read_strict(string $path, mixed $default): mixed
 
         return $default;
     }
+    // A file saved by Notepad starts with a byte-order mark, which JSON does not allow: read past it.
+    if (str_starts_with($raw, "\xEF\xBB\xBF")) {
+        $raw = substr($raw, 3);
+    }
     $value = json_decode($raw, true);
     if (!is_array($value)) {
         throw new JsonFileDamaged('a data file is damaged (' . basename($path) . ')');

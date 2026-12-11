@@ -174,10 +174,22 @@ function tomlin_web_seen(array &$box): void
     }
 }
 
+/**
+ * The linkings under way. They live for minutes only, so a damaged file (cut short) is set aside and read as none,
+ * and an entry of another shape is left out: one bad file must not stop every link, every account and every home PC.
+ * A file that cannot be read just now still throws (answered "try again").
+ */
+function tomlin_pairings(string $dir): array
+{
+    $all = auth_read_mendable("$dir/pairings.json", []);
+
+    return array_filter($all, static fn ($p): bool => is_array($p) && is_int($p['expires'] ?? null) && is_string($p['uid'] ?? null));
+}
+
 /** Linkings that have run out go, and with each the link it made if the browser never confirmed it. */
 function tomlin_sweep(string $dir): void
 {
-    $pairings = auth_read_json("$dir/pairings.json", []);
+    $pairings = tomlin_pairings($dir);
     $gone = array_filter($pairings, static fn (array $p): bool => (int) $p['expires'] < time());
     if (!$gone) {
         return;
@@ -282,7 +294,7 @@ try {
             $expires = time() + TOMLIN_PAIR_SECONDS;
             tomlin_locked($root, static function (string $dir) use ($uid, $pairId, $ask, $expires): void {
                 tomlin_sweep($dir);
-                $pairings = auth_read_json("$dir/pairings.json", []);
+                $pairings = tomlin_pairings($dir);
                 if (isset($pairings[$pairId]) && (string) $pairings[$pairId]['uid'] !== $uid) {
                     api_fail(400, 'That code cannot be used. Make a new one.');
                 }
@@ -310,7 +322,7 @@ try {
             $ok = ($body['ok'] ?? null) === true;
             $out = tomlin_locked($root, static function (string $dir) use ($uid, $pairId, $op, $ok): array {
                 tomlin_sweep($dir);
-                $pairings = auth_read_json("$dir/pairings.json", []);
+                $pairings = tomlin_pairings($dir);
                 $p = $pairings[$pairId] ?? null;
                 if ($p === null || (string) $p['uid'] !== $uid) {
                     api_fail(404, 'No such code is waiting: it has run out, or was used.');
@@ -468,7 +480,7 @@ try {
         if ($op === 'pair-ask') {
             $ask = tomlin_locked($root, static function (string $dir) use ($pairId): ?array {
                 tomlin_sweep($dir);
-                $p = auth_read_json("$dir/pairings.json", [])[$pairId] ?? null;
+                $p = tomlin_pairings($dir)[$pairId] ?? null;
 
                 // A code that has had its one answer is dead.
                 return $p === null || $p['answer'] !== null ? null : $p['ask'];
@@ -486,7 +498,7 @@ try {
         $answer = ['v' => 1, 'pub' => $a['pub'], 'id' => $a['id'], 'name' => $a['name'], 'tokenHash' => $a['tokenHash'], 'mac' => $a['mac']];
         tomlin_locked($root, static function (string $dir) use ($pairId, $answer): void {
             tomlin_sweep($dir);
-            $pairings = auth_read_json("$dir/pairings.json", []);
+            $pairings = tomlin_pairings($dir);
             $p = $pairings[$pairId] ?? null;
             if ($p === null || $p['answer'] !== null) {
                 api_fail(404, 'No such code is waiting: it has run out, or was used.');
