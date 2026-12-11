@@ -65,35 +65,35 @@ test('WRI3-P0-3: a table inside a list item of a LibreOffice file is kept (or sa
 
 // ---- P1 -------------------------------------------------------------------------------------------------------------
 
-test('WRI3-P1-3: spaces LibreOffice wrote at the start and end of a paragraph (text:s) are kept', { todo: 'P1' }, async () => {
+test('WRI3-P1-3: spaces LibreOffice wrote at the start and end of a paragraph (text:s) are kept', async () => {
   const read = await readOdt(await odt('<text:p><text:s text:c="4"/>indented</text:p><text:p>end<text:s/></text:p>'));
   assert.equal(plainText(read.doc), '    indented\nend ');
 });
 
-test('WRI3-P1-5: a numbered paragraph of LibreOffice (text:numbered-paragraph) keeps its words', { todo: 'P1' }, async () => {
+test('WRI3-P1-5: a numbered paragraph of LibreOffice (text:numbered-paragraph) keeps its words', async () => {
   const read = await readOdt(await odt('<text:numbered-paragraph text:list-id="x"><text:p>NUMBERED-PARA</text:p></text:numbered-paragraph>'));
   assert.ok(plainText(read.doc).includes('NUMBERED-PARA') || read.dropped.length > 0);
 });
 
-test('WRI3-P1-6: an RTF table inside a table cell (\\nestcell) keeps its cells apart, not run together as one word', { todo: 'P1' }, () => {
+test('WRI3-P1-6: an RTF table inside a table cell (\\nestcell) keeps its cells apart, not run together as one word', () => {
   const rtf = '{\\rtf1\\ansi\\trowd\\cellx2000\\cellx4000\\intbl A\\cell {\\trowd\\cellx1000\\itap2 inner1\\nestcell inner2\\nestcell{\\*\\nesttableprops\\trowd\\cellx1000\\nestrow}} B\\cell\\row\\pard after\\par}';
   const text = plainText(readRtf(enc.encode(rtf)).doc);
   assert.ok(!text.includes('inner1inner2'), text);
 });
 
-test('WRI3-P1-7: RTF cells joined down (\\clvmgf / \\clvmrg) are one cell, not an extra empty one', { todo: 'P1' }, () => {
+test('WRI3-P1-7: RTF cells joined down (\\clvmgf / \\clvmrg) are one cell, not an extra empty one', () => {
   const rtf = '{\\rtf1\\ansi\\trowd\\clvmgf\\cellx2000\\cellx4000\\intbl Tall\\cell R1\\cell\\row\\trowd\\clvmrg\\cellx2000\\cellx4000\\intbl \\cell R2\\cell\\row\\pard x\\par}';
   const table = readRtf(enc.encode(rtf)).doc.content![0];
   assert.equal(table.content![0].content![0].attrs?.rowspan, 2);
 });
 
-test('WRI3-P1-8: table rows and cells wrapped in custom XML (Word 2007 files) are shown, as Word shows them', { todo: 'P1' }, async () => {
+test('WRI3-P1-8: table rows and cells wrapped in custom XML (Word 2007 files) are shown, as Word shows them', async () => {
   const read = await readDocx(await docx('<w:tbl><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc><w:customXml><w:tc><w:p><w:r><w:t>CELL-IN-CUSTOM</w:t></w:r></w:p></w:tc></w:customXml></w:tr><w:customXml><w:tr><w:tc><w:p><w:r><w:t>ROW-IN-CUSTOM</w:t></w:r></w:p></w:tc></w:tr></w:customXml></w:tbl>'));
   const text = plainText(read.doc);
   assert.ok(text.includes('CELL-IN-CUSTOM') && text.includes('ROW-IN-CUSTOM'), text);
 });
 
-test('WRI3-P1-4: absurd sizes in a file (a 50-million-point letter, spacing of 800 km) are held to what the editor offers', { todo: 'P1' }, async () => {
+test('WRI3-P1-4: absurd sizes in a file (a 50-million-point letter, spacing of 800 km) are held to what the editor offers', async () => {
   const fromRtf = readRtf(enc.encode('{\\rtf1\\ansi\\sb999999999\\fs99999999 big\\par}')).doc;
   const fromDocx = (await readDocx(await docx('<w:p><w:pPr><w:spacing w:before="999999999"/></w:pPr><w:r><w:rPr><w:sz w:val="99999999"/></w:rPr><w:t>big</w:t></w:r></w:p>'))).doc;
   for (const d of [fromRtf, fromDocx]) {

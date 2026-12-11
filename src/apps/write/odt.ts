@@ -7,6 +7,7 @@
 import { ArchiveError, readZip } from '../archive/read.ts';
 import { child, children, parseXml, unescapeXml, XmlProblem, type XmlEl } from '../../core/xml.ts';
 import { addPicture } from './images.ts';
+import { fontPt, spacePt } from './docx.ts';
 import { cleanPage, defaultPage, linkHref, PAPERS, STYLES, type HeaderLine, type MarkJSON, type NodeJSON, type PageSetup, type Paper, type StyleId } from './model.ts';
 import { lengthPt, readColour } from './schema.ts';
 
@@ -50,6 +51,11 @@ interface Style {
   list?: string;
 }
 
+/** Stands for a space the file wrote by count (text:s) until a paragraph's layout spaces are trimmed. */
+const KEPT_SPACE = '\u0000';
+const keepSpaces = (nodes: NodeJSON[]) => {
+  for (const n of nodes) if (n.type === 'text' && n.text) n.text = n.text.split(KEPT_SPACE).join(' ');
+};
 const attr = (el: XmlEl | undefined, name: string): string | undefined => {
   if (!el) return undefined;
   const local = name.slice(name.indexOf(':') + 1);
@@ -248,7 +254,7 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
     const face = look.face ?? defaults.face;
     if (face.toLowerCase() !== s.face.toLowerCase() && /^[A-Za-z0-9][A-Za-z0-9 \-]{0,30}$/.test(face)) out.push({ type: 'font', attrs: { face } });
     const size = look.size ?? defaults.size;
-    if (Math.abs(size - s.size) > 0.05) out.push({ type: 'size', attrs: { pt: Math.round(size * 2) / 2 } });
+    if (Math.abs(size - s.size) > 0.05) out.push({ type: 'size', attrs: { pt: fontPt(size) } });
     const colour = look.colour ?? '#000000';
     if (colour !== (s.colour ?? '#000000')) out.push({ type: 'color', attrs: { value: colour } });
     if (look.highlight && look.highlight !== '#ffffff') out.push({ type: 'highlight', attrs: { value: look.highlight } });
@@ -321,7 +327,9 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
         case 'bookmark-ref': case 'reference-ref': case 'sequence': case 'date': case 'time': case 'page-number': case 'page-count': case 'chapter': case 'title': case 'author-name':
           await inline(part, look, style, into);
           break;
-        case 's': push(' '.repeat(Math.min(200, Number(attr(part, 'text:c') ?? 1)))); break;
+        // Spaces the file asks for by count are real text: they are marked here (a NUL never comes from XML) so the trim
+        // of layout spaces below leaves them, and turned back into spaces once the paragraph is done.
+        case 's': push(KEPT_SPACE.repeat(Math.max(1, Math.min(200, Number(attr(part, 'text:c') ?? 1) || 1)))); break;
         case 'tab': push('\t'); break;
         case 'line-break': into.push({ type: 'hard_break' }); break;
         case 'note': dropped.add('footnotes and endnotes'); break;
@@ -360,8 +368,8 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
     const attrs: Record<string, unknown> = { style };
     const p = look.para;
     if (p.align) attrs.align = p.align;
-    if (p.before !== undefined && Math.abs(p.before - s.before) > 0.05) attrs.before = Math.round(p.before * 10) / 10;
-    if (p.after !== undefined && Math.abs(p.after - s.after) > 0.05) attrs.after = Math.round(p.after * 10) / 10;
+    if (p.before !== undefined && Math.abs(p.before - s.before) > 0.05) attrs.before = spacePt(p.before);
+    if (p.after !== undefined && Math.abs(p.after - s.after) > 0.05) attrs.after = spacePt(p.after);
     if (p.line !== undefined && Math.abs(p.line - s.line) > 0.01 && p.line >= 0.5 && p.line <= 5) attrs.line = p.line;
     if (!inList && p.indent && p.indent > 0) attrs.indent = Math.round(p.indent * 10) / 10;
     if (!inList && p.first) attrs.first = Math.round(p.first * 10) / 10;
@@ -371,6 +379,7 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
     if (content[0]?.type === 'text') content[0].text = content[0].text!.replace(/^ +/, '');
     const last = content[content.length - 1];
     if (last?.type === 'text') last.text = last.text!.replace(/ +$/, '');
+    keepSpaces(content);
     const kept = content.filter(c => c.type !== 'text' || c.text);
     return { node: kept.length ? { type: 'paragraph', attrs, content: kept } : { type: 'paragraph', attrs }, before: !!p.breakBefore, after: !!p.breakAfter };
   };
@@ -500,6 +509,18 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
         out.push(p.node);
         if (p.after) out.push({ type: 'page_break' });
       } else if (k.name === 'list') out.push(...(await list(k, undefined, 1, depth)));
+      else if (k.name === 'numbered-paragraph') {
+        // One numbered paragraph outside a list: read as a list of one item, going on from others of the same list.
+        const id = attr(k, 'text:list-id');
+        const attrs: Record<string, string> = {};
+        const styleName = attr(k, 'text:style-name');
+        if (styleName) attrs['text:style-name'] = styleName;
+        if (id) {
+          attrs['xml:id'] = id;
+          attrs['text:continue-list'] = id;
+        }
+        out.push(...(await list({ name: 'list', attrs, kids: [{ ...k, name: 'list-item' }], text: '' }, undefined, 1, depth)));
+      }
       else if (k.name === 'table') {
         if (depth > 6) dropped.add('tables inside tables more than six deep');
         else out.push(await table(k, depth));
@@ -510,6 +531,7 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
       } else if (k.name === 'frame') {
         const holder: NodeJSON[] = [];
         await inline({ ...k, kids: [k], start: undefined, end: undefined }, {}, 'normal', holder);
+        keepSpaces(holder);
         if (holder.length) out.push({ type: 'paragraph', content: holder });
       }
     }
