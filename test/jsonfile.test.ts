@@ -101,7 +101,7 @@ test("Recycle Bin: a list cut short keeps every item's origin (whole lines, then
   // Restoring goes back to where the note says, not to Documents.
   const older = (await bin.list()).find(i => i.name === 'older.txt')!;
   const { restored } = await bin.restore([older.slot]);
-  assert.deepEqual(restored, [{ name: 'older.txt', to: '/Documents/Letters', fallback: false }]);
+  assert.deepEqual(restored, [{ name: 'older.txt', to: '/Documents/Letters', fallback: false, unknown: false }]);
   assert.ok(!(await fs.list('/System/Trash', true)).some(e => e.name === `${older.slot}.json`), 'its note went with it');
   assert.ok((await fs.list('/System', true)).some(e => e.name.startsWith('trash.damaged-')));
 });

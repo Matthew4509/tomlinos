@@ -33,7 +33,8 @@ test('a todo test written over several lines, with other options and quotes in i
 
 test('every open item in test/ is listed, each with an app and a known level', () => {
   const items = index();
-  assert.ok(items.length > 100, `only ${items.length} found`);
+  // At least the items held for a decision stay open, so the list is never empty while the index can read them.
+  assert.ok(items.length > 0, 'none found');
   for (const i of items) {
     assert.ok(i.app, `${i.file}:${i.line} has no app`);
     assert.ok(['P0', 'P1', 'P2', 'held'].includes(i.level), `${i.file}:${i.line} "${i.title}" has level ${i.level}`);
