@@ -44,6 +44,11 @@ export function archiveStem(name: string): string {
   return stripped && stripped !== name ? stripped : splitExtension(name)[0] || 'Extracted';
 }
 
+/** The new folder an archive's files go into, beside names already `taken`: "photos.v1 (2)", as a folder's dot is part of its name. */
+export function extractFolderName(archiveName: string, taken: Iterable<string>): string {
+  return uniqueName(archiveStem(archiveName), taken, true);
+}
+
 export const archiveApp: AppDef = {
   ...APPS.archive,
   launch(app, arg) {
@@ -213,7 +218,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
       if (!openFolder || (await shell.fs.stat(openFolder))?.kind !== 'folder') {
         const beside = parentPath(arg!);
         const taken = (await shell.fs.list(beside, true)).map(x => x.name);
-        openFolder = joinPath(beside, (await shell.fs.mkdir(joinPath(beside, uniqueName(archiveStem(archiveName), taken, true)))).name);
+        openFolder = joinPath(beside, (await shell.fs.mkdir(joinPath(beside, extractFolderName(archiveName, taken)))).name);
       }
       const fileName = uniqueName(name, (await shell.fs.list(openFolder, true)).map(x => x.name));
       const path = joinPath(openFolder, fileName);
@@ -239,7 +244,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
     } catch {
       // Writing will say what is wrong.
     }
-    const name = uniqueName(archiveStem(archiveName), taken);
+    const name = extractFolderName(archiveName, taken);
     allBtn.disabled = someBtn.disabled = true;
     stopped = false;
     stopBtn.hidden = false;

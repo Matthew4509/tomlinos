@@ -123,7 +123,7 @@ test('TOO3-P1-2: two windows saving My Projects settings keep both new buttons (
   assert.ok(actions.includes('From window 1') && actions.includes('From window 2'), `buttons now: ${actions.join(', ')}`);
 });
 
-test('TOO3-P2-1: an entry that ends exactly at midnight (23:30 for 0.5 hours) can be booked', { todo: 'P2' }, () => {
+test('TOO3-P2-1: an entry that ends exactly at midnight (23:30 for 0.5 hours) can be booked', () => {
   const e = entryFrom({ title: 'Late call', day: '2026-12-31', allDay: false, start: '23:30', hours: '0.5', daily: false, runDays: 0, remind: 0, notes: '' });
   assert.equal(typeof e, 'object', String(e));
 });
@@ -230,14 +230,14 @@ test('TOO3-P1-6: mv to a name the desktop refuses leaves the file where it was (
   assert.deepEqual(await names(fs, '/Documents'), ['a.txt', 'b'], 'a.txt moved into b although the move was refused');
 });
 
-test('TOO3-P2-2: mv a.txt newdir/ (a folder that is not there) is refused, not a rename to a file called newdir', { todo: 'P2' }, async () => {
+test('TOO3-P2-2: mv a.txt newdir/ (a folder that is not there) is refused, not a rename to a file called newdir', async () => {
   const { fs, run } = desktop();
   await fs.writeText('/Documents/a.txt', 'a');
   await run('mv Documents/a.txt Documents/newdir/');
   assert.deepEqual(await names(fs, '/Documents'), ['a.txt']);
 });
 
-test('TOO3-P2-3: rm with the same file named twice bins it once', { todo: 'P2' }, async () => {
+test('TOO3-P2-3: rm with the same file named twice bins it once', async () => {
   const { fs, run, binned } = desktop();
   await fs.writeText('/Documents/a.txt', 'a');
   await run('rm Documents/a.txt Documents/*.txt');

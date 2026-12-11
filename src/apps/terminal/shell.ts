@@ -625,7 +625,8 @@ export class TerminalShell {
           // Compared the way the file system compares names (letter case and Unicode spelling aside), so /documents/work
           // is the same folder as /Documents/Work.
           if (nameKey(this.cwd) === nameKey(path) || nameKey(this.cwd).startsWith(nameKey(path) + '/')) throw new Fail(`rm: cannot remove '${a}': you are standing in it (cd out first)`);
-          paths.push(path);
+          // The same file named twice (rm a.txt *.txt) is binned once.
+          if (!paths.some(p => nameKey(p) === nameKey(path))) paths.push(path);
         }
         if (!paths.length) return [];
         const said = await this.machine.trash(paths);
@@ -905,6 +906,8 @@ export class TerminalShell {
       else await fs.move(paths, dest);
       return [];
     }
+    // A name ending in / means a folder: when there is none, nothing is renamed to that name (as bash).
+    if (/\/$/.test(destArg)) throw new Fail(`${cmd}: cannot ${cmd === 'cp' ? 'copy' : 'move'} '${sources[0].a}' to '${destArg}': ${d ? 'Not a directory' : 'No such directory'}`);
     if (sources.length > 1) throw new Fail(`${cmd}: target '${destArg}' is not a directory`);
     const src = sources[0].path;
     if (d) throw new Fail(`${cmd}: '${destArg}' already exists (nothing is overwritten here; remove it first)`);

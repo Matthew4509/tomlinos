@@ -300,6 +300,7 @@ export function entryFrom(form: EntryForm, uid: string = crypto.randomUUID()): C
   if (!isDate(form.day)) return 'Choose a day.';
   let start = '';
   let end = '';
+  let endDate = '';
   if (!form.allDay) {
     if (!isTime(form.start)) return 'Choose a start time, or tick All day.';
     start = form.start;
@@ -309,8 +310,13 @@ export function entryFrom(form: EntryForm, uid: string = crypto.randomUUID()): C
       if (!Number.isFinite(hours) || hours <= 0 || hours > 24) return 'Hours must be a number above 0, such as 1 or 2.5 (or leave it empty).';
       if (Math.round(hours * 60) < 1) return 'Hours must be at least one minute (such as 0.25 for a quarter of an hour), or leave it empty.';
       const e = endAfter(start, hours);
-      if (!e) return `${hoursText} hours from ${start} runs past midnight. Choose fewer hours, an earlier time, or leave Hours empty.`;
-      end = e;
+      const [sh, sm] = start.split(':').map(Number);
+      if (e) end = e;
+      // Ending exactly at midnight is allowed: it ends at 00:00 on the next day.
+      else if (sh * 60 + sm + Math.round(hours * 60) === 24 * 60) {
+        end = '00:00';
+        endDate = addDays(form.day, 1);
+      } else return `${hoursText} hours from ${start} runs past midnight. Choose fewer hours, an earlier time, or leave Hours empty.`;
     }
   }
   // Run for is ticked whenever runDays is not 0 (an empty or unreadable number box comes as NaN, and is said).
@@ -327,6 +333,7 @@ export function entryFrom(form: EntryForm, uid: string = crypto.randomUUID()): C
     repeat: form.daily || form.runDays ? 'daily' : 'none',
     remind: REMINDS.has(form.remind) ? form.remind : -1,
   };
+  if (endDate) event.endDate = endDate;
   if (form.runDays) event.count = form.runDays;
   const where = form.where?.trim();
   if (where) event.where = where.slice(0, 500);
