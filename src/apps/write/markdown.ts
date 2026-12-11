@@ -447,6 +447,8 @@ export function markdownLoses(doc: NodeJSON): string[] {
     if (n.type === 'field') lost.add('merge fields');
     if (n.type === 'toc') lost.add('the contents page');
     if (n.type === 'paragraph' && n.attrs?.style === 'title') lost.add('the Title style (saved as Heading 1)');
+    // A Markdown save leaves off spaces at the start of a paragraph (four would read back as code); code keeps them.
+    if (n.type === 'paragraph' && !isCodeLine(n) && /^[ \t]/.test(n.content?.[0]?.text ?? '')) lost.add('spaces at the start of a paragraph');
     if (n.type === 'paragraph' && (n.content?.[0]?.type === 'hard_break' || n.content?.at(-1)?.type === 'hard_break')) lost.add('line breaks at the start or end of a paragraph');
     if ((n.type === 'table_cell' || n.type === 'table_header' || (n.type === 'paragraph' && /^(title|h[1-6])$/.test(String(n.attrs?.style)))) && JSON.stringify(n).includes('"hard_break"')) lost.add('line breaks inside headings and table cells');
     if (n.type === 'paragraph' && (n.attrs?.align || n.attrs?.before !== undefined && n.attrs?.before !== null)) lost.add('alignment and spacing');
