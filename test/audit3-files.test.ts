@@ -13,8 +13,7 @@ import { collapseOps, StoreError, type StoreOp } from '../src/store/store.ts';
 import { RecycleBin } from '../src/shell/trash.ts';
 import { FileActions } from '../src/shell/actions.ts';
 import { readArchive } from '../src/apps/archive/read.ts';
-import { archiveStem } from '../src/apps/archive.ts';
-import { uniqueName } from '../src/fs/names.ts';
+import { extractFolderName } from '../src/apps/archive.ts';
 import type { Shell } from '../src/shell/types.ts';
 import { PHP, hasPhp } from './php-bin.ts';
 
@@ -210,9 +209,9 @@ test('FIL3-P1-11: an old-style tar folder (type 0, name ending "/") is a folder,
   assert.equal(docs?.folder, true, 'read as a FILE called "docs": Extract all then makes a file "docs" and puts a.txt in "docs (2)"');
 });
 
-test('FIL3-P2-2: extracting "photos.v1.zip" next to an earlier extract makes "photos.v1 (2)", not "photos (2).v1"', { todo: 'P2' }, () => {
-  // archive.ts names the new folder with uniqueName(...) without the folder flag, so the ".v1" is taken for a file ending.
-  const name = uniqueName(archiveStem('photos.v1.zip'), ['photos.v1']);
+test('FIL3-P2-2: extracting "photos.v1.zip" next to an earlier extract makes "photos.v1 (2)", not "photos (2).v1"', () => {
+  // The name Extract (and opening one file) gives the new folder: a folder's dot is part of its name, not a file ending.
+  const name = extractFolderName('photos.v1.zip', ['photos.v1']);
   assert.equal(name, 'photos.v1 (2)');
 });
 
