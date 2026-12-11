@@ -55,10 +55,13 @@ export function bytesOf(bin: string): Uint8Array {
 /** Text in a named character set; an unknown set is read as Windows Latin-1, which never fails. */
 export function decodeCharset(bytes: Uint8Array, charset: string): string {
   const cs = (charset || 'utf-8').trim().toLowerCase().replace(/^["']|["']$/g, '');
-  const tries = [cs === 'us-ascii' || cs === 'ascii' ? 'utf-8' : cs, 'windows-1252'];
+  // Plain ASCII (also what a part with no charset is taken to be) holding 8-bit bytes is read as UTF-8 when it is
+  // valid UTF-8, else as Windows Latin-1, as Thunderbird reads it.
+  const ascii = cs === 'us-ascii' || cs === 'ascii';
+  const tries = [ascii ? 'utf-8' : cs, 'windows-1252'];
   for (const c of tries) {
     try {
-      return new TextDecoder(c).decode(bytes);
+      return new TextDecoder(c, { fatal: ascii && c === 'utf-8' }).decode(bytes);
     } catch {
       // Not a set the browser knows; try the next.
     }
@@ -68,7 +71,8 @@ export function decodeCharset(bytes: Uint8Array, charset: string): string {
 
 export function decodeQP(bin: string, header = false): string {
   let s = header ? bin.replace(/_/g, ' ') : bin;
-  s = s.replace(/=\r?\n/g, '');
+  // A soft line break may have blanks after the "=" that a mail server added on the way.
+  s = s.replace(/=[ \t]*\r?\n/g, '');
   return s.replace(/=([0-9A-Fa-f]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
 }
 
@@ -220,7 +224,9 @@ export function parseContentType(raw: string): { type: string; params: Record<st
     if (!m) continue;
     let name = m[1].toLowerCase();
     let value = m[2].trim();
-    if (value.startsWith('"')) value = value.slice(1, value.endsWith('"') ? -1 : undefined).replace(/\\(.)/g, '$1');
+    // A quoted value ends at its closing quote; a comment in brackets after a value is not part of it.
+    if (value.startsWith('"')) value = (/^"((?:[^"\\]|\\.)*)"?/.exec(value)?.[1] ?? '').replace(/\\(.)/g, '$1');
+    else value = value.replace(/\s*\([^)]*\)\s*$/, '');
     // RFC 2231: name*0*=UTF-8''abc, name*1*=def, or name*=UTF-8''abc (a lone * means encoded, not numbered)
     const cont = name.includes('*') ? /^([^*]+)(?:\*(\d{1,3}))?(\*)?$/.exec(name) : null;
     if (cont) {

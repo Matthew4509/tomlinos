@@ -188,12 +188,12 @@ test('MAI3-P1-3: a message with more than 300 parts lists every attachment, or s
   assert.equal(m.attachments.length, 305, `${m.attachments.length} of 305 photos listed, with nothing saying so`);
 });
 
-test('MAI3-P2-1: format=flowed text (Apple Mail, Thunderbird) is joined back into paragraphs, and delsp=yes joins without the space', { todo: 'P2' }, () => {
-  const m = mail(['Content-Type: text/plain; charset=utf-8; format=flowed; delsp=yes', '', 'A long line the sender wr', 'apped for sending.', '', 'Next paragraph.']);
+test('MAI3-P2-1: format=flowed text (Apple Mail, Thunderbird) is joined back into paragraphs, and delsp=yes joins without the space', () => {
+  const m = mail(['Content-Type: text/plain; charset=utf-8; format=flowed; delsp=yes', '', 'A long line the sender wr ', 'apped for sending.', '', 'Next paragraph.']);
   assert.equal(m.text, 'A long line the sender wrapped for sending.\r\n\r\nNext paragraph.'.replace(/\r\n/g, '\r\n'));
 });
 
-test('MAI3-P2-2: quoted-printable soft line breaks with trailing blanks, 8-bit text with no charset, and a commented charset read as Thunderbird reads them', { todo: 'P2' }, () => {
+test('MAI3-P2-2: quoted-printable soft line breaks with trailing blanks, 8-bit text with no charset, and a commented charset read as Thunderbird reads them', () => {
   assert.equal(mail(['Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: quoted-printable', '', 'one=  ', 'two']).text, 'onetwo');
   assert.equal(mail(['Content-Type: text/plain', '', 'caf\xe9']).text, 'café');
   assert.equal(mail(['Content-Type: text/plain; charset="utf-8" (sent by an old gateway)', '', 'caf\xc3\xa9']).text, 'café');
