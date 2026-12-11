@@ -65,7 +65,7 @@ test('a GIF that says so on its screen is refused before decoding (guard)', () =
 
 // PHO3-P2-1: fileinfo.ts:103-108 reads PNG, JPEG and WebP only, so a moving GIF opened in Photo Editor gets no
 // "moves: first frame only" note (photoedit.ts:597). Saving over a GIF is never offered, so nothing is lost on disk.
-test('PHO3-P2-1 a moving GIF is known to move, as a moving PNG or WebP is', { todo: 'P2' }, () => {
+test('PHO3-P2-1 a moving GIF is known to move, as a moving PNG or WebP is', () => {
   assert.equal(factsOf(gif(2, 2, [[2, 2], [2, 2]])).animated, true);
 });
 
@@ -73,7 +73,7 @@ test('PHO3-P2-1 a moving GIF is known to move, as a moving PNG or WebP is', { to
 // corrected values with no note, so every pixel value in the file changes (16 became 71 for a gamma of 1.0 [ran]).
 // It looks the same in a browser; programs that ignore gamma show it brighter. The losses list names colour profiles
 // (iCCP) only.
-test('PHO3-P2-2 a PNG with a gamma note counts that note as lost by saving over it', { todo: 'P2' }, () => {
+test('PHO3-P2-2 a PNG with a gamma note counts that note as lost by saving over it', () => {
   const gama = Buffer.alloc(4);
   gama.writeUInt32BE(100000);
   assert.ok(lostBySaving(factsOf(png(2, 2, [chunk('gAMA', gama)]))).length > 0);
