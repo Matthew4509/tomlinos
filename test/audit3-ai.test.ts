@@ -304,11 +304,12 @@ test('AI3-P1-3: brake entries dated ahead (a clock that ran fast once) do not lo
 test('AI3-P1-4: a damaged Claude cost book is told in words with a way out, not an empty 500', { skip }, async () => {
   const dir = join(accounts(), 'ai');
   const path = join(dir, `${who.owner.id}-cost-${month()}.json`);
+  const log = join(dir, `${who.owner.id}-cost-${month()}.log`);
   mkdirSync(dir, { recursive: true });
   const had = existsSync(path) ? readFileSync(path) : null;
-  // No earlier copies to fall back on (see the next test), so the book cannot be read at all.
-  const copies = [1, 2, 3, 4].map(n => `${path}.${n}`).map(p => ({ p, kept: existsSync(p) ? readFileSync(p) : null }));
-  for (const { p } of copies) rmSync(p, { force: true });
+  // No day log to rebuild from (see the next test), so the book cannot be read at all.
+  const hadLog = existsSync(log) ? readFileSync(log) : null;
+  rmSync(log, { force: true });
   // Cut short (a write that never finished).
   writeFileSync(path, '{"spent":0,"reserved":{},"lo');
   try {
@@ -320,31 +321,32 @@ test('AI3-P1-4: a damaged Claude cost book is told in words with a way out, not 
       `settings answered ${s.status} "${s.text.slice(0, 80)}", a question ${q.status} "${q.text.slice(0, 80)}"`);
   } finally {
     if (had) writeFileSync(path, had); else rmSync(path, { force: true });
-    for (const { p, kept } of copies) if (kept) writeFileSync(p, kept); else rmSync(p, { force: true });
+    if (hadLog) writeFileSync(log, hadLog); else rmSync(log, { force: true });
   }
 });
 
-test('AI3-P1-4b: a damaged cost book falls back on its newest good copy (book.1 to book.4), never on $0', { skip }, async () => {
+test('AI3-P1-4b: a damaged cost book is rebuilt from its day log (one line added per question), never read as $0', { skip }, async () => {
   const dir = join(accounts(), 'ai');
   const path = join(dir, `${who.owner.id}-cost-${month()}.json`);
+  const log = join(dir, `${who.owner.id}-cost-${month()}.log`);
   mkdirSync(dir, { recursive: true });
   const had = existsSync(path) ? readFileSync(path) : null;
-  const copies = [1, 2, 3, 4].map(n => `${path}.${n}`).map(p => ({ p, kept: existsSync(p) ? readFileSync(p) : null }));
-  // Each save keeps the one before as .1 and moves the older ones down.
-  const q0 = await ask('ai', 'hi');
-  assert.equal(q0.status, 200, q0.text.slice(0, 120));
-  assert.ok(existsSync(`${path}.1`), 'a save keeps the copy before it as .1');
-  // The newest copy is damaged too; .2 is good and holds 123 micro-dollars.
-  writeFileSync(path, '{"spent":5,"reser');
-  writeFileSync(`${path}.1`, '{"spe');
-  writeFileSync(`${path}.2`, JSON.stringify({ spent: 123, reserved: {}, log: [] }));
+  const hadLog = existsSync(log) ? readFileSync(log) : null;
   try {
+    const q0 = await ask('ai', 'hi');
+    assert.equal(q0.status, 200, q0.text.slice(0, 120));
+    assert.ok(existsSync(log), 'each question adds a line to the day log');
+    const before = JSON.parse(readFileSync(path, 'utf8')).spent as number;
+    assert.ok(before > 0, `something was spent (${before})`);
+    // The book is cut short, and so is the log's last line (a power cut in the middle of adding it).
+    writeFileSync(path, '{"spent":5,"reser');
+    writeFileSync(log, readFileSync(log, 'utf8') + '{"b":"x","co');
     const q = await ask('ai', 'hi');
-    assert.equal(q.status, 200, `a question with a good copy to fall back on: ${q.status} "${q.text.slice(0, 120)}"`);
+    assert.equal(q.status, 200, `a question with a day log to rebuild from: ${q.status} "${q.text.slice(0, 120)}"`);
     const now = JSON.parse(readFileSync(path, 'utf8'));
-    assert.ok(now.spent >= 123, `the book carries on from the good copy (spent ${now.spent}), not from $0`);
+    assert.ok(now.spent > before, `the book carries on from what the log holds (spent ${now.spent}, was ${before}), not from $0`);
   } finally {
     if (had) writeFileSync(path, had); else rmSync(path, { force: true });
-    for (const { p, kept } of copies) if (kept) writeFileSync(p, kept); else rmSync(p, { force: true });
+    if (hadLog) writeFileSync(log, hadLog); else rmSync(log, { force: true });
   }
 });
