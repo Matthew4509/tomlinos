@@ -336,7 +336,8 @@ export function entryFrom(form: EntryForm, uid: string = crypto.randomUUID()): C
 
 /** A project's events: those still to come (with the day each next shows) and those already past, newest first. */
 export function projectEntries(events: CalEvent[], projectUid: string, today: string): { coming: Array<{ event: CalEvent; next: string }>; past: CalEvent[] } {
-  const mine = events.filter(e => e.project === projectUid);
+  // A cancelled event (STATUS:CANCELLED in the file) is kept in the calendar but did not happen: it is not listed.
+  const mine = events.filter(e => e.project === projectUid && !e.cancelled);
   const coming = mine.flatMap(event => {
     let next = nextShowing(event, today);
     // One that began earlier and is still running today (a visit over several days) is under way, not only past.
