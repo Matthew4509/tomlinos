@@ -46,6 +46,32 @@ const AI_MAX_CAP_CENTS = 100000;
  */
 const AI_RESERVE_TTL = 900;
 
+/** A cost book that is there but damaged: the message is plain words for the person, with the way out. */
+final class AiBookDamaged extends RuntimeException
+{
+}
+
+/**
+ * For the AI request scripts: a damaged cost book is answered in words (409) rather than an empty 500. Anything else
+ * goes on as an uncaught error would: logged, and a 500.
+ */
+function ai_answer_damaged_books(): void
+{
+    set_exception_handler(static function (Throwable $e): void {
+        if ($e instanceof AiBookDamaged) {
+            if (headers_sent()) {
+                echo json_encode(['error' => $e->getMessage()]), "\n";
+                exit;
+            }
+            api_fail(409, $e->getMessage());
+        }
+        error_log('PHP Fatal error:  Uncaught ' . $e);
+        if (!headers_sent()) {
+            http_response_code(500);
+        }
+    });
+}
+
 /** The folder for the people's AI settings and cost logs. */
 function ai_dir(string $dataDir): string
 {
@@ -171,7 +197,16 @@ function ai_month(?int $now = null): string
  */
 function ai_ledger_read(string $dataDir, string $userId, string $month, string $book = 'cost'): array
 {
-    $l = auth_read_json(ai_user_file($dataDir, $userId, $book . '-' . $month), []);
+    $path = ai_user_file($dataDir, $userId, $book . '-' . $month);
+    try {
+        $l = json_read_strict($path, []);
+    } catch (JsonFileUnreadable) {
+        throw new AuthFileUnreadable('an accounts file cannot be read just now (' . basename($path) . ')');
+    } catch (JsonFileDamaged) {
+        // Never read as empty: that would set the month's spending back to $0 and lift the cap. Nothing is spent
+        // until the book is mended; the words say which file and what setting it aside would do.
+        throw new AiBookDamaged(sprintf('This month\'s %s cost book on the server is damaged, so your monthly limit cannot be checked and nothing is sent. The server\'s owner can mend the file accounts/ai/%s in the data folder, or move it aside (this month\'s spending then starts again from $0).', $book === 'cost' ? 'Claude' : 'OpenRouter', basename($path)));
+    }
     $reserved = is_array($l['reserved'] ?? null) ? array_filter($l['reserved'], 'is_array') : [];
     $unbooked = array_sum(array_map(static fn (array $r): int => !empty($r['unbooked']) ? (int) ($r['m'] ?? 0) : 0, $reserved));
 

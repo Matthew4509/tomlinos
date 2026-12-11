@@ -205,17 +205,24 @@ test('AI3-P0-2: an OpenRouter answer with a token count below nothing and no cos
   assert.ok(after >= before, `spent went from $${before} to $${after}: the monthly cap was lifted by a figure from the provider`);
 });
 
-test('AI3-P1-1: an absurdly large cost from OpenRouter is booked as large, never wrapped round to nothing or below', { skip, todo: 'P1' }, async () => {
+test('AI3-P1-1: an absurdly large cost from OpenRouter is booked as large, never wrapped round to nothing or below', { skip }, async () => {
   const before = (await api('owner', 'openrouter', 'settings')).data.spent;
+  // The book is put back afterwards: booked as large, it rightly refuses every later question this month.
+  const book = join(accounts(), 'ai', `${who.owner.id}-or-cost-${month()}.json`);
+  const had = readFileSync(book);
   orMode = 'huge-cost';
-  const r = await ask('openrouter', 'hi');
-  orMode = 'ok';
-  assert.equal(r.status, 200);
-  const after = (await api('owner', 'openrouter', 'settings')).data.spent;
-  assert.ok(after > before, `spent went from $${before} to $${after} after a reported cost of $1e13`);
+  try {
+    const r = await ask('openrouter', 'hi');
+    assert.equal(r.status, 200);
+    const after = (await api('owner', 'openrouter', 'settings')).data.spent;
+    assert.ok(after > before, `spent went from $${before} to $${after} after a reported cost of $1e13`);
+  } finally {
+    orMode = 'ok';
+    writeFileSync(book, had);
+  }
 });
 
-test('CH-P1-2 (variant): an OpenRouter stream that simply ends before any words is not booked at $0', { skip, todo: 'P1' }, async () => {
+test('CH-P1-2 (variant): an OpenRouter stream that simply ends before any words is not booked at $0', { skip }, async () => {
   orMode = 'ends-before-words';
   const r = await ask('openrouter', 'x'.repeat(20000));
   orMode = 'ok';
@@ -226,7 +233,7 @@ test('CH-P1-2 (variant): an OpenRouter stream that simply ends before any words 
 
 // ---- Rule 3: a part answer is marked as part -------------------------------------------------------------------------
 
-test('AI3-P1-2: an OpenRouter answer that stops half way (no finish, no count, no [DONE]) is reported as cut short', { skip, todo: 'P1' }, async () => {
+test('AI3-P1-2: an OpenRouter answer that stops half way (no finish, no count, no [DONE]) is reported as cut short', { skip }, async () => {
   orMode = 'ends-mid-answer';
   const r = await ask('openrouter', 'tell me a story');
   orMode = 'ok';
@@ -294,7 +301,7 @@ test('AI3-P1-3: brake entries dated ahead (a clock that ran fast once) do not lo
   }
 });
 
-test('AI3-P1-4: a damaged Claude cost book is told in words with a way out, not an empty 500', { skip, todo: 'P1' }, async () => {
+test('AI3-P1-4: a damaged Claude cost book is told in words with a way out, not an empty 500', { skip }, async () => {
   const dir = join(accounts(), 'ai');
   const path = join(dir, `${who.owner.id}-cost-${month()}.json`);
   mkdirSync(dir, { recursive: true });

@@ -203,7 +203,7 @@ test('CH-P1-1: a negative cost from OpenRouter never lowers the month\'s spendin
   assert.ok(after >= before, `spent went from ${before} to ${after}: the cap moved up by itself`);
 });
 
-test('CH-P1-2: an OpenRouter answer that breaks off before any words is not booked at $0', { skip, todo: 'P1' }, async () => {
+test('CH-P1-2: an OpenRouter answer that breaks off before any words is not booked at $0', { skip }, async () => {
   orMode = 'error-no-usage';
   const r = await ask('openrouter', 'x'.repeat(20000));
   orMode = 'ok';
