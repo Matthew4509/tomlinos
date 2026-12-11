@@ -255,10 +255,10 @@ export class RecycleBin {
    * there gets " (2)" added. Returns where each ended up. Folders go back before what was inside them, so a file and
    * its folder restored together end up together again.
    */
-  async restore(slots: string[]): Promise<{ restored: Array<{ name: string; to: string; fallback: boolean }>; failures: Failure[] }> {
+  async restore(slots: string[]): Promise<{ restored: Array<{ name: string; to: string; fallback: boolean; unknown: boolean }>; failures: Failure[] }> {
     // Read strictly: a list that could not be read would send everything to Documents as "location unknown".
     const meta = await this.meta.read();
-    const restored: Array<{ name: string; to: string; fallback: boolean }> = [];
+    const restored: Array<{ name: string; to: string; fallback: boolean; unknown: boolean }> = [];
     const failures: Failure[] = [];
     const done: string[] = [];
     // Items with no line in the list: where their slot's own note says they came from.
@@ -290,7 +290,8 @@ export class RecycleBin {
         });
         await this.dropOrigin(slot);
         done.push(slot);
-        restored.push({ name: moved?.name ?? inside.name, to: dest, fallback });
+        // unknown: no record of where it came from, as against a known folder that is gone.
+        restored.push({ name: moved?.name ?? inside.name, to: dest, fallback, unknown: !from });
       } catch (error) {
         failures.push({ name, reason: error instanceof Error ? error.message : String(error) });
       }
