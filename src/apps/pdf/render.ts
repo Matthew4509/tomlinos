@@ -405,15 +405,40 @@ class Run {
           break;
         }
         case 'BI': {
-          // An inline picture: skip its data up to the EI marker.
-          for (;;) {
-            const t = lexer.read(false);
-            if (t === undefined || (t instanceof Cmd && t.cmd === 'ID')) break;
+          // An inline picture: its dictionary (short key names allowed), then ID, its data, and EI.
+          const dict = new Dict();
+          for (let n = 0; n < 256; n++) {
+            const key = lexer.read(false);
+            if (key === undefined || (key instanceof Cmd && key.cmd === 'ID')) break;
+            if (!(key instanceof Name)) continue;
+            const value = lexer.read(false);
+            if (value === undefined || (value instanceof Cmd && value.cmd === 'ID')) break;
+            dict.map.set(key.name, value);
           }
           const d = lexer.data;
-          let p = lexer.pos;
-          while (p < d.length - 1 && !(d[p] === 0x45 && d[p + 1] === 0x49 && (d[p - 1] === 10 || d[p - 1] === 32 || d[p - 1] === 13))) p++;
+          // One white-space byte follows ID; the data starts after it.
+          const start = Math.min(d.length, lexer.pos + 1);
+          // With no filter the data's length is known from the size, so bytes inside it that spell EI are passed over.
+          let p = start;
+          const w = doc.num(dict.map.get('W') ?? dict.map.get('Width'), 0);
+          const h = doc.num(dict.map.get('H') ?? dict.map.get('Height'), 0);
+          if (!dict.map.has('F') && !dict.map.has('Filter') && w > 0 && h > 0) {
+            const mask = doc.resolve(dict.map.get('IM') ?? dict.map.get('ImageMask')) === true;
+            const cs = doc.resolve(dict.map.get('CS') ?? dict.map.get('ColorSpace'));
+            const csName = cs instanceof Name ? cs.name : '';
+            const comps = mask ? 1 : ['RGB', 'DeviceRGB', 'CalRGB'].includes(csName) ? 3 : ['CMYK', 'DeviceCMYK'].includes(csName) ? 4 : 1;
+            const bpc = mask ? 1 : doc.num(dict.map.get('BPC') ?? dict.map.get('BitsPerComponent'), 8);
+            const size = Math.ceil((w * comps * bpc) / 8) * h;
+            if (Number.isFinite(size) && start + size <= d.length) p = start + size;
+          }
+          const isSpace = (c: number | undefined) => c === undefined || c === 10 || c === 32 || c === 13 || c === 9 || c === 0 || c === 12;
+          while (p < d.length - 1 && !(d[p] === 0x45 && d[p + 1] === 0x49 && (p === start || isSpace(d[p - 1])) && isSpace(d[p + 2]))) p++;
+          const end = p > start && isSpace(d[p - 1]) ? p - 1 : p;
           lexer.pos = p + 2;
+          if (end > start) {
+            await this.image(new Stream(dict, d.subarray(start, end)), resources);
+            this.checkTime();
+          }
           break;
         }
         default: break;
@@ -460,6 +485,8 @@ class Run {
       const ch = font.text(code);
       let width = font.width(code);
       if (width === null) width = ch ? this.measure(font, ch) : 500;
+      // A two-byte font with no map from its codes to letters: its letters cannot be drawn in a system face.
+      if (!ch && font.twoByte) this.note ??= 'Some text on this page is in a font this viewer cannot read, so it is not shown.';
       const trm = mul([s.size * s.hScale, 0, 0, s.size, 0, s.rise], this.tm);
       if (ch && s.mode !== 3 && ch.trim() !== '') {
         // Start a new line of extracted text when the baseline moves.
@@ -472,12 +499,14 @@ class Run {
         ctx.scale(1, -1);
         ctx.font = `${font.style} ${font.weight} 1px ${font.family}`;
         ctx.globalAlpha = s.alpha;
-        if (s.mode === 1 || s.mode === 2) {
+        // Modes 4 to 6 paint as 0 to 2 and add the letters to the clip; 7 only clips, so nothing is painted.
+        const paintMode = s.mode >= 4 && s.mode <= 6 ? s.mode - 4 : s.mode;
+        if (paintMode === 1 || paintMode === 2) {
           ctx.strokeStyle = s.stroke;
           ctx.lineWidth = 0.02;
           ctx.strokeText(ch, 0, 0);
         }
-        if (s.mode !== 1) {
+        if (paintMode === 0 || paintMode === 2) {
           ctx.fillStyle = s.fill;
           ctx.fillText(ch, 0, 0);
         }

@@ -1,8 +1,9 @@
 // Reading a PDF file: the objects in it (numbers, names, strings, lists, dictionaries, streams), the page list, and
 // unpacking streams. Our own code. It finds objects by scanning the file rather than trusting the index at the end,
 // which also copes with damaged files and with files saved in several passes (a later copy of an object wins).
-// Not supported, and said so to the person: encrypted files.
+// An encrypted file opens when its open password is empty (crypt.ts); one that needs a password is refused, with a note.
 import { Budget } from '../../core/budget.ts';
+import { Decryptor, NEEDS_PASSWORD, UNKNOWN_LOCK, type EncryptInfo } from './crypt.ts';
 
 export class Name {
   readonly name: string;
@@ -54,6 +55,8 @@ const byteSet = (list: number[]): Uint8Array => {
 const WS = byteSet([0, 9, 10, 12, 13, 32]);
 const DELIM = byteSet([0x28, 0x29, 0x3c, 0x3e, 0x5b, 0x5d, 0x7b, 0x7d, 0x2f, 0x25]);
 const MAX_DEPTH = 40;
+/** The most objects read from one file. */
+const MAX_OBJECTS = 400000;
 
 export class Lexer {
   pos: number;
@@ -411,7 +414,7 @@ export interface Page {
 
 export class PdfDocument {
   /** Every object by number, with where in the file it was found (`at`): a copy found later in the file wins. */
-  private objects = new Map<number, { obj: Obj; at: number }>();
+  private objects = new Map<number, { obj: Obj; at: number; gen?: number }>();
   private decoded = new Map<Stream, Uint8Array>();
   pages: Page[] = [];
 
@@ -468,7 +471,7 @@ export class PdfDocument {
     const nx = new RegExp(re.source, 'g');
     let nextAt = -1;
     while ((m = re.exec(text))) {
-      if (++count > 400000) break;
+      if (++count > MAX_OBJECTS) break;
       if ((count & 255) === 0) await budget.breathe();
       const from = m.index + m[0].length;
       if (nextAt < from) {
@@ -503,7 +506,7 @@ export class PdfDocument {
             re.lastIndex = end;
           } else lexer.pos = save;
         }
-        this.objects.set(parseInt(m[1], 10), { obj, at: m.index });
+        this.objects.set(parseInt(m[1], 10), { obj, at: m.index, gen: parseInt(m[2], 10) });
         if (obj instanceof Stream && obj.dict.map.get('Type') instanceof Name && (obj.dict.map.get('Type') as Name).name === 'XRef') trailers.push(obj.dict);
       } catch (error) {
         if (error instanceof PdfError) throw error;
@@ -525,9 +528,8 @@ export class PdfDocument {
         if (t instanceof Dict) trailers.push(t);
       } catch { /* a damaged trailer is skipped */ }
     }
-    if (trailers.some(t => t.map.has('Encrypt'))) {
-      throw new PdfError('This PDF is password-protected or encrypted. This viewer cannot open those yet.');
-    }
+    const locked = [...trailers].reverse().find(t => t.map.has('Encrypt'));
+    if (locked) await this.decrypt(locked, budget);
     // Objects packed inside object streams. A copy packed in a stream that comes later in the file than a plain copy
     // (an incremental save) replaces it, as a later plain copy would.
     for (const [, entry] of [...this.objects]) {
@@ -576,28 +578,116 @@ export class PdfDocument {
       }
     }
     if (!root) throw new PdfError('This file has no pages that can be found. It may be damaged.');
-    this.collectPages(this.get(root, 'Pages'), null, [0, 0, 612, 792], 0, new Set(), 0);
+    this.collectPages(this.get(root, 'Pages'), null, [0, 0, 612, 792], null, 0, new Set(), 0);
     if (!this.pages.length) throw new PdfError('This PDF has no pages.');
   }
 
-  private collectPages(node: Obj, resources: Dict | null, box: [number, number, number, number], rotate: number, seen: Set<Obj>, depth: number): void {
-    if (!(node instanceof Dict) || seen.has(node) || depth > 32 || this.pages.length >= 5000) return;
+  /**
+   * Undoes the encryption of every object read from the file itself (objects packed in object streams are read later,
+   * from a stream already undone). The encryption dictionary and cross-reference streams are not encrypted.
+   */
+  private async decrypt(trailer: Dict, budget: Budget): Promise<void> {
+    const ref = trailer.map.get('Encrypt');
+    const enc = this.dict(ref);
+    if (!enc) throw new PdfError(UNKNOWN_LOCK);
+    const bytes = (key: string) => {
+      const v = this.get(enc, key);
+      return v instanceof PStr ? v.bytes : new Uint8Array(0);
+    };
+    const ids = this.resolve(trailer.map.get('ID'));
+    const id0 = Array.isArray(ids) && this.resolve(ids[0]) instanceof PStr ? (this.resolve(ids[0]) as PStr).bytes : new Uint8Array(0);
+    const v = this.num(enc.map.get('V'), 0);
+    const filter = this.get(enc, 'Filter');
+    const cfs = this.dict(enc.map.get('CF'));
+    const method = (key: string): string => {
+      if (v < 4) return 'rc4';
+      const name = this.get(enc, key);
+      const n = name instanceof Name ? name.name : 'Identity';
+      if (n === 'Identity') return 'none';
+      const cfm = this.get(this.dict(cfs?.map.get(n)), 'CFM');
+      const m = cfm instanceof Name ? cfm.name : 'None';
+      return m === 'V2' ? 'rc4' : m === 'AESV2' ? 'aes128' : m === 'AESV3' ? 'aes256' : m === 'None' ? 'none' : 'unknown';
+    };
+    const info: EncryptInfo = {
+      filter: filter instanceof Name ? filter.name : '',
+      v,
+      r: this.num(enc.map.get('R'), 0),
+      length: this.num(enc.map.get('Length'), 40),
+      o: bytes('O'),
+      u: bytes('U'),
+      ue: bytes('UE'),
+      p: this.num(enc.map.get('P'), 0),
+      id0,
+      encryptMetadata: this.get(enc, 'EncryptMetadata') !== false,
+      strings: method('StrF'),
+      streams: method('StmF'),
+    };
+    if (info.strings === 'unknown' || info.streams === 'unknown' || ![1, 2, 4, 5].includes(v)) throw new PdfError(UNKNOWN_LOCK);
+    let lock: Decryptor | null;
+    try {
+      lock = await Decryptor.open(info);
+    } catch {
+      throw new PdfError(UNKNOWN_LOCK);
+    }
+    if (!lock) throw new PdfError(NEEDS_PASSWORD);
+    const skip = ref instanceof Ref ? ref.num : -1;
+    const undo = async (o: Obj, num: number, gen: number, depth: number): Promise<Obj> => {
+      if (o instanceof PStr) return new PStr(await lock.string(num, gen, o.bytes));
+      if (depth > MAX_DEPTH) return o;
+      if (Array.isArray(o)) {
+        for (let i = 0; i < o.length; i++) o[i] = await undo(o[i], num, gen, depth + 1);
+      } else if (o instanceof Dict) {
+        for (const [k, x] of o.map) o.map.set(k, await undo(x, num, gen, depth + 1));
+      }
+      return o;
+    };
+    let n = 0;
+    for (const [num, entry] of this.objects) {
+      if (num === skip) continue;
+      if ((++n & 255) === 0) await budget.breathe();
+      const gen = entry.gen ?? 0;
+      const o = entry.obj;
+      if (o instanceof Stream) {
+        const type = o.dict.map.get('Type');
+        if (type instanceof Name && type.name === 'XRef') continue;
+        await undo(o.dict, num, gen, 0);
+        const meta = type instanceof Name && type.name === 'Metadata' && !info.encryptMetadata;
+        if (!meta) entry.obj = new Stream(o.dict, await lock.stream(num, gen, o.raw));
+      } else entry.obj = await undo(o, num, gen, 0);
+    }
+  }
+
+  private collectPages(
+    node: Obj, resources: Dict | null, box: [number, number, number, number], crop: [number, number, number, number] | null,
+    rotate: number, seen: Set<Obj>, depth: number,
+  ): void {
+    // Each page is an object of its own, so the page list is held to the number of objects the file may have.
+    if (!(node instanceof Dict) || seen.has(node) || depth > 32 || this.pages.length >= MAX_OBJECTS) return;
     seen.add(node);
     const res = this.dict(node.map.get('Resources')) ?? resources;
-    const mb = this.resolve(node.map.get('MediaBox'));
-    let b = box;
-    if (Array.isArray(mb) && mb.length >= 4) {
-      const v = mb.slice(0, 4).map(x => this.num(x, 0));
-      b = [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])];
-    }
+    const rect = (key: string): [number, number, number, number] | null => {
+      const r = this.resolve(node.map.get(key));
+      if (!Array.isArray(r) || r.length < 4) return null;
+      const v = r.slice(0, 4).map(x => this.num(x, 0));
+      return [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])];
+    };
+    const b = rect('MediaBox') ?? box;
+    // The CropBox (passed down the page tree like the MediaBox) is the part of the page a viewer shows.
+    const c = rect('CropBox') ?? crop;
     const rot = this.num(node.map.get('Rotate'), rotate);
     const kids = this.resolve(node.map.get('Kids'));
     if (Array.isArray(kids)) {
-      for (const kid of kids) this.collectPages(this.resolve(kid), res, b, rot, seen, depth + 1);
+      for (const kid of kids) this.collectPages(this.resolve(kid), res, b, c, rot, seen, depth + 1);
     } else {
-      const width = b[2] - b[0];
-      const height = b[3] - b[1];
-      this.pages.push({ dict: node, resources: res, box: width > 0 && height > 0 ? b : [0, 0, 612, 792], rotate: ((rot % 360) + 360) % 360 });
+      let shown = b;
+      if (c) {
+        // Only the part of the CropBox inside the MediaBox is shown; one wholly outside it is ignored.
+        const cut: [number, number, number, number] = [Math.max(b[0], c[0]), Math.max(b[1], c[1]), Math.min(b[2], c[2]), Math.min(b[3], c[3])];
+        if (cut[2] - cut[0] > 0 && cut[3] - cut[1] > 0) shown = cut;
+      }
+      const width = shown[2] - shown[0];
+      const height = shown[3] - shown[1];
+      this.pages.push({ dict: node, resources: res, box: width > 0 && height > 0 ? shown : [0, 0, 612, 792], rotate: ((rot % 360) + 360) % 360 });
     }
   }
 

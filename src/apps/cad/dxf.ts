@@ -15,7 +15,7 @@ import {
   type Box, type Piece, type Pt,
 } from './geom.ts';
 import {
-  COLOUR_NAMES, CONSTRUCTION, CadProblem, DIMENSIONS, GEOMETRY, MAX_LAYERS, MAX_TEXT_LENGTH, TEXT, TYPE_NAMES, newDrawing, outlineOf, piecesOf, shapeBox,
+  COLOUR_NAMES, CONSTRUCTION, CadProblem, DIMENSIONS, GEOMETRY, MAX_BULGE, MAX_LAYERS, MAX_TEXT_LENGTH, TEXT, TYPE_NAMES, newDrawing, outlineOf, piecesOf, shapeBox,
   type Drawing, type Ent, type Layer, type LineType, type Shape, type Units,
 } from './model.ts';
 import { arcGoesAsLines, arcLetters, dimParts, defaultStyle, textShapeStrokes, type NoteText, type TextShape } from './notes.ts';
@@ -1506,7 +1506,9 @@ export function readDxf(bytes: Uint8Array): DxfRead {
             else if (code === 42 && bulges.length) bulges[bulges.length - 1] = Number(v) || 0;
           }
           const closed = !!(num(r, 70) & 1);
-          if (pts.length >= 2 && pts.every(p => Number.isFinite(p.x) && Number.isFinite(p.y))) {
+          // An arc of impossible size (the drawing's own file would refuse it) is left out and counted, not opened.
+          if (bulges.some(b => Math.abs(b) > MAX_BULGE)) counted(leftOut, 'polyline with an arc of impossible size');
+          else if (pts.length >= 2 && pts.every(p => Number.isFinite(p.x) && Number.isFinite(p.y))) {
             put({ type: 'poly', pts: pts.map(p => flipX(p, f)), bulges: bulges.map(b => (f < 0 ? -b : b)), closed });
           } else counted(leftOut, 'polyline with fewer than two points');
           break;
@@ -1532,7 +1534,8 @@ export function readDxf(bytes: Uint8Array): DxfRead {
           if (flags & 8) notes.add('3D polylines were laid flat (their heights dropped).');
           // Its points' heights (a polyline's own height was counted above).
           if (deep && Math.abs(num(r, 30)) <= 1e-9) raised++;
-          if (pts.length >= 2) put({ type: 'poly', pts, bulges, closed: !!(flags & 1) });
+          if (bulges.some(b => Math.abs(b) > MAX_BULGE)) counted(leftOut, 'polyline with an arc of impossible size');
+          else if (pts.length >= 2) put({ type: 'poly', pts, bulges, closed: !!(flags & 1) });
           else counted(leftOut, 'polyline with fewer than two points');
           break;
         }

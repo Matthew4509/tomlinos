@@ -162,13 +162,13 @@ test('FAULT: a zero-width line (PDF\'s "thinnest line the device can show", comm
   assert.ok(devicePx >= 0.9, `line is ${devicePx.toFixed(3)} device pixels wide`);
 });
 
-test('FAULT (P1): the page is cut to its CropBox, as every viewer shows it', { todo: 'P1, waiting on direction' }, async () => {
+test('FAULT (P1): the page is cut to its CropBox, as every viewer shows it', async () => {
   const file = onePage('', '/CropBox [10 10 60 80]');
   const doc = await PdfDocument.open(file);
   assert.deepEqual(doc.pages[0].box, [10, 10, 60, 80]);
 });
 
-test('FAULT (P1): a document of more than 5000 pages lists every page', { todo: 'P1, waiting on direction' }, async () => {
+test('FAULT (P1): a document of more than 5000 pages lists every page', async () => {
   const kids = Array.from({ length: 5200 }, (_, i) => `${10 + i} 0 R`).join(' ');
   const objects: Record<number, string> = {
     1: '<< /Type /Catalog /Pages 2 0 R >>',
@@ -179,7 +179,7 @@ test('FAULT (P1): a document of more than 5000 pages lists every page', { todo: 
   assert.equal(doc.pages.length, 5200);
 });
 
-test('FAULT (P1): an inline picture (BI ... ID ... EI) is drawn', { todo: 'P1, waiting on direction' }, async () => {
+test('FAULT (P1): an inline picture (BI ... ID ... EI) is drawn', async () => {
   const file = onePage('q 100 0 0 100 0 0 cm BI /W 2 /H 1 /CS /RGB /BPC 8 ID \xff\x00\x00\x00\xff\x00 EI Q');
   const doc = await PdfDocument.open(file);
   const canvas = new MockCanvas();
@@ -187,15 +187,39 @@ test('FAULT (P1): an inline picture (BI ... ID ... EI) is drawn', { todo: 'P1, w
   assert.equal(canvas.ctx.images.length, 1, 'inline picture drawn');
 });
 
-test('FAULT (P1): a PDF encrypted with an empty open password (permissions only) opens, as in every other viewer', { todo: 'P1, waiting on direction' }, async () => {
-  // Only the refusal is checked: the reader sees /Encrypt and stops, whatever the password.
-  const file = join(
-    '%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
-    '3 0 obj\n<< /Type /Page /Parent 2 0 R >>\nendobj\n',
-    '9 0 obj\n<< /Filter /Standard /V 1 /R 2 /O <00> /U <00> /P -44 >>\nendobj\n',
-    'trailer\n<< /Root 1 0 R /Encrypt 9 0 R /ID [<00><00>] >>\n%%EOF\n',
+test('FAULT (P1): a PDF encrypted with an empty open password (permissions only) opens, as in every other viewer', async () => {
+  // Revision 2 (40-bit RC4), built here with Node's own MD5: the U entry is what the empty password gives, and the
+  // page's contents are encrypted with the object's key, so the page must be decrypted to read back.
+  const { createHash } = await import('node:crypto');
+  const md5 = (...parts: Uint8Array[]) => new Uint8Array(createHash('md5').update(join(...parts)).digest());
+  const rc4 = (key: Uint8Array, data: Uint8Array) => {
+    const st = Array.from({ length: 256 }, (_, i) => i);
+    for (let i = 0, j = 0; i < 256; i++) { j = (j + st[i] + key[i % key.length]) & 255; [st[i], st[j]] = [st[j], st[i]]; }
+    let i = 0, j = 0;
+    return data.map(x => { i = (i + 1) & 255; j = (j + st[i]) & 255; [st[i], st[j]] = [st[j], st[i]]; return x ^ st[(st[i] + st[j]) & 255]; });
+  };
+  const hex = (b: Uint8Array) => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+  const PAD = Uint8Array.from([0x28, 0xbf, 0x4e, 0x5e, 0x4e, 0x75, 0x8a, 0x41, 0x64, 0x00, 0x4e, 0x56, 0xff, 0xfa, 0x01, 0x08, 0x2e, 0x2e, 0x00, 0xb6, 0xd0, 0x68, 0x3e, 0x80, 0x2f, 0x0c, 0xa9, 0xfe, 0x64, 0x53, 0x69, 0x7a]);
+  const O = new Uint8Array(32).map((_, i) => i * 7 + 3);
+  const P = Uint8Array.of(0xd4, 0xff, 0xff, 0xff); // -44
+  const ID = Uint8Array.of(1, 2, 3, 4);
+  const key = md5(PAD, O, P, ID).slice(0, 5);
+  const U = rc4(key, PAD);
+  const content = rc4(md5(key, Uint8Array.of(4, 0, 0, 0, 0)).slice(0, 10), enc('BT /F1 12 Tf 10 50 Td (Secret) Tj ET'));
+  const file = (u: Uint8Array) => join(
+    '%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 100 100] >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n',
+    `4 0 obj\n<< /Length ${content.length} >>\nstream\n`, content, '\nendstream\nendobj\n',
+    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    `9 0 obj\n<< /Filter /Standard /V 1 /R 2 /O <${hex(O)}> /U <${hex(u)}> /P -44 >>\nendobj\n`,
+    `trailer\n<< /Root 1 0 R /Encrypt 9 0 R /ID [<${hex(ID)}><${hex(ID)}>] >>\n%%EOF\n`,
   );
-  await assert.doesNotReject(PdfDocument.open(file));
+  const doc = await PdfDocument.open(file(U));
+  const canvas = new MockCanvas();
+  const r = await renderPage(doc, doc.pages[0], canvas as unknown as HTMLCanvasElement, 1, () => true);
+  assert.equal(r.text, 'Secret');
+  // A file whose open password is not empty is still refused, and says why.
+  await assert.rejects(PdfDocument.open(file(new Uint8Array(32))), /needs a password/);
 });
 
 test('own round trip: a PDF written by the Spreadsheet/Write PDF writer opens and reads back its text', async () => {
@@ -215,7 +239,7 @@ test('own round trip: a PDF written by the Spreadsheet/Write PDF writer opens an
   assert.equal(r2.text, 'Second page');
 });
 
-test('FAULT (P1): text in an embedded two-byte font with no ToUnicode map is not silently blank (letters drawn, or a note says why)', { todo: 'P1, waiting on direction' }, async () => {
+test('FAULT (P1): text in an embedded two-byte font with no ToUnicode map is not silently blank (letters drawn, or a note says why)', async () => {
   const file = onePage('BT /F2 12 Tf 10 50 Td <00240025> Tj ET', '/Resources << /Font << /F2 10 0 R >> >>', {
     10: '<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+Calibri /Encoding /Identity-H /DescendantFonts [11 0 R] >>',
     11: '<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ABCDEF+Calibri /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 500 >>',
@@ -226,7 +250,7 @@ test('FAULT (P1): text in an embedded two-byte font with no ToUnicode map is not
   assert.ok(canvas.ctx.texts.length > 0 || r.note, 'two letters vanished with no word to the person');
 });
 
-test('FAULT (P1): text in clip-only mode (7 Tr) is not painted', { todo: 'P1, waiting on direction' }, async () => {
+test('FAULT (P1): text in clip-only mode (7 Tr) is not painted', async () => {
   const file = onePage('BT /F1 12 Tf 7 Tr 10 50 Td (Hidden) Tj ET');
   const doc = await PdfDocument.open(file);
   const canvas = new MockCanvas();
