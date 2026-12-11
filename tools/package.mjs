@@ -102,7 +102,10 @@ for (const name of readdirSync(join(root, 'server', 'api')).filter(n => /^[a-z]+
 // server/composer.json; committed, so the zip needs nothing installed on the host).
 if (!existsSync(join(root, 'server', 'vendor', 'autoload.php'))) throw new Error('server/vendor is missing: run composer install in server/.');
 // books/: the Gutenberg list the Reader's library reads (server/api/books.php), kept out of the web root.
-for (const dir of ['api', 'lib', 'tools', 'vendor', 'books']) cpSync(join(root, 'server', dir), join(priv, dir), { recursive: true });
+// The Standard Webhooks package comes with its other languages, its tests and its spec (whose example signing secret
+// sets off secret scanners); only its PHP source and licence are needed to run, so only those are shipped.
+const webhooks = /[\\/]standard-webhooks[\\/]standard-webhooks[\\/](?!$|LICENSE$|composer\.json$|libraries$|libraries[\\/]php$|libraries[\\/]php[\\/]src([\\/]|$))/;
+for (const dir of ['api', 'lib', 'tools', 'vendor', 'books']) cpSync(join(root, 'server', dir), join(priv, dir), { recursive: true, filter: src => !webhooks.test(src) });
 const example = readFileSync(join(root, 'server', 'config.example.php'), 'utf8');
 const dataLine = "'data_dir' => getenv('DESKTOP_DATA_DIR') ?: dirname(__DIR__, 2) . '/desktop-data',";
 if (!example.includes(dataLine)) throw new Error('config.example.php: the data_dir line changed; update tools/package.mjs.');
