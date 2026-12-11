@@ -4,7 +4,7 @@
 // pretend Debian machine that lives in this page's memory, for learning; it is labelled as pretend everywhere.
 // Pure of the page: output comes back as lines, so the unit tests can drive a whole session.
 import type { FileSystem, Entry } from '../../fs/fs.ts';
-import { baseName, joinPath, nameKey, parentPath, splitPath } from '../../fs/names.ts';
+import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath } from '../../fs/names.ts';
 import { formatSize } from '../../core/format.ts';
 import { copyReason, destinationReason } from '../../shell/actions.ts';
 
@@ -66,10 +66,13 @@ export const COMMANDS: Array<[string, string]> = [
   ['history, clear, date, whoami, hostname, uname -a, exit', ''],
 ];
 
-/** "*.txt", "report?.pdf" -> a case-insensitive whole-name pattern. */
-export function globToRegex(glob: string): RegExp {
+/**
+ * "*.txt", "report?.pdf" -> a whole-name pattern. Case-insensitive by default (find -name); the shell's own wildcards
+ * pass ignoreCase false, so rm R* touches only names that start with a capital R, as in bash.
+ */
+export function globToRegex(glob: string, ignoreCase = true): RegExp {
   const body = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
-  return new RegExp(`^${body}$`, 'i');
+  return new RegExp(`^${body}$`, ignoreCase ? 'i' : '');
 }
 const hasGlob = (s: string) => /[*?]/.test(s);
 
@@ -146,6 +149,21 @@ export function findRedirect(line: string): { before: string; path: string; appe
   const target = splitWordsQuoted(line.slice(at + 1));
   if (target.length !== 1 || !target[0].text) return null;
   return { before: line.slice(0, start - 1), path: target[0].text, append };
+}
+
+/** Whether the line has ; | or & outside quotes and backslash escapes. */
+export function hasJoiner(line: string): boolean {
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote) {
+      if (c === quote) quote = null;
+      else if (c === '\\' && quote === '"') i++;
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === '\\') i++;
+    else if (c === ';' || c === '|' || c === '&') return true;
+  }
+  return false;
 }
 
 /** The words alone. */
@@ -264,10 +282,13 @@ export class TerminalShell {
       }
       const slash = w.lastIndexOf('/');
       const dirArg = slash >= 0 ? w.slice(0, slash) || '/' : '.';
-      const re = globToRegex(w.slice(slash + 1));
+      const pattern = w.slice(slash + 1);
+      const re = globToRegex(pattern, false);
+      // As in bash, a wildcard does not match a name that starts with a dot (.env) unless the pattern does too.
+      const dots = pattern.startsWith('.');
       let names: string[] = [];
       try {
-        names = (await this.machine.fs.list(this.resolve(dirArg))).map(e => e.name).filter(n => re.test(n)).sort((a, b) => a.localeCompare(b));
+        names = (await this.machine.fs.list(this.resolve(dirArg))).map(e => e.name).filter(n => re.test(n) && (dots || !n.startsWith('.'))).sort((a, b) => a.localeCompare(b));
       } catch {
         // No such folder: leave the word as typed, the command will say so.
       }
@@ -303,6 +324,9 @@ export class TerminalShell {
     const found = findRedirect(line);
     const redirect = found && { path: found.path, append: found.append };
     if (found) line = found.before;
+    // && ; | and & join commands in bash; this shell runs one command a line, so it refuses them rather than taking
+    // them (and the command after them) as file names: rm -f old.txt && ls would bin a file called ls.
+    if (hasJoiner(line)) throw new Fail('bash: && ; | and & are not supported here: type one command a line (put a name that has them in quotes).');
     const [first, ...raw] = splitWordsQuoted(line);
     const cmd = first.text;
     const args = cmd === 'find' || cmd === 'grep' || cmd === 'echo' ? raw.map(w => w.text) : await this.expand(raw);
@@ -727,6 +751,9 @@ export class TerminalShell {
     if (sources.length > 1) throw new Fail(`${cmd}: target '${destArg}' is not a directory`);
     const src = sources[0].path;
     if (d) throw new Fail(`${cmd}: '${destArg}' already exists (nothing is overwritten here; remove it first)`);
+    // A name the desktop refuses is said before anything moves (mv used to move the file, then fail the rename).
+    const bad = nameProblem(baseName(dest));
+    if (bad) throw new Fail(`${cmd}: cannot ${cmd === 'cp' ? 'copy' : 'move'} '${sources[0].a}' to '${destArg}': ${bad}`);
     if ((await this.stat(parentPath(dest)))?.kind !== 'folder') throw new Fail(`${cmd}: cannot create '${destArg}': No such directory`);
     if (cmd === 'mv' && nameKey(parentPath(src)) === nameKey(parentPath(dest))) {
       await fs.rename(src, baseName(dest));
