@@ -107,6 +107,8 @@ interface Doc {
   savedEol: Eol;
   /** The file started with the invisible UTF-8 mark (a BOM): it goes back on saving. */
   bom: boolean;
+  /** How the file is stored (UTF-8, or UTF-16 or Windows-1252 from an older program): saved back the same way. */
+  encoding: CodeFile['encoding'];
   /** Mixed line endings: each line keeps its own on save. Null once one kind is picked (or the file has one kind). */
   mixed: Mixed | null;
   savedMixed: boolean;
@@ -524,10 +526,10 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   }
 
   function addDoc(file: CodeFile, path: string | null, name: string, fileId = ''): Doc {
-    const { eol, bom, mixed, odd } = file;
+    const { eol, bom, mixed, odd, encoding } = file;
     const lang = langFor(name).id;
     const state = cm.EditorState.create({ doc: file.text, extensions: extensions(lang) });
-    const d: Doc = { id: nextId++, path, name, state, saved: state.doc, eol, savedEol: eol, bom, mixed, savedMixed: !!mixed, odd, file: null as unknown as DocWindow, lang, tab: null as unknown as HTMLElement };
+    const d: Doc = { id: nextId++, path, name, state, saved: state.doc, eol, savedEol: eol, bom, encoding, mixed, savedMixed: !!mixed, odd, file: null as unknown as DocWindow, lang, tab: null as unknown as HTMLElement };
     d.file = createDocWindow(shell, {
       // Taken when a save starts, from this tab: typing (or switching tabs) while it is on its way does not count as saved.
       snapshot: () => snapshot(d),
@@ -554,7 +556,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   }
 
   function newTab() {
-    addDoc({ text: '', eol: '\n', bom: false, mixed: null, odd: null }, null, `new ${untitled++}.txt`);
+    addDoc({ text: '', eol: '\n', bom: false, encoding: 'utf-8', mixed: null, odd: null }, null, `new ${untitled++}.txt`);
   }
 
   async function openPath(path: string) {
@@ -569,7 +571,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       }
       const bytes = await shell.fs.readFile(path);
       const file = readCodeFile(bytes);
-      if (!file) throw new TypeError('not UTF-8');
+      if (!file) throw new TypeError('not text');
       // Bytes that read as UTF-8 but may not be text (UTF-16 with no mark is UTF-8 full of NULs) are asked about first.
       if (file.odd && !(await shell.dialogs.confirm({ title: 'This may not be text', text: oddText(entry.name, file.odd), ok: 'Open anyway', cancel: 'Cancel' }))) return;
       // An untouched empty "new" tab is replaced, as in Notepad++.
@@ -636,7 +638,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     const text: string = doc.toString();
     // A file with mixed endings keeps each line's own; lines added in between get the file's main ending.
     const ends = savedEndings(text, d.eol, d.mixed);
-    return { doc, text, eol: d.eol, ends, bytes: codeFileBytes(text, d.eol, d.bom, ends) };
+    return { doc, text, eol: d.eol, ends, bytes: codeFileBytes(text, d.eol, d.bom, ends, d.encoding) };
   };
   /** A file opened after "may not be text": its first save asks before writing it back. */
   const oddSaveOk = async (d: Doc) => {
