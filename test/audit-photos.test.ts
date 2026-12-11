@@ -44,7 +44,7 @@ test('PH-P0-1 an OS/2 (12-byte header) BMP is read at its real size and not refu
 
 // PH-P1-5: an ICO that wraps a PNG declaring 60,000 × 60,000 is not checked (imageSize knows no ICO), so it goes
 // straight to the browser's decoder; the same PNG on its own is refused.
-test('PH-P1-5 an ICO wrapping an enormous PNG is refused like the PNG itself', { todo: 'P1' }, () => {
+test('PH-P1-5 an ICO wrapping an enormous PNG is refused like the PNG itself', () => {
   const p = pngHeader(60000, 60000);
   assert.ok(pictureTooBig(new Uint8Array(p)), 'the bare PNG is refused');
   const head = Buffer.alloc(22);

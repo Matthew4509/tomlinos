@@ -144,36 +144,36 @@ test('names that clash once cleaned are all listed by the reader (the loss happe
 
 // ---- P1 faults ----------------------------------------------------------------------------------------------------
 
-test('AR-P1-7: a small ZIP64 zip (sizes 0xFFFFFFFF with the real ones in the ZIP64 extra) opens', { todo: 'P1' }, async () => {
+test('AR-P1-7: a small ZIP64 zip (sizes 0xFFFFFFFF with the real ones in the ZIP64 extra) opens', async () => {
   const zip = makeZip([{ name: 'a.txt', data: 'hello', cdSize: 0xffffffff, cdPacked: 0xffffffff, centralExtra: zip64Extra(5, 5) }]);
   // Now refused with "says it unpacks to more than 500 MB": a 5-byte file.
   assert.deepEqual(await contents(zip), { 'a.txt': 'hello' });
 });
 
-test('AR-P1-8: a zip whose comment holds the end-record bytes "PK\\x05\\x06" still opens', { todo: 'P1' }, async () => {
+test('AR-P1-8: a zip whose comment holds the end-record bytes "PK\\x05\\x06" still opens', async () => {
   const zip = makeZip([{ name: 'a.txt', data: 'hello' }], { comment: 'see PK\x05\x06 and more text after it here ok' });
   // Now the backwards scan stops inside the comment and says "holds more than 20000 items".
   assert.deepEqual(await contents(zip), { 'a.txt': 'hello' });
 });
 
-test('AR-P1-9: a zip with bytes in front (a self-extracting .exe renamed .zip) opens', { todo: 'P1' }, async () => {
+test('AR-P1-9: a zip with bytes in front (a self-extracting .exe renamed .zip) opens', async () => {
   const zip = makeZip([{ name: 'a.txt', data: 'hello' }], { prefix: Buffer.from('MZ' + 'x'.repeat(200)) });
   // Now: "This is not a .zip, .gz or .tar file": isZip only looks at the first four bytes.
   assert.deepEqual(await contents(zip), { 'a.txt': 'hello' });
 });
 
-test('AR-P1-10: an entry whose whole name is ".." or "/" is not dropped without a word', { todo: 'P1' }, async () => {
+test('AR-P1-10: an entry whose whole name is ".." or "/" is not dropped without a word', async () => {
   const entries = await readArchive(makeZip([{ name: '..', data: 'lost' }, { name: 'ok.txt', data: 'ok' }]), 'x.zip');
   assert.equal(entries.length, 2, 'the ".." file vanished from the list; nothing says one was left out');
 });
 
-test('AR-P1-11: a .gz of several members (cat a.gz b.gz, pigz, bgzip) unpacks whole', { todo: 'P1' }, async () => {
+test('AR-P1-11: a .gz of several members (cat a.gz b.gz, pigz, bgzip) unpacks whole', async () => {
   const two = Buffer.concat([gzipSync('part one, '), gzipSync('part two')]);
   const [only] = await readArchive(new Uint8Array(two), 'log.txt.gz');
   assert.equal(text(await only.read()), 'part one, part two');
 });
 
-test('AR-P1-12: files keep the date stored in the zip (the reader gives none, so extracted files get today)', { todo: 'P1' }, async () => {
+test('AR-P1-12: files keep the date stored in the zip (the reader gives none, so extracted files get today)', async () => {
   const when = new Date(2020, 5, 15, 10, 30, 0).getTime();
   const [e] = await readArchive(zipStore([{ name: 'old.txt', data: new Uint8Array([1]), modified: when }]), 'x.zip');
   assert.equal((e as unknown as { modified?: number }).modified, when);

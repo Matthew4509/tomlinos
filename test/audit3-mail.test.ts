@@ -169,7 +169,7 @@ test('MAI3 guard: Gmail, Outlook and Thunderbird mail decodes as those programs 
   assert.equal(m.text, 'こんにちは');
 });
 
-test('MAI3-P1-2: Apple Mail HTML with a picture in the middle shows the words after the picture, not an "attachment-2" file', { todo: 'P1' }, () => {
+test('MAI3-P1-2: Apple Mail HTML with a picture in the middle shows the words after the picture, not an "attachment-2" file', () => {
   // Apple Mail sends a picture placed inside the text as text/html, the picture, then more text/html, all in one
   // multipart/mixed. Thunderbird shows all three in order; here only the first HTML part is the letter and the rest of
   // it is offered as a file named attachment-2.
@@ -181,7 +181,7 @@ test('MAI3-P1-2: Apple Mail HTML with a picture in the middle shows the words af
   assert.ok(!m.attachments.some(a => a.type === 'text/html'), 'no part of the letter is offered as a file');
 });
 
-test('MAI3-P1-3: a message with more than 300 parts lists every attachment, or says some were left out (now cut silently)', { todo: 'P1' }, () => {
+test('MAI3-P1-3: a message with more than 300 parts lists every attachment, or says some were left out (now cut silently)', () => {
   const parts: string[] = [];
   for (let i = 1; i <= 305; i++) parts.push('--B', `Content-Type: image/jpeg; name="photo${i}.jpg"`, `Content-Disposition: attachment; filename="photo${i}.jpg"`, 'Content-Transfer-Encoding: base64', '', '/9j/');
   const m = mail(['Content-Type: multipart/mixed; boundary="B"', '', '--B', 'Content-Type: text/plain', '', 'All the photos.', ...parts, '--B--', '']);
