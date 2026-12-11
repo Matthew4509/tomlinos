@@ -197,10 +197,6 @@ function chat_vanish_days(string $dir): int
 }
 
 /**
- * A conversation, without the messages older than the owner's "vanish after" setting. 'pruned' says some were dropped
- * just now: a caller holding the lock writes the conversation back, so they leave the server's disk too.
- */
-/**
  * Keeps a conversation within CHAT_KEEP messages and CHAT_KEEP_BYTES. Over a limit, the sender holding the most (bytes
  * for the size limit, messages for the count) loses their own oldest message first, so one person sending a great deal
  * pushes off only their own older messages, never everyone else's.
@@ -239,6 +235,10 @@ function chat_trim_fair(array $messages): array
     return array_values($messages);
 }
 
+/**
+ * A conversation, without the messages older than the owner's "vanish after" setting. 'pruned' says some were dropped
+ * just now: a caller holding the lock writes the conversation back, so they leave the server's disk too.
+ */
 function chat_read_conv(string $dir, string $conv): array
 {
     $c = auth_read_json("$dir/conv-$conv.json", ['next' => 1, 'messages' => []]);

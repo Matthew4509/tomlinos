@@ -190,6 +190,43 @@ function ai_month(?int $now = null): string
     return gmdate('Y-m', $now ?? time());
 }
 
+/** How many earlier copies of a cost book are kept beside it: book.json.1 (the save before) to book.json.4 (the oldest). */
+const AI_BOOK_COPIES = 4;
+
+/**
+ * Saves a cost book, keeping the earlier saves: each copy moves down one (.3 to .4, ... .1 to .2), the oldest goes, and
+ * the book as it was becomes .1. The book itself is copied, never moved, so it is always there for a reader.
+ */
+function ai_ledger_write(string $path, array $l): void
+{
+    if (is_file($path)) {
+        for ($n = AI_BOOK_COPIES; $n > 1; $n--) {
+            if (is_file($path . '.' . ($n - 1))) {
+                @rename($path . '.' . ($n - 1), $path . '.' . $n);
+            }
+        }
+        @copy($path, $path . '.1');
+    }
+    auth_write_json($path, $l);
+}
+
+/** The newest earlier copy of a cost book that reads whole, or null when there is none. */
+function ai_ledger_copy(string $path): ?array
+{
+    for ($n = 1; $n <= AI_BOOK_COPIES; $n++) {
+        try {
+            $l = json_read_strict($path . '.' . $n, null);
+        } catch (JsonFileUnreadable | JsonFileDamaged) {
+            continue;
+        }
+        if (is_array($l)) {
+            return $l;
+        }
+    }
+
+    return null;
+}
+
 /**
  * One service's cost book for a month (`$book`: "cost" for Claude, "or-cost" for OpenRouter; each has its own cap).
  * 'unbooked' is the sum of the set-asides whose requests died without booking: counted against the cap with 'spent'.
@@ -203,8 +240,15 @@ function ai_ledger_read(string $dataDir, string $userId, string $month, string $
     } catch (JsonFileUnreadable) {
         throw new AuthFileUnreadable('an accounts file cannot be read just now (' . basename($path) . ')');
     } catch (JsonFileDamaged) {
-        // Never read as empty: that would set the month's spending back to $0 and lift the cap. Nothing is spent
-        // until the book is mended; the words say which file and what setting it aside would do.
+        // Never read as empty: that would set the month's spending back to $0 and lift the cap. The newest good copy
+        // (see ai_ledger_write) is used instead; it is at most a few saves behind. With none, nothing is spent until the
+        // book is mended; the words say which file and what setting it aside would do.
+        $l = ai_ledger_copy($path);
+        if ($l !== null) {
+            error_log('TOMLIN OS: a damaged cost book (' . basename($path) . ') was read from its newest good copy');
+        }
+    }
+    if (!isset($l)) {
         throw new AiBookDamaged(sprintf('This month\'s %s cost book on the server is damaged, so your monthly limit cannot be checked and nothing is sent. The server\'s owner can mend the file accounts/ai/%s in the data folder, or move it aside (this month\'s spending then starts again from $0).', $book === 'cost' ? 'Claude' : 'OpenRouter', basename($path)));
     }
     $reserved = is_array($l['reserved'] ?? null) ? array_filter($l['reserved'], 'is_array') : [];
@@ -253,13 +297,13 @@ function ai_reserve(string $dataDir, string $userId, int $capCents, int $worstMi
         }
         unset($l['unbooked']); // worked out on reading, never stored
         if ($l['spent'] + $held + $worstMicro > $capCents * 10000) {
-            auth_write_json(ai_user_file($dataDir, $userId, $book . '-' . $month), $l);
+            ai_ledger_write(ai_user_file($dataDir, $userId, $book . '-' . $month), $l);
 
             return null;
         }
         $id = bin2hex(random_bytes(8));
         $l['reserved'][$id] = ['m' => $worstMicro, 'at' => $now];
-        auth_write_json(ai_user_file($dataDir, $userId, $book . '-' . $month), $l);
+        ai_ledger_write(ai_user_file($dataDir, $userId, $book . '-' . $month), $l);
 
         return $id;
     });
@@ -283,7 +327,7 @@ function ai_book(string $dataDir, string $userId, string $reserveId, array $entr
             $earlier = ai_ledger_read($dataDir, $userId, $before, $book);
             if (isset($earlier['reserved'][$reserveId])) {
                 unset($earlier['reserved'][$reserveId], $earlier['unbooked']);
-                auth_write_json(ai_user_file($dataDir, $userId, $book . '-' . $before), $earlier);
+                ai_ledger_write(ai_user_file($dataDir, $userId, $book . '-' . $before), $earlier);
             }
         }
         unset($l['unbooked']); // worked out on reading, never stored
@@ -295,7 +339,7 @@ function ai_book(string $dataDir, string $userId, string $reserveId, array $entr
         if (count($l['log']) > 3000) {
             $l['log'] = array_slice($l['log'], -3000);
         }
-        auth_write_json(ai_user_file($dataDir, $userId, $book . '-' . $month), $l);
+        ai_ledger_write(ai_user_file($dataDir, $userId, $book . '-' . $month), $l);
     });
 }
 
