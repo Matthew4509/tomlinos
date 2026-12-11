@@ -1982,10 +1982,10 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .pz-answer { color: #f5c542; }
 
 /* ---- Task Manager (src/apps/taskmanager.ts) ---- */
-.tm { display: flex; flex-direction: column; height: 100%; background: #fff; }
+.tm { display: flex; flex-direction: column; height: 100%; background: var(--paper); }
 .tm-tabs { display: flex; border-bottom: 1px solid var(--line); background: var(--face); }
 .tm-tab { border: 0; background: none; padding: 7px 14px; font-size: 13px; cursor: pointer; border-bottom: 2px solid transparent; }
-.tm-tab[aria-selected="true"] { border-bottom-color: #2f6db8; font-weight: 700; }
+.tm-tab[aria-selected="true"] { border-bottom-color: var(--accent); font-weight: 700; }
 .tm-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px; overflow: auto; }
 .tm-pane[hidden] { display: none; }
 .tm-list { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); outline: none; }
@@ -2000,6 +2000,14 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .tm-card strong { font-size: 20px; color: var(--ink); }
 .tm-graph { width: 100%; height: 90px; border: 1px solid var(--line); border-radius: 4px; }
 .tm-files { font-size: 13px; }
+.tm-heads { display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 1px solid var(--line); border-bottom: 0; background: var(--face); }
+.tm-head-icon { flex: none; width: 20px; }
+.tm-head { border: 0; background: none; padding: 3px 0; font: inherit; font-size: 12px; color: var(--ink); text-align: left; cursor: pointer; }
+.tm-head.tm-name { flex: 1; }
+.tm-head.tm-app, .tm-head.tm-state { flex: none; width: 110px; }
+.tm-head.on { font-weight: 700; }
+.tm-graph-text { margin: 0; font-size: 12px; color: var(--ink-soft); }
+.tm-reset { align-self: flex-start; margin-top: 4px; }
 
 /* ---- AI parts (src/apps/assistant/: Settings › AI, Chat › Agents) ---- */
 .ai { display: flex; flex-direction: column; height: 100%; background: #fff; }

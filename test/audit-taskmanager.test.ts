@@ -44,7 +44,7 @@ test('TM-P1-files: the files figure uses the server\'s own charging rule (minimu
   assert.match(src, /counted against your storage limit/);
 });
 
-test('TM-P1-sort: the window list can be sorted (name, app, state)', { todo: 'P1' }, () => {
+test('TM-P1-sort: the window list can be sorted (name, app, state)', () => {
   assert.match(src, /sort/i);
 });
 
@@ -52,34 +52,34 @@ test('TM-P1-jobs: uploads, downloads and other background jobs (transfers, an AI
   assert.match(src, /transfer|job/i);
 });
 
-test('TM-P1-force: a window whose close never answers (a stuck guard) can still be ended by force', { todo: 'P1' }, () => {
+test('TM-P1-force: a window whose close never answers (a stuck guard) can still be ended by force', () => {
   assert.match(src, /force/i);
 });
 
-test('TM-P1-cost: the frame counter pauses while the Task Manager is minimised or the Performance tab is not shown', { todo: 'P1' }, () => {
+test('TM-P1-cost: the frame counter pauses while the Task Manager is minimised or the Performance tab is not shown', () => {
   assert.match(src, /visibilitychange|document\.hidden/);
 });
 
-test('TM-P1-stalls: Stalls says it counts only since the Task Manager opened, and can be reset', { todo: 'P1' }, () => {
+test('TM-P1-stalls: Stalls says it counts only since the Task Manager opened, and can be reset', () => {
   assert.match(src, /since/i);
 });
 
-test('TM-P1-graph: the graph follows the dark theme (no fixed light colours)', { todo: 'P1' }, () => {
+test('TM-P1-graph: the graph follows the dark theme (no fixed light colours)', () => {
   assert.doesNotMatch(src, /#f4f3ee/);
 });
 
-test('TM-P1-graph-label: the graph has a text equivalent (latest and lowest rate), not only a canvas', { todo: 'P1' }, () => {
+test('TM-P1-graph-label: the graph has a text equivalent (latest and lowest rate), not only a canvas', () => {
   assert.match(src, /lowest/i);
 });
 
-test('TM-P1-tabs: the tabs follow the tab pattern (arrow keys, aria-controls)', { todo: 'P1' }, () => {
+test('TM-P1-tabs: the tabs follow the tab pattern (arrow keys, aria-controls)', () => {
   assert.match(src, /aria-controls/);
 });
 
-test('TM-P1-menu: a right-click menu on a row (Switch to, Minimise, Maximise, End task)', { todo: 'P1' }, () => {
-  assert.match(src, /contextmenu/);
+test('TM-P1-menu: a right-click menu on a row (Switch to, Minimise, Maximise, End task)', () => {
+  assert.match(src, /bindContextMenu\(list, app\.signal, shell\.menus/, 'the shared right-click menu (mouse, menu key, long press) is bound to the list');
 });
 
-test('TM-P1-measure-stop: a files measurement can be stopped, and one bad folder does not void the whole count', { todo: 'P1' }, () => {
+test('TM-P1-measure-stop: a files measurement can be stopped, and one bad folder does not void the whole count', () => {
   assert.match(src, /Stop|cancel/);
 });
