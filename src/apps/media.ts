@@ -8,7 +8,9 @@ const TYPES: Record<string, string> = {
   bmp: 'image/bmp', svg: 'image/svg+xml', ico: 'image/x-icon',
   mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', ogv: 'video/ogg',
   mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', flac: 'audio/flac',
-  aac: 'audio/aac', opus: 'audio/ogg',
+  aac: 'audio/aac', opus: 'audio/ogg', weba: 'audio/webm',
+  // Matroska: Chrome plays it when the inside is VP8/VP9/AV1 with Opus or Vorbis, the same as WebM.
+  mkv: 'video/webm', mka: 'audio/webm',
 };
 
 export function mediaTypeOf(name: string): string | null {
