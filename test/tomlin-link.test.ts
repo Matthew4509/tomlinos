@@ -64,7 +64,7 @@ async function linked(guard: 'pin' | 'password' | 'none' = 'pin', secret = PIN):
   assert.deepEqual(await link.load(), { home: null, note: '' });
   const home = new StandInHome(BASE);
   homes.push(home);
-  const { shown } = await link.newWebCode();
+  const { shown } = await link.newWebCode({ replace: true });
   await link.startPairing('Sam at example.com', home.shownCode);
   const waiting = link.awaitPairing();
   assert.equal(await home.link(shown, guard, secret), '');
@@ -301,7 +301,7 @@ test('chat: pieces arrive in order as they are sent; no model, a locked TOMLIN a
   const pieces: string[] = [];
   let id = '';
   const end = await link.chat([{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'Hello?' }], 'qwen-test', t => pieces.push(t), { onId: v => (id = v) });
-  assert.deepEqual(end, { stopped: false });
+  assert.deepEqual(end, { stopped: false, cut: false });
   assert.deepEqual(pieces, ['Hello', ' there', ', from home.']);
   assert.equal(id.length, 16);
   assert.deepEqual({ ...home.chats[0], session: '' }, { session: '', messages: [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'Hello?' }], model: 'qwen-test' });
@@ -314,7 +314,7 @@ test('chat: pieces arrive in order as they are sent; no model, a locked TOMLIN a
   const long = link.chat([{ role: 'user', content: 'Count.' }], null, t => got.push(t), { onId: v => (chatId = v) });
   while (got.length < 3) await new Promise(r => setTimeout(r, 20));
   assert.equal(await link.stopChat(chatId), true);
-  assert.deepEqual(await long, { stopped: true });
+  assert.deepEqual(await long, { stopped: true, cut: false });
   assert.ok(got.length >= 3 && got.length < 200);
   assert.deepEqual(got, home.reply.slice(0, got.length), 'nothing lost or out of order before the stop');
   assert.equal(await link.stopChat(chatId), false, 'a chat that has ended has nothing to stop');
@@ -436,7 +436,7 @@ test('A4: a window open from before a Remove does not delete the new link\'s key
   const home = new StandInHome(BASE);
   homes.push(home);
   forgetTries();
-  const { shown } = await again.newWebCode();
+  const { shown } = await again.newWebCode({ replace: true });
   await again.startPairing('Sam at example.com', home.shownCode);
   const waiting = again.awaitPairing();
   assert.equal(await home.link(shown, 'none', ''), '');
@@ -482,7 +482,7 @@ test('B4: a stumble from the server while waiting for the home PC (500, 503, 429
     await link.load();
     const home = new StandInHome(BASE);
     homes.push(home);
-    const { shown } = await link.newWebCode();
+    const { shown } = await link.newWebCode({ replace: true });
     await link.startPairing('Sam at example.com', home.shownCode);
     const waiting = link.awaitPairing();
     assert.equal(await home.link(shown, 'none', ''), '', `${status}`);
@@ -521,7 +521,7 @@ test('B5: the confirm reaches the server but its reply is lost: the link is take
   const again = await linked('none', '');
   const leftOver = again.link.tokenHash;
   again.store.text = null;
-  await half.newWebCode();
+  await half.newWebCode({ replace: true });
   assert.ok(!((await door('links', {})).links as { tokenHash: string }[]).some(l => l.tokenHash === leftOver), 'Connect looked again and cleared it');
 });
 
@@ -534,7 +534,7 @@ test('keys lost here (the file deleted): the dead link gives way to a new one on
   // A file that is not a keys file is the same as none, and says so.
   store.text = '{"v":1,"tokenHash":"x"}';
   assert.match((await link.load()).note, /could not be read/);
-  await link.newWebCode();
+  await link.newWebCode({ replace: true });
   assert.deepEqual((await door('links', {})).links, []);
   for (let i = 0; i < 100 && home.keys; i++) await new Promise(r => setTimeout(r, 20));
   assert.equal(home.lastPoll, 401);
@@ -625,7 +625,7 @@ test('with TOMLIN\'s own code at the home end: two codes, each guard, status, ch
     loaded = true;
     assert.deepEqual((await link.status()).models, [{ id: 'qwen-test', kind: 'chat' }]);
     let text = '';
-    assert.deepEqual(await link.chat([{ role: 'user', content: 'Hello?' }], 'qwen-test', t => (text += t)), { stopped: false });
+    assert.deepEqual(await link.chat([{ role: 'user', content: 'Hello?' }], 'qwen-test', t => (text += t)), { stopped: false, cut: false });
     assert.equal(text, 'Hello there');
     assert.equal((await runner.view()).phase, 'connected');
     assert.equal(((await door('links', {})).links as { name: string; version: string }[])[0].version, '9.9.9');

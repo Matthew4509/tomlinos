@@ -91,7 +91,10 @@ export interface LinkOptions {
   now?: () => number;
 }
 
-const UNREACHED = "The desktop's server could not be reached. Check the connection, then try again.";
+/** The most of one answer's text this window takes; past it the answer is cut off and the home PC asked to stop. */
+export const ANSWER_TEXT_MOST = 400_000;
+
+const UNREACHED ="The desktop's server could not be reached. Check the connection, then try again.";
 
 const statusOf = (e: unknown): number => (typeof (e as { status?: unknown })?.status === 'number' ? (e as { status: number }).status : -1);
 
@@ -110,12 +113,48 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** At most 200 messages and 200,000 characters go to the home PC: the oldest turns are left out first. */
-export function fitTurns(turns: ChatTurn[]): ChatTurn[] {
+const utf8 = new TextEncoder();
+/**
+ * Room for the turns themselves in a request's box: the box is the sealed words in base64 (3 bytes in 4 characters,
+ * 28 bytes of sealing), less room for the door, the time, the session and the model's name.
+ */
+export const CHAT_BYTES_MOST = Math.floor((REQUEST_BOX_MOST * 3) / 4) - 28 - 2_000;
+/** What one turn takes in the sealed words: its text as JSON writes it, in UTF-8, and its role. */
+const turnBytes = (t: ChatTurn): number => utf8.encode(JSON.stringify(t.content)).length + 32;
+
+/**
+ * At most 200 messages and 200,000 characters go to the home PC, and only as much as fits the sealed box (letters
+ * that take more than one byte, Chinese for one, fill it sooner): the oldest turns are left out first.
+ */
+export function fitTurns(turns: ChatTurn[], most = CHAT_BYTES_MOST): ChatTurn[] {
   const out = turns.slice(-200);
-  let total = out.reduce((n, t) => n + t.content.length, 0);
-  while (out.length > 1 && total > 200_000) total -= out.shift()!.content.length;
+  let chars = out.reduce((n, t) => n + t.content.length, 0);
+  let bytes = out.reduce((n, t) => n + turnBytes(t), 0);
+  while (out.length > 1 && (chars > 200_000 || bytes > most)) {
+    const t = out.shift()!;
+    chars -= t.content.length;
+    bytes -= turnBytes(t);
+  }
   return out;
+}
+
+/** The server keeps at most this many parts of one answer; past them it takes only the part that ends it. */
+const ANSWER_PARTS_MOST = 5000;
+
+const isAbort = (e: unknown): boolean => (e as { name?: string } | null)?.name === 'AbortError';
+
+/** "The codes ran out", naming this device's clock when it is well off the server's (`skew`: server less device). */
+function ranOut(skew: number): string {
+  if (Math.abs(skew) < 120_000) return CODE_RAN_OUT;
+  const minutes = Math.round(Math.abs(skew) / 60_000);
+  return `${CODE_RAN_OUT} This device's clock is about ${minutes} minute${minutes === 1 ? '' : 's'} ${skew < 0 ? 'ahead of' : 'behind'} the server's: if the codes keep running out, set this device's clock to the right time.`;
+}
+
+/** The links listed that are not the one whose keys are here, with the home PC's name for asking about them. */
+function orphansOf(links: Record<string, unknown>[], kept: string | null | undefined): { tokenHash: string; name: string }[] {
+  return links
+    .filter(l => typeof l.tokenHash === 'string' && /^[0-9a-f]{64}$/.test(l.tokenHash) && l.tokenHash !== kept)
+    .map(l => ({ tokenHash: l.tokenHash as string, name: cleanName(l.name) || 'a home PC' }));
 }
 
 export class HomeLink {
@@ -123,12 +162,12 @@ export class HomeLink {
   private readonly store: KeyStore;
   private readonly o: Required<LinkOptions>;
   private kept: Kept | null = null;
-  /** Links the server lists for this account whose keys are not in the person's files: no use, removed on Connect. */
-  private orphans: string[] = [];
+  /** Links the server lists for this account whose keys are not in the person's files: removed on Connect, once asked. */
+  private orphans: { tokenHash: string; name: string }[] = [];
   /** This desktop's code for linking: memory only, one use, 10 minutes. */
   private web: { code: string; expires: number } | null = null;
   /** A linking under way: what the two codes made and the private half live here only, and are dropped when it ends. */
-  private pending: { c: CodeKeys; ask: LinkAsk; priv: CryptoKey; expires: number } | null = null;
+  private pending: { c: CodeKeys; ask: LinkAsk; priv: CryptoKey; expires: number; skew: number } | null = null;
   /** The opened app at the home PC (a PIN typed right). Memory only. */
   private session: string | null = null;
 
@@ -189,7 +228,7 @@ export class HomeLink {
     if (!Array.isArray(listed)) throw new HomeSaid(NOT_CHECKED, 'unchecked');
     const links = listed.filter(l => l !== null && typeof l === 'object') as Record<string, unknown>[];
     const mine = kept ? links.find(l => l.tokenHash === kept.tokenHash) : undefined;
-    this.orphans = links.map(l => String(l.tokenHash)).filter(h => h !== kept?.tokenHash);
+    this.orphans = orphansOf(links, kept?.tokenHash);
     if (kept && !mine) {
       await this.forget(kept.tokenHash);
       this.kept = null;
@@ -206,7 +245,7 @@ export class HomeLink {
    * A new code for this desktop (Connect, and "New code"): the one before it, and any linking opened with it, is no
    * use from now on. `shown` is the code as the person types it into TOMLIN at home. Nothing of it is sent anywhere.
    */
-  async newWebCode(): Promise<{ shown: string; expires: number }> {
+  async newWebCode(options: { replace?: boolean } = {}): Promise<{ shown: string; expires: number }> {
     if (this.kept) throw new HomeSaid('This desktop is linked to a home PC already. Remove that link first.');
     await this.cancelPairing();
     // A link whose keys are gone can never be used again: it gives way to the new one. Looked at again now, not as it
@@ -221,11 +260,17 @@ export class HomeLink {
       } catch {
         // Not a keys file: no link's keys.
       }
-      const hashes = listed.map(l => String((l as { tokenHash?: unknown } | null)?.tokenHash ?? ''));
-      if (keptNow && hashes.includes(String(keptNow))) throw new HomeSaid('This desktop was linked to a home PC in another window. Close this window and open the app again.');
-      this.orphans = hashes.filter(h => /^[0-9a-f]{64}$/.test(h));
+      const links = listed.filter(l => l !== null && typeof l === 'object') as Record<string, unknown>[];
+      if (keptNow && links.some(l => l.tokenHash === keptNow)) throw new HomeSaid('This desktop was linked to a home PC in another window. Close this window and open the app again.');
+      this.orphans = orphansOf(links, null);
     }
-    for (const tokenHash of this.orphans.splice(0)) await this.door('remove', { tokenHash });
+    // The keys may only be out of sight (the files could not be read just now): a link the server still lists is
+    // removed only once the person has said so, since that ends it for every device and at the home PC.
+    if (this.orphans.length && !options.replace) {
+      const names = [...new Set(this.orphans.map(o => o.name))].join(', ');
+      throw new HomeSaid(`The server still lists a link to ${names}, but its keys are not in your files on this desktop: they were deleted, or your files could not be read just now. Connecting anew removes that link, for every device, and the home PC deletes its keys too.`, 'listed');
+    }
+    for (const { tokenHash } of this.orphans.splice(0)) await this.door('remove', { tokenHash });
     this.web = { code: newCode(), expires: this.o.now() + 600_000 };
     return { shown: shownCode(this.web.code), expires: this.web.expires };
   }
@@ -246,7 +291,10 @@ export class HomeLink {
     const { ask, priv } = await webAsk(c, webName);
     const r = await this.door('open', { v: LINK_VERSION, pairId: c.pairId, ask });
     if (this.web !== web) throw new DOMException('Stopped', 'AbortError');
-    this.pending = { c, ask, priv, expires: Math.min(web.expires, Date.parse(String(r.expires)) || web.expires) };
+    // The ten minutes are counted on this device's clock, from when its code was made; the server counts its own. How
+    // far the two clocks are apart is kept only to name the clock if the codes run out.
+    const theirs = Date.parse(String(r.expires));
+    this.pending = { c, ask, priv, expires: web.expires, skew: Number.isFinite(theirs) ? theirs - (this.o.now() + 600_000) : 0 };
   }
 
   /**
@@ -267,7 +315,7 @@ export class HomeLink {
         try {
           answer = (await this.door('pairing', { pairId })).answer;
         } catch (e) {
-          if (statusOf(e) === 404) throw new HomeSaid(CODE_RAN_OUT);
+          if (statusOf(e) === 404) throw new HomeSaid(ranOut(p.skew));
           // The server could not be reached just now, stumbled (5xx), asked for a pause (429) or has the screen locked
           // (423): looked for again while the code lasts. One stumble in some 300 looks must not spend both codes.
           const s = statusOf(e);
@@ -275,7 +323,7 @@ export class HomeLink {
           throw e;
         }
         if (answer === null || answer === undefined) {
-          if (this.o.now() > p.expires) throw new HomeSaid(CODE_RAN_OUT);
+          if (this.o.now() > p.expires) throw new HomeSaid(ranOut(p.skew));
           continue;
         }
         let done: Awaited<ReturnType<typeof webFinish>>;
@@ -369,7 +417,7 @@ export class HomeLink {
     if (!k) throw new HomeSaid(REMOVED, 'removed');
     const keys = { toHome: unb64url(k.toHome), toWeb: unb64url(k.toWeb) };
     const { id, box } = await sealRequest(keys, door, body, this.o.now());
-    if (box.length > REQUEST_BOX_MOST) throw new HomeSaid('That is too long to send to the home PC in one go. Start a new chat, or send less.');
+    if (box.length > REQUEST_BOX_MOST) throw new HomeSaid('That is too long to send to the home PC in one go. Send less, or split it up.', 'toolong');
     const gone = async (e: unknown): Promise<never> => {
       // Only the door's own "no such link" (its mark), and only when its list agrees, means the link was removed: a 401
       // from anything in front of the door, or a list that cannot be read, leaves the keys alone.
@@ -398,30 +446,41 @@ export class HomeLink {
     let taken = false;
     let after = -1;
     let faults = 0;
+    const every = this.o.answerEveryMs;
     for (;;) {
-      await sleep(this.o.answerEveryMs, options.signal);
+      // Asked often while parts are arriving, less often after five quiet seconds; after a refusal, slower each time.
+      await sleep(faults ? Math.min(every * 2 ** faults, every * 64) : this.o.now() - last > 5000 ? every * 4 : every, options.signal);
       let r: Record<string, unknown>;
       try {
         r = await this.door('answers', { tokenHash: k.tokenHash, id, after });
         faults = 0;
       } catch (e) {
-        // The server could not be reached, or stumbled: asked again a few times before giving up.
-        if ((statusOf(e) === 0 || statusOf(e) >= 500) && ++faults < 6) continue;
+        // The server could not be reached, stumbled, or a guard in front of it (a host's flood guard) asked for a
+        // pause (429) or refused for now (403): asked again, slower each time, before giving up.
+        const s = statusOf(e);
+        if ((s === 0 || s >= 500 || s === 429 || s === 403) && ++faults < 8) continue;
         return gone(e);
       }
       const parts = (Array.isArray(r.parts) ? r.parts : []) as { n?: unknown; box?: unknown; done?: unknown }[];
       for (const part of parts.sort((a, b) => Number(a.n) - Number(b.n))) {
-        // Only the next part in order: one that overtook another waits for it.
-        if (part.n !== after + 1) break;
-        const opened = await openAnswerPart(keys, id, after + 1, part.box);
+        // Only the next part in order: one that overtook another waits for it. Past the server's most parts, the part
+        // that ends the answer comes numbered as the home PC counted it (the parts the server refused included).
+        let n = after + 1;
+        if (part.n !== n) {
+          if (!(n >= ANSWER_PARTS_MOST && part.done === true && Number.isSafeInteger(part.n) && (part.n as number) > n)) break;
+          n = part.n as number;
+        }
+        const opened = await openAnswerPart(keys, id, n, part.box);
         if (!opened) throw new HomeSaid('An answer arrived that this link\'s keys could not open, so it was not shown. Try again; if it keeps happening, remove the link and connect again.');
-        after++;
+        const cut = n !== after + 1;
+        after = n;
         last = this.o.now();
-        if (opened.event === 'error') {
+        if (opened.event === 'error' && !cut) {
           const code = opened.data.code === 'pin' || opened.data.code === 'paused' ? opened.data.code : '';
           if (code) this.session = null;
           throw new HomeSaid(typeof opened.data.message === 'string' && opened.data.message ? opened.data.message.slice(0, 600) : 'The home PC could not do that.', code);
         }
+        if (cut) return { event: 'end', data: { ...opened.data, cut: true } };
         if (part.done === true || opened.event === 'result' || opened.event === 'end') return opened;
         options.onPart?.(opened);
       }
@@ -482,15 +541,53 @@ export class HomeLink {
    * A chat answered by a model loaded at the home PC. `onText` gets each piece as it arrives; `onId` gets the
    * request's id, which Stop needs. Resolves when the answer ends (`stopped`: it was stopped part-way).
    */
-  async chat(turns: ChatTurn[], model: string | null, onText: (text: string) => void, options: { onId?: (id: string) => void; signal?: AbortSignal } = {}): Promise<{ stopped: boolean }> {
-    const body = this.withSession({ messages: fitTurns(turns).map(t => ({ role: t.role, content: t.content })), ...(model ? { model } : {}) });
-    const end = await this.request('chat', body, {
-      ...options, quietMs: this.o.chatQuietMs,
-      onPart: part => {
-        if (part.event === 'text' && typeof part.data.text === 'string') onText(part.data.text);
-      },
-    });
-    return { stopped: end.data.stopped === true };
+  async chat(turns: ChatTurn[], model: string | null, onText: (text: string) => void, options: { onId?: (id: string) => void; signal?: AbortSignal } = {}): Promise<{ stopped: boolean; cut: boolean }> {
+    let fitted = fitTurns(turns);
+    // `cut`: the answer passed the most this window takes (or the server's most parts), so it was ended part-way.
+    const inner = new AbortController();
+    const outer = options.signal;
+    const stop = () => inner.abort();
+    if (outer?.aborted) inner.abort();
+    outer?.addEventListener('abort', stop, { once: true });
+    let id = '';
+    let shown = 0;
+    let cut = false;
+    try {
+      for (;;) {
+        const body = this.withSession({ messages: fitted.map(t => ({ role: t.role, content: t.content })), ...(model ? { model } : {}) });
+        try {
+          const end = await this.request('chat', body, {
+            signal: inner.signal, quietMs: this.o.chatQuietMs,
+            onId: x => {
+              id = x;
+              options.onId?.(x);
+            },
+            onPart: part => {
+              if (cut || part.event !== 'text' || typeof part.data.text !== 'string') return;
+              const text = part.data.text.slice(0, ANSWER_TEXT_MOST - shown);
+              shown += text.length;
+              if (text) onText(text);
+              if (shown >= ANSWER_TEXT_MOST) {
+                cut = true;
+                void this.stopChat(id).catch(() => undefined);
+                inner.abort();
+              }
+            },
+          });
+          return { stopped: end.data.stopped === true || end.data.cut === true, cut: end.data.cut === true };
+        } catch (e) {
+          if (cut && isAbort(e) && !outer?.aborted) return { stopped: true, cut: true };
+          // The sealed box came out too large after all (a long model name, odd letters): one turn fewer, and again.
+          if (e instanceof HomeSaid && e.code === 'toolong' && fitted.length > 1) {
+            fitted = fitted.slice(1);
+            continue;
+          }
+          throw e;
+        }
+      }
+    } finally {
+      outer?.removeEventListener('abort', stop);
+    }
   }
 
   /** Ends the chat with that request id at the home PC. False: it had ended already. */

@@ -42,6 +42,7 @@ const TOMLIN_WAITING = 20;           // requests waiting for the home PC, per li
 const TOMLIN_UNCOLLECTED = 120;      // a request the home PC has not collected in this many seconds is dropped
 const TOMLIN_ANSWERS_KEPT = 600;     // seconds an answer is kept after its last part arrived
 const TOMLIN_ANSWER_PARTS = 5000;    // parts of one answer
+const TOMLIN_ENDING_PAST = 16;       // past those, the part that ends the answer is still taken, numbered up to this far past
 const TOMLIN_ANSWER_BYTES = 16777216; // characters of answers kept per link at once
 const TOMLIN_LINKS_EACH = 5;         // links per account
 const TOMLIN_ASKS_AN_HOUR = 1200;    // requests one account may queue in an hour
@@ -597,7 +598,10 @@ try {
         $sealed = $body['box'] ?? null;
         tomlin_locked($root, static function (string $dir) use ($body, $id, $n, $sealed): void {
             [$hash, $link] = tomlin_link_of($dir, $body);
-            if (!tomlin_b64url($id, 16, 16) || !is_int($n) || $n < 0 || $n >= TOMLIN_ANSWER_PARTS || !tomlin_b64url($sealed, 38, TOMLIN_ANSWER_BOX) || !is_bool($body['done'] ?? null)) {
+            // The part that ends an answer is taken even past the most parts, so the browser hears that it ended: the
+            // home PC numbers it after the parts that were refused, so it may be a few places on.
+            $most = ($body['done'] ?? null) === true ? TOMLIN_ANSWER_PARTS + TOMLIN_ENDING_PAST : TOMLIN_ANSWER_PARTS;
+            if (!tomlin_b64url($id, 16, 16) || !is_int($n) || $n < 0 || $n >= $most || !tomlin_b64url($sealed, 38, TOMLIN_ANSWER_BOX) || !is_bool($body['done'] ?? null)) {
                 api_fail(400, 'That answer does not fit: its box is too large, or a part is missing.');
             }
             $box = tomlin_box($dir, $hash);

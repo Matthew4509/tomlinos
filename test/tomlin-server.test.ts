@@ -400,6 +400,22 @@ test('limits: box sizes, twenty requests waiting, a request never collected is d
   assert.equal((await web('owner', 'remove', { tokenHash })).status, 200);
 });
 
+test('B8: past the 5,000 parts an answer may have, the part that ends it is still taken (and only that one)', { skip: noPhp }, async () => {
+  const { keys, token } = await linked();
+  const tokenHash = keys.tokenHash;
+  const q = await sealRequest(keys, 'chat', { messages: [{ role: 'user', content: 'go' }] });
+  assert.equal((await web('owner', 'ask', { tokenHash, id: q.id, box: q.box })).status, 200);
+  assert.equal((await poll(token)).json.requests.length, 1);
+  const part = (n: number, event: string) => specSeal(keys.toWeb, JSON.stringify({ event, data: {} }), `answer|${q.id}|${n}`);
+  assert.equal((await home('answer', { v: 1, token, id: q.id, n: 0, box: part(0, 'text'), done: false })).status, 200);
+  assert.equal((await home('answer', { v: 1, token, id: q.id, n: 5000, box: part(5000, 'text'), done: false })).status, 400, 'a part past the most is refused');
+  assert.equal((await home('answer', { v: 1, token, id: q.id, n: 5064, box: part(5064, 'end'), done: true })).status, 400, 'even an ending one far past it');
+  assert.equal((await home('answer', { v: 1, token, id: q.id, n: 5001, box: part(5001, 'end'), done: true })).status, 200, 'the part that ends it is taken');
+  const a = (await web('owner', 'answers', { tokenHash, id: q.id, after: -1 })).json;
+  assert.deepEqual(a.parts.map((p: any) => [p.n, p.done]), [[0, false], [5001, true]]);
+  assert.equal((await web('owner', 'remove', { tokenHash })).status, 200);
+});
+
 test('ending a link: removed in the browser the home PC gets 401; "bye" from the home PC deletes it too', { skip: noPhp }, async () => {
   const one = await linked();
   assert.equal((await web('sam', 'remove', { tokenHash: one.keys.tokenHash })).status, 200, 'someone else\'s remove changes nothing');

@@ -12,7 +12,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
-import { HomeLink, type Door, type KeyStore } from '../src/apps/tomlin/link.ts';
+import { HomeLink, type Door } from '../src/apps/tomlin/link.ts';
+import { filesKeyStore as keyStoreOver } from '../src/apps/tomlin.ts';
 import { FileSystem } from '../src/fs/fs.ts';
 import { MemoryStore } from '../src/store/memory-store.ts';
 import { PHP, extFlags, hasPhp, portFree } from './php-bin.ts';
@@ -549,22 +550,7 @@ echo (string) file_get_contents("$data/appstore.json");`], { encoding: 'utf8', c
   assert.match(out, /refused|snake/, `the list now reads: ${out}`);
 });
 
-/** A KeyStore over the person's files, made exactly as src/apps/tomlin.ts makes it (copied: it is not exported). */
-function keyStoreOver(fs: FileSystem): KeyStore {
-  const KEYS_PATH = '/System/tomlin-link.json';
-  return {
-    read: async () => ((await fs.exists(KEYS_PATH)) ? fs.readText(KEYS_PATH) : null),
-    write: async text => {
-      await fs.ensureFolder('/System', { hidden: true });
-      await fs.writeText(KEYS_PATH, text, { hidden: true });
-    },
-    remove: async () => {
-      if (await fs.exists(KEYS_PATH)) await fs.remove([KEYS_PATH]);
-    },
-  };
-}
-
-test('SRV3-P1-9 (B13): a System folder that cannot be read looks like "no keys", and Connect then removes the working link', { skip: noPhp, todo: 'P1 (B13, partly fixed)' }, async () => {
+test('SRV3-P1-9 (B13): a System folder that cannot be read does not look like "no keys", and Connect does not remove the working link unasked', { skip: noPhp }, async () => {
   forgetTries();
   const door: Door = async (op, body) => {
     const r = await call(owner, `tomlin.php?op=${op}`, body);
@@ -589,7 +575,8 @@ test('SRV3-P1-9 (B13): a System folder that cannot be read looks like "no keys",
     await memory.commit([{ op: 'put', key: system.id, expect: '*', data: new TextEncoder().encode('{"v":1,"entr') }]);
     // The window is opened again.
     const again = new HomeLink(door, keyStoreOver(new FileSystem(memory)), { pairEveryMs: 30, answerEveryMs: 20 });
-    const loaded = await again.load();
+    // The window's key store says it could not read the files (the window offers Try again), not "no keys".
+    const loaded = await again.load().catch((e: Error) => ({ note: `could not read: ${e.message}` }));
     let connected = true;
     try {
       await again.newWebCode();

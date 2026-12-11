@@ -12,6 +12,7 @@ import { APPS } from './catalog.ts';
 import { helpMenu } from './classic-menus.ts';
 import { HomeLink, HomeSaid, type ChatTurn, type Guard, type HomeInfo, type HomeStatus, type KeyStore } from './tomlin/link.ts';
 import { changeFile } from '../shell/jsonfile.ts';
+import type { FileSystem } from '../fs/fs.ts';
 
 export const KEYS_PATH = '/System/tomlin-link.json';
 /** Where TOMLIN (the program for the home PC) is published: its newest release, with the installer and the zip. */
@@ -20,10 +21,39 @@ export const TOMLIN_RELEASE = 'https://github.com/Matthew4509/Tomlin/releases/la
 export const TOMLIN_OLDEST = '2.2.2';
 
 /**
+ * Where the link's keys are kept: one hidden file in the person's own files. "No file" (null) is told apart from "the
+ * files could not be read just now" (thrown): only the first may lead to Connect, which removes a link the server lists.
+ */
+export function filesKeyStore(fs: FileSystem): KeyStore {
+  const named = (list: { name: string }[], name: string) => list.some(e => e.name.toLowerCase() === name);
+  return {
+    read: async () => {
+      // Each folder on the way is listed, so a folder that cannot be read throws instead of looking empty.
+      if (!named(await fs.list('/', true), 'system')) return null;
+      if (!named(await fs.list('/System', true), 'tomlin-link.json')) return null;
+      return fs.readText(KEYS_PATH);
+    },
+    // Over the copy there now, through the one small-file writer (it makes /System when needed).
+    write: text => changeFile(fs, KEYS_PATH, async () => ({ id: (await fs.stat(KEYS_PATH))?.id ?? '', text, result: undefined }), { hidden: true }),
+    remove: async () => {
+      if (await fs.exists(KEYS_PATH)) await fs.remove([KEYS_PATH]);
+    },
+  };
+}
+
+/** The guide's last words: whether the server could read the link's keys depends on whether the person's files are encrypted. */
+export function serverWords(encrypted: boolean | null): string {
+  const passes = 'This server only passes sealed boxes between your browser and the home PC.';
+  if (encrypted === true) return `${passes} It cannot read them: the link's keys are kept in your files, which are encrypted.`;
+  if (encrypted === false) return `${passes} Your files are not encrypted, so the link's keys are kept readable on this server, and whoever runs it could open those boxes. To stop that, turn on Encrypt my files in My account.`;
+  return `${passes} It cannot read them while your files are encrypted (My account, Encrypt my files); with that off, the link's keys are kept readable on this server.`;
+}
+
+/**
  * What the person needs and how to connect, for someone who has never done it (and, in a fold, how to get TOMLIN for
  * someone who does not have it). Shown before Connect is pressed, and from the Help menu at any time.
  */
-export function connectGuide(): HTMLElement {
+export function connectGuide(encrypted: boolean | null = null): HTMLElement {
   const need = (lead: string, rest: string) => h('li', {}, h('b', {}, lead), ' ', rest);
   return h('div', { class: 'tomlin-guide', 'data-guide': '1' },
     h('h3', { class: 'tomlin-sub' }, 'What you need'),
@@ -47,7 +77,7 @@ export function connectGuide(): HTMLElement {
       h('li', {}, 'Type the home PC\'s code here, and this address and code there. Both apps need both codes; which is typed first does not matter.'),
       h('li', {}, 'At the home PC, choose what remote connection requires (a PIN, a password, or neither) and press Link.'),
       h('li', {}, 'From then on, open this window anywhere, type the PIN or password, and chat.')),
-    h('p', { class: 'hint' }, 'This server only passes sealed boxes between your browser and the home PC. It cannot read them.'));
+    h('p', { class: 'hint', 'data-server': '1' }, serverWords(encrypted)));
 }
 
 const isAbort = (e: unknown): boolean => (e as { name?: string } | null)?.name === 'AbortError';
@@ -81,14 +111,9 @@ export const tomlinApp: AppDef = {
     }
     const api = new ServiceApi(shell.account.api.base, 'tomlin');
     const fs = shell.fs;
-    const store: KeyStore = {
-      read: async () => ((await fs.exists(KEYS_PATH)) ? fs.readText(KEYS_PATH) : null),
-      // Over the copy there now, through the one small-file writer (it makes /System when needed).
-      write: text => changeFile(fs, KEYS_PATH, async () => ({ id: (await fs.stat(KEYS_PATH))?.id ?? '', text, result: undefined }), { hidden: true }),
-      remove: async () => {
-        if (await fs.exists(KEYS_PATH)) await fs.remove([KEYS_PATH]);
-      },
-    };
+    const store = filesKeyStore(fs);
+    /** Whether the person's files are encrypted, for the guide's words on what the server can read. */
+    const encrypted = (): boolean => shell.account?.files.keys?.state === 'on';
     // A call never answered is dropped just after HomeLink's own 20 s limit (ServiceApi turns the time-out into "could
     // not be reached").
     const link = new HomeLink((op, body) => api.call<Record<string, unknown>>(op, { body, signal: AbortSignal.timeout(21_000) }), store);
@@ -156,7 +181,7 @@ export const tomlinApp: AppDef = {
       await shell.dialogs.ask<true>({
         title: 'Remote connection to your home PC',
         text: 'This is a remote connection to a PC at home that runs TOMLIN, to use the models loaded on it from wherever this desktop is opened.',
-        body: connectGuide(),
+        body: connectGuide(encrypted()),
         buttons: [{ label: 'Close', value: true, primary: true }],
         cancel: true,
       });
@@ -170,7 +195,7 @@ export const tomlinApp: AppDef = {
         h('h2', { class: 'tomlin-h' }, 'Remote connection to your home PC'),
         h('p', { 'data-what': '1' }, 'This is a remote connection to a PC at home that runs TOMLIN, to use the models loaded on it from wherever this desktop is opened.'),
         h('div', { class: 'row-buttons' }, go),
-        connectGuide()));
+        connectGuide(encrypted())));
       go.focus();
     }
 
@@ -190,7 +215,23 @@ export const tomlinApp: AppDef = {
       const address = new URL('.', location.href).href.replace(/[?#].*$/, '');
       let started: { shown: string; expires: number };
       try {
-        started = await link.newWebCode();
+        try {
+          started = await link.newWebCode();
+        } catch (e) {
+          // A link the server still lists whose keys are not seen here: removed only if the person says so.
+          if (!(e instanceof HomeSaid && e.code === 'listed')) throw e;
+          const yes = await shell.dialogs.ask<boolean>({
+            title: 'Remove the link the server still has?',
+            text: e.message,
+            buttons: [{ label: 'Remove it and connect', value: true, danger: true }, { label: 'Keep it', value: false, primary: true }],
+            cancel: false,
+          });
+          if (!yes) {
+            say('Nothing was changed. If your files could not be read just now, close this window and open it again.');
+            return;
+          }
+          started = await link.newWebCode({ replace: true });
+        }
       } catch (e) {
         say(wordsOf(e), true);
         return;
@@ -228,10 +269,18 @@ export const tomlinApp: AppDef = {
           state.textContent = 'Waiting for the home PC. Type this desktop\'s address and code there now, if you have not yet.';
           const done = await link.awaitPairing(mine.signal);
           round.abort();
-          // Linked and kept: a list that cannot be checked just now only leaves the details from the linking itself.
-          const loaded = await link.load().catch(() => ({ home: null }));
-          home = loaded.home ??{ name: done.name, id: done.id, made: '', lastSeen: null, version: '' };
-          await enter(`Linked to ${done.name}.`);
+          // Linked and kept. From here nothing may end quietly (the round has ended, so its catch below would): a list
+          // that cannot be checked just now only leaves the details from the linking itself, and whatever else goes
+          // wrong is said on the next page.
+          try {
+            const loaded = await link.load().catch(() => ({ home: null }));
+            home = loaded.home ?? { name: done.name, id: done.id, made: '', lastSeen: null, version: '' };
+            await enter(`Linked to ${done.name}.`);
+          } catch (e) {
+            if (app.signal.aborted) return;
+            await start(`Linked to ${done.name}, but the window could not move on: ${wordsOf(e)}`);
+          }
+          return;
         } catch (e) {
           if (isAbort(e) || mine.signal.aborted || app.signal.aborted) return;
           if (wait === mine) wait = null;
@@ -502,6 +551,7 @@ export const tomlinApp: AppDef = {
       const words = text.value.trim();
       if (!words || answering || view !== 'open') return;
       text.value = '';
+      say('');
       turns.push({ role: 'user', content: words });
       const asked = bubble('user', words).parentElement!;
       const said = bubble('assistant', '');
@@ -509,15 +559,19 @@ export const tomlinApp: AppDef = {
       const mine = { id: null as string | null, stop: new AbortController() };
       setAnswering(mine);
       let answer = '';
+      // Each piece is added to the text already shown, never the whole answer written again.
+      const shown = document.createTextNode('');
+      said.append(shown);
       try {
         const end = await link.chat(turns, models.value || null, piece => {
           answer += piece;
           said.classList.remove('waiting');
-          said.textContent = answer;
+          shown.appendData(piece);
           log.scrollTop = log.scrollHeight;
         }, { onId: id => (mine.id = id), signal: mine.stop.signal });
         said.classList.remove('waiting');
-        if (end.stopped) said.parentElement!.append(h('div', { class: 'hint' }, 'Stopped.'));
+        if (end.cut) said.parentElement!.append(h('div', { class: 'hint', 'data-cut': '1' }, 'Cut off here: the answer was longer than this window takes, so the home PC was asked to stop.'));
+        else if (end.stopped) said.parentElement!.append(h('div', { class: 'hint' }, 'Stopped.'));
         if (answer) turns.push({ role: 'assistant', content: answer });
         else if (!end.stopped) said.textContent = '(The model answered with nothing.)';
       } catch (e) {
@@ -529,7 +583,12 @@ export const tomlinApp: AppDef = {
           turns.pop();
         }
         if (app.signal.aborted) return;
-        if (isAbort(e)) bubble('problem', 'Stopped waiting for the answer.');
+        if (e instanceof HomeSaid && e.code === 'toolong') {
+          // Not sent: the message goes back in the box, to be cut down.
+          asked.remove();
+          if (!text.value) text.value = words;
+          say(e.message, true);
+        } else if (isAbort(e)) bubble('problem', 'Stopped waiting for the answer.');
         else if (await steppedBack(e)) {
           // The home PC is opened again first: the message waits in the box to be sent again.
           if (!answer) {

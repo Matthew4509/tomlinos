@@ -161,6 +161,9 @@ await step('before Connect: it says it is a remote connection, what is needed, h
   eq([await a.getAttribute('href'), await a.getAttribute('target'), await a.getAttribute('rel')], ['https://github.com/Matthew4509/Tomlin/releases/latest', '_blank', 'noopener noreferrer'], 'the release link');
   const text = await install.innerText();
   for (const words of ['64-bit Windows 11 or 10', 'TOMLIN-Setup-<version>.exe', 'tomlin-<version>.zip', 'Install TOMLIN.cmd', 'hire someone or load a chat model']) ok(text.includes(words), `the install fold says "${words}"`);
+  // B12: what the server can read is said as it is: the owner's files are encrypted here, so it cannot read the keys.
+  const server = await w.locator('[data-server]').innerText();
+  ok(server.includes('It cannot read them') && server.includes('which are encrypted'), `the server's words fit encrypted files: ${server}`);
   const small = await w.evaluate(el => [...el.querySelectorAll('*')].filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && parseFloat(getComputedStyle(e).fontSize) < 12).map(e => e.className || e.tagName));
   eq(small, [], 'no text under 12 px');
   await shot('guide');
