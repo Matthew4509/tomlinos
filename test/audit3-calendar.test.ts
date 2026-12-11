@@ -75,7 +75,7 @@ test('CAL3-P0-3: an Outlook event in a "Customized Time Zone" (its VTIMEZONE in 
 
 // ---- P1 ----
 
-test('CAL3-P1-1: common Google and Outlook rules show on every day they give (last weekday, last day of month, 1st and 15th, 4th Thursday)', { todo: 'P1' }, () => {
+test('CAL3-P1-1: common Google and Outlook rules show on every day they give (last weekday, last day of month, 1st and 15th, 4th Thursday)', () => {
   inZone('Europe/London', () => {
     const lastWeekday = parseIcs(ics(['UID:a', 'DTSTART:20261130T090000', 'RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1', 'SUMMARY:Payroll']));
     assert.deepEqual(showings(lastWeekday, '2026-11-01', 70), ['2026-11-30 09:00', '2026-12-31 09:00']);
@@ -88,7 +88,7 @@ test('CAL3-P1-1: common Google and Outlook rules show on every day they give (la
   });
 });
 
-test('CAL3-P1-2: extra days given by RDATE (Apple and Outlook write them) show', { todo: 'P1' }, () => {
+test('CAL3-P1-2: extra days given by RDATE (Apple and Outlook write them) show', () => {
   inZone('Europe/London', () => {
     const events = parseIcs(ics(['UID:a', 'DTSTART:20261102T090000', 'RDATE:20261105T090000,20261120T090000', 'SUMMARY:Class']));
     assert.deepEqual(showings(events, '2026-11-01', 30), ['2026-11-02 09:00', '2026-11-05 09:00', '2026-11-20 09:00']);
@@ -120,7 +120,7 @@ test('CAL3-P1-5: two Contacts windows each adding a phone number to one person k
   assert.deepEqual([...saved.phones].sort(), ['0100', '0200', '0300']);
 });
 
-test('CAL3-P1-6: a vCard 2.1 AGENT card inside a card keeps the outer person and the lines after it', { todo: 'P1' }, () => {
+test('CAL3-P1-6: a vCard 2.1 AGENT card inside a card keeps the outer person and the lines after it', () => {
   const people = parseVcf(['BEGIN:VCARD', 'VERSION:2.1', 'FN:Outer Person', 'AGENT:', 'BEGIN:VCARD', 'FN:Assistant', 'END:VCARD', 'TEL:0100', 'END:VCARD', ''].join('\r\n'));
   assert.ok(people.some(p => p.name === 'Outer Person' && p.phones.includes('0100')), JSON.stringify(people.map(p => [p.name, p.phones])));
 });

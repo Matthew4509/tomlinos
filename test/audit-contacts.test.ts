@@ -80,27 +80,27 @@ test('CON-P1-2: a birthday the date box cannot show is not dropped by Edit then 
   }
 });
 
-test('CON-P1: a vCard 4.0 birthday without a year (--0415) is shown', { todo: 'P1' }, () => {
+test('CON-P1: a vCard 4.0 birthday without a year (--0415) is shown', () => {
   const [c] = parseVcf(card('VERSION:4.0', 'FN:Ann', 'BDAY:--0415'));
   assert.notEqual(c.birthday, '');
 });
 
-test('CON-P1: a vCard 4.0 phone given as a tel: link shows the number', { todo: 'P1' }, () => {
+test('CON-P1: a vCard 4.0 phone given as a tel: link shows the number', () => {
   const [c] = parseVcf(card('VERSION:4.0', 'FN:Ann', 'TEL;VALUE=uri;TYPE=cell:tel:+1-555-0100'));
   assert.deepEqual(c.phones, ['+1-555-0100']);
 });
 
-test('CON-P1: a base64 text value (FN;ENCODING=b) is decoded', { todo: 'P1' }, () => {
+test('CON-P1: a base64 text value (FN;ENCODING=b) is decoded', () => {
   const [c] = parseVcf(card('VERSION:3.0', 'FN;ENCODING=b;CHARSET=UTF-8:SsO8cmdlbg=='));
   assert.equal(c.name, 'Jürgen');
 });
 
-test('CON-P1: a vCard 2.1 folded line keeps the space it was folded at', { todo: 'P1' }, () => {
+test('CON-P1: a vCard 2.1 folded line keeps the space it was folded at', () => {
   const [c] = parseVcf(card('VERSION:2.1', 'FN:John', 'NOTE:hello', ' world'));
   assert.equal(c.notes, 'hello world');
 });
 
-test('CON-P1: a 2.1 AGENT card inside a card does not replace the outer person', { todo: 'P1' }, () => {
+test('CON-P1: a 2.1 AGENT card inside a card does not replace the outer person', () => {
   const people = parseVcf(card('VERSION:2.1', 'FN:Boss', 'AGENT:', 'BEGIN:VCARD', 'VERSION:2.1', 'FN:Assistant', 'END:VCARD', 'TEL:999'));
   assert.deepEqual(people.map(p => p.name), ['Boss']);
 });
@@ -125,13 +125,13 @@ test('CON-P1: an edited address is written in its parts, not all into the street
   assert.match(out, /;Springfield;IL;62704;USA/);
 });
 
-test('CON-P1: mail merge splits a name made in Contacts into first and last as a person would (Mary Ann Smith)', { todo: 'P1' }, () => {
+test('CON-P1: mail merge splits a name made in Contacts into first and last as a person would (Mary Ann Smith)', () => {
   const made = writeVcf([{ uid: 'm', name: 'Mary Ann Smith', org: '', title: '', description: '', groups: [], favourite: false, phones: [], emails: [], address: '', birthday: '', notes: '' }]);
   const [row] = contactsList(made).rows;
   assert.equal(row['Last name'], 'Smith');
 });
 
-test('CON-P1: a long quoted-printable value with many soft line breaks reads in under 2 seconds', { todo: 'P1' }, () => {
+test('CON-P1: a long quoted-printable value with many soft line breaks reads in under 2 seconds', () => {
   const text = 'BEGIN:VCARD\r\nVERSION:2.1\r\nNOTE;ENCODING=QUOTED-PRINTABLE:' + Array(60000).fill('=41=42=').join('\r\n') + '\r\nEND:VCARD\r\n';
   const t0 = performance.now();
   parseVcf(text);

@@ -105,7 +105,7 @@ test('CAL-P1-1: deleting a repeat "and all its repeats" also removes its moved s
   assert.deepEqual(parseIcs(writeIcs(withoutEvent(list, moved), text)).map(e => e.title), ['Series']);
 });
 
-test('CAL-P1-2: a common monthly rule from Google or Outlook (the second Tuesday) shows every month, not only its first day', { todo: 'P1' }, () => {
+test('CAL-P1-2: a common monthly rule from Google or Outlook (the second Tuesday) shows every month, not only its first day', () => {
   const events = parseIcs(ics(['UID:t2', 'DTSTART:20261110T090000', 'RRULE:FREQ=MONTHLY;BYDAY=2TU', 'SUMMARY:Board']));
   assert.ok(occursOn(events[0], '2026-12-08'));
 });

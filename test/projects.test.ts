@@ -99,9 +99,10 @@ test('repeats from other calendars show on their own days: every 2 weeks, Mon-We
   // A cancelled day (EXDATE) does not show, as a date or as a time.
   assert.deepEqual(on(read('RRULE:FREQ=DAILY', 'EXDATE;VALUE=DATE:20261104,20261106\r\n'), ['2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06']), [true, false, true, false]);
   assert.deepEqual(on(read('RRULE:FREQ=DAILY', 'EXDATE:20261103T090000\r\n', 'DTSTART:20261102T090000'), ['2026-11-03', '2026-11-04']), [false, true]);
-  // The second Tuesday of each month: not shown on the wrong days; its first day only, and the rule is kept as it was.
+  // The second Tuesday of each month: shown on each month's second Tuesday (8 Dec), not on the same date (10 Dec), and
+  // the rule is kept as it was.
   const second = read('RRULE:FREQ=MONTHLY;BYDAY=2TU', '', 'DTSTART;VALUE=DATE:20261110');
-  assert.deepEqual(on(second, ['2026-11-10', '2026-12-10', '2026-12-08']), [true, false, false]);
+  assert.deepEqual(on(second, ['2026-11-10', '2026-12-10', '2026-12-08']), [true, false, true]);
   assert.deepEqual(lines(writeIcs([second]), 'RRULE'), ['RRULE:FREQ=MONTHLY;BYDAY=2TU']);
   // Changed here to repeat daily: shown and written as plain daily.
   const daily = { ...bins, repeat: 'daily' as const };

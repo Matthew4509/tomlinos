@@ -54,7 +54,9 @@ interface EventKeep {
   calendar: string[];
   /** The file's repeat rule beyond its kind: every how many (INTERVAL), on which weekdays (BYDAY, 0 = Sunday), the
    *  week's first day (WKST). Used while the event keeps that rule. */
-  shape?: { every: number; days: number[]; weekStart: number };
+  shape?: { every: number; days: number[]; weekStart: number; month?: MonthRule };
+  /** Extra days the file gives the event besides its rule (RDATE, as Apple and Outlook write them). */
+  extra?: string[];
   /** Days a repeat skips (EXDATE: a showing cancelled in the other calendar; or one moved, which has its own event). */
   skip?: string[];
   /** Which copy this is, when the file gives several events the same UID. */
@@ -69,32 +71,108 @@ interface EventKeep {
 const WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 
 /**
+ * Which days of a month a monthly or yearly rule picks (Google and Outlook write these): the months it is in (empty:
+ * every month), month days (-1 the last), weekdays with their place in the month (0: every one of them; 2: the second;
+ * -1: the last), and which of the days so picked are kept (BYSETPOS: -1 the last of them).
+ */
+export interface MonthRule {
+  months: number[];
+  monthDays: number[];
+  weekdays: Array<[number, number]>;
+  setPos: number[];
+}
+
+/**
  * What a repeat rule shows here: its kind and shape, or 'none' (its first day only) for a rule this calendar cannot
- * show on the right days (the second Tuesday of each month, say), so it never shows on wrong ones.
+ * show on the right days (by week number or day of the year, say), so it never shows on wrong ones.
  */
 function ruleOf(rule: string, date: string): { repeat: Repeat; shape?: EventKeep['shape'] } {
   const repeat = repeatOf(rule);
   if (repeat === 'none') return { repeat };
   const part = (name: string) => new RegExp(`(?:^|;)${name}=([^;]*)`, 'i').exec(rule)?.[1]?.toUpperCase();
-  if (['BYSETPOS', 'BYYEARDAY', 'BYWEEKNO', 'BYHOUR', 'BYMINUTE', 'BYSECOND'].some(p => part(p) !== undefined)) return { repeat: 'none' };
+  if (['BYYEARDAY', 'BYWEEKNO', 'BYHOUR', 'BYMINUTE', 'BYSECOND'].some(p => part(p) !== undefined)) return { repeat: 'none' };
   const intervalText = part('INTERVAL');
   const every = intervalText === undefined ? 1 : Number(intervalText);
   if (!Number.isInteger(every) || every < 1 || every > 1000) return { repeat: 'none' };
   const [, m, d] = date.split('-').map(Number);
+  const weekStartAt = WEEKDAYS.indexOf(part('WKST') ?? 'MO');
+  const weekStart = weekStartAt < 0 ? 1 : weekStartAt;
   const byMonthDay = part('BYMONTHDAY');
-  if (byMonthDay !== undefined && (repeat === 'daily' || repeat === 'weekly' || byMonthDay !== String(d))) return { repeat: 'none' };
   const byMonth = part('BYMONTH');
-  if (byMonth !== undefined && (repeat !== 'yearly' || byMonth !== String(m))) return { repeat: 'none' };
-  const weekStart = WEEKDAYS.indexOf(part('WKST') ?? 'MO');
-  let days: number[] = [];
   const byDay = part('BYDAY');
+  const bySetPos = part('BYSETPOS');
+  if (repeat === 'monthly' || repeat === 'yearly') {
+    // The plain rule (the start's own day each month, or its own day and month each year) is counted the simple way.
+    const plainDay = byMonthDay === undefined || byMonthDay === String(d);
+    const plainMonth = byMonth === undefined || (repeat === 'yearly' && byMonth === String(m));
+    if (byDay === undefined && bySetPos === undefined && plainDay && plainMonth) return { repeat, shape: { every, days: [], weekStart } };
+    const numbers = (text: string | undefined, low: number, high: number): number[] | null => {
+      if (text === undefined) return [];
+      const out = text.split(',').map(t => Number(t.trim()));
+      return out.every(n => Number.isInteger(n) && n !== 0 && n >= low && n <= high) ? out : null;
+    };
+    const months = numbers(byMonth, 1, 12);
+    const monthDays = numbers(byMonthDay, -31, 31);
+    const setPos = numbers(bySetPos, -366, 366);
+    const weekdays: Array<[number, number]> = [];
+    for (const code of byDay === undefined ? [] : byDay.split(',')) {
+      const w = /^([+-]?\d{1,2})?(SU|MO|TU|WE|TH|FR|SA)$/.exec(code.trim());
+      const n = w?.[1] ? Number(w[1]) : 0;
+      if (!w || n < -5 || n > 5) return { repeat: 'none' };
+      weekdays.push([n, WEEKDAYS.indexOf(w[2])]);
+    }
+    if (!months || !monthDays || !setPos) return { repeat: 'none' };
+    // A yearly rule picks days within the months it names (or the start's own month); weekdays or month days counted
+    // through the whole year are not shown here.
+    if (repeat === 'yearly' && !months.length) {
+      if (weekdays.length || monthDays.length > 1 || (monthDays.length === 1 && monthDays[0] !== d)) return { repeat: 'none' };
+      months.push(m);
+    }
+    // With neither weekdays nor month days, a rule picks the start's own day in each month it is in.
+    if (!weekdays.length && !monthDays.length) monthDays.push(d);
+    return { repeat, shape: { every, days: [], weekStart, month: { months, monthDays, weekdays, setPos } } };
+  }
+  if (bySetPos !== undefined || byMonthDay !== undefined || byMonth !== undefined) return { repeat: 'none' };
+  let days: number[] = [];
   if (byDay !== undefined) {
     days = byDay.split(',').map(code => WEEKDAYS.indexOf(code.trim()));
-    // A numbered weekday (2TU), weekdays on a monthly or yearly rule, or weekdays every other day: not shown here.
-    if (days.some(n => n < 0) || repeat === 'monthly' || repeat === 'yearly' || (repeat === 'daily' && every > 1)) return { repeat: 'none' };
+    // A numbered weekday (2TU) on a daily or weekly rule, or weekdays every other day: not shown here.
+    if (days.some(n => n < 0) || (repeat === 'daily' && every > 1)) return { repeat: 'none' };
     days = [...new Set(days)].sort((a, b) => a - b);
   }
-  return { repeat, shape: { every, days, weekStart: weekStart < 0 ? 1 : weekStart } };
+  return { repeat, shape: { every, days, weekStart } };
+}
+
+/** The days (1-31) of a month a monthly or yearly rule picks, in order; worked out once for each month. */
+const PICKED = new WeakMap<MonthRule, Map<number, number[]>>();
+function pickedDays(rule: MonthRule, y: number, m: number): number[] {
+  let byMonth = PICKED.get(rule);
+  if (!byMonth) PICKED.set(rule, (byMonth = new Map()));
+  const key = y * 12 + m;
+  const known = byMonth.get(key);
+  if (known) return known;
+  let out: number[] = [];
+  if (!rule.months.length || rule.months.includes(m)) {
+    const length = daysIn(y, m);
+    const firstWeekday = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+    for (let day = 1; day <= length; day++) {
+      if (rule.monthDays.length && !rule.monthDays.some(n => (n > 0 ? n : length + 1 + n) === day)) continue;
+      if (rule.weekdays.length) {
+        const weekday = (firstWeekday + day - 1) % 7;
+        const nth = Math.floor((day - 1) / 7) + 1;
+        const fromEnd = -(Math.floor((length - day) / 7) + 1);
+        if (!rule.weekdays.some(([n, w]) => w === weekday && (n === 0 || n === nth || n === fromEnd))) continue;
+      }
+      out.push(day);
+    }
+    if (rule.setPos.length) {
+      const all = out;
+      out = [...new Set(rule.setPos.map(p => all[p > 0 ? p - 1 : all.length + p]).filter((n): n is number => n !== undefined))].sort((a, b) => a - b);
+    }
+  }
+  if (byMonth.size > 2000) byMonth.clear();
+  byMonth.set(key, out);
+  return out;
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -450,7 +528,7 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
         events.push(e);
         if (cur.zoneLost) zoneLost.add(e);
         if (cur.movedFrom) moved.push({ uid: keep.uid, day: cur.movedFrom });
-        else if (!cur.recurrence && keep.rule.length && !series.has(keep.uid)) series.set(keep.uid, keep);
+        else if (!cur.recurrence && (keep.rule.length || keep.extra) && !series.has(keep.uid)) series.set(keep.uid, keep);
       } else unread.push(['BEGIN:VEVENT', ...cur.raw]);
       cur = null;
     } else if (begin) {
@@ -492,6 +570,12 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
       if (line.name === 'RECURRENCE-ID') {
         cur.recurrence = line.value.trim().slice(0, 40);
         cur.movedFrom = parseStamp(line, zoneRules)?.date;
+      }
+      if (line.name === 'RDATE' && !/VALUE=PERIOD/i.test(line.raw.slice(0, line.raw.indexOf(':')))) {
+        for (const value of line.value.split(',').slice(0, 1000)) {
+          const day = parseStamp({ ...line, value }, zoneRules)?.date;
+          if (day) (cur.keep.extra ??= []).push(day);
+        }
       }
       if (line.name === 'EXDATE') {
         for (const value of line.value.split(',').slice(0, 1000)) {
@@ -661,6 +745,7 @@ function showingIndex(first: string, repeat: Repeat, shape: EventKeep['shape'], 
   const every = shape?.every ?? 1;
   const [y, m, d] = first.split('-').map(Number);
   const [Y, M, D] = day.split('-').map(Number);
+  if (shape?.month && (repeat === 'monthly' || repeat === 'yearly')) return monthRuleIndex(y, m, d, Y, M, D, repeat, every, shape.month);
   if (repeat === 'yearly') {
     if (M !== m || D !== d || (Y - y) % every) return -1;
     if (!(m === 2 && d === 29)) return (Y - y) / every;
@@ -680,6 +765,28 @@ function showingIndex(first: string, repeat: Repeat, shape: EventKeep['shape'], 
   if (shape?.days.length) return weekdayIndex(diff, new Date(Date.UTC(y, m - 1, d)).getUTCDay(), shape);
   if (repeat === 'daily') return diff % every ? -1 : diff / every;
   return diff % (7 * every) === 0 ? diff / (7 * every) : -1;
+}
+
+/**
+ * Which showing day D of month M of year Y is (-1 none) for a monthly or yearly rule that picks its days (the second
+ * Tuesday, the last weekday): the start (y-m-d) is the first showing, and each day picked after it counts on.
+ */
+function monthRuleIndex(y: number, m: number, d: number, Y: number, M: number, D: number, repeat: Repeat, every: number, rule: MonthRule): number {
+  const months = (Y - y) * 12 + (M - m);
+  if (repeat === 'monthly' ? months % every : (Y - y) % every) return -1;
+  if (!pickedDays(rule, Y, M).includes(D)) return -1;
+  let n = 1;
+  for (let i = 0; i <= months; i++) {
+    const yy = y + Math.floor((m - 1 + i) / 12);
+    const mm = ((m - 1 + i) % 12) + 1;
+    if (repeat === 'monthly' ? i % every : (yy - y) % every) continue;
+    for (const day of pickedDays(rule, yy, mm)) {
+      if (i === 0 && day <= d) continue;
+      if (i === months && day >= D) break;
+      n++;
+    }
+  }
+  return n;
 }
 
 /**
@@ -704,8 +811,10 @@ function weekdayIndex(diff: number, firstDay: number, shape: NonNullable<EventKe
 export function occursOn(e: CalEvent, day: string): boolean {
   if (e.cancelled) return false;
   // A rule this calendar cannot show still has its first day, which may be skipped like any other.
-  if ((e.repeat !== 'none' || e.keep?.rule.length) && e.keep?.skip?.includes(day)) return false;
+  if ((e.repeat !== 'none' || e.keep?.rule.length || e.keep?.extra) && e.keep?.skip?.includes(day)) return false;
   if (day === e.date) return true;
+  // An extra day the file gives (RDATE) shows whatever the rule and its end say.
+  if (e.keep?.extra?.includes(day) && day > e.date) return true;
   if (e.repeat === 'none' || day < e.date) return false;
   if (e.until && day > e.until) return false;
   const s = showingOn(e, day);
@@ -751,8 +860,11 @@ function showingOn(e: CalEvent, day: string): { n: number; at?: number } | null 
 export function nextShowing(e: CalEvent, from: string, within = 400): string | null {
   // The first day counts only when it really shows (a repeat may skip it, or the whole event be cancelled).
   if (e.date >= from && occursOn(e, e.date)) return e.date;
-  if (e.repeat === 'none') return null;
-  return nextAfter(e, e.date >= from ? e.date : from, within);
+  const last = addDays(from, within - 1);
+  const extra = (e.keep?.extra ?? []).filter(day => day >= from && day <= last && occursOn(e, day)).sort()[0] ?? null;
+  if (e.repeat === 'none') return extra;
+  const ruled = nextAfter(e, e.date >= from ? e.date : from, within);
+  return extra && (!ruled || extra < ruled) ? extra : ruled;
 }
 
 function nextAfter(e: CalEvent, from: string, within: number): string | null {
@@ -764,7 +876,7 @@ function nextAfter(e: CalEvent, from: string, within: number): string | null {
 }
 
 /** Does the event still repeat after `day` (one more showing within a year)? */
-export const repeatsAfter = (e: CalEvent, day: string): boolean => e.repeat !== 'none' && nextShowing(e, addDays(day, 1), 370) !== null;
+export const repeatsAfter = (e: CalEvent, day: string): boolean => (e.repeat !== 'none' || !!e.keep?.extra) && nextShowing(e, addDays(day, 1), 370) !== null;
 
 /** The event with its repeats ended after `today` (its showings up to today stay), or unchanged when none are left. */
 export function stopRepeating(e: CalEvent, today: string): CalEvent {
@@ -987,6 +1099,9 @@ export interface ImportReport {
   /** Added, but with a start in a time zone neither this computer nor the file describes: shown at the time written, as
    *  this computer's time. Absent when none. */
   zoneUnknown?: number;
+  /** Added, but with a repeat rule this calendar cannot show (by week number, say): shown on its first day only.
+   *  Absent when none. */
+  firstDayOnly?: number;
 }
 
 /**
@@ -1005,6 +1120,7 @@ export function importEvents(existing: CalEvent[], text: string): { list: CalEve
   let already = 0;
   let cancelled = 0;
   let zoneUnknown = 0;
+  let firstDayOnly = 0;
   for (const e of read.events) {
     // A cancelled showing of a repeat (it has a RECURRENCE-ID) is part of the repeat: it keeps that day empty.
     if (e.cancelled && !e.uid.includes('#')) {
@@ -1018,6 +1134,7 @@ export function importEvents(existing: CalEvent[], text: string): { list: CalEve
     have.add(e.uid);
     if (e.keep) e.keep = { ...e.keep, calendar: zones };
     if (read.zoneLost.has(e)) zoneUnknown++;
+    if (e.repeat === 'none' && e.keep?.rule.length) firstDayOnly++;
     list.push(e);
     added++;
   }
@@ -1030,7 +1147,10 @@ export function importEvents(existing: CalEvent[], text: string): { list: CalEve
     const [one, many] = kinds[kind] ?? ['other item', 'other items'];
     leftOut.push({ why: `${count === 1 ? `it is a ${one}` : `they are ${many}`}, not calendar events`, count });
   }
-  return { list, report: zoneUnknown ? { added, already, leftOut, zoneUnknown } : { added, already, leftOut } };
+  const report: ImportReport = { added, already, leftOut };
+  if (zoneUnknown) report.zoneUnknown = zoneUnknown;
+  if (firstDayOnly) report.firstDayOnly = firstDayOnly;
+  return { list, report };
 }
 
 /** How many of each part besides events and time zones a calendar file holds at its top level (to-dos and the like). */
@@ -1056,6 +1176,10 @@ export function importSummary(r: ImportReport): string[] {
   if (r.zoneUnknown) {
     const one = r.zoneUnknown === 1;
     out.push(`${n(r.zoneUnknown, 'event')} ${one ? 'names' : 'name'} a time zone this calendar does not know, so ${one ? 'its time is' : 'their times are'} shown as written, in your own time zone. Check ${one ? 'it' : 'them'} against the calendar ${one ? 'it' : 'they'} came from.`);
+  }
+  if (r.firstDayOnly) {
+    const one = r.firstDayOnly === 1;
+    out.push(`${n(r.firstDayOnly, 'event')} ${one ? 'repeats' : 'repeat'} in a way this calendar cannot show, so ${one ? 'it is' : 'they are'} shown on ${one ? 'its' : 'their'} first day only. The repeat is kept in the file.`);
   }
   return out;
 }
