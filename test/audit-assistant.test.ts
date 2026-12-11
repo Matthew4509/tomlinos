@@ -184,13 +184,13 @@ test('AST-P1-5: an answer about role-play games or staying "in character" keeps 
   assert.equal(inHerOwnWords(answer), answer);
 });
 
-test('AST-P1-6: a song with a repeated chorus is not cut after the first chorus', { todo: 'P1' }, () => {
+test('AST-P1-6: a song with a repeated chorus is not cut after the first chorus', () => {
   const chorus = 'Oh the rain comes down on the rice fields tonight\nand we dance in the yard till the morning light';
   const song = `Verse one about the farm and the mango tree\n\n${chorus}\n\nVerse two about the jeepney into town\n\n${chorus}\n\nEnd`;
   assert.equal(repeatCut(song), null, 'cut, and generation interrupted, at the second chorus');
 });
 
-test('AST-P1-7: one huge message is cut to what the built-in model reads, not sent whole', { todo: 'P1' }, () => {
+test('AST-P1-7: one huge message is cut to what the built-in model reads, not sent whole', () => {
   const huge = 'word '.repeat(200_000);
   const kept = recentTurns([{ role: 'user', content: huge }]);
   assert.ok(kept[0].content.length <= 9000, `sent ${kept[0].content.length} letters to a model that reads about 12,000`);

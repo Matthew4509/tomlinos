@@ -7,7 +7,7 @@
 // The model is small, so what it reads is kept short, and the character carries a few example exchanges: small models
 // copy examples better than they follow rules.
 import type { FileSystem } from '../../fs/fs.ts';
-import { jobPrompt, type ChatTurn } from './engine.ts';
+import { fitText, jobPrompt, type ChatTurn } from './engine.ts';
 import { changeFile } from '../../shell/jsonfile.ts';
 
 export const PERSONA_FOLDER = '/System/AI';
@@ -248,7 +248,8 @@ export function recentTurns<T extends { content: string }>(turns: T[], maxChars 
   for (let i = turns.length - 1; i >= 0; i--) {
     used += turns[i].content.length;
     if (used > maxChars && out.length) break;
-    out.unshift(turns[i]);
+    // The newest turn alone over the limit is cut to it, not sent whole to a model that cannot read it all.
+    out.unshift(used > maxChars ? { ...turns[i], content: fitText(turns[i].content, maxChars).text } : turns[i]);
   }
   return out;
 }
