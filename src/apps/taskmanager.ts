@@ -98,19 +98,31 @@ export const taskManagerApp: AppDef = {
     // End task closes the window the same way its Close button does, so unsaved work is asked about. A window whose
     // close is still waiting (its question is open, or its own close check never answers) can be ended by force: the
     // second End task offers that, and says unsaved changes are lost.
+    // When this window's End task last started a close, and the windows whose "End it now?" question is open: a held
+    // Delete key (key repeat) or a quick double press must not stack questions on top of the window's own one.
+    const endStarted = new Map<Win["id"], number>();
+    const forceAsked = new Set<Win["id"]>();
     const endTask = async (w: Win) => {
       if (w.closing) {
-        const force = await shell.dialogs.confirm({
-          title: 'End task',
-          text: `“${w.title}” has not finished closing. End it now? Any changes not saved in it are lost.`,
-          ok: 'End now',
-          danger: true,
-        });
-        if (force) shell.windows.forceClose(w);
+        if (forceAsked.has(w.id) || Date.now() - (endStarted.get(w.id) ?? 0) < 1500) return;
+        forceAsked.add(w.id);
+        try {
+          const force = await shell.dialogs.confirm({
+            title: 'End task',
+            text: `“${w.title}” has not finished closing. End it now? Any changes not saved in it are lost.`,
+            ok: 'End now',
+            danger: true,
+          });
+          if (force) shell.windows.forceClose(w);
+        } finally {
+          forceAsked.delete(w.id);
+        }
         paintApps();
         return;
       }
+      endStarted.set(w.id, Date.now());
       await shell.windows.close(w);
+      endStarted.delete(w.id);
       paintApps();
     };
     // Right-click (or the menu key) on a row: the same things the buttons and the window's own menu do.
