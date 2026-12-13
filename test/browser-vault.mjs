@@ -151,6 +151,45 @@ await step('a reload opens the files without asking (the key kept in this browse
   eq(await readSecret(), SECRET, 'the file');
 });
 
+/** Everything this page's origin keeps in the browser: web storage, every IndexedDB database and its values, the caches. */
+const browserKept = () => page.evaluate(async () => {
+  const out = { local: Object.keys(localStorage), session: Object.keys(sessionStorage), dbs: {}, caches: await caches.keys() };
+  for (const { name } of await indexedDB.databases()) {
+    out.dbs[name] = await new Promise(resolve => {
+      const req = indexedDB.open(name);
+      req.onsuccess = () => {
+        const db = req.result;
+        const rows = [];
+        const stores = [...db.objectStoreNames];
+        if (!stores.length) return resolve(rows);
+        const tx = db.transaction(stores);
+        for (const st of stores) {
+          const c = tx.objectStore(st).openCursor();
+          c.onsuccess = () => {
+            const cur = c.result;
+            if (!cur) return;
+            const v = cur.value;
+            rows.push({ store: st, key: String(cur.key), kind: v instanceof CryptoKey ? `CryptoKey ${v.algorithm.name} extractable=${v.extractable}` : typeof v });
+            cur.continue();
+          };
+        }
+        tx.oncomplete = () => resolve(rows);
+      };
+      req.onerror = () => resolve('unreadable');
+    });
+  }
+  return out;
+});
+
+await step('H3.6 while locked: no web storage; the only key this browser holds is the file key, and it cannot be read out', async () => {
+  await page.evaluate(() => fetch('api/auth.php?op=lock', { method: 'POST', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json' }, body: '{}' }));
+  const kept = await browserKept();
+  eq([kept.local, kept.session], [[], []], 'web storage while locked');
+  const keys = Object.values(kept.dbs).flat().filter(r => typeof r === 'object' && /CryptoKey/.test(r.kind));
+  ok(keys.length <= 1 && keys.every(r => /extractable=false/.test(r.kind)), 'keys kept while locked: ' + JSON.stringify(kept.dbs));
+  await page.evaluate(p => fetch('api/auth.php?op=unlock', { method: 'POST', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ password: p }) }), pass);
+});
+
 await step('a locked screen hands out no wrapped key; a reload while locked, then the password, opens the files', async () => {
   const auth = op => page.evaluate(op => fetch(`api/auth.php?op=${op}`, {
     method: op === 'status' ? 'GET' : 'POST', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json' }, body: op === 'status' ? undefined : '{}',
@@ -177,6 +216,10 @@ await step('signing out forgets the kept key; signing in again opens the files w
     req.onerror = () => r(-1);
   }));
   eq(kept, 0, 'keys kept after signing out');
+  const all = await browserKept();
+  const anyKey = JSON.stringify(all).match(/CryptoKey[^"]*/g) ?? [];
+  eq([all.local, all.session, anyKey], [[], [], []], 'H3.6 web storage and keys anywhere in IndexedDB after signing out');
+  console.log('       kept after signing out: ' + JSON.stringify(all));
   await signIn(pass);
   await desktop();
   eq(await readSecret(), SECRET, 'the file');

@@ -61,7 +61,10 @@ for suite in ${SUITES:-$DEFAULT_SUITES}; do
   # (test/fake-anthropic.mjs) the same way: nothing leaves this computer.
   # The Assistant audit also has a stand-in for OpenRouter (its own, on 3192). The Calendar suite has a stand-in calendar
   # site on 3894, the one address on this computer calendar links may be fetched from in this run.
-  DESKTOP_ICAL_ALLOW_HOSTS=127.0.0.1:3894 DESKTOP_MAIL_ALLOW_HOSTS=127.0.0.1:3143,127.0.0.1:3587,127.0.0.1:3443,127.0.0.1:3887 DESKTOP_MAIL_ALLOW_PLAIN=1 DESKTOP_AI_TEST_URL=http://127.0.0.1:3190 DESKTOP_OR_TEST_URL=http://127.0.0.1:3192 DESKTOP_MODELS_TEST_URL=http://127.0.0.1:3191 DESKTOP_MODELS_TEST_PINS="$DATA-pins.json" DESKTOP_MODELS_DIR="$DATA-models" DESKTOP_TOMLIN_LINK=1 DESKTOP_DATA_DIR="$DATA" "$PHP" $PHP_FLAGS -d post_max_size=300M -d upload_max_filesize=300M -S "127.0.0.1:$PORT" -t out server/dev-router.php >/dev/null 2>&1 &
+  # The Tomlin link is switched on for every suite but tomlin-off, which checks the window with it off.
+  LINK=1
+  [ "$suite" = tomlin-off ] && LINK=0
+  DESKTOP_ICAL_ALLOW_HOSTS=127.0.0.1:3894 DESKTOP_MAIL_ALLOW_HOSTS=127.0.0.1:3143,127.0.0.1:3587,127.0.0.1:3443,127.0.0.1:3887 DESKTOP_MAIL_ALLOW_PLAIN=1 DESKTOP_AI_TEST_URL=http://127.0.0.1:3190 DESKTOP_OR_TEST_URL=http://127.0.0.1:3192 DESKTOP_MODELS_TEST_URL=http://127.0.0.1:3191 DESKTOP_MODELS_TEST_PINS="$DATA-pins.json" DESKTOP_MODELS_DIR="$DATA-models" DESKTOP_TOMLIN_LINK=$LINK DESKTOP_DATA_DIR="$DATA" "$PHP" $PHP_FLAGS -d post_max_size=300M -d upload_max_filesize=300M -S "127.0.0.1:$PORT" -t out server/dev-router.php >/dev/null 2>&1 &
   server=$!
   sleep 1
   case $suite in
@@ -75,7 +78,7 @@ for suite in ${SUITES:-$DEFAULT_SUITES}; do
     audit-assistant) script=test/browser-audit-assistant.mjs; extra=(3190 3192 "$DATA") ;;
     audit-reader|audit-taskmanager) script=test/browser-$suite.mjs; extra=("$DATA") ;;
     # The home PC link reads the server's disk to check the link's keys are sealed there.
-    tomlin) script=test/browser-tomlin.mjs; extra=("$DATA") ;;
+    tomlin|tomlin-off|vault-state) script=test/browser-$suite.mjs; extra=("$DATA") ;;
     # The AI models audit needs the server's models folder and starts the Hugging Face stand-in itself on 3191.
     audit-aimodels) script=test/browser-audit-aimodels.mjs; extra=("$DATA-models" 3191) ;;
     *) script=test/browser-$suite.mjs; extra=() ;;

@@ -75,7 +75,9 @@ desktop: they are saved on your server.
   by the desktop's owner account or by anyone who copies the data folder. The server still sees how many stored records
   you have, their sizes and when they changed, and, for chat, who talks to whom and when. Lose both the password and the
   recovery key and the files cannot be recovered. This protects data at rest: whoever controls the server could change its
-  code to capture a password as it is typed, so run TOMLIN OS on a server you control or trust.
+  code to capture a password as it is typed, so run TOMLIN OS on a server you control or trust. It also does not notice
+  an older copy of your files put back on the server (from a backup, say): they open as they were then, with no warning.
+  Nobody can read them or make up new ones that way.
 - Chat is end to end only when everyone in a conversation has file encryption on (the app says which). Mail
   passwords and the chat key are stored as plain files unless file encryption is on. The owner account can reset
   other people's passwords, which opens their files unless those files are encrypted. A reset does not open encrypted

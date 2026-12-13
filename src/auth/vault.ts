@@ -11,6 +11,9 @@
 // A record is stored as MAGIC, a 12-byte nonce, then the ciphertext (records sealed by earlier versions start with
 // OLD_MAGIC, and still open); the record's own key is the additional data, so a
 // record moved to another key on the server fails to open instead of showing the wrong file.
+// Known limit: the seal does not say how old a record is, so an older genuine copy put back on the server (a folder
+// list, or a folder list with its files, from a backup) opens as if it were current; a whole earlier copy cannot be told
+// apart either. Nothing can be read or made up that way. test/harden-vault.test.ts H3.3 shows it.
 import { base32Decode, base32Encode } from '../core/totp.ts';
 
 export type VaultState = 'off' | 'migrating-on' | 'on' | 'migrating-off';

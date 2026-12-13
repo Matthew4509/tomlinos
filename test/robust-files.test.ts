@@ -19,7 +19,12 @@ import { tempDir } from './tmp.ts';
 
 const root = join(import.meta.dirname, '..');
 // ROBUST_PORTS="3762,3763,3764": other ports, when another run holds these.
-const PORTS = process.env.ROBUST_PORTS ? process.env.ROBUST_PORTS.split(',').map(Number) : [3092, 3094, 3097];
+// ROBUST_TABS=5: more tabs (each with its own server; the ports past the first three are 3781 and up), and
+// ROBUST_STEPS=3: each tab does three times the work. Both default to the everyday run (3 tabs, 1x).
+const TABS = Math.max(3, Number(process.env.ROBUST_TABS ?? 3));
+const STEPS = Math.max(1, Number(process.env.ROBUST_STEPS ?? 1));
+const PORTS = process.env.ROBUST_PORTS ? process.env.ROBUST_PORTS.split(',').map(Number) : [3092, 3094, 3097, ...Array.from({ length: TABS - 3 }, (_, i) => 3781 + i)];
+const ALL = Array.from({ length: TABS }, (_, i) => i);
 const BASES = PORTS.map(p => `http://127.0.0.1:${p}`);
 const PASS = 'harbour-quarry-lantern-38';
 const ROUNDS = 100_000;
@@ -187,16 +192,16 @@ function assertWhole(a: { missing: string[]; unreached: string[]; bad: string[] 
 }
 
 test('three tabs doing random file work at once, files not encrypted: nothing lost, nothing stray, every file whole', { skip: !hasPhp && 'no PHP', timeout: 600000 }, async () => {
-  const tabs = [0, 1, 2].map(tab);
+  const tabs = ALL.map(tab);
   await tabs[0].fs.ensureFolder('/Documents/F1/G');
   await tabs[0].fs.ensureFolder('/Documents/F2');
   const stats: Record<string, number> = {};
-  const faults = (await Promise.all(tabs.map((t, i) => work(t, SEED + 1000 + i, 120, stats)))).flat();
+  const faults = (await Promise.all(tabs.map((t, i) => work(t, SEED + 1000 + i, 120 * STEPS, stats)))).flat();
   assert.deepEqual(faults, [], 'no faults, only refusals a person would see');
   const a = await audit(tabs[0]);
   assertWhole(a, serverCheck(), 'plain');
   console.log(`      ${stats.done} done, ${stats.refused ?? 0} refused (name taken, gone, or changed elsewhere); ${a.files} files at the end`);
-  assert.ok(stats.done > 360 * 0.4, `a good share went through (${stats.done} of 360; random work on files that may not be there gets refused)`);
+  assert.ok(stats.done > TABS * 120 * STEPS * 0.4, `a good share went through (${stats.done} of ${TABS * 120 * STEPS}; random work on files that may not be there gets refused)`);
 });
 
 let key: CryptoKey;
@@ -206,7 +211,7 @@ test('the same with encryption on: every record on the server is sealed, and eve
   const parts = await recoveryParts(newRecoveryKey());
   const on = await auth('vault', { state: 'migrating-on', password: PASS, ...(await wrapWithPassword(key, PASS, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth });
   assert.equal(on.status, 200, JSON.stringify(on));
-  const tabs = [0, 1, 2].map(tab);
+  const tabs = ALL.map(tab);
   for (const t of tabs) {
     t.store.state = 'migrating-on';
     t.store.fileKey = key;
@@ -215,7 +220,7 @@ test('the same with encryption on: every record on the server is sealed, and eve
   assert.equal((await auth('vault', { state: 'on' })).status, 200);
   for (const t of tabs) t.store.state = 'on';
   const stats: Record<string, number> = {};
-  const faults = (await Promise.all(tabs.map((t, i) => work(t, SEED + 2000 + i, 120, stats)))).flat();
+  const faults = (await Promise.all(tabs.map((t, i) => work(t, SEED + 2000 + i, 120 * STEPS, stats)))).flat();
   assert.deepEqual(faults, []);
   const a = await audit(tabs[1]);
   assertWhole(a, serverCheck(), 'encrypted');
@@ -225,7 +230,7 @@ test('the same with encryption on: every record on the server is sealed, and eve
 });
 
 test('encryption switched off and back on while two other tabs keep working: no plain file is left, and nothing is lost', { skip: !hasPhp && 'no PHP', timeout: 900000 }, async () => {
-  const tabs = [0, 1, 2].map(tab);
+  const tabs = ALL.map(tab);
   for (const t of tabs) {
     t.store.state = 'on';
     t.store.fileKey = key;
@@ -264,7 +269,7 @@ test('encryption switched off and back on while two other tabs keep working: no 
       assert.ok(pass < 8, 'kept finding files in the old kind');
     }
   };
-  const busy = Promise.all([work(tabs[1], SEED + 3001, 160, stats, catchUp), work(tabs[2], SEED + 3002, 160, stats, catchUp)]);
+  const busy = Promise.all(tabs.slice(1).map((t, i) => work(t, SEED + 3001 + i, 160 * STEPS, stats, catchUp)));
   await new Promise(r => setTimeout(r, 1500));
   await switchTo('off');
   const plainNow = onDisk();
