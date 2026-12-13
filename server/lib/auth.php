@@ -810,9 +810,23 @@ function auth_throttle_clear(string $dataDir, string $name): void
 
 function auth_history_add(string $dataDir, string $userId, string $event): void
 {
+    auth_history_write($dataDir, auth_dir($dataDir) . '/history/' . $userId . '.json', $event);
+}
+
+/**
+ * A refusal for a name that does not exist does the same file work as one for a name that does (the same lock, a
+ * history file read and written again), so the time taken does not tell which names exist. The file is never shown to
+ * anyone, is kept to the same short length as a person's history, and its name cannot be a person's id (16 hex digits).
+ */
+function auth_history_unknown(string $dataDir, string $event): void
+{
+    auth_history_write($dataDir, auth_dir($dataDir) . '/history/unknown-names.json', $event);
+}
+
+function auth_history_write(string $dataDir, string $path, string $event): void
+{
     // Under the lock: two sign-ins at the same moment must not each drop the other's line.
-    auth_locked($dataDir, static function () use ($dataDir, $userId, $event): void {
-        $path = auth_dir($dataDir) . '/history/' . $userId . '.json';
+    auth_locked($dataDir, static function () use ($path, $event): void {
         $list = auth_read_mendable($path, []);
         $row = ['at' => time(), 'event' => $event, 'ip' => (string) ($_SERVER['REMOTE_ADDR'] ?? ''), 'agent' => substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 200)];
         $last = $list[0] ?? null;

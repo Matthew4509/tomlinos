@@ -246,8 +246,12 @@ try {
                     // Not charged above: counted now.
                     auth_throttle_fail($dataDir, $ip, $name);
                 }
+                $event = $linked ? 'Wrong password (unlock link)' : 'Wrong password';
                 if ($user) {
-                    auth_history_add($dataDir, $user['id'], $linked ? 'Wrong password (unlock link)' : 'Wrong password');
+                    auth_history_add($dataDir, $user['id'], $event);
+                } else {
+                    // The same file work for a name that does not exist, so the time taken does not tell which names do.
+                    auth_history_unknown($dataDir, $event);
                 }
                 api_fail(401, 'That user name and password do not match. Check both and try again.');
             }
@@ -709,7 +713,9 @@ try {
             }
             $user = auth_find_user(auth_users($dataDir), $name);
             $proof = body_str($body, 'rkAuth');
-            $ok = $user && !empty($user['rkey']) && preg_match('/^[0-9a-f]{64}$/', $proof) && hash_equals($user['rkey'], auth_rkey_hash($dataDir, $proof));
+            // The key is hashed whether the name exists or not, so the time taken does not tell which.
+            $proofHash = preg_match('/^[0-9a-f]{64}$/', $proof) ? auth_rkey_hash($dataDir, $proof) : '';
+            $ok = $user && !empty($user['rkey']) && $proofHash !== '' && hash_equals($user['rkey'], $proofHash);
             // The code is checked here but used up only when the new password is set (recover-finish), so a new
             // password refused there can be tried again with the same key and code.
             $codeProof = [];
@@ -720,8 +726,11 @@ try {
             // As at sign-in: a switched-off account answers exactly like a name that does not exist, key right or not.
             $off = $user && !empty($user['disabled']);
             if (!$ok || $off) {
+                $event = $off ? '"Forgot your password?" refused (account switched off)' : 'Wrong recovery key or code at "Forgot your password?"';
                 if ($user) {
-                    auth_history_add($dataDir, $user['id'], $off ? '"Forgot your password?" refused (account switched off)' : 'Wrong recovery key or code at "Forgot your password?"');
+                    auth_history_add($dataDir, $user['id'], $event);
+                } else {
+                    auth_history_unknown($dataDir, $event);
                 }
                 api_fail(401, 'Those do not match. Check the user name and the recovery key (and, if you use two-step sign-in, the code). If you have lost the recovery key, ask the owner of this desktop to set you a new password.');
             }
