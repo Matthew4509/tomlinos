@@ -17,6 +17,16 @@ function api_config(): array
     return $config;
 }
 
+/**
+ * An on/off setting of config.php read the way people write it: on only for true, 1, '1', 'true', 'on' or 'yes' (any
+ * case, spaces around ignored). Everything else is off, 'false', 'off' and 'no' included: read as PHP reads any text,
+ * those would count as on.
+ */
+function config_on(array $config, string $key): bool
+{
+    return filter_var($config[$key] ?? false, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === true;
+}
+
 function api_headers(): void
 {
     // PHP announces its version unless the host turns expose_php off (a .user.ini cannot); the app removes it itself.
@@ -105,7 +115,7 @@ function api_guard(bool $updating = false, bool $page = true): void
             api_fail(503, 'TOMLIN OS is installing an update. Try again in a minute; nothing you had open was lost.');
         }
     }
-    if (!api_is_local() && empty($config['allow_remote'])) {
+    if (!api_is_local() && !config_on($config, 'allow_remote')) {
         api_fail(403, 'This desktop only answers the computer it runs on. To reach it from elsewhere, the owner turns on allow_remote in tomlinos/config.php.');
     }
     // On this computer, only this computer's own names: another site whose name was pointed at 127.0.0.1 (DNS

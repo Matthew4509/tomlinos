@@ -67,7 +67,7 @@ line($web === false || $models === false || !str_starts_with($models . DIRECTORY
 line($web === false || !is_dir("$web/models"), 'No AI model files left in public_html/models', 'Move public_html/models into tomlinos/ (or delete it): anyone can download files there without signing in.');
 // System update writes both folders (and keeps its backup in tomlinos/update/).
 line($web === false || (is_writable($web) && is_writable($root)), 'PHP may write to public_html and tomlinos (System update)', 'Give both folders write permission for your cPanel user, or update by unzipping a new release in cPanel.');
-line(!empty($config['allow_remote']), 'allow_remote is on (the desktop answers visitors)', 'Leave it off until the security pass is done; then set it in tomlinos/config.php, HTTPS only.');
+line(filter_var($config['allow_remote'] ?? false, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === true, 'allow_remote is on (the desktop answers visitors)', 'Leave it off until the security pass is done; then set it in tomlinos/config.php, HTTPS only.');
 
 echo $ok ? "\nAll good.\n" : "\nFix the lines marked FIX, then run this again.\n";
 exit($ok ? 0 : 1);

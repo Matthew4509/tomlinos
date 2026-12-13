@@ -17,10 +17,12 @@ return [
 
     // false: only this computer can reach the desktop. Sign-in, two-step codes and the server-held lock now exist, but
     // the security pass has not been run yet; turn this on for a live host only after it, and only over HTTPS.
+    // On only for true, 1, '1', 'true', 'on' or 'yes' (any case); anything else, 'false', 'off' and 'no' included, is off.
     'allow_remote' => false,
 
     // The link to TOMLIN on a home PC ("Tomlin - connect to local LLM network", api/tomlin.php). Off until it is ready:
-    // while off, every call to its door is refused (503) and nothing is kept. The tests switch it on with
+    // while off, every call to its door is refused (503) and nothing is kept. On only for true, 1, '1', 'true', 'on' or
+    // 'yes' (any case); anything else, 'false', 'off' and 'no' included, is off. The tests switch it on with
     // DESKTOP_TOMLIN_LINK=1.
     'tomlin_link' => getenv('DESKTOP_TOMLIN_LINK') === '1',
 

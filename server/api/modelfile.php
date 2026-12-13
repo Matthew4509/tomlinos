@@ -13,7 +13,7 @@ require __DIR__ . '/../lib/models.php';
 api_headers();
 $config = api_config();
 // The checks of api_guard() less the desktop's own header, which the AI library cannot add to the requests it makes.
-if (!api_is_local() && empty($config['allow_remote'])) {
+if (!api_is_local() && !config_on($config, 'allow_remote')) {
     api_fail(403, 'This desktop only answers the computer it runs on.');
 }
 if (!api_is_local() && !api_https()) {
