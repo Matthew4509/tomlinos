@@ -61,7 +61,7 @@ const poll = (token: string) => home('poll', { v: 1, token, name: 'Workshop PC',
 before(async () => {
   if (noPhp) return;
   await portFree(PORT);
-  php = spawn(PHP, ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data }, stdio: 'ignore' });
+  php = spawn(PHP, ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_TOMLIN_LINK: '1' }, stdio: 'ignore' });
   let up = false;
   for (let i = 0; i < 50 && !up; i++) {
     try {
@@ -99,7 +99,7 @@ async function heldPoll(token: string, wait: number): Promise<{ status: number; 
 
 test('a held poll: a request reaches the home PC the moment it is asked, not at its next look', { skip: noPhp }, async () => {
   await portFree(3773);
-  held = spawn(PHP, ['-S', '127.0.0.1:3773', '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_TOMLIN_HOLD: '20' }, stdio: 'ignore' });
+  held = spawn(PHP, ['-S', '127.0.0.1:3773', '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_TOMLIN_LINK: '1', DESKTOP_TOMLIN_HOLD: '20' }, stdio: 'ignore' });
   for (let i = 0; i < 50; i++) {
     try {
       await fetch(`${HELD}/storage.json`);

@@ -76,7 +76,7 @@ async function linked(guard: 'pin' | 'password' | 'none' = 'pin', secret = PIN):
 before(async () => {
   if (noPhp) return;
   await portFree(PORT);
-  php = spawn(PHP, ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data }, stdio: 'ignore' });
+  php = spawn(PHP, ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_TOMLIN_LINK: '1' }, stdio: 'ignore' });
   let up = false;
   for (let i = 0; i < 50 && !up; i++) {
     try {

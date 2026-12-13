@@ -61,7 +61,7 @@ export interface ChatTurn {
 /**
  * Something the person is told as it is. `code`: 'pin' (the app must be opened again: hello, then unlock), 'unchecked' (the server's list of links was not
  * a list: nothing was changed), 'paused'
- * (too many wrong tries: only the home PC can allow remote use again), 'silent' (the home PC did not answer), 'removed' (the link is gone).
+ * (too many wrong tries: only the home PC can allow remote use again), 'silent' (the home PC did not answer), 'removed' (the link is gone), 'off' (the server has the link switched off: nothing was changed).
  */
 export class HomeSaid extends Error {
   readonly code: string;
@@ -76,6 +76,7 @@ export const NO_MODEL = 'No model is loaded on the home PC. Connect one in TOMLI
 const REMOVED = 'The home PC removed this link (or it was removed on another device), so its keys were deleted here too. Connect again to make a new one.';
 const NOT_CHECKED = 'The desktop\'s server could not check the link just now. Nothing was changed here. Try again in a moment.';
 const NOT_THE_DOOR = 'The desktop\'s server answered with something that is not the link\'s own answer (a web host\'s page, perhaps), so nothing was changed. Try again in a moment.';
+const OFF = 'The link to a home PC is switched off on this desktop\'s server. The owner can switch it on in its config.php (tomlin_link).';
 const CODE_RAN_OUT = 'The codes ran out before the two were linked. A code lasts 10 minutes and works once: start again with new codes at both ends.';
 
 export interface LinkOptions {
@@ -182,7 +183,12 @@ export class HomeLink {
       const t = setTimeout(() => fail(Object.assign(new Error(UNREACHED), { status: 0, data: {} })), this.o.callMs);
       door(op, body).then(
         r => { clearTimeout(t); done(r); },
-        e => { clearTimeout(t); fail(e); },
+        e => {
+          clearTimeout(t);
+          // The server has the link switched off (config.php): said as it is, not retried, and no keys are touched.
+          const data = (e as { data?: { off?: unknown; error?: unknown } })?.data;
+          fail(statusOf(e) === 503 && data?.off === true ? new HomeSaid(OFF, 'off') : e);
+        },
       );
     });
   }

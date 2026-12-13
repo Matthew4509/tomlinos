@@ -58,6 +58,11 @@ $fromBrowser = in_array($op, TOMLIN_BROWSER_OPS, true);
 api_guard(false, $fromBrowser || !in_array($op, TOMLIN_HOME_OPS, true));
 
 $config = api_config();
+// Switched off unless config.php says 'tomlin_link' => true: the door answers nothing else and keeps nothing. 503, so
+// neither end takes it for a removed link (401) or a code that ran out (404) and drops its keys.
+if (empty($config['tomlin_link'])) {
+    api_fail(503, 'The link to a home PC is switched off on this server.', ['off' => true, 'next' => 3600]);
+}
 $root = rtrim((string) $config['data_dir'], '/\\');
 
 function tomlin_dir(string $root): string

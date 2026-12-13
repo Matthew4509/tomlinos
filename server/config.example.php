@@ -19,6 +19,11 @@ return [
     // the security pass has not been run yet; turn this on for a live host only after it, and only over HTTPS.
     'allow_remote' => false,
 
+    // The link to TOMLIN on a home PC ("Tomlin - connect to local LLM network", api/tomlin.php). Off until it is ready:
+    // while off, every call to its door is refused (503) and nothing is kept. The tests switch it on with
+    // DESKTOP_TOMLIN_LINK=1.
+    'tomlin_link' => getenv('DESKTOP_TOMLIN_LINK') === '1',
+
     // The name shown in authenticator apps next to the six-digit codes.
     'site_name' => 'TOMLIN OS',
 
