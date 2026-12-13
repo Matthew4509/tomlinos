@@ -5,7 +5,7 @@ import { Bus } from '../core/bus.ts';
 import type { EncryptedStore } from '../store/encrypted-store.ts';
 import { AuthFailure, type AuthApi, type PublicUser, type WrapBody } from './api.ts';
 import {
-  forgetKeys, keepKey, lockDown, newFileKey, newRecoveryKey, recoveryParts, restoreKey, unwrapWithPassword, unwrapWithRecovery,
+  forgetKeyOf, forgetKeys, keepKey, lockDown, markTurningOff, newFileKey, newRecoveryKey, recoveryParts, restoreKey, turningOffHere, unwrapWithPassword, unwrapWithRecovery,
   wrapWithPassword, wrapWithRecovery, type VaultKeys,
 } from './vault.ts';
 
@@ -55,10 +55,16 @@ export class FilesVault {
     await keepKey(this.user().id, daily);
   }
 
+  /** Whether this browser still holds this person's file key (kept when their files were last opened here). */
+  async keptHere(): Promise<boolean> {
+    return (await restoreKey(this.user().id)) !== null;
+  }
+
   /** Opens the files without asking: with the password just typed, or the key this browser kept. */
   async openQuietly(password?: string): Promise<boolean> {
     if (!this.keys) {
-      await forgetKeys();
+      // Only this person's key: the note that they turned encryption off in this browser stays for other tabs.
+      await forgetKeyOf(this.user().id);
       return true;
     }
     if (password && !this.keys.stale) {
@@ -139,6 +145,8 @@ export class FilesVault {
       await forgetKeys();
       throw error;
     }
+    // Encrypting again: a turn-off made here earlier is over, so a later one said by the server alone is asked about.
+    await markTurningOff(this.user().id, false);
     this.setUser(r.user);
     this.apply(r.vaultKeys);
     return recovery;
@@ -146,9 +154,22 @@ export class FilesVault {
 
   async turnOff(password: string, code: string): Promise<void> {
     if (!this.open) throw new Error('Open your files first (sign in again with your password).');
-    const r = await this.api.vault('migrating-off', { password, code });
+    // Noted BEFORE the server is told, so another tab that catches up the moment after finds the note already there.
+    await markTurningOff(this.user().id, true);
+    let r: { user: PublicUser; vaultKeys: VaultKeys | null };
+    try {
+      r = await this.api.vault('migrating-off', { password, code });
+    } catch (error) {
+      await markTurningOff(this.user().id, false);
+      throw error;
+    }
     this.setUser(r.user);
     this.apply(r.vaultKeys);
+  }
+
+  /** Whether turning encryption off was started in this browser, with the password (not only said by the server). */
+  turningOffHere(): Promise<boolean> {
+    return turningOffHere(this.user().id);
   }
 
   /** Part-way through turning encryption off, the person decides to keep it: back to encrypting, with the same key. */
@@ -156,6 +177,7 @@ export class FilesVault {
     if (this.keys?.state !== 'migrating-off') return;
     if (!this.open) throw new Error('Open your files first (sign in again with your password).');
     const r = await this.api.vault('migrating-on', { password, code });
+    await markTurningOff(this.user().id, false);
     this.setUser(r.user);
     this.apply(r.vaultKeys);
   }
@@ -179,7 +201,11 @@ export class FilesVault {
     }
     this.setUser(r.user);
     this.apply(r.vaultKeys);
-    if (target === 'off') await forgetKeys();
+    if (target === 'off') {
+      // Only the key goes: the note that the turn-off was made here stays (until sign-out or encrypting again), so
+      // another tab of this browser that catches up to "off", at any moment, carries on without asking.
+      await forgetKeyOf(this.user().id);
+    }
   }
 
   /** Runs finish() once (a second call joins the first), reporting progress to anyone listening. */

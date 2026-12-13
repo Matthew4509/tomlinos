@@ -6,7 +6,7 @@
 import { AuthApi, type AuthStatus, type PublicUser } from './auth/api.ts';
 import { forgetMemoryPasswords } from './apps/mail/account.ts';
 import { FilesVault } from './auth/files.ts';
-import { chooseEncryption, openFilesScreen, showRecoveryKey, signIn, unlockFirst } from './auth/gate.ts';
+import { chooseEncryption, confirmDecryptScreen, encryptionOffScreen, openFilesScreen, showRecoveryKey, signIn, unlockFirst } from './auth/gate.ts';
 import { forgetKeys, lockPending, markLockPending, markSignOutPending, signOutPending } from './auth/vault.ts';
 import { h } from './core/dom.ts';
 import { fitAboveKeyboard } from './core/keyboard.ts';
@@ -128,6 +128,40 @@ async function boot(root: HTMLElement): Promise<void> {
       firstRunNote = `Your files could not be set up just now (${error instanceof Error ? error.message : 'unknown error'}), so they are not encrypted yet. Go to My account > Your files to encrypt them, and Sign-in options for a recovery key.`;
     }
   }
+  const leave = async () => {
+    await api.logout().catch(() => markSignOutPending(true));
+    await forgetKeys();
+    location.reload();
+  };
+  /**
+   * After the page has taken the server's latest word on encryption (signing in again here, or catching up): a move
+   * away from encrypted that this page did not make is asked about before anything carries on, since that word is only
+   * the server's people file. False when the person signed out (the page is then reloading).
+   */
+  const vetted = async (was: string, password?: string): Promise<boolean> => {
+    // From encrypted straight to off (a turn-off this page never saw start): asked, unless it was started in this browser.
+    if ((was === 'on' || was === 'migrating-on') && !files.keys && !(await files.turningOffHere())) {
+      if ((await encryptionOffScreen(root, user)) === 'continue') return true;
+      await leave();
+      return false;
+    }
+    if (was !== 'migrating-off' && files.keys?.state === 'migrating-off' && files.open && !(await files.turningOffHere())) {
+      const how = await confirmDecryptScreen(root, files, user, password, false);
+      if (how === 'signout') {
+        await leave();
+        return false;
+      }
+      if (how === 'keep') void files.move().catch(() => undefined);
+    }
+    return true;
+  };
+  // The encryption state is only the server's word, kept in its people file beside the sealed files. "Off" while this
+  // browser still holds the person's file key is asked about first: turned off elsewhere it is expected, but set by hand
+  // it would have every new save stored readable.
+  if (!files.keys && (await files.keptHere()) && (await encryptionOffScreen(root, user)) === 'signout') {
+    await leave();
+    return;
+  }
   // Opened with the recovery key after a reset by the owner: anything started under the password that was set for
   // this person (decrypting their files, say) is theirs to confirm first, not to carry on quietly.
   let reopened = false;
@@ -135,12 +169,17 @@ async function boot(root: HTMLElement): Promise<void> {
     const wasStale = !!files.keys?.stale;
     const how = await openFilesScreen(root, files, user, status.password);
     if (how === 'signout') {
-      await api.logout().catch(() => markSignOutPending(true));
-      await forgetKeys();
-      location.reload();
+      await leave();
       return;
     }
     reopened = how === 'open' && wasStale && !files.keys?.stale;
+  }
+  // Turning encryption off, found part-way: carried on only once the person says so, before the desktop opens (so
+  // nothing is saved readable meanwhile). Whoever can change the server's people file could have started it; one started
+  // in this browser with the password carries on (unless the password was reset since).
+  if (files.keys?.state === 'migrating-off' && files.open && (reopened || !(await files.turningOffHere())) && (await confirmDecryptScreen(root, files, user, status.password, reopened)) === 'signout') {
+    await leave();
+    return;
   }
   delete status.password;
 
@@ -175,9 +214,13 @@ async function boot(root: HTMLElement): Promise<void> {
         await markSignOutPending(false);
         if (next.user?.id === user.id) {
           user = next.user;
+          const was = files.keys?.state ?? 'off';
           files.apply(await keysOf(next));
           await files.openQuietly(next.password);
+          // Still covered: a change of encryption made elsewhere is asked about before the desktop shows again.
+          const stay = await vetted(was, next.password);
           delete next.password;
+          if (!stay) return;
           shell?.lock.reset();
           if (next.locked) shell?.lock.lockedByServer();
         } else location.reload();
@@ -198,8 +241,13 @@ async function boot(root: HTMLElement): Promise<void> {
       const now = await api.status();
       if (!now.signedIn || now.user?.id !== user.id) return;
       user = now.user;
+      const was = files.keys?.state ?? 'off';
       files.apply(await keysOf(now));
       await files.openQuietly();
+      if (files.keys?.state !== was && files.keys?.state !== 'on' && files.keys?.state !== 'migrating-on') {
+        shell?.lock.cover();
+        if (await vetted(was)) shell?.lock.reset();
+      }
     })().catch(() => undefined).finally(() => (catchingUp = null));
     return catchingUp;
   };
@@ -213,20 +261,6 @@ async function boot(root: HTMLElement): Promise<void> {
   // Encryption being turned on or off was interrupted (or has just been chosen at set-up): carry on in the background.
   if (files.moving) {
     const s = shell;
-    if (reopened && files.keys?.state === 'migrating-off') {
-      // Decrypting was started while the password was the one the owner set: perhaps by this person, perhaps not.
-      const carryOn = await s.dialogs.confirm({
-        title: 'Carry on decrypting your files?',
-        text: 'Turning encryption off was started after your password was reset, so it may not have been you. Carry on, and your files are stored readable on the server; keep them encrypted, and you can decide later in My account > Encryption.',
-        ok: 'Carry on decrypting',
-        cancel: 'Keep them encrypted for now',
-        danger: true,
-      });
-      if (!carryOn) {
-        s.toast('Decrypting is paused. My account > Encryption lets you keep your files encrypted, or finish.');
-        return;
-      }
-    }
     s.toast(files.keys?.state === 'migrating-on' ? 'Encrypting your files in the background. You can keep working.' : 'Decrypting your files in the background.');
     files.move().then(
       () => s.toast(files.encrypted ? 'All your files are encrypted.' : 'Your files are no longer encrypted.'),

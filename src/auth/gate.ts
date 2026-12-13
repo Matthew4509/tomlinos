@@ -562,3 +562,81 @@ export function openFilesScreen(host: HTMLElement, vault: FilesVault, user: Publ
     draw(false);
   });
 }
+
+/**
+ * Turning encryption off was found part-way at sign-in. The state is only the server's word (its people file), and
+ * whoever can change that file could have set it, so nothing is decrypted until the person says so. Keeping encryption
+ * needs the password (and two-step code), as the server asks for any change of encryption. Resolves 'decrypt' to carry
+ * on, 'keep' once encryption is back to being turned on, 'signout' when the person chose to sign out.
+ */
+export function confirmDecryptScreen(host: HTMLElement, vault: FilesVault, user: PublicUser, password: string | undefined, afterReset: boolean): Promise<'decrypt' | 'keep' | 'signout'> {
+  return new Promise(resolve => {
+    const { panel, close, signal } = stepScreen(host, 'Carry on decrypting?');
+    const finish = (how: 'decrypt' | 'keep' | 'signout') => {
+      close();
+      resolve(how);
+    };
+    const problem = h('p', { class: 'gate-problem', role: 'alert' });
+    const form = h('form', { class: 'gate-form', novalidate: true });
+    const pass = passwordField({ label: 'Your password', autocomplete: 'current-password', signal });
+    if (password) pass.input.value = password;
+    const code = h('input', { type: 'text', class: 'field gate-input', autocomplete: 'one-time-code', autocapitalize: 'off', spellcheck: 'false', maxlength: 14 });
+    const keep = h('button', { type: 'submit', class: 'btn primary gate-go' }, 'Keep my files encrypted');
+    const decrypt = h('button', { type: 'button', class: 'btn danger' }, 'Carry on decrypting');
+    const signOut = h('button', { type: 'button', class: 'btn' }, 'Sign out');
+    on(decrypt, 'click', () => finish('decrypt'), signal);
+    on(signOut, 'click', () => finish('signout'), signal);
+    on(form, 'submit', (event: SubmitEvent) => {
+      event.preventDefault();
+      keep.disabled = true;
+      vault.keepEncrypted(pass.input.value, code.value.trim()).then(() => finish('keep'), error => {
+        keep.disabled = false;
+        problem.textContent = error instanceof Error ? error.message : String(error);
+      });
+    }, signal);
+    form.append(
+      pass.row,
+      ...(user.totp ? [h('label', { class: 'gate-row' }, h('span', { class: 'gate-label' }, 'Two-step code (or a recovery code)'), code)] : []),
+      problem,
+      h('div', { class: 'gate-buttons' }, signOut, decrypt, keep),
+    );
+    panel.append(
+      brand(),
+      h('h1', { id: 'gate-title' }, 'Carry on decrypting your files?'),
+      h('p', { class: 'gate-intro' }, afterReset
+        ? `${user.display}, turning encryption off was started after your password was reset, so it may not have been you.`
+        : `${user.display}, turning encryption off was started and has not finished. Carry on only if you chose it yourself in My account.`),
+      h('p', { class: 'gate-small' }, 'Carrying on stores your files readable on the server. If you did not start this, keep them encrypted and tell the owner of this desktop: someone may have changed the server\'s files.'),
+      form,
+    );
+    pass.input.focus();
+  });
+}
+
+/**
+ * The server says this person's files are not encrypted, but this browser still holds their file key: they were
+ * encrypted when it was last used here. Turned off in another window or on another device, that is expected; otherwise
+ * someone may have changed the server's people file, and new saves would be stored readable. Resolves 'continue' when
+ * the person says they turned it off, 'signout' otherwise.
+ */
+export function encryptionOffScreen(host: HTMLElement, user: PublicUser): Promise<'continue' | 'signout'> {
+  return new Promise(resolve => {
+    const { panel, close, signal } = stepScreen(host, 'Encryption is off');
+    const finish = (how: 'continue' | 'signout') => {
+      close();
+      resolve(how);
+    };
+    const signOut = h('button', { type: 'button', class: 'btn primary gate-go' }, 'Sign out');
+    const carryOn = h('button', { type: 'button', class: 'btn danger' }, 'I turned it off: carry on');
+    on(signOut, 'click', () => finish('signout'), signal);
+    on(carryOn, 'click', () => finish('continue'), signal);
+    panel.append(
+      brand(),
+      h('h1', { id: 'gate-title' }, 'Encryption is off on the server'),
+      h('p', { class: 'gate-intro' }, `${user.display}, your files were encrypted when you last used this browser, but the server now says encryption is off.`),
+      h('p', { class: 'gate-small' }, 'If you turned it off yourself, in another window or on another device, carry on: new files are then stored readable. If you did not, sign out and tell the owner of this desktop: someone may have changed the server\'s files. Signing out saves nothing.'),
+      h('div', { class: 'gate-buttons' }, carryOn, signOut),
+    );
+    signOut.focus();
+  });
+}

@@ -286,7 +286,13 @@ async function keepSaving(p, n, stop) {
     const outcome = await Promise.race([
       p.locator('.toast', { hasText: 'Saved “note.txt”' }).last().waitFor({ timeout: 15000 }).then(() => 'saved'),
       p.locator('.dialog').waitFor({ timeout: 15000 }).then(() => 'dialog'),
+      // A screen that covers the desktop (a question about encryption, the sign-in) stops the saving: said as it is.
+      p.locator('.gate h1').first().waitFor({ timeout: 15000 }).then(() => 'gate'),
     ]);
+    if (outcome === 'gate') {
+      refused.push('covered by: ' + (await p.locator('.gate').first().innerText()).replace(/\s+/g, ' ').slice(0, 300));
+      break;
+    }
     if (outcome === 'dialog') {
       refused.push((await p.locator('.dialog').innerText()).replace(/\s+/g, ' ').slice(0, 160));
       await p.locator('.dialog button').first().click();
@@ -326,6 +332,8 @@ for (const [direction, words] of [['off', 'no longer encrypted'], ['on', 'All yo
     await page.waitForTimeout(2000);
     stopped = true;
     const { last, refused } = await saving;
+    const covered = refused.find(r => r.startsWith('covered by:'));
+    ok(!covered, `the saving tab was stopped: ${covered}`);
     // One more save once all is settled. If this tab had not saved since the switch, this is the save that hears of
     // it: refused once ("save again in a moment"), then it goes through.
     await n.locator('textarea').fill(`tab two final ${direction}`);

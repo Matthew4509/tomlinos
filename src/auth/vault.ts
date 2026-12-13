@@ -194,6 +194,28 @@ export async function lockPending(userId: string): Promise<boolean> {
   }
 }
 
+/**
+ * Turning encryption off was started in this browser, with the password (My account): remembered beside the kept key, so
+ * another tab of this browser that catches up to it carries on without asking. The server's word alone never sets it.
+ * Kept once the turn-off has finished (until sign-out, which forgets everything), and forgotten on encrypting again.
+ */
+export async function markTurningOff(userId: string, on: boolean): Promise<void> {
+  try {
+    if (on) await withKeys('readwrite', s => s.put(Date.now(), `off:${userId}`));
+    else await withKeys('readwrite', s => s.delete(`off:${userId}`));
+  } catch {
+    // Storage refused (a private window): other tabs then ask, which is the safe side.
+  }
+}
+
+export async function turningOffHere(userId: string): Promise<boolean> {
+  try {
+    return typeof (await withKeys<unknown>('readonly', s => s.get(`off:${userId}`))) === 'number';
+  } catch {
+    return false;
+  }
+}
+
 /** A Sign out here that has not yet reached the server (see main.ts): kept beside the keys, and kept by forgetKeys. */
 const SIGN_OUT = 'signout';
 
@@ -211,6 +233,16 @@ export async function signOutPending(): Promise<boolean> {
     return typeof (await withKeys<unknown>('readonly', s => s.get(SIGN_OUT))) === 'number';
   } catch {
     return false;
+  }
+}
+
+/** Forgets one person's kept file key (and a lock waiting for them), leaving the rest: encryption turned off for them. */
+export async function forgetKeyOf(userId: string): Promise<void> {
+  try {
+    await withKeys('readwrite', s => s.delete(userId));
+    await withKeys('readwrite', s => s.delete(`lock:${userId}`));
+  } catch {
+    // Nothing kept, or storage refused: nothing to forget.
   }
 }
 
