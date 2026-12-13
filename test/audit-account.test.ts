@@ -101,10 +101,10 @@ after(() => {
 
 // ---- P0 ------------------------------------------------------------------------------------------------------------
 
-// Held for a decision: this asks for the opposite of test/auth.test.ts, which wants a switched-off person told so (403),
-// while test/retest-security.test.ts wants a right and a wrong password answered alike. No one answer meets all three.
-test('ACC-P0-1 (edge, held for a decision): a switched-off account answers a wrong password like an unknown name (no account enumeration)',
-  { skip: noPhp, todo: 'held: conflicts with the 403 "switched off" message auth.test.ts asks for' }, async () => {
+// Decided: a switched-off account answers exactly like an unknown name (401, the same words), right password or wrong,
+// so it neither tells that the name exists nor that a guess was right. The owner sees the refusal in its history.
+test('ACC-P0-1: a switched-off account answers a wrong password like an unknown name (no account enumeration)',
+  { skip: noPhp }, async () => {
     const off = await owner.call('user-disable', { id: bobId, disabled: true, password: PASS });
     assert.equal(off.status, 200, JSON.stringify(off.json));
     clearBrakes();

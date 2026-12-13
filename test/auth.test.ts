@@ -310,7 +310,7 @@ test('the owner adds a person; each person sees only their own files; only the o
   assert.equal(await jo.store('/'), 200, 'still signed in');
   assert.equal((await owner.call('user-disable', { id: made.json.user.id, disabled: true, password: OWNER_PASS, code: await nextCode(ownerSecret) })).status, 200);
   assert.equal(await jo.store('/'), 401);
-  assert.equal((await jo.call('login', { name: 'jo', password: 'harbour-kettle-19' })).status, 403);
+  assert.equal((await jo.call('login', { name: 'jo', password: 'harbour-kettle-19' })).status, 401, 'answered like an unknown name (ACC-P0-1)');
   assert.equal((await owner.call('user-disable', { id: made.json.user.id, disabled: false, password: OWNER_PASS, code: await nextCode(ownerSecret) })).status, 200);
   // The owner sets Jo a new password (Jo forgot it).
   assert.equal((await owner.call('user-password', { id: made.json.user.id, next: 'new-harbour-kettle-20' })).status, 403, 'not without the owner\'s own password');

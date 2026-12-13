@@ -231,11 +231,15 @@ try {
             $user = auth_find_user($users, $name);
             // The same slow check runs for a name that does not exist, so the time taken does not tell which half was wrong.
             $ok = $user ? password_verify($password, $user['hash']) : (auth_hash_password($password) === '');
-            // A switched-off account answers the same whether the password was right or not (after the same slow check), so
-            // the refusal cannot be used to try passwords against it. The try stays charged either way.
+            // A switched-off account answers exactly like a name that does not exist (after the same slow check), whether
+            // the password was right or not: the refusal tells neither that the name exists nor that a guess was right.
+            // The try stays charged either way; the owner sees the refusal in the account's history.
             if ($user && !empty($user['disabled'])) {
+                if ($linked) {
+                    auth_throttle_fail($dataDir, $ip, $name);
+                }
                 auth_history_add($dataDir, $user['id'], 'Sign-in refused (account switched off)');
-                api_fail(403, 'This account is switched off. Ask the owner of this desktop to switch it back on.');
+                api_fail(401, 'That user name and password do not match. Check both and try again.');
             }
             if (!$user || !$ok) {
                 if ($linked) {
@@ -713,13 +717,11 @@ try {
                 $codeProof = auth_code_proof($dataDir, $user, body_str($body, 'code'));
                 $ok = $codeProof !== null;
             }
-            // As at sign-in: a switched-off account answers the same whether the key was right or not.
-            if ($user && !empty($user['disabled'])) {
-                api_fail(403, 'This account is switched off. Ask the owner of this desktop to switch it back on.');
-            }
-            if (!$ok) {
+            // As at sign-in: a switched-off account answers exactly like a name that does not exist, key right or not.
+            $off = $user && !empty($user['disabled']);
+            if (!$ok || $off) {
                 if ($user) {
-                    auth_history_add($dataDir, $user['id'], 'Wrong recovery key or code at "Forgot your password?"');
+                    auth_history_add($dataDir, $user['id'], $off ? '"Forgot your password?" refused (account switched off)' : 'Wrong recovery key or code at "Forgot your password?"');
                 }
                 api_fail(401, 'Those do not match. Check the user name and the recovery key (and, if you use two-step sign-in, the code). If you have lost the recovery key, ask the owner of this desktop to set you a new password.');
             }
