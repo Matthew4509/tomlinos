@@ -41,6 +41,8 @@ import { carryBars, memePanel, readBars, type BarsSettings } from './photoedit/m
 const MAX_FILE = 60 * 1024 * 1024;
 /** Beyond this many pixels a picture is refused (about 200 MB once decoded, for one layer). */
 const MAX_PIXELS = MAX_PICTURE_PIXELS;
+/** The most letters a text layer holds. */
+const MAX_TEXT = 10000;
 const SAVE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', ora: 'image/openraster' };
 const OPEN_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'svg', 'ico', 'ora'];
 /** The kinds Save as offers, in the window's list. */
@@ -1391,7 +1393,12 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   // ---- Text ----
   async function askText(spec: TextSpec | null, at: Point): Promise<TextSpec | null> {
     const t: TextSpec = spec ?? { text: '', family: FONT_FAMILIES[0][0], size: 32, colour: colour.value, bold: false, italic: false, align: 'left', x: Math.round(at.x), y: Math.round(at.y), ...outlineChosen() };
-    const words = h('textarea', { class: 'field pe-textarea', rows: 4, 'aria-label': 'Words' }, t.text);
+    // The box stops at the limit and says so, so no typed letter is dropped unseen.
+    const words = h('textarea', { class: 'field pe-textarea', rows: 4, 'aria-label': 'Words', maxlength: MAX_TEXT }, t.text);
+    const full = h('p', { class: 'hint' });
+    const fullHint = () => (full.textContent = words.value.length >= MAX_TEXT ? 'Text holds up to 10,000 letters.' : '');
+    fullHint();
+    on(words, 'input', fullHint, app.signal);
     const family = h('select', { class: 'field', 'aria-label': 'Font' }, ...FONT_FAMILIES.map(([name]) => h('option', { value: name, selected: name === t.family }, name)));
     const sizeIn = h('input', { type: 'number', class: 'field num', min: 4, max: 2000, value: t.size, 'aria-label': 'Text size' });
     const col = h('input', { type: 'color', value: t.colour, 'aria-label': 'Text colour' });
@@ -1414,7 +1421,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     const widthOk = () => oW.value.trim() === '' || (Number(oW.value) >= 1 && Number(oW.value) <= 20);
     const ok = await shell.dialogs.ask({
       title: spec ? 'Change the text' : 'Text',
-      body: h('div', { class: 'pe-form' }, words,
+      body: h('div', { class: 'pe-form' }, words, full,
         h('div', { class: 'pe-row3' }, h('label', {}, 'Font ', family), h('label', {}, 'Size ', sizeIn)),
         h('div', { class: 'pe-row3' }, h('label', {}, 'Colour ', col), h('label', {}, bold, ' Bold'), h('label', {}, italic, ' Italic'), h('label', {}, 'Line up ', align)),
         h('div', { class: 'pe-row3' }, h('label', {}, oOn, ' Outline'), h('label', {}, 'Colour ', oCol), h('label', {}, 'Width ', oW), preset)),
@@ -1424,7 +1431,9 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       focus: () => words,
     });
     if (!ok) return null;
-    const out: TextSpec = { ...t, text: words.value.slice(0, 10000), family: family.value, size: Math.round(Number(sizeIn.value)), colour: col.value, bold: bold.checked, italic: italic.checked, align: align.value as TextSpec['align'] };
+    // Text already longer than the limit (from a saved file) is cut, and the person is told.
+    if (words.value.length > MAX_TEXT) note(`The text was cut to its first 10,000 letters: a text layer holds up to 10,000.`);
+    const out: TextSpec = { ...t, text: words.value.slice(0, MAX_TEXT), family: family.value, size: Math.round(Number(sizeIn.value)), colour: col.value, bold: bold.checked, italic: italic.checked, align: align.value as TextSpec['align'] };
     delete out.outline;
     if (oOn.checked) out.outline = { colour: oCol.value, width: oW.value.trim() ? Math.round(Number(oW.value)) : 0 };
     return out;
@@ -1694,6 +1703,16 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     drag.last = p;
   }, app.signal);
 
+  /** Escape while a text layer is being dragged: it goes back where the drag started, and no undo step is added. */
+  function cancelTextDrag() {
+    const t = textDrag;
+    if (!t) return;
+    textDrag = null;
+    const prev = textBounds(t.layer);
+    t.layer.text = t.spec;
+    paintText(t.layer);
+    doc.render(unionRect(prev, textBounds(t.layer)));
+  }
   /**
    * Ends whatever press is under way, as if it were let go: a stroke, shape, gradient or retouch becomes its undo step,
    * a text drag or selection box is finished. Called when the press ends, and before any other command (a shortcut
@@ -1847,8 +1866,14 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     const lock = h('input', { type: 'checkbox', checked: true });
     const pct = h('span', { class: 'pe-num' });
     const sync = (from: 'w' | 'h') => {
+      // While the typed box is empty or 0 the other box is left alone (Resize stays off until both hold a size).
+      const typed = Number((from === 'w' ? w : hh).value);
+      if (!(typed >= 1)) {
+        pct.textContent = '';
+        return;
+      }
       if (lock.checked) {
-        const [nw, nh] = keepShape(doc.width, doc.height, from === 'w' ? Number(w.value) || null : null, from === 'h' ? Number(hh.value) || null : null);
+        const [nw, nh] = keepShape(doc.width, doc.height, from === 'w' ? typed : null, from === 'h' ? typed : null);
         w.value = String(nw);
         hh.value = String(nh);
       }
@@ -2552,6 +2577,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       if (lasso) return act(closeLasso);
     }
     if (e.key === 'Escape') {
+      if (textDrag) return act(cancelTextDrag);
       if (cropBox) return act(endCrop);
       if (xf) return act(cancelTransform);
       if (lasso) return act(endLasso);

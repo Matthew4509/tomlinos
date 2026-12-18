@@ -23,6 +23,27 @@ const recordCharge = (bytes: number) => Math.max(RECORD_MIN_CHARGE, RECORD_STAMP
 /** The size of a folder's record: its list of entries, as the file system writes it (src/fs/fs.ts). */
 const folderRecordBytes = (entries: unknown[]) => new TextEncoder().encode(JSON.stringify({ v: 1, entries })).length;
 
+/** How long a close may run before End task offers to end the window by force (a save may still be on its way). */
+const CLOSE_GRACE = 1500;
+
+/**
+ * When each close of a window began, as first seen here, keyed by the close itself (a new close of the same window is
+ * a new one). A close started from the window's own title bar is first seen when Task Manager next looks at it, so
+ * it gets the same grace time as one Task Manager started.
+ */
+export function closeClock(now: () => number = Date.now) {
+  const since = new WeakMap<object, number>();
+  const note = (closing: object) => void (since.has(closing) || since.set(closing, now()));
+  return {
+    note,
+    /** True once this close has run for the grace time. */
+    overdue(closing: object): boolean {
+      note(closing);
+      return now() - since.get(closing)! >= CLOSE_GRACE;
+    },
+  };
+}
+
 export const taskManagerApp: AppDef = {
   ...APPS.taskmanager,
   launch(app) {
@@ -67,9 +88,13 @@ export const taskManagerApp: AppDef = {
       else (sortBy = key), (sortUp = true);
       paintApps();
     }, app.signal));
+    // When each close began, however it was started: "End now" waits for the grace time either way.
+    const clock = closeClock();
     let drawn = '';
     function paintApps() {
       const wins = shown();
+      // A close seen here for the first time (begun from the window's own title bar) starts its grace time now.
+      for (const w of wins) if (w.closing) clock.note(w.closing);
       if (chosen && !wins.some(w => w.id === chosen)) chosen = null;
       for (const head of heads) {
         const isOn = head.dataset.key === sortBy;
@@ -98,13 +123,12 @@ export const taskManagerApp: AppDef = {
     // End task closes the window the same way its Close button does, so unsaved work is asked about. A window whose
     // close is still waiting (its question is open, or its own close check never answers) can be ended by force: the
     // second End task offers that, and says unsaved changes are lost.
-    // When this window's End task last started a close, and the windows whose "End it now?" question is open: a held
-    // Delete key (key repeat) or a quick double press must not stack questions on top of the window's own one.
-    const endStarted = new Map<Win["id"], number>();
+    // The windows whose "End it now?" question is open: a held Delete key (key repeat) or a quick double press must not
+    // stack questions on top of the window's own one. Nor is it asked within the grace time of the close (see clock).
     const forceAsked = new Set<Win["id"]>();
     const endTask = async (w: Win) => {
       if (w.closing) {
-        if (forceAsked.has(w.id) || Date.now() - (endStarted.get(w.id) ?? 0) < 1500) return;
+        if (forceAsked.has(w.id) || !clock.overdue(w.closing)) return;
         forceAsked.add(w.id);
         try {
           const force = await shell.dialogs.confirm({
@@ -120,9 +144,9 @@ export const taskManagerApp: AppDef = {
         paintApps();
         return;
       }
-      endStarted.set(w.id, Date.now());
-      await shell.windows.close(w);
-      endStarted.delete(w.id);
+      const run = shell.windows.close(w);
+      clock.note(run);
+      await run;
       paintApps();
     };
     // Right-click (or the menu key) on a row: the same things the buttons and the window's own menu do.

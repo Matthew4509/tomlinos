@@ -396,9 +396,26 @@ function auth_session_load(string $dataDir, string $token): ?array
     } catch (AuthFileUnreadable $busy) {
         throw $busy; // held for a moment, not damaged: keep the session
     } catch (RuntimeException) {
-        @unlink($path);
+        // Empty or cut short. A file another request holds for a moment can read like that, so it is deleted only
+        // once it is too old to be a live session. Read again: only a file that is still damaged (not empty, not
+        // JSON) is not signed in, and then for this request only. Anything else asks for a retry.
+        if (auth_session_file_stale($path)) {
+            @unlink($path);
 
-        return null;
+            return null;
+        }
+        $again = @file_get_contents($path);
+        if (is_string($again) && trim($again) !== '' && !is_array(json_decode($again, true))) {
+            return null;
+        }
+        // Still empty a minute after it was last written: not a write on its way (files are written whole, then moved
+        // into place), so not signed in for this request rather than "try again" until the file is old enough to clear.
+        clearstatcache(true, $path);
+        $written = @filemtime($path);
+        if (is_string($again) && trim($again) === '' && $written !== false && time() - $written > 60) {
+            return null;
+        }
+        throw new AuthFileUnreadable('an accounts file cannot be read just now (' . basename($path) . ')');
     }
     if (!is_array($session)) {
         return null;
@@ -422,6 +439,19 @@ function auth_session_expired(array $session): bool
     $limit = ($session['stage'] ?? '') === 'full' ? $idle : 600;
 
     return time() - (int) ($session['seen'] ?? 0) > $limit || time() - (int) ($session['created'] ?? 0) > $life;
+}
+
+/**
+ * True when a session file not written for longer than the idle limit: whatever it held has run out, since every
+ * session is written again when it is used and dies once unused for that long. Never true for a file that is not there.
+ */
+function auth_session_file_stale(string $file): bool
+{
+    $idle = max(600, (int) (api_config()['session_idle_hours'] ?? 12) * 3600);
+    clearstatcache(true, $file);
+    $written = @filemtime($file);
+
+    return $written !== false && time() - $written > $idle;
 }
 
 function auth_session_save(string $dataDir, string $token, array $session): void
@@ -517,8 +547,9 @@ function auth_session_end(string $dataDir, string $token): void
 
 /**
  * Every live session of one person: [file id => session]. The id is the first 12 characters of the file name.
- * Expired or damaged session files met on the way are deleted, so the folder cannot grow for ever. A file that is there
- * but cannot be read just now (another program holds it for a moment) is left alone, since it may be anyone's live
+ * Expired session files met on the way are deleted, so the folder cannot grow for ever. A file that is there but cannot
+ * be read just now, or reads empty or cut short (another request holds it for a moment), is left alone until it is too
+ * old to be live (auth_session_file_stale), since it may be anyone's live
  * session and its name does not say whose; $unreadable counts them, so signing out everywhere can say it may have
  * missed one.
  */
@@ -533,7 +564,17 @@ function auth_sessions_of(string $dataDir, string $userId, ?int &$unreadable = n
             continue;
         }
         $s = json_decode($raw, true);
-        if (!is_array($s) || auth_session_expired($s)) {
+        if (!is_array($s)) {
+            // Empty or cut short: may be a live session another request holds for a moment, so the same as unreadable
+            // unless too old to be live.
+            if (auth_session_file_stale($file)) {
+                @unlink($file);
+            } else {
+                $unreadable++;
+            }
+            continue;
+        }
+        if (auth_session_expired($s)) {
             @unlink($file);
             continue;
         }

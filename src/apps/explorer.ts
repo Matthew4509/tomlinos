@@ -96,7 +96,7 @@ export const explorerApp: AppDef = {
         { label: 'Edit', items: [
           { label: 'Cut', icon: 'cut', shortcut: 'Ctrl+X', enabled: some, action: () => shell.actions.setClipboard('cut', chosen()) },
           { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', enabled: some, action: () => shell.actions.setClipboard('copy', chosen()) },
-          { label: 'Paste', icon: 'paste', shortcut: 'Ctrl+V', enabled: () => !!shell.clipboard, action: () => void shell.actions.paste(path) },
+          { label: 'Paste', icon: 'paste', shortcut: 'Ctrl+V', enabled: () => !!shell.clipboard, action: () => void cmd.paste() },
           { separator: true },
           { label: 'Delete', icon: 'recycle', shortcut: 'Delete', enabled: some, action: recycle },
           { label: 'Rename', icon: 'rename', shortcut: 'F2', enabled: () => cmd.chosen() === 1 && some(), action: () => cmd.rename() },
@@ -136,7 +136,7 @@ export const explorerApp: AppDef = {
         '|',
         { label: 'Cut', icon: 'cut', shortcut: 'Ctrl+X', enabled: some, action: () => shell.actions.setClipboard('cut', chosen()) },
         { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', enabled: some, action: () => shell.actions.setClipboard('copy', chosen()) },
-        { label: 'Paste', icon: 'paste', shortcut: 'Ctrl+V', enabled: () => !!shell.clipboard, action: () => void shell.actions.paste(path) },
+        { label: 'Paste', icon: 'paste', shortcut: 'Ctrl+V', enabled: () => !!shell.clipboard, action: () => void cmd.paste() },
         '|',
         { label: 'Rename', icon: 'rename', shortcut: 'F2', enabled: () => cmd.chosen() === 1 && some(), action: () => cmd.rename() },
         { label: 'Delete (to the Recycle Bin)', icon: 'recycle', shortcut: 'Delete', enabled: some, action: recycle },

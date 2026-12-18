@@ -1917,9 +1917,12 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   const sizeList = h('datalist', { id: `wp-sizes-${app.id}` }, ...FONT_SIZES.map(s => h('option', { value: String(s) })));
   const sizeBox = h('input', { type: 'text', class: 'rb-size', 'aria-label': 'Font size', title: 'Font size (points)', list: `wp-sizes-${app.id}`, inputmode: 'decimal', autocomplete: 'off' });
   const applySize = () => {
-    const v = Number(sizeBox.value.replace(',', '.'));
-    if (Number.isFinite(v) && v >= 1 && v <= 400) setMark(marks.size, { pt: Math.round(v * 2) / 2 });
-    else syncToolbar();
+    if (sizeBox.value.trim() === String(sizeHere())) return;
+    const v = Number(sizeBox.value.trim().replace(',', '.'));
+    if (sizeBox.value.trim() !== '' && Number.isFinite(v) && v >= 1 && v <= 400) return setMark(marks.size, { pt: Math.round(v * 2) / 2 });
+    // A size Write cannot use is explained (as the spreadsheet does), and the box shows the real size again.
+    sizeBox.value = String(sizeHere());
+    void shell.dialogs.alert('That is not a font size', 'Type a size from 1 to 400 points. 11 or 12 suits most text.');
   };
   on(sizeBox, 'change', applySize, app.signal);
   on(sizeBox, 'keydown', (e: KeyboardEvent) => {

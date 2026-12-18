@@ -1,7 +1,7 @@
 // Light Code's file text: what it reads from a file's bytes and the bytes it writes back. The line-ending and
 // control-letter sums are Light Notes' own (../notepad/text.ts), so both editors keep a file's bytes the same way.
 import {
-  cannotHold, decodeFile, detectEol, encodeFile, fileBytes, hasBom, hasControlBytes, keptEndings, lineEndings, mostlyControl, toBox, toFile, utf16WithoutMark,
+  cannotHold, decodeFile, detectEol, encodeFile, ENCODING_NAMES, fileBytes, hasBom, hasControlBytes, keptEndings, lineEndings, mostlyControl, toBox, toFile, utf16WithoutMark,
   withEndings, type Encoding, type Eol,
 } from '../notepad/text.ts';
 
@@ -64,6 +64,13 @@ export function savedEndings(text: string, eol: Eol, mixed: Mixed | null): Eol[]
 /** The encoding Save writes `text` in: the file's own, or UTF-8 for Western text that holds a letter Windows-1252 has no byte for. */
 export function writtenEncoding(text: string, encoding: Encoding): Encoding {
   return encoding === 'windows-1252' && cannotHold(text, encoding) !== null ? 'utf-8' : encoding;
+}
+
+/** The encoding as the status bar names it: a UTF-8 file's invisible mark (BOM) is shown, and a UTF-16 file without one. */
+export function encodingLabel(encoding: Encoding, bom: boolean): string {
+  if (encoding === 'utf-8') return bom ? 'UTF-8 with BOM' : 'UTF-8';
+  if (encoding === 'windows-1252') return ENCODING_NAMES[encoding];
+  return bom ? ENCODING_NAMES[encoding] : `${ENCODING_NAMES[encoding]} without BOM`;
 }
 
 /** The bytes Save writes. */

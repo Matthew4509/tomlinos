@@ -53,6 +53,8 @@ export interface FolderView {
     open(): void;
     rename(): void;
     create(kind: 'folder' | 'text' | 'sheet' | 'link'): Promise<void>;
+    /** Pastes into this folder and selects what was pasted. */
+    paste(): Promise<void>;
     selectAll(): void;
     viewItems(): MenuItem[];
     sortItems(): MenuItem[];
@@ -497,6 +499,25 @@ export function createFolderView(o: ViewOptions): FolderView {
     startRename(entry.id);
   }
 
+  /**
+   * Pastes into a folder. Pasted into the one shown, the new items are selected (and the first has the focus), so F2
+   * renames the copy, not the original it came from.
+   */
+  async function paste(folder: string): Promise<void> {
+    const made = await shell.actions.paste(folder);
+    if (!made.length || nameKey(folder) !== nameKey(o.path()) || signal.aborted) return;
+    await refresh();
+    const wanted = new Set(made.map(nameKey));
+    const keys = items.filter(i => i.kind !== 'virtual' && wanted.has(nameKey(i.path))).map(i => i.key);
+    if (!keys.length) return;
+    selected.clear();
+    for (const key of keys) selected.add(key);
+    anchor = keys[0];
+    paintSelection();
+    status();
+    setFocus(keys[0]);
+  }
+
   // ---- Keyboard ------------------------------------------------------------------------------------------------
 
   function columns(): number {
@@ -588,7 +609,7 @@ export function createFolderView(o: ViewOptions): FolderView {
       shell.actions.setClipboard('cut', realSelected().map(i => i.path));
     } else if (ctrl && key.toLowerCase() === 'v') {
       event.preventDefault();
-      void shell.actions.paste(o.path());
+      void paste(o.path());
     } else if (key.length === 1 && !ctrl && !event.altKey && key !== ' ') {
       // Typing letters jumps to the next item whose name starts with them.
       typeBuffer += key.toLowerCase();
@@ -817,7 +838,7 @@ export function createFolderView(o: ViewOptions): FolderView {
       { label: desktop ? 'Arrange icons by' : 'Sort by', submenu: sortMenu() },
       { label: 'Refresh', hint: 'F5', action: () => void refresh() },
       { separator: true },
-      { label: 'Paste', hint: 'Ctrl+V', disabled: !shell.clipboard, action: () => void shell.actions.paste(o.path()) },
+      { label: 'Paste', hint: 'Ctrl+V', disabled: !shell.clipboard, action: () => void paste(o.path()) },
       { separator: true },
       {
         label: 'Upload from your computer',
@@ -877,6 +898,7 @@ export function createFolderView(o: ViewOptions): FolderView {
         if (selected.size === 1) startRename([...selected][0]);
       },
       create: kind => create(kind),
+      paste: () => paste(o.path()),
       selectAll: () => {
         for (const item of items) selected.add(item.key);
         paintSelection();

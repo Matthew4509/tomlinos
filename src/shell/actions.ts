@@ -8,7 +8,7 @@ import { baseName, cleanName, joinPath, nameKey, nameProblem, parentPath, splitP
 import { webAddress } from '../apps/link.ts';
 import { describeError } from './dialogs.ts';
 import { fileTypeOf } from './filetypes.ts';
-import { isStorageFull, type Failure } from './trash.ts';
+import { isStorageFull, TRASH_DIR, type Failure } from './trash.ts';
 import type { Shell } from './types.ts';
 
 const PROTECTED_TOP = ['Desktop', 'Documents', 'Pictures', 'Videos', 'Music', 'System'];
@@ -175,7 +175,7 @@ export class FileActions {
         const moved = slots.length === 1 ? (toBin.find(p => !failures.some(f => f.name === baseName(p))) ?? toBin[0]) : '';
         this.shell.toast(
           slots.length === 1 ? `Moved “${baseName(moved)}” to the Recycle Bin.` : `Moved ${plural(slots.length, 'item')} to the Recycle Bin.`,
-          { label: 'Undo', run: () => void this.restoreFromBin(slots) },
+          { label: 'Undo', run: () => void this.undoDelete(slots) },
         );
       }
       if (failures.length) await this.failed('Some items could not be deleted', failures);
@@ -212,6 +212,24 @@ export class FileActions {
     return { toBin, over };
   }
 
+  /**
+   * The Undo on a delete's message. The person may have restored some of it from the Recycle Bin by hand meanwhile (or
+   * emptied the bin): those are already done, so only what is still in the bin is restored, and nothing is said about
+   * the rest.
+   */
+  async undoDelete(slots: string[]): Promise<void> {
+    const still: string[] = [];
+    for (const slot of slots) {
+      // Gone, or there but empty: already done. One that cannot be looked at just now is tried anyway, so a real
+      // failure is still reported.
+      const path = `${TRASH_DIR}/${slot}`;
+      if (!(await this.shell.fs.exists(path).catch(() => true))) continue;
+      const inside = await this.shell.fs.list(path, true).catch(() => null);
+      if (!inside || inside.length) still.push(slot);
+    }
+    if (still.length) await this.restoreFromBin(still);
+  }
+
   async restoreFromBin(slots: string[]): Promise<void> {
     try {
       const { restored, failures } = await this.shell.bin.restore(slots);
@@ -246,27 +264,30 @@ export class FileActions {
     if (!usable.length && paths.length) void this.shell.dialogs.alert(mode === 'cut' ? 'Nothing to cut' : 'Nothing to copy', why(paths[0]) ?? 'That cannot be copied.');
   }
 
-  async paste(destFolder: string): Promise<void> {
+  /** Returns the paths of what was put in the folder (copies, or the moved items under their new names), for the view to select. */
+  async paste(destFolder: string): Promise<string[]> {
     const clip = this.shell.clipboard;
-    if (!clip) return;
+    if (!clip) return [];
     const refused = destinationReason(destFolder);
     if (refused) {
       await this.shell.dialogs.alert('Cannot paste here', refused);
-      return;
+      return [];
     }
     try {
       if (clip.mode === 'copy') {
-        await this.shell.fs.copy(clip.paths, destFolder);
-      } else {
-        // What could not be moved stays on the clipboard, ready to paste again; what moved (or was skipped) leaves it.
-        const { left } = await this.moveInto(clip.paths, destFolder);
-        if (this.shell.clipboard === clip) {
-          this.shell.clipboard = left.length ? { mode: 'cut', paths: left } : null;
-          this.shell.clipboardChanged.emit();
-        }
+        const copies = await this.shell.fs.copy(clip.paths, destFolder);
+        return copies.map(e => joinPath(destFolder, e.name));
       }
+      // What could not be moved stays on the clipboard, ready to paste again; what moved (or was skipped) leaves it.
+      const { left, placed } = await this.moveInto(clip.paths, destFolder);
+      if (this.shell.clipboard === clip) {
+        this.shell.clipboard = left.length ? { mode: 'cut', paths: left } : null;
+        this.shell.clipboardChanged.emit();
+      }
+      return placed;
     } catch (error) {
       await this.shell.report('Could not paste', error);
+      return [];
     }
   }
 
@@ -274,14 +295,14 @@ export class FileActions {
    * Moves paths into a folder, one at a time so one failure does not stop the rest. A name already taken there is never
    * replaced: the person is asked first whether to keep both (the moved item gets " (2)" added, in the same change as
    * the move, so it is never renamed where it stood) or to skip those items. Returns the paths that were not moved
-   * because something went wrong (or the question was cancelled), for the clipboard to keep.
+   * because something went wrong (or the question was cancelled), for the clipboard to keep, and where each moved one now is.
    */
-  async moveInto(paths: string[], destFolder: string): Promise<{ left: string[] }> {
+  async moveInto(paths: string[], destFolder: string): Promise<{ left: string[]; placed: string[] }> {
     const fs = this.shell.fs;
     const refused = destinationReason(destFolder);
     if (refused) {
       await this.shell.dialogs.alert('Cannot move there', refused);
-      return { left: [...paths] };
+      return { left: [...paths], placed: [] };
     }
     const failures: Failure[] = [];
     const left: string[] = [];
@@ -317,16 +338,18 @@ export class FileActions {
         ],
         cancel: 'cancel',
       });
-      if (answer !== 'keep' && answer !== 'skip') return { left: [...paths] };
+      if (answer !== 'keep' && answer !== 'skip') return { left: [...paths], placed: [] };
       if (answer === 'skip') skip = new Set(clashing);
     }
     const renamed: string[] = [];
+    const placed: string[] = [];
     for (const path of todo) {
       if (skip.has(path)) continue;
       const name = baseName(path);
       try {
-        const [placed] = await fs.move([path], destFolder, { keepBoth: true });
-        if (placed && placed.name !== name) renamed.push(`“${name}” is now “${placed.name}”`);
+        const [moved] = await fs.move([path], destFolder, { keepBoth: true });
+        if (moved) placed.push(joinPath(destFolder, moved.name));
+        if (moved && moved.name !== name) renamed.push(`“${name}” is now “${moved.name}”`);
       } catch (error) {
         failures.push({ name, reason: describeError(error) });
         left.push(path);
@@ -334,7 +357,7 @@ export class FileActions {
     }
     if (renamed.length) this.shell.toast(renamed.length === 1 ? `Moved: ${renamed[0]}.` : `Moved ${plural(renamed.length, 'item')} under new names.`);
     if (failures.length) await this.failed('Some items could not be moved', failures);
-    return { left };
+    return { left, placed };
   }
 
   // ---- Properties ----------------------------------------------------------------------------------------------

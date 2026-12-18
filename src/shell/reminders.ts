@@ -4,7 +4,7 @@
 // of old ones after a long time away: only those due in the last 10 minutes. The saved settings remember up to when
 // reminders were shown, so a reload does not show the same one again.
 import { CALENDAR_PATH } from '../core/ical.ts';
-import { addDays, dateKey, eventsOn, parseIcs, reminderAt, timeLabel, writeIcs, type CalEvent } from '../core/ical.ts';
+import { addDays, dateKey, dayArg, eventsOn, parseIcs, reminderAt, timeLabel, writeIcs, type CalEvent } from '../core/ical.ts';
 import { recordFile } from './recordfile.ts';
 import type { Shell } from './types.ts';
 
@@ -47,7 +47,8 @@ export function startReminders(shell: Shell, signal: AbortSignal): void {
       const [Y, M, D] = day.split('-').map(Number);
       const dayLabel = day === addDays(today, 1) ? 'Tomorrow' : new Date(Y, M - 1, D).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
       const when = day === today ? timeLabel(event) : `${dayLabel}, ${timeLabel(event)}`;
-      shell.notify(event.title, `${when}${event.notes ? ' · ' + event.notes.split('\n')[0].slice(0, 120) : ''}`, { label: 'Open Calendar', run: () => void shell.openApp('calendar') });
+      // Open Calendar shows the day of the showing the reminder is for, which may be tomorrow or later.
+      shell.notify(event.title, `${when}${event.notes ? ' · ' + event.notes.split('\n')[0].slice(0, 120) : ''}`, { label: 'Open Calendar', run: () => void shell.openApp('calendar', dayArg(day)) });
     }
     // Written only when something was shown, so the settings file is not saved every 30 seconds.
     if (due.length) {

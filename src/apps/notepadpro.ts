@@ -10,7 +10,7 @@ import { pickFile, pickFolder, pickSave, type FileTypeChoice } from '../shell/fi
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { cannotHold, ENCODING_NAMES, EOL_NAMES, type Eol } from './notepad/text.ts';
 import { findInFolder, makePattern, type FileHits, type FindOptions, type Hit } from './notepadpro/findfiles.ts';
-import { codeFileBytes, readCodeFile, savedEndings, writtenEncoding, type CodeFile, type Mixed } from './notepadpro/filetext.ts';
+import { codeFileBytes, encodingLabel, readCodeFile, savedEndings, writtenEncoding, type CodeFile, type Mixed } from './notepadpro/filetext.ts';
 import type { FoundMatch } from './notepadpro/regexjob.ts';
 import { RegexRunner, SupersededError, TOO_SLOW, TooSlowError } from './notepadpro/regexguard.ts';
 import { probeOf, searchGuard } from './notepadpro/searchguard.ts';
@@ -451,7 +451,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     status.textContent = [
       `Ln ${line.number}, Col ${col}${chosen ? `, ${chosen} chosen` : ''}`,
       `${plural(state.doc.lines, 'line')}, ${formatSize(savedSize(state.doc, d))}`,
-      langById(d.lang).label, d.mixed ? 'Mixed line endings' : EOL_NAMES[d.eol], 'UTF-8', `${zoom}%`,
+      langById(d.lang).label, d.mixed ? 'Mixed line endings' : EOL_NAMES[d.eol], encodingLabel(d.encoding, d.bom), `${zoom}%`,
       count ? plural(count, 'bookmark') : '',
     ].filter(Boolean).join('  ·  ');
     langSelect.value = d.lang;
