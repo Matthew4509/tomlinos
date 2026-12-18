@@ -82,3 +82,36 @@ export function codeFileBytes(text: string, eol: Eol, bom: boolean, ends: Eol[] 
   const utf8Bom = encoding === 'utf-8' ? bom : false;
   return ends ? fileBytes(withEndings(text, ends, eol), '\n', utf8Bom) : fileBytes(text, eol, utf8Bom);
 }
+
+/**
+ * The number of bytes codeFileBytes writes, worked out without making them (the status bar asks on every key). The
+ * text comes in pieces, each "\n" a line ending written as `eol`. UTF-16 is two bytes a letter (four for an emoji) and
+ * a two-byte mark; Windows-1252 one byte a letter, or UTF-8 with no mark if a letter has no byte there; UTF-8 a three-byte mark.
+ */
+export function codeFileSize(pieces: Iterable<string>, eol: Eol, bom: boolean, encoding: Encoding = 'utf-8'): number {
+  let units = 0;
+  let utf8 = 0;
+  let ends = 0;
+  let fits1252 = encoding === 'windows-1252';
+  for (const t of pieces) {
+    if (fits1252 && cannotHold(t, 'windows-1252') !== null) fits1252 = false;
+    for (let i = 0; i < t.length; i++) {
+      const c = t.charCodeAt(i);
+      if (c === 10) {
+        ends++;
+        continue;
+      }
+      units++;
+      if (c < 0x80) utf8 += 1;
+      else if (c < 0x800) utf8 += 2;
+      else if (c >= 0xd800 && c < 0xdc00 && (t.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+        utf8 += 4;
+        units++;
+        i++;
+      } else utf8 += 3;
+    }
+  }
+  if (encoding === 'utf-16le' || encoding === 'utf-16be') return (bom ? 2 : 0) + 2 * (units + ends * eol.length);
+  if (fits1252) return units + ends * eol.length;
+  return (encoding === 'utf-8' && bom ? 3 : 0) + utf8 + ends * eol.length;
+}

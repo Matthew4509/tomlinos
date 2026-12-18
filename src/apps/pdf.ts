@@ -17,6 +17,34 @@ const MAX_CANVAS_PIXELS = 16_000_000;
 /** Printing draws each page at 150 dots per inch, or less for a page so big it would not fit in a canvas. */
 const PRINT_SCALE = 150 / 72;
 const MAX_PRINT_PIXELS = 12_000_000;
+/** All the pages of one print together: past this, every page is drawn smaller, down to 72 dots per inch. */
+const MAX_PRINT_TOTAL = 150_000_000;
+const MIN_PRINT_SCALE = 1;
+
+/**
+ * The scale each page is drawn at for one print, so that the pictures of all of them stay under a total bound (a long
+ * scanned PDF would otherwise fill the browser's memory). Null when even at 72 dots per inch they would not fit: then
+ * a range of the pages is printed instead.
+ */
+export function printScales(sizes: Array<{ w: number; h: number }>): number[] | null {
+  const scales = sizes.map(({ w, h }) => Math.min(PRINT_SCALE, Math.sqrt(MAX_PRINT_PIXELS / (w * h))));
+  const total = scales.reduce((sum, s, i) => sum + s * s * sizes[i].w * sizes[i].h, 0);
+  if (total <= MAX_PRINT_TOTAL) return scales;
+  const shrink = Math.sqrt(MAX_PRINT_TOTAL / total);
+  const smaller = scales.map(s => s * shrink);
+  return smaller.every((s, i) => s >= Math.min(scales[i], MIN_PRINT_SCALE) - 1e-9) ? smaller : null;
+}
+
+/** "3" or "3-10" as pages from (counted from 0) and to (not included), or what is wrong with it. */
+export function pageRange(text: string, count: number): { from: number; to: number } | string {
+  const m = /^\s*(\d+)\s*(?:-\s*(\d+)\s*)?$/.exec(text);
+  if (!m) return 'Type a page number, or two with a dash between them (such as 1-20).';
+  const first = Number(m[1]);
+  const last = m[2] === undefined ? first : Number(m[2]);
+  if (first < 1 || last > count) return `The pages are 1 to ${count}.`;
+  if (last < first) return 'The first page comes before the last.';
+  return { from: first - 1, to: last };
+}
 
 /** What the menus run in the PDF that is open now (none when no PDF is open). */
 interface PdfActions {
@@ -292,6 +320,37 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
   async function print(): Promise<void> {
     if (printing) return;
     printing = true;
+    // Too many pages for one print: the person picks a range of them (the most that fit, from the start, to begin).
+    const paper = doc.pages.map(paperSize);
+    let from = 0;
+    let to = doc.pages.length;
+    let scales = printScales(paper);
+    if (!scales) {
+      let fit = 1;
+      for (let lo = 1, hi = paper.length; lo <= hi;) {
+        const mid = (lo + hi) >> 1;
+        if (printScales(paper.slice(0, mid))) { fit = mid; lo = mid + 1; } else hi = mid - 1;
+      }
+      const tooMany = (range: { from: number; to: number }) => !printScales(paper.slice(range.from, range.to));
+      const answer = await shell.dialogs.prompt({
+        title: 'Print some of the pages',
+        label: `This PDF has ${doc.pages.length} pages, too many to print in one go. Pages to print (at most about ${fit} at a time):`,
+        value: `1-${fit}`, ok: 'Print',
+        check: v => {
+          const range = pageRange(v, doc.pages.length);
+          if (typeof range === 'string') return range;
+          return tooMany(range) ? `That is too many pages for one print: print about ${fit} at a time.` : null;
+        },
+      });
+      const range = answer === null ? null : pageRange(answer, doc.pages.length);
+      if (!range || typeof range === 'string' || app.signal.aborted) {
+        printing = false;
+        return;
+      }
+      from = range.from;
+      to = range.to;
+      scales = printScales(paper.slice(from, to))!;
+    }
     const urls: string[] = [];
     const holder = h('div', { class: 'sheet-print', 'aria-hidden': 'true' });
     const sizes = new Map<string, number>();
@@ -310,11 +369,11 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
       if (!app.signal.aborted) status.textContent = pageStatus();
     };
     try {
-      for (let i = 0; i < doc.pages.length; i++) {
+      for (let i = from; i < to; i++) {
         status.textContent = `Getting page ${i + 1} of ${doc.pages.length} ready to print...`;
         const page = doc.pages[i];
-        const { w, h: ph } = paperSize(page);
-        const scale = Math.min(PRINT_SCALE, Math.sqrt(MAX_PRINT_PIXELS / (w * ph)));
+        const { w, h: ph } = paper[i];
+        const scale = scales[i - from];
         const scratch = document.createElement('canvas');
         await renderPage(doc, page, scratch, scale, () => !app.signal.aborted);
         if (app.signal.aborted) return cleanup();

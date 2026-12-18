@@ -231,6 +231,39 @@ function listIcon(kind: 'bullet' | 'number' | 'indent' | 'outdent'): SVGElement 
   return s;
 }
 
+// A chart or text box pasted into a new document points at parts of the Word file it came from, which a new file
+// cannot hold: written as it is, it becomes its name in brackets. In the recovery copy those pointers are renamed
+// so the part is kept as it is, and named back when the copy is opened, so Save still asks about it there.
+const POINTER = /\br:(id|embed|link|pict|dm|lo|qs|cs)="/g;
+const PARKED = /\btw-kept-(id|embed|link|pict|dm|lo|qs|cs)="/g;
+
+function mapKept(doc: NodeJSON, change: (xml: string) => string): { doc: NodeJSON; changed: boolean } {
+  let changed = false;
+  const walk = (n: NodeJSON): NodeJSON => {
+    let out = n;
+    if ((n.type === 'opaque_inline' || n.type === 'opaque_block') && typeof n.attrs?.xml === 'string') {
+      const xml = change(n.attrs.xml);
+      if (xml !== n.attrs.xml) {
+        changed = true;
+        out = { ...n, attrs: { ...n.attrs, xml } };
+      }
+    }
+    return n.content ? { ...out, content: n.content.map(walk) } : out;
+  };
+  return { doc: walk(doc), changed };
+}
+
+/** The document as its recovery copy is written when it has no Word file behind it: pasted parts kept as they are. */
+export function forRecoveryCopy(doc: NodeJSON): NodeJSON {
+  return mapKept(doc, xml => xml.replace(POINTER, 'tw-kept-$1="')).doc;
+}
+
+/** A recovery copy's document with its pasted parts as they were, or null when it has none to bring back. */
+export function fromRecoveryCopy(doc: NodeJSON): NodeJSON | null {
+  const back = mapKept(doc, xml => xml.replace(PARKED, 'r:$1="'));
+  return back.changed ? back.doc : null;
+}
+
 export const writeApp: AppDef = {
   ...APPS.write,
   async launch(app, arg) {
@@ -319,19 +352,23 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     appName: 'Write', one: 'document', many: 'documents',
     unsaved: () => !!viewRef && isDirty(),
     token: () => recoveryToken(),
-    // With the file's other parts, so a chart or a text box from a Word file comes back as itself.
-    snapshot: () => writeDocx(viewRef.state.doc.toJSON(), page, label, source, { headingPages }),
+    // With the file's other parts, so a chart or a text box from a Word file comes back as itself. With no file
+    // behind it, one pasted in from another Word file is kept as it is too (a save asks about those).
+    snapshot: () => writeDocx(source ? viewRef.state.doc.toJSON() : forRecoveryCopy(viewRef.state.doc.toJSON()), page, label, source, { headingPages }),
     note: () => ({ label, path }),
   });
   let recovered = false;
   if (arg && recovery.owns(arg)) {
     try {
       const read = await readDocx(await shell.fs.readFile(arg));
-      startDoc = read.doc;
+      // A copy of a document with no Word file behind it that held pasted parts: they come back as they were, and
+      // the copy is not a file behind it either, so Save asks about them as before.
+      const pasted = fromRecoveryCopy(read.doc);
+      startDoc = pasted ?? read.doc;
       page = read.page;
       lost = read.dropped;
       keptParts = read.kept;
-      source = read.source;
+      source = pasted ? undefined : read.source;
       const was = await recovery.adopt(arg);
       label = was.label;
       kind = /\.txt$/i.test(label) ? 'txt' : /\.(md|markdown)$/i.test(label) ? 'md' : 'docx';

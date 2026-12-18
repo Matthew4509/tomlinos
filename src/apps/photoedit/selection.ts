@@ -11,14 +11,26 @@ export interface Point {
   y: number;
 }
 
-export function rectMask(w: number, h: number, r: Rect): Mask {
-  const m = new Uint8Array(w * h);
+/** The pixel edges a rectangle selects: each edge rounded to the nearest pixel line, kept inside the picture. */
+function rectEdges(w: number, h: number, r: Rect) {
   const x0 = Math.max(0, Math.round(Math.min(r.x, r.x + r.w)));
   const x1 = Math.min(w, Math.round(Math.max(r.x, r.x + r.w)));
   const y0 = Math.max(0, Math.round(Math.min(r.y, r.y + r.h)));
   const y1 = Math.min(h, Math.round(Math.max(r.y, r.y + r.h)));
+  return { x0, x1, y0, y1 };
+}
+
+export function rectMask(w: number, h: number, r: Rect): Mask {
+  const m = new Uint8Array(w * h);
+  const { x0, x1, y0, y1 } = rectEdges(w, h, r);
   for (let y = y0; y < y1; y++) m.fill(255, y * w + x0, y * w + x1);
   return m;
+}
+
+/** The size rectMask selects, in whole pixels (0 × 0 when it selects nothing), for the size shown while dragging. */
+export function rectSize(w: number, h: number, r: Rect): { w: number; h: number } {
+  const { x0, x1, y0, y1 } = rectEdges(w, h, r);
+  return x1 > x0 && y1 > y0 ? { w: x1 - x0, h: y1 - y0 } : { w: 0, h: 0 };
 }
 
 /** The ellipse inside the rectangle, with a one-pixel soft rim so it is not jagged. */

@@ -27,7 +27,7 @@ import { factsOf, openedFile, overOpened, type OpenedFile } from './photoedit/fi
 import { BLUR, convolve3, floodFill, greyscale, hexToRgba, invert, keepShape, mixPixel, rgbToHex, sepia, SHARPEN } from './photoedit/pixels.ts';
 import { Doc, makeCanvas, makeLayer, makeMask, maskToAlpha, paintText, surfaceOf, textBounds, type Layer } from './photoedit/doc.ts';
 import { clipRect, group, PixelPatch, TILE, unionRect, type HistoryMark, type Rect } from './photoedit/history.ts';
-import { combine, cropMask, ellipseMask, feather, flipMaskIn, invertMask, polygonMask, rectMask, wandMask, type Combine, type Mask, type Point } from './photoedit/selection.ts';
+import { combine, cropMask, ellipseMask, feather, flipMaskIn, invertMask, polygonMask, rectMask, rectSize, wandMask, type Combine, type Mask, type Point } from './photoedit/selection.ts';
 import { blurSharpenDab, cloneDab, DabPath, dabRect, dodgeBurnDab, healDab, makeCarry, makeStroke, smudgeDab, type Carry, type Dab, type StrokeState } from './photoedit/retouch.ts';
 import { blendInfo, copyName, moveItem, nextName, noRoomForLayer } from './photoedit/layers.ts';
 import { buildOra, MAX_SIDE, openOra, OraProblem, thumbSize, type OraLayer, type TextOutline, type TextSpec } from './photoedit/ora.ts';
@@ -439,6 +439,8 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     // A stroke or drag still under the pointer is finished first, so Undo takes back that (not the step before it).
     finishGesture();
     doc.cancelPending();
+    // A size shown for what was undone would be wrong now.
+    where.textContent = '';
     if (doc.history.undo()) changed();
   }
   function redo() {
@@ -1371,6 +1373,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     xf = null;
     xfBar.hidden = true;
     preview = null;
+    where.textContent = '';
     const c = x.layer.ctx;
     c.save();
     c.globalCompositeOperation = 'copy';
@@ -1404,7 +1407,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     const col = h('input', { type: 'color', value: t.colour, 'aria-label': 'Text colour' });
     const bold = h('input', { type: 'checkbox', checked: t.bold, 'aria-label': 'Bold' });
     const italic = h('input', { type: 'checkbox', checked: t.italic, 'aria-label': 'Italic' });
-    const align = h('select', { class: 'field', 'aria-label': 'Line up' }, ...([['left', 'Left'], ['center', 'Centre'], ['right', 'Right']] as const).map(([v, l]) => h('option', { value: v, selected: v === t.align }, l)));
+    const align = h('select', { class: 'field', 'aria-label': 'Alignment' }, ...([['left', 'Left'], ['center', 'Centre'], ['right', 'Right']] as const).map(([v, l]) => h('option', { value: v, selected: v === t.align }, l)));
     // The outline: on or off, its colour, and its width (left empty, a twelfth of the size, shown as the hint).
     const oOn = h('input', { type: 'checkbox', checked: !!t.outline, 'aria-label': 'Outline round the letters' });
     const oCol = h('input', { type: 'color', value: t.outline?.colour ?? outlineCol.value, 'aria-label': 'Outline colour' });
@@ -1423,7 +1426,8 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       title: spec ? 'Change the text' : 'Text',
       body: h('div', { class: 'pe-form' }, words, full,
         h('div', { class: 'pe-row3' }, h('label', {}, 'Font ', family), h('label', {}, 'Size ', sizeIn)),
-        h('div', { class: 'pe-row3' }, h('label', {}, 'Colour ', col), h('label', {}, bold, ' Bold'), h('label', {}, italic, ' Italic'), h('label', {}, 'Line up ', align)),
+        h('div', { class: 'pe-row3' }, h('label', {}, 'Colour ', col), h('label', {}, bold, ' Bold'), h('label', {}, italic, ' Italic')),
+        h('div', { class: 'pe-row3' }, h('label', {}, 'Alignment ', align)),
         h('div', { class: 'pe-row3' }, h('label', {}, oOn, ' Outline'), h('label', {}, 'Colour ', oCol), h('label', {}, 'Width ', oW), preset)),
       buttons: [{ label: spec ? 'Change' : 'Add', value: true, primary: true }, { label: 'Cancel', value: false }],
       cancel: false,
@@ -1677,7 +1681,9 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
         else c.rect(x, y, w, hh);
         c.stroke();
         c.setLineDash([]);
-        where.textContent = `${Math.round(w)} × ${Math.round(hh)}`;
+        // The size the selection will have: each edge rounded as the mask rounds it.
+        const size = rectSize(doc.width, doc.height, { x, y, w, h: hh });
+        where.textContent = `${size.w} × ${size.h}`;
       };
       drawOverlay();
     } else if ((SHAPES.includes(t) || t === 'gradient') && doc.pending) {

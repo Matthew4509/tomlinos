@@ -31,12 +31,18 @@ const MEDIA_TYPES: FileTypeChoice[] = [
   { label: 'Playlist', ext: PLAYLISTS },
 ];
 const MAX_PLAYLIST_ITEMS = 2000;
+const MAX_PLAYLIST_BYTES = 1024 * 1024;
 const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024;
 
 /** The files a playlist names, as full paths. Web addresses, comment lines and paths that climb out of the top are skipped. */
 export function playlistPaths(text: string, folder: string): string[] {
   const paths: string[] = [];
-  for (const raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+  const all = text.replace(/^\uFEFF/, '');
+  // One line at a time, so a long playlist is not split past the items kept.
+  for (let start = 0; start <= all.length && paths.length < MAX_PLAYLIST_ITEMS;) {
+    const end = all.indexOf('\n', start);
+    const raw = all.slice(start, end < 0 ? all.length : end);
+    start = end < 0 ? all.length + 1 : end + 1;
     const line = raw.trim().replace(/\\/g, '/');
     if (!line || line.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(line)) continue;
     const parts: string[] = line.startsWith('/') ? [] : folder.split('/').filter(Boolean);
@@ -46,9 +52,16 @@ export function playlistPaths(text: string, folder: string): string[] {
       if (part === '..') { if (!parts.pop()) { ok = false; break; } } else parts.push(part);
     }
     if (ok && parts.length) paths.push('/' + parts.join('/'));
-    if (paths.length >= MAX_PLAYLIST_ITEMS) break;
   }
   return paths;
+}
+
+/** The files a playlist names, or what to say instead when it is too big to read (it is not read then). */
+export async function readPlaylist(fs: Pick<AppHandle['shell']['fs'], 'stat' | 'readText'>, path: string): Promise<string[] | string> {
+  const entry = await fs.stat(path);
+  if (!entry || entry.kind !== 'file') return 'This playlist is not there any more.';
+  if (entry.size > MAX_PLAYLIST_BYTES) return `This playlist is ${formatSize(entry.size)}. The Player opens playlists up to 1 MB.`;
+  return playlistPaths(await fs.readText(path), parentPath(path));
 }
 
 /** SubRip (.srt) subtitles in the WebVTT form the browser shows: a header line and dots for the commas in times. */
@@ -72,7 +85,9 @@ async function playList(app: AppHandle, path: string): Promise<void> {
   const message = (text: string) => app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
   let items: string[];
   try {
-    items = playlistPaths(await app.shell.fs.readText(path), parentPath(path)).filter(p => mediaTypeOf(p));
+    const found = await readPlaylist(app.shell.fs, path);
+    if (typeof found === 'string') return message(found);
+    items = found.filter(p => mediaTypeOf(p));
   } catch (error) {
     await app.shell.report('Could not open the playlist', error);
     return message('This playlist could not be opened.');

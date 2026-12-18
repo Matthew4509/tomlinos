@@ -171,6 +171,8 @@ export const explorerApp: AppDef = {
 
     async function show(): Promise<void> {
       drawCrumbs();
+      // The old folder's chain goes first: a rename above it while the new one is learnt must not lead back there.
+      chain = [];
       void learnChain(path);
       await view.refresh();
     }

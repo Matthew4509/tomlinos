@@ -5,6 +5,8 @@
 //   node sheets/tools/release.mjs --test-feed http://127.0.0.1:8790/latest.json
 //                                            the same, but the program reads that address for updates (a local test
 //                                            build; never publish it), and dist/<version>-test/ is used
+//   add --skip-build                         reuse the last build, only when it was the same kind (release, or the
+//                                            same test address and version); a build records its kind beside it
 //
 // The update signing key is read from TAURI_PRIVATE_KEY / TAURI_KEY_PASSWORD, or from the folder sheets/release.local.json
 // names as "secrets" (updater.key and updater.key.password, kept outside every repository). That file, which git
@@ -14,22 +16,12 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const sheets = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repo = join(sheets, '..');
 const tauriDir = join(sheets, 'src-tauri');
-const args = process.argv.slice(2);
-const testFeed = args.includes('--test-feed') ? args[args.indexOf('--test-feed') + 1] : null;
-
-const testVersion = testFeed && args.includes('--test-version') ? args[args.indexOf('--test-version') + 1] : null;
-const conf = JSON.parse(readFileSync(join(tauriDir, 'tauri.conf.json'), 'utf8'));
-const version = testVersion ?? conf.package.version;
-const cargoVersion = /^version\s*=\s*"([^"]+)"/m.exec(readFileSync(join(tauriDir, 'Cargo.toml'), 'utf8'))?.[1];
-if (!testVersion && cargoVersion !== version) throw new Error(`tauri.conf.json says ${version} but Cargo.toml says ${cargoVersion}: make them the same.`);
-const notes = testVersion ? `- Test build ${testVersion}, made to try the update on this computer.` : releaseNotes(version);
-const TAG = `sheets-v${version}`;
 const RELEASES = 'https://github.com/Matthew4509/tomlinos/releases/download';
 
 /** The lines under "## <version>" in CHANGES.md: shown in the update box. */
@@ -50,74 +42,134 @@ function key() {
   return { key: readFileSync(join(dir, 'updater.key'), 'utf8'), password: readFileSync(join(dir, 'updater.key.password'), 'utf8').trim() };
 }
 
-// ---- 1. The page, then the program --------------------------------------------------------------------------------
+// ---- How the program was built ------------------------------------------------------------------------------------
 
-const skipBuild = args.includes('--skip-build');
-if (!skipBuild) execFileSync(process.execPath, [join(sheets, 'tools', 'build-web.mjs')], { stdio: 'inherit' });
-
-const signing = key();
-// Paths of this computer are left out of the program (Rust keeps source paths for its error messages); the C runtime
-// is built in, as .cargo/config.toml says (these flags replace that file's, so it is repeated here).
-// CARGO_ENCODED_RUSTFLAGS keeps a folder name with spaces in one piece (RUSTFLAGS splits at spaces); the last match
-// wins, so the repository comes after the home folder it is inside.
-const rustflags = ['-C', 'target-feature=+crt-static', `--remap-path-prefix=${homedir()}=~`, `--remap-path-prefix=${repo}=tomlinos`].join('\x1f');
-const buildArgs = ['tauri', 'build'];
-// A test build reads updates from the test address (built in through the test-feed feature, which a release never has).
-if (testFeed) buildArgs.push('--features', 'test-feed');
-if (testVersion) buildArgs.push('--config', JSON.stringify({ package: { version: testVersion } }));
-if (!skipBuild) execFileSync('cargo', buildArgs, {
-  cwd: tauriDir,
-  stdio: 'inherit',
-  env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: rustflags, TAURI_PRIVATE_KEY: signing.key, TAURI_KEY_PASSWORD: signing.password, TOMLIN_SHEETS_TEST_FEED: testFeed ?? '' },
-});
-
-// ---- 2. What was made ---------------------------------------------------------------------------------------------
-
-const bundle = join(tauriDir, 'target', 'release', 'bundle', 'nsis');
-const setup = `${conf.package.productName}_${version}_x64-setup.exe`;
-const zip = `${setup.replace(/\.exe$/, '')}.nsis.zip`;
-for (const f of [setup, zip, `${zip}.sig`]) if (!existsSync(join(bundle, f))) throw new Error(`The build did not make ${f}.`);
-
-const out = join(sheets, 'dist', testFeed ? `${version}-test` : version);
-rmSync(out, { recursive: true, force: true });
-mkdirSync(out, { recursive: true });
-const setupName = `TOMLIN-Sheets-Setup-${version}.exe`;
-const zipName = `TOMLIN-Sheets-${version}-x64.nsis.zip`;
-copyFileSync(join(bundle, setup), join(out, setupName));
-copyFileSync(join(bundle, zip), join(out, zipName));
-const signature = readFileSync(join(bundle, `${zip}.sig`), 'utf8').trim();
-
-// ---- 3. Nothing private ships -------------------------------------------------------------------------------------
-
-const problems = disclosure([join(sheets, 'web'), join(tauriDir, 'licences'), join(out, setupName), join(tauriDir, 'target', 'release', `${conf.package.productName}.exe`)]);
-if (problems.length) {
-  for (const p of problems) console.error(`  ${p}`);
-  console.error(`\nRelease stopped: ${problems.length} finding(s). Nothing was written to latest.json.`);
-  process.exit(1);
+/** The kind of build: a release, or a test build with the update address (and version) built into the program. */
+export function buildMode(testFeed, testVersion) {
+  return testFeed ? { kind: 'test', feed: testFeed, version: testVersion ?? null } : { kind: 'release' };
 }
 
-// ---- 4. The update list -------------------------------------------------------------------------------------------
+const MODE_FILE = 'build-mode.json';
 
-const feed = {
-  version,
-  notes,
-  pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
-  platforms: {
-    'windows-x86_64': {
-      signature,
-      url: testFeed ? new URL(zipName, testFeed).href : `${RELEASES}/${TAG}/${zipName}`,
+/** Written next to the installer after a build, so a later --skip-build knows what kind of build it is reusing. */
+export function writeBuildMode(dir, mode) {
+  writeFileSync(join(dir, MODE_FILE), JSON.stringify(mode) + '\n');
+}
+
+/** Forgets the kind before a build, so a build that stops half way leaves no record that matches. */
+export function clearBuildMode(dir) {
+  rmSync(join(dir, MODE_FILE), { force: true });
+}
+
+/** Why the bundle in dir cannot be reused for this kind of build, or null when it can. */
+export function checkBuildMode(dir, mode) {
+  const say = m => (m.kind === 'release' ? 'a release' : `a test build reading ${m.feed}${m.version ? ` as version ${m.version}` : ''}`);
+  let had;
+  try {
+    had = JSON.parse(readFileSync(join(dir, MODE_FILE), 'utf8'));
+  } catch {
+    return 'The built installer has no record of how it was built, so --skip-build cannot tell a release from a test build. Build again without --skip-build.';
+  }
+  if (JSON.stringify(had) === JSON.stringify(mode)) return null;
+  return `The built installer is ${say(had)}, but this is ${say(mode)}. Build again without --skip-build.`;
+}
+
+// ---- The run ------------------------------------------------------------------------------------------------------
+
+function main() {
+  const args = process.argv.slice(2);
+  const testFeed = args.includes('--test-feed') ? args[args.indexOf('--test-feed') + 1] : null;
+
+  const testVersion = testFeed && args.includes('--test-version') ? args[args.indexOf('--test-version') + 1] : null;
+  const conf = JSON.parse(readFileSync(join(tauriDir, 'tauri.conf.json'), 'utf8'));
+  const version = testVersion ?? conf.package.version;
+  const cargoVersion = /^version\s*=\s*"([^"]+)"/m.exec(readFileSync(join(tauriDir, 'Cargo.toml'), 'utf8'))?.[1];
+  if (!testVersion && cargoVersion !== version) throw new Error(`tauri.conf.json says ${version} but Cargo.toml says ${cargoVersion}: make them the same.`);
+  const notes = testVersion ? `- Test build ${testVersion}, made to try the update on this computer.` : releaseNotes(version);
+  const TAG = `sheets-v${version}`;
+  const mode = buildMode(testFeed, testVersion);
+  const bundle = join(tauriDir, 'target', 'release', 'bundle', 'nsis');
+
+  // ---- 1. The page, then the program --------------------------------------------------------------------------------
+
+  const skipBuild = args.includes('--skip-build');
+  // Release and test builds use the same bundle folder: a reused one must be the same kind of build as this one.
+  if (skipBuild) {
+    const wrong = checkBuildMode(bundle, mode);
+    if (wrong) throw new Error(wrong);
+  }
+  if (!skipBuild) execFileSync(process.execPath, [join(sheets, 'tools', 'build-web.mjs')], { stdio: 'inherit' });
+
+  const signing = key();
+  // Paths of this computer are left out of the program (Rust keeps source paths for its error messages); the C runtime
+  // is built in, as .cargo/config.toml says (these flags replace that file's, so it is repeated here).
+  // CARGO_ENCODED_RUSTFLAGS keeps a folder name with spaces in one piece (RUSTFLAGS splits at spaces); the last match
+  // wins, so the repository comes after the home folder it is inside.
+  const rustflags = ['-C', 'target-feature=+crt-static', `--remap-path-prefix=${homedir()}=~`, `--remap-path-prefix=${repo}=tomlinos`].join('\x1f');
+  const buildArgs = ['tauri', 'build'];
+  // A test build reads updates from the test address (built in through the test-feed feature, which a release never has).
+  if (testFeed) buildArgs.push('--features', 'test-feed');
+  if (testVersion) buildArgs.push('--config', JSON.stringify({ package: { version: testVersion } }));
+  if (!skipBuild) {
+    if (existsSync(bundle)) clearBuildMode(bundle);
+    execFileSync('cargo', buildArgs, {
+      cwd: tauriDir,
+      stdio: 'inherit',
+      env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: rustflags, TAURI_PRIVATE_KEY: signing.key, TAURI_KEY_PASSWORD: signing.password, TOMLIN_SHEETS_TEST_FEED: testFeed ?? '' },
+    });
+    if (existsSync(bundle)) writeBuildMode(bundle, mode);
+  }
+
+  // ---- 2. What was made ---------------------------------------------------------------------------------------------
+
+  const setup = `${conf.package.productName}_${version}_x64-setup.exe`;
+  const zip = `${setup.replace(/\.exe$/, '')}.nsis.zip`;
+  for (const f of [setup, zip, `${zip}.sig`]) if (!existsSync(join(bundle, f))) throw new Error(`The build did not make ${f}.`);
+
+  const out = join(sheets, 'dist', testFeed ? `${version}-test` : version);
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  const setupName = `TOMLIN-Sheets-Setup-${version}.exe`;
+  const zipName = `TOMLIN-Sheets-${version}-x64.nsis.zip`;
+  copyFileSync(join(bundle, setup), join(out, setupName));
+  copyFileSync(join(bundle, zip), join(out, zipName));
+  const signature = readFileSync(join(bundle, `${zip}.sig`), 'utf8').trim();
+
+  // ---- 3. Nothing private ships -------------------------------------------------------------------------------------
+
+  const problems = disclosure([join(sheets, 'web'), join(tauriDir, 'licences'), join(out, setupName), join(tauriDir, 'target', 'release', `${conf.package.productName}.exe`)]);
+  if (problems.length) {
+    for (const p of problems) console.error(`  ${p}`);
+    console.error(`\nRelease stopped: ${problems.length} finding(s). Nothing was written to latest.json.`);
+    process.exit(1);
+  }
+
+  // ---- 4. The update list -------------------------------------------------------------------------------------------
+
+  const feed = {
+    version,
+    notes,
+    pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    platforms: {
+      'windows-x86_64': {
+        signature,
+        url: testFeed ? new URL(zipName, testFeed).href : `${RELEASES}/${TAG}/${zipName}`,
+      },
     },
-  },
-};
-writeFileSync(testFeed ? join(out, 'latest.json') : join(sheets, 'latest.json'), JSON.stringify(feed, null, 2) + '\n');
+  };
+  writeFileSync(testFeed ? join(out, 'latest.json') : join(sheets, 'latest.json'), JSON.stringify(feed, null, 2) + '\n');
 
-const mb = n => `${(n / 1048576).toFixed(1)} MB`;
-console.log(`\nTOMLIN Sheets ${version}${testFeed ? ' (TEST build, reads ' + testFeed + ')' : ''}`);
-console.log(`  ${relative(repo, join(out, setupName))}  ${mb(statSync(join(out, setupName)).size)}  (the installer: KEEP PRIVATE, hand it out yourself)`);
-console.log(`  ${relative(repo, join(out, zipName))}  ${mb(statSync(join(out, zipName)).size)}  (what updates download: the only file for GitHub)`);
-console.log(`  ${testFeed ? relative(repo, join(out, 'latest.json')) : 'sheets/latest.json'}  (the update list)`);
-console.log('  Disclosure check: clean');
-if (!testFeed) console.log(`\nTo publish: GitHub release "${TAG}" with ONLY the .nsis.zip attached (not the Setup .exe), then commit and push sheets/latest.json (RELEASING.md).`);
+  const mb = n => `${(n / 1048576).toFixed(1)} MB`;
+  console.log(`\nTOMLIN Sheets ${version}${testFeed ? ' (TEST build, reads ' + testFeed + ')' : ''}`);
+  console.log(`  ${relative(repo, join(out, setupName))}  ${mb(statSync(join(out, setupName)).size)}  (the installer: KEEP PRIVATE, hand it out yourself)`);
+  console.log(`  ${relative(repo, join(out, zipName))}  ${mb(statSync(join(out, zipName)).size)}  (what updates download: the only file for GitHub)`);
+  console.log(`  ${testFeed ? relative(repo, join(out, 'latest.json')) : 'sheets/latest.json'}  (the update list)`);
+  console.log('  Disclosure check: clean');
+  if (!testFeed) console.log(`\nTo publish: GitHub release "${TAG}" with ONLY the .nsis.zip attached (not the Setup .exe), then commit and push sheets/latest.json (RELEASING.md).`);
+}
+
+// Run only when started as a program (the tests import the functions above).
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) main();
 
 // ---- The check ----------------------------------------------------------------------------------------------------
 

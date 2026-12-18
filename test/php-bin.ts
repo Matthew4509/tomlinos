@@ -18,6 +18,19 @@ export const hasPhp = (() => {
   try { return spawnSync(PHP, ['-v'], { stdio: 'ignore' }).status === 0; } catch { return false; }
 })();
 
+// Without PHP the PHP tests skip, which reads as a pass: each test file that needs PHP says so in one line when it ends,
+// and REQUIRE_PHP=1 (for a release check) makes the run fail instead.
+if (!hasPhp) {
+  const file = process.argv.find(a => /\.test\.ts$/.test(a));
+  const where = file ? `${file.replace(/^.*[\\/](test[\\/])/, '$1')}: ` : '';
+  if (process.env.REQUIRE_PHP === '1') {
+    throw new Error(`${where}PHP was not found ("${PHP}"; set PHP_BIN or put php on the PATH), and REQUIRE_PHP=1 says the PHP tests must run.`);
+  }
+  process.on('exit', () => {
+    process.stderr.write(`${where}PHP was not found ("${PHP}"), so this file's PHP tests were skipped (see "skipped" in the summary). Set PHP_BIN, or REQUIRE_PHP=1 to fail instead.\n`);
+  });
+}
+
 // A portable Windows PHP ships openssl, curl and sodium unloaded beside it in ext/; a system PHP already loads them.
 // The folder is found from the PHP that actually runs, so "php" found on the PATH works the same as a full PHP_BIN,
 // and an extension that PHP already has loaded is left out: naming it again prints "Module is already loaded"

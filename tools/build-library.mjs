@@ -3,10 +3,10 @@
 //   public/reader/texts/sherlock.txt           Sherlock Holmes, nine books (tools/fetch-sherlock.mjs)
 // For each work: where it starts and ends (line numbers), its word count (counted the way the speed reader counts),
 // and its chapters (scenes for a play, sonnets, stories for a collection, chapters for a novel).
-//   node tools/build-library.mjs
-// Note: public/reader/library.json has since been changed by hand, so a fresh run does not give the same file yet;
-// compare before replacing it.
-import { readFileSync, writeFileSync } from 'node:fs';
+// Only authors whose text is in the Reader's own texts/ folder are listed: the Reader loads each author's file from
+// there, and Shakespeare's complete works are kept in the office-printer game only, so the Reader lists Sherlock Holmes.
+//   node tools/build-library.mjs [output path]     (public/reader/library.json when no path is given)
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -197,8 +197,11 @@ function sherlock() {
   };
 }
 
-const library = { built: 'tools/build-library.mjs', authors: [shakespeare(), sherlock()] };
-writeFileSync(join(tomlinos, 'public', 'reader', 'library.json'), JSON.stringify(library) + '\n');
+const inReader = author => existsSync(join(tomlinos, 'public', 'reader', author.file));
+const library = { built: 'tools/build-library.mjs', authors: [shakespeare(), sherlock()].filter(inReader) };
+// An output path, if given, is written instead of the live file (to compare a fresh run with it). One line, with no
+// line break at the end, as the live file is.
+writeFileSync(process.argv[2] ?? join(tomlinos, 'public', 'reader', 'library.json'), JSON.stringify(library));
 for (const a of library.authors) {
   console.log(`${a.name}: ${a.works.length} works, ${a.all.words.toLocaleString('en-GB')} words, ${a.works.reduce((n, w) => n + w.chapters.length, 0)} chapters`);
   for (const w of a.works) console.log(`  ${w.title}: ${w.words.toLocaleString('en-GB')} words, ${w.chapters.length} chapters (first: ${w.chapters[0].title}${w.chapters[1] ? `; ${w.chapters[1].title}` : ''})`);

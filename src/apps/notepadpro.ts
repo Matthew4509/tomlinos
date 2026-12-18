@@ -8,9 +8,9 @@ import { formatSize, plural } from '../core/format.ts';
 import { baseName, parentPath } from '../fs/names.ts';
 import { pickFile, pickFolder, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
-import { cannotHold, ENCODING_NAMES, EOL_NAMES, type Eol } from './notepad/text.ts';
+import { cannotHold, ENCODING_NAMES, EOL_NAMES, type Encoding, type Eol } from './notepad/text.ts';
 import { findInFolder, makePattern, type FileHits, type FindOptions, type Hit } from './notepadpro/findfiles.ts';
-import { codeFileBytes, encodingLabel, readCodeFile, savedEndings, writtenEncoding, type CodeFile, type Mixed } from './notepadpro/filetext.ts';
+import { codeFileBytes, codeFileSize, encodingLabel, readCodeFile, savedEndings, writtenEncoding, type CodeFile, type Mixed } from './notepadpro/filetext.ts';
 import type { FoundMatch } from './notepadpro/regexjob.ts';
 import { RegexRunner, SupersededError, TOO_SLOW, TooSlowError } from './notepadpro/regexguard.ts';
 import { probeOf, searchGuard } from './notepadpro/searchguard.ts';
@@ -50,26 +50,12 @@ export function loadCodeMirror(): Promise<Bundle> {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const EOL_SHORT: Record<Eol, string> = { '\r\n': 'CRLF', '\n': 'LF', '\r': 'CR' };
 
-/** The file's size once saved: UTF-8 bytes, each line ending as it will be written, and the BOM if it has one. */
-function savedSize(doc: any, d: { eol: Eol; bom: boolean }): number {
-  let bytes = d.bom ? 3 : 0;
-  for (const iter = doc.iter(); !iter.next().done;) {
-    const t: string = iter.value;
-    if (iter.lineBreak) {
-      bytes += d.eol.length;
-      continue;
-    }
-    for (let i = 0; i < t.length; i++) {
-      const c = t.charCodeAt(i);
-      if (c < 0x80) bytes += 1;
-      else if (c < 0x800) bytes += 2;
-      else if (c >= 0xd800 && c < 0xdc00) {
-        bytes += 4;
-        i++;
-      } else bytes += 3;
-    }
+/** The file's size once saved: the bytes Save writes in the tab's own encoding, each line ending as written, and the BOM if it has one. */
+function savedSize(doc: any, d: { eol: Eol; bom: boolean; encoding: Encoding }): number {
+  function* pieces() {
+    for (const iter = doc.iter(); !iter.next().done;) yield iter.lineBreak ? '\n' : (iter.value as string);
   }
-  return bytes;
+  return codeFileSize(pieces(), d.eol, d.bom, d.encoding);
 }
 
 /** Why a file's bytes may not be text, asked before opening it and before saving it back. */
@@ -444,7 +430,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     const state = view.state;
     const sel = state.selection.main;
     const line = state.doc.lineAt(sel.head);
-    // Columns count letters (an emoji is one), and the size is the file's size on saving: UTF-8 bytes, line endings included.
+    // Columns count letters (an emoji is one), and the size is the file's size on saving, in its own encoding, line endings included.
     const col = [...line.text.slice(0, sel.head - line.from)].length + 1;
     const chosen = state.selection.ranges.reduce((n: number, r: any) => n + (r.to - r.from), 0);
     const count = markers(state).length;
