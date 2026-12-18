@@ -450,15 +450,18 @@ export class Session {
   /**
    * Takes up the Recycle Bin and AI-chat clearing rules as saved now (another tab or device may have changed them since
    * this page read them), unless this page has changed them itself and not yet saved. Run before anything is deleted by
-   * those rules, so a page left open from before never deletes by an old rule.
+   * those rules, so a page left open from before never deletes by an old rule. False when the rules to go by are not
+   * known (the settings were never read here, or the saved ones could not be read now): nothing is deleted then.
    */
-  async adoptClearingRules(): Promise<void> {
-    if (!this.loaded) return;
+  async adoptClearingRules(): Promise<boolean> {
+    if (!this.loaded) return false;
     let saved: SessionData;
     try {
       saved = parseSession(JSON.parse(await this.fs.readText(SESSION_PATH)));
-    } catch {
-      return;
+    } catch (error) {
+      // None saved yet: this page's own rules are the only ones. Any other failure (the server out of reach, the file
+      // damaged): the rules saved now are unknown.
+      return error instanceof FsError && !(await this.fs.exists(SESSION_PATH).catch(() => true));
     }
     const now = Session.parts(this.raw);
     const theirs = Session.parts(saved);
@@ -470,6 +473,7 @@ export class Session {
       else (this.raw.bin as unknown as Record<string, unknown>)[k.slice(4)] = (saved.bin as unknown as Record<string, unknown>)[k.slice(4)];
       this.base[k] = theirs[k];
     }
+    return true;
   }
 
   setView(path: string, prefs: ViewPrefs): void {

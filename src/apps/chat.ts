@@ -28,6 +28,49 @@ function when(at: number): string {
   return d.toDateString() === today.toDateString() ? time : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${time}`;
 }
 
+/** The one message box shared by every conversation: what is typed is kept per conversation (a draft to one person is
+ *  never left in the box for General), and only one message goes at a time (a second Enter during a send is ignored). */
+export class ChatComposer {
+  private readonly box: { value: string };
+  private readonly drafts = new Map<string, string>();
+  private sending = false;
+  constructor(box: { value: string }) {
+    this.box = box;
+  }
+
+  /** True while a message is on its way. */
+  get busy(): boolean {
+    return this.sending;
+  }
+
+  /** Keeps what is in the box for `from` and puts back what was left in `to`. */
+  switchTo(from: string, to: string): void {
+    if (from === to) return;
+    if (this.box.value) this.drafts.set(from, this.box.value);
+    else this.drafts.delete(from);
+    this.box.value = this.drafts.get(to) ?? '';
+    this.drafts.delete(to);
+  }
+
+  /** Sends the box's words to `conv` with `post`, unless the box is empty or a send is under way. Once sent, only those
+   *  words are cleared: text typed meanwhile stays, and if the person has moved on (`now` says where the box is), the
+   *  box they are in is left alone. A failed send throws and keeps the words. */
+  async submit(conv: string, post: (text: string) => Promise<void>, now: () => string): Promise<void> {
+    const typed = this.box.value;
+    const text = typed.trim();
+    if (!text || this.sending) return;
+    this.sending = true;
+    try {
+      await post(text);
+      if (now() === conv) {
+        if (this.box.value === typed) this.box.value = '';
+      } else if (this.drafts.get(conv) === typed) this.drafts.delete(conv);
+    } finally {
+      this.sending = false;
+    }
+  }
+}
+
 export const chatApp: AppDef = {
   ...APPS.chat,
   async launch(app, arg) {
@@ -66,6 +109,7 @@ export const chatApp: AppDef = {
     const box = h('textarea', { class: 'chat-box', rows: 2, maxlength: MAX_TEXT, placeholder: 'Message General', 'aria-label': 'Message' });
     const sendBtn = h('button', { type: 'submit', class: 'chat-send' }, 'Send');
     const form = h('form', { class: 'chat-say' }, box, sendBtn);
+    const composer = new ChatComposer(box);
     // Under the messages: how long they are kept, and deleting (your own; the owner can also clear General).
     const tools = h('div', { class: 'chat-tools' });
     const threadPane = h('div', { class: 'chat-thread' }, threadHead, list, tools, form);
@@ -241,7 +285,9 @@ export const chatApp: AppDef = {
     }
 
     async function show(next: View, want?: CloudAgent): Promise<void> {
+      const from = conv();
       view = next;
+      composer.switchTo(from, conv());
       shownConv = '';
       if (next === 'agents') {
         render();
@@ -270,12 +316,11 @@ export const chatApp: AppDef = {
     }, signal);
     on(form, 'submit', async (e: SubmitEvent) => {
       e.preventDefault();
-      const text = box.value.trim();
-      if (!text || box.disabled) return;
+      if (!box.value.trim() || box.disabled || composer.busy) return;
       sendBtn.disabled = true;
+      const c = conv();
       try {
-        await chat.send(conv(), text);
-        box.value = '';
+        await composer.submit(c, text => chat.send(c, text), conv);
       } catch (error) {
         await shell.dialogs.alert('Not sent', error instanceof Error ? error.message : 'Chat could not send that. Try again.');
       } finally {

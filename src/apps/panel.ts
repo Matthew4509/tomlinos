@@ -9,7 +9,7 @@
 // the panel closes them all, asking first if any has unsaved work.
 import { h, on } from '../core/dom.ts';
 import { readLocalJson } from '../core/local.ts';
-import { addDays, CALENDAR_PATH, dateKey, dayLabel, eventsOn, parseIcs, timeLabel, type CalEvent } from '../core/ical.ts';
+import { addDays, CALENDAR_PATH, dateKey, dayLabel, eventsShownOn, occursOn, parseIcs, timeLabel, type CalEvent } from '../core/ical.ts';
 import type { Entry } from '../fs/fs.ts';
 import { icon, type IconName } from '../shell/icons.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
@@ -17,7 +17,7 @@ import { APPS } from './catalog.ts';
 import { ChatSession } from './chat/session.ts';
 import { joinPath } from '../fs/names.ts';
 import { dayName, listPads, padLabel, PAD_FOLDER, readPad, savePadFile } from './panel/scratchpad.ts';
-import { latestRun, standing } from './panel/today.ts';
+import { endsIn, latestRun, standing } from './panel/today.ts';
 import { saveOver } from '../shell/savefile.ts';
 import { nextFor, parseProjects, PROJECTS_PATH, shortTitle, sortProjects, type Project } from './projects/data.ts';
 
@@ -59,6 +59,25 @@ const UPCOMING_DAYS = 14;
 const SOON_MIN = 15;
 /** Folders the Overview's Recent files looks in (their top level only: quick, and where people keep things). */
 const RECENT_FOLDERS = ['/Desktop', '/Documents', '/Pictures', '/Music', '/Videos'];
+
+/** One line of the Overview's day list: the event as it shows that day, and where it stands at the time given. */
+export interface DayRow {
+  event: CalEvent;
+  to: number | null;
+  live: boolean;
+  done: boolean;
+}
+
+/** The events on `day` for the Overview's list, with where each stands at `now`: those that start that day, and those
+ *  that began on an earlier day and run into it (a trip, a course over several days). One of those is on now until
+ *  it ends; it has no "in N min", as it has already started. */
+export function dayRows(events: CalEvent[], day: string, now: Date): DayRow[] {
+  return eventsShownOn(events, day).map(event => {
+    if (!event.start || occursOn(event.of ?? event, day)) return { event, ...standing(event, day, now) };
+    const left = endsIn(event, day, now);
+    return { event, to: null, live: left > 0, done: left <= 0 };
+  });
+}
 
 function clockParts(now: Date): [string, string] {
   const time = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -450,19 +469,18 @@ export const panelApp: AppDef = {
     function renderToday(): void {
       const now = new Date();
       const todayKey = dateKey(now);
-      const today = eventsOn(events, todayKey);
+      const today = dayRows(events, todayKey, now);
       // Today, then the next days that have anything on them, each under its day. The list scrolls inside the tile.
       const rows: HTMLElement[] = [];
       for (let i = 0; i < UPCOMING_DAYS; i++) {
         const key = addDays(todayKey, i);
-        const on_ = i === 0 ? today : eventsOn(events, key);
+        const on_ = i === 0 ? today : dayRows(events, key, now).map(r => ({ ...r, to: null, live: false, done: false }));
         if (!on_.length && i > 0) continue;
         const [y, m, d] = key.split('-').map(Number);
         const label = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : new Date(y, m - 1, d).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
         rows.push(h('div', { class: 'panel-day' }, label));
         if (!on_.length) rows.push(h('p', { class: 'panel-empty' }, 'Nothing on the calendar today.'));
-        for (const e of on_) {
-          const { to, live, done } = i === 0 ? standing(e, todayKey, now) : { to: null, live: false, done: false };
+        for (const { event: e, to, live, done } of on_) {
           rows.push(h('div', { class: 'panel-row' + (done ? ' done' : '') },
             h('span', { class: 'panel-t' }, timeLabel(e)),
             h('span', { class: 'panel-row-main' }, e.title || '(no title)'),
@@ -474,13 +492,11 @@ export const panelApp: AppDef = {
 
       // The strip across the top: an event starting within 15 minutes, or on now (a critical strip; one click
       // opens the calendar, Dismiss hides it until the Panel is next opened).
-      const soon = today.find(e => {
-        const { to, done } = standing(e, todayKey, now);
-        return to !== null && to <= SOON_MIN && !done && !dismissed.has(e.uid);
-      });
+      const soonRow = today.find(({ event: e, to, done }) => to !== null && to <= SOON_MIN && !done && !dismissed.has(e.uid));
+      const soon = soonRow?.event;
       critical.hidden = !soon;
       if (soon) {
-        const to = standing(soon, todayKey, now).to ?? 0;
+        const to = soonRow?.to ?? 0;
         const open = h('button', { type: 'button', class: 'panel-btn' }, 'Open');
         const dismiss = h('button', { type: 'button', class: 'panel-btn' }, 'Dismiss');
         on(open, 'click', () => show('calendar'), signal);

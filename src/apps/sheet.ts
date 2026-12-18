@@ -17,7 +17,7 @@ import { createGrid } from './sheet/grid.ts';
 import { codeProblem, formatCode, isDateCode } from './sheet/numfmt.ts';
 import { addressOf, colName, SyntaxProblem } from './sheet/refs.ts';
 import { CellError, formatNumber, type CellStyle, type Line } from './sheet/values.ts';
-import { cutInWords, decodeText, keyOf, MAX_FILE_BYTES, Workbook, type FindOptions, type Found, type Range } from './sheet/workbook.ts';
+import { cutInWords, decodeText, keyOf, MAX_FILE_BYTES, tooBigToSave, Workbook, type FindOptions, type Found, type Range } from './sheet/workbook.ts';
 import { openXlsx, saveOverLosses, saveXlsx, type XlsxReport } from './sheet/xlsx.ts';
 import { CHART_LABEL, CHART_TYPES } from './sheet/chart.ts';
 import { chartIcon, mountCharts } from './sheet/charts-ui.ts';
@@ -1512,6 +1512,14 @@ export const sheetApp: AppDef = {
       return saveXlsx(wb);
     };
 
+    /** Says so, before anything is written, when the bytes are more than the spreadsheet opens again. */
+    async function refusedAsTooBig(bytes: number): Promise<boolean> {
+      const why = tooBigToSave(bytes);
+      if (!why) return false;
+      await shell.dialogs.alert('Too big to save', why);
+      return true;
+    }
+
     /** The kind the save on its way writes: the window's own for Save, the one chosen for Save as. */
     let writeAs: 'sheet' | 'xlsx' = 'sheet';
     // The workbook's file, and Save and Save as one at a time (shell/docwindow.ts): a second Ctrl+S, or a Save as,
@@ -1540,6 +1548,8 @@ export const sheetApp: AppDef = {
         const version = wb.version;
         return { as, version, bytes: await fileBytes(as) };
       },
+      // A file bigger than the spreadsheet opens is not written: the window keeps the work, still marked unsaved.
+      check: async snap => !(await refusedAsTooBig(snap.bytes.length)),
       saved: (snap, entry) => {
         label = entry.name;
         savedVersion = snap.version;
@@ -1573,8 +1583,10 @@ export const sheetApp: AppDef = {
         }
         if (/\.csv$/i.test(to)) {
           // A CSV holds one sheet's values: it is saved as a copy, and this window keeps the whole spreadsheet as it was.
+          const csv = csvBytes();
+          if (await refusedAsTooBig(csv.length)) return null;
           try {
-            const entry = await shell.fs.writeFile(to, csvBytes(), replace ? {} : { mustBeNew: true });
+            const entry = await shell.fs.writeFile(to, csv, replace ? {} : { mustBeNew: true });
             shell.toast(`Saved the sheet “${wb.sheets[wb.active].name}” as “${entry.name}”. A CSV keeps only one sheet's values, so the spreadsheet itself is not saved.`);
           } catch (error) {
             await shell.report('Could not save', error);

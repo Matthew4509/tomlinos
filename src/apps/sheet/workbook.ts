@@ -6,7 +6,7 @@
 import { daysInMonth, localeDateOrder, MAX_SERIAL, partsOf, readDateTime, serialOf, setDateBase, shortDateCode, type DateOrder } from './dates.ts';
 import { evaluateCell, givesList, leadingFunction, MAX_FORMULA_LENGTH, parseFormula, text as valueToText, type Context, type Grid, type Node } from './formula.ts';
 import { codeProblem, formatCode, isDateCode, type Formatted } from './numfmt.ts';
-import { plural } from '../../core/format.ts';
+import { formatSize, plural } from '../../core/format.ts';
 import { colName, MAX_COLS, MAX_ROWS, mapRefs, parseCellRef, renameSheetInFormula, shiftFormula, SyntaxProblem, tokenize, type Ref } from './refs.ts';
 import { CellError, clean, E, formatNumber, formatValue, type CellStyle, type Value } from './values.ts';
 import { wildSpans, wildTest } from './wild.ts';
@@ -28,6 +28,12 @@ export const FILE_FORMAT = 'tomlinos-sheet';
 const OLD_FILE_FORMAT = 'myiaos-sheet';
 export const MAX_CELLS = 400_000;
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+/** Why a file of this many bytes is not saved (it would be more than the spreadsheet opens), or null when it fits. */
+export function tooBigToSave(bytes: number): string | null {
+  if (bytes <= MAX_FILE_BYTES) return null;
+  return `This spreadsheet would make a file of ${formatSize(bytes)}, and the spreadsheet opens files up to ${formatSize(MAX_FILE_BYTES)}, so it was not saved. Everything is still here: delete some rows or sheets, or split it into two files, then save.`;
+}
 const MAX_CHANGES_PER_EDIT = 120_000;
 /** How many different cell looks (styles) a workbook holds, in a file or being worked on. Excel's own limit is under this. */
 export const MAX_STYLES = 70_000;

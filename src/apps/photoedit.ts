@@ -1467,7 +1467,9 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       if (a) (e.altKey ? colour2 : colour).value = rgbToHex(r, g, b);
       return;
     }
-    if (t === 'text') return void textAt(p);
+    // The words box opens once the press is over: opened now, the press would then move the keyboard back to the
+    // picture, so typed letters would pick tools and Escape would not reach the box.
+    if (t === 'text') return void setTimeout(() => void textAt(p), 0);
     if (t === 'fill') {
       if (!editable()) return;
       const r = doc.selBounds ?? doc.full;

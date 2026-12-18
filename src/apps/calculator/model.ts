@@ -380,9 +380,13 @@ export function evaluate(data: SheetData): Map<string, number | string> {
   return out;
 }
 
+/** The most cells one sum may use: a saved sheet with a longer sum drops it, so a longer one is not made either. */
+export const MAX_SUM_CELLS = 100;
+
 /** Why `sum` cannot be saved into `target`, or null. Loops are refused before they are saved. */
 export function sumProblem(data: SheetData, target: string, sum: Sum): string | null {
   if (sum.refs.length === 0) return 'Click at least one cell before pressing =.';
+  if (sum.refs.length > MAX_SUM_CELLS) return `A sum can use at most ${MAX_SUM_CELLS} cells. This one has ${sum.refs.length}: split it over two = cells.`;
   const reaches = (from: string, seen = new Set<string>()): boolean => {
     if (from === target) return true;
     if (seen.has(from)) return false;
@@ -414,7 +418,7 @@ export function parseSheet(text: string): SheetData {
     const refs = s.refs.filter((r): r is string => typeof r === 'string' && okId(r) && r[0] !== 'L');
     const ops = s.ops.filter((o): o is Op => OPS.includes(o as Op));
     if (refs.length !== s.refs.length || ops.length !== s.ops.length) continue;
-    if (refs.length && refs.length <= 100 && ops.length === refs.length - 1) data.sums[id] = { refs, ops };
+    if (refs.length && refs.length <= MAX_SUM_CELLS && ops.length === refs.length - 1) data.sums[id] = { refs, ops };
   }
   return data;
 }

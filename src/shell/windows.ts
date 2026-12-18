@@ -82,6 +82,19 @@ export class Win {
   }
 }
 
+/**
+ * A window's place and size fitted to the desktop area: never wider or taller than it, and the title bar never wholly
+ * out of sight. A window being dragged may hang partly past the left or right edge; with `whole` (the browser window was
+ * resized) it is pulled fully inside, so its Close button at the right end of the title bar stays in reach.
+ */
+export function fitRect(rect: WindowPrefs, minSize: readonly [number, number], area: { width: number; height: number }, whole: boolean): WindowPrefs {
+  const w = clamp(rect.w, minSize[0], Math.max(minSize[0], area.width));
+  const h = clamp(rect.h, minSize[1], Math.max(minSize[1], area.height));
+  const x = whole ? clamp(rect.x, 0, Math.max(0, area.width - w)) : clamp(rect.x, 80 - w, Math.max(80 - w, area.width - 80));
+  const y = clamp(rect.y, 0, Math.max(0, area.height - 32));
+  return { ...rect, x, y, w, h };
+}
+
 export class WindowManager {
   readonly changed = new Bus<void>();
   private host: HTMLElement;
@@ -111,7 +124,7 @@ export class WindowManager {
     this.confirmClose = hooks.confirmClose;
     // The browser window was resized: pull every window back on screen.
     window.addEventListener('resize', () => {
-      for (const win of this.wins.values()) this.applyRect(win);
+      for (const win of this.wins.values()) this.applyRect(win, true);
     });
     this.compact.addEventListener('change', () => {
       for (const win of this.wins.values()) this.applyState(win);
@@ -229,13 +242,8 @@ export class WindowManager {
   }
 
   /** Keeps a window reachable: its title bar can never be dragged fully out of sight. */
-  private applyRect(win: Win): void {
-    const area = this.area();
-    const r = win.rect;
-    r.w = clamp(r.w, win.minSize[0], Math.max(win.minSize[0], area.width));
-    r.h = clamp(r.h, win.minSize[1], Math.max(win.minSize[1], area.height));
-    r.x = clamp(r.x, 80 - r.w, Math.max(80 - r.w, area.width - 80));
-    r.y = clamp(r.y, 0, Math.max(0, area.height - 32));
+  private applyRect(win: Win, whole = false): void {
+    const r = Object.assign(win.rect, fitRect(win.rect, win.minSize, this.area(), whole));
     css(win.el, { left: r.x, top: r.y, width: r.w, height: r.h });
   }
 
@@ -342,6 +350,8 @@ export class WindowManager {
       const answer = await this.confirmClose(win.title, true);
       if (answer === 'keep') return false;
       if (answer === 'save' && !(await win.save!())) return false;
+      // Typed while the save was on its way: that text is not saved yet, so the window stays open.
+      if (answer === 'save' && win.dirty) return false;
       if (answer === 'save' && win.guard && !(await win.guard())) return false;
     } else if (win.guard) {
       if (!(await win.guard())) return false;
