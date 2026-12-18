@@ -1043,8 +1043,9 @@ body.is-dragging .win-body { pointer-events: none; }
 
 /* ---- Window snapping and the switcher ----------------------------------------------------------------------------- */
 .snap-ghost { position: absolute; z-index: 3000; pointer-events: none; border: 3px solid var(--sel); background: var(--sel-soft); border-radius: 6px; }
+/* Under the lock layer (#layer-lock, 9400): it lists window titles. */
 .switcher {
-  position: fixed; z-index: 9500; left: 50%; top: 40%; transform: translate(-50%, -50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
+  position: fixed; z-index: 9300; left: 50%; top: 40%; transform: translate(-50%, -50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
   max-width: min(640px, 92vw); padding: 12px; border-radius: 8px; background: rgba(20, 40, 90, .92); color: #fff; box-shadow: 0 8px 30px rgba(0, 0, 0, .5);
 }
 .switch-item { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 110px; padding: 8px 4px; border: 2px solid transparent; border-radius: 6px; text-align: center; }

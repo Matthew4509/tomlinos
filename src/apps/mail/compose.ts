@@ -4,6 +4,7 @@ import { h, on } from '../../core/dom.ts';
 import { formatSize, plural } from '../../core/format.ts';
 import { baseName } from '../../fs/names.ts';
 import { pickFile } from '../../shell/filepicker.ts';
+import { formBusy } from '../../shell/formbusy.ts';
 import type { AppDef, Shell } from '../../shell/types.ts';
 import { mediaTypeOf } from '../media.ts';
 import { loadAccount, MailClient, toBase64, type MailAccount } from './account.ts';
@@ -85,6 +86,31 @@ function namesOf(...lists: Array<Array<{ name: string; email: string }>>): Recor
   return out;
 }
 
+/**
+ * The message as it stands, for telling whether it changed: the boxes, and each attachment's name and size (not only how
+ * many there are, so one file swapped for another is a change).
+ */
+export function draftSnapshot(boxes: string[], attachments: Array<{ name: string; data: Uint8Array }>): string {
+  return JSON.stringify([...boxes, attachments.map(a => [a.name, a.data.length])]);
+}
+
+/**
+ * The id sent with a message, so a try whose answer was lost and is sent again is never sent twice (the server answers
+ * the same id with what the first try got). The id belongs to the message as it was sent: once anything in it changes
+ * (another address, other words), it is a different message and gets a new id, so it is really sent.
+ */
+export class SendIds {
+  private id = '';
+  private content = '';
+  idFor(content: string): string {
+    if (!this.id || content !== this.content) {
+      this.id = crypto.randomUUID();
+      this.content = content;
+    }
+    return this.id;
+  }
+}
+
 export const composeApp: AppDef = {
   ...APPS.mailcompose,
   async launch(app, arg) {
@@ -115,19 +141,26 @@ export const composeApp: AppDef = {
     draftBtn.disabled = !draftsFolder;
     const attachBtn = h('button', { type: 'button', class: 'tool wide' }, '📎 Attach from files...');
     const atts = h('div', { class: 'compose-atts' });
-    const status = h('div', { class: 'statusbar', role: 'status' }, `From ${acct.name ? `${acct.name} <${acct.email}>` : acct.email}`);
+    const from = `From ${acct.name ? `${acct.name} <${acct.email}>` : acct.email}`;
+    const status = h('div', { class: 'statusbar', role: 'status' }, from);
     const row = (label: string, el: HTMLElement) => h('label', { class: 'compose-row' }, h('span', {}, label), el);
     app.root.append(
       h('div', { class: 'toolbar' }, sendBtn, draftBtn, attachBtn),
       h('div', { class: 'compose-fields' }, row('To', to), row('Cc', cc), row('Bcc', bcc), row('Subject', subject)),
       atts, text, status);
 
-    const snapshot = () => JSON.stringify([to.value, cc.value, bcc.value, subject.value, text.value, draft.attachments.length]);
+    const snapshot = () => draftSnapshot([to.value, cc.value, bcc.value, subject.value, text.value], draft.attachments);
     let original = snapshot();
     const changed = () => snapshot() !== original;
+    /** The status line says "Saved in Drafts": true until the message is changed again. */
+    let savedNote = false;
     const title = () => {
       app.setTitle(subject.value.trim() || 'New message');
       app.setDirty(changed());
+      if (savedNote && changed()) {
+        savedNote = false;
+        status.textContent = from;
+      }
     };
     const total = () => draft.attachments.reduce((n, a) => n + a.data.length, 0);
     function paintAtts() {
@@ -163,8 +196,8 @@ export const composeApp: AppDef = {
     // One send at a time: a second Ctrl+Enter (or Send) while one is being checked or sent does nothing, so a message
     // never goes twice.
     let sending = false;
-    /** One id for this message, sent with every try, so the server never sends it twice (a lost answer, Send again). */
-    const sendId = crypto.randomUUID();
+    /** The id sent with each try: the same for the same message (a lost answer, Send again), new once it is changed. */
+    const sendIds = new SendIds();
     /** The fields as the server takes them, for sending or for Drafts. */
     const fields = () => {
       const r = { to: splitRecipients(to.value), cc: splitRecipients(cc.value), bcc: splitRecipients(bcc.value) };
@@ -188,6 +221,7 @@ export const composeApp: AppDef = {
         original = sentNow;
         title();
         status.textContent = `Saved in Drafts at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`;
+        savedNote = !changed();
       } catch (error) {
         status.textContent = `Not saved: ${error instanceof Error ? error.message : 'something went wrong.'}`;
       } finally {
@@ -214,7 +248,11 @@ export const composeApp: AppDef = {
       if (!subject.value.trim() && !(await shell.dialogs.confirm({ title: 'No subject', text: 'Send without a subject?', ok: 'Send anyway' }))) return;
       sendBtn.disabled = true;
       status.textContent = `Sending${draft.attachments.length ? ` with ${plural(draft.attachments.length, 'attachment')}` : ''}...`;
+      // Locked while it goes: what is sent is what was there at Send, and the window closes once it has gone, so words
+      // typed meanwhile would be lost without a word.
+      const unlock = formBusy(app.root, [draftBtn, attachBtn, ...atts.querySelectorAll('button')]);
       try {
+        const sendId = sendIds.idFor(JSON.stringify([all.to, all.cc, all.bcc, all.names, all.subject, all.text, all.inReplyTo, all.references, draft.attachments.map(a => [a.name, a.type, a.data.length])]));
         const res = await client.send({ ...all, sentFolder: sent, sendId });
         if (res?.sent !== true) throw new Error("the server did not say the message was sent.");
         // Sent: its copy in Drafts has done its job. (If that fails, the draft stays; the message has gone either way.)
@@ -223,14 +261,17 @@ export const composeApp: AppDef = {
         app.setDirty(false);
         app.close();
       } catch (error) {
-        // The answer was lost on the way back (or the server could not tell): it may have gone. Send again is safe,
-        // as the same id is answered with what the first send got and never sent twice.
+        // The answer was lost on the way back (or the server could not tell): it may have gone. Send again unchanged is
+        // safe, as the same id is answered with what the first send got and never sent twice; changed, it goes anew.
         const maybe = error instanceof AuthFailure && (error.status === 0 || error.data.maybeSent === true);
         const words = error instanceof Error ? error.message : 'something went wrong.';
         status.textContent = maybe
           ? `It may have been sent: ${words} Check Sent before sending again. Your message is still here.`
           : `Not sent: ${words} Your message is still here.`;
+        savedNote = false;
         sendBtn.disabled = false;
+      } finally {
+        unlock();
       }
     }
 

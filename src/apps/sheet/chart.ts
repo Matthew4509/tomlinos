@@ -249,6 +249,14 @@ export function switchRowCol(wb: Workbook, s: number, chart: Chart): Chart | nul
   const r1 = Math.max(...parts.map(p => p.v!.range.r1));
   const name = wb.sheets[sheet].name;
   const inCols = parts.every(p => p.v!.range.c0 === p.v!.range.c1);
+  // Only a chart drawn from one block of cells switches: series side by side, each over the same cells. Otherwise the
+  // block around them would take in columns (or rows) the chart never showed.
+  const inRows = parts.every(p => p.v!.range.r0 === p.v!.range.r1);
+  if (!inCols && !inRows) return null;
+  const lines = new Set(parts.map(p => (inCols ? p.v!.range.c0 : p.v!.range.r0)));
+  const span = inCols ? c1 - c0 + 1 : r1 - r0 + 1;
+  const sameCells = parts.every(p => (inCols ? p.v!.range.r0 === r0 && p.v!.range.r1 === r1 : p.v!.range.c0 === c0 && p.v!.range.c1 === c1));
+  if (lines.size !== parts.length || lines.size !== span || !sameCells) return null;
   const cat = parts[0].c;
   const first = parts[0].n;
   const series: ChartSeries[] = [];

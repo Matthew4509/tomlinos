@@ -275,6 +275,21 @@ function freeName(taken: Set<string>, make: (n: number) => string): string {
  *  does not have: Word calls a file with such a part damaged. */
 const pointsOutside = (xml: string): boolean => /\br:(?:id|embed|link|pict|dm|lo|qs|cs)="/.test(xml);
 
+/**
+ * The kept parts (a chart, a text box) a save as a new file cannot hold, by label, each kind once: they point at other
+ * parts of the Word file they came from, so they go in as their label in brackets. None when saving over that file.
+ */
+export function keptLeftOut(doc: NodeJSON, source?: DocxSource): string[] {
+  if (source) return [];
+  const out = new Set<string>();
+  const walk = (n: NodeJSON): void => {
+    if ((n.type === 'opaque_inline' || n.type === 'opaque_block') && pointsOutside(String(n.attrs?.xml ?? ''))) out.add(String(n.attrs?.label ?? '') || 'Part from the original file');
+    for (const c of n.content ?? []) walk(c);
+  };
+  walk(doc);
+  return [...out];
+}
+
 /** A kept part as it goes into the file: as it was, or in a new file its label in brackets when it points outside. */
 function keptXml(n: NodeJSON, ctx: WriteCtx, block: boolean): string {
   const xml = String(n.attrs?.xml ?? '');
@@ -818,11 +833,17 @@ function writeKept(source: DocxSource, ctx: WriteCtx, body: string, pageXml: str
   let typesText = partText(source, '[Content_Types].xml') ?? `${XML_HEAD}<Types xmlns="${NS.ct}"></Types>`;
   // Links, pictures, headers and footers Write put in at an earlier save and the text no longer names: taken out, with
   // their parts, so each save does not add another copy of them.
+  // The file's own pictures go the same way once the text no longer shows them (deleted in Write, or written anew as
+  // a picture of Write's own): a picture taken out must not stay inside the saved file. A picture file that a header,
+  // footer or another part also names is kept.
+  const otherRels = [...out.keys()].filter(name => name !== source.rels && name.endsWith('.rels')).map(name => partText(source, name) ?? '');
   relsText = relsText.replace(/<Relationship\b[^>]*\/>/g, rel => {
-    const id = /\bId="(rIdTw(?:Link|Img|header|footer)\d*)"/.exec(rel)?.[1];
+    const id = /\bId="(rIdTw(?:Link|Img|header|footer)\d*)"/.exec(rel)?.[1] ?? (/\bType="[^"]*\/image"/.test(rel) ? /\bId="([^"]+)"/.exec(rel)?.[1] : undefined);
     if (!id || mainXml.includes(`"${id}"`)) return rel;
     const target = /\bTarget="([^"]+)"/.exec(rel)?.[1];
-    if (target && !/\bTargetMode="External"/.test(rel) && !target.includes('..') && !target.startsWith('/')) {
+    const fileName = target?.slice(target.lastIndexOf('/') + 1) ?? '';
+    const sharedFile = !id.startsWith('rIdTw') && otherRels.some(t => t.includes(fileName));
+    if (target && !sharedFile && !/\bTargetMode="External"/.test(rel) && !target.includes('..') && !target.startsWith('/')) {
       out.delete(dir + target);
       typesText = typesText.replace(new RegExp(`<Override\\b[^>]*PartName="/${(dir + target).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*/>`, 'g'), '');
     }

@@ -8,6 +8,15 @@ import { copiesInOrder, escapeValue, foldLine, idFromText, readLines, type Conte
 /** Where the Calendar keeps its events (read by the Calendar and by the reminders). */
 export const CALENDAR_PATH = '/Documents/Calendar.ics';
 
+/** What another app passes to open the Calendar on a day (a file path starts with /, so the two never meet). */
+export const dayArg = (day: string): string => `day:${day}`;
+
+/** The day such an opening asks for; null for a file path, nothing, or a day that does not exist. */
+export function dayOfArg(arg: string | undefined): string | null {
+  const m = /^day:(\d{4}-\d{2}-\d{2})$/.exec(arg ?? '');
+  return m && isDate(m[1]) ? m[1] : null;
+}
+
 export type Repeat = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
 
 export interface CalEvent {
@@ -411,9 +420,10 @@ function repeatOf(rule: string): Repeat {
 /** A rule's COUNT (0 when none), UNTIL as a local day ('' when none) and, when UNTIL gives a time, the moment it names
  *  (in UTC with a Z, otherwise this computer's clock). */
 function limitsOf(rule: string): { count: number; until: string; untilAt?: number } {
-  const c = /(?:^|;)COUNT=(\d{1,4})(?:;|$)/i.exec(rule);
+  const c = /(?:^|;)COUNT=(\d+)(?:;|$)/i.exec(rule);
   const u = /(?:^|;)UNTIL=([0-9TZ]{8,16})(?:;|$)/i.exec(rule);
-  const count = c ? Number(c[1]) : 0;
+  // Any length of count is read (a long one is not "endless"); past a billion showings it makes no difference.
+  const count = c ? Math.min(Number(c[1]), 1e9) : 0;
   const until = u ? parseStamp({ name: 'UNTIL', params: {}, value: u[1], raw: '' })?.date ?? '' : '';
   const t = until ? /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/i.exec(u![1]) : null;
   const n = t ? t.slice(1, 7).map(Number) : [];
@@ -860,6 +870,8 @@ function showingOn(e: CalEvent, day: string): { n: number; at?: number } | null 
 export function nextShowing(e: CalEvent, from: string, within = 400): string | null {
   // The first day counts only when it really shows (a repeat may skip it, or the whole event be cancelled).
   if (e.date >= from && occursOn(e, e.date)) return e.date;
+  // A yearly repeat on 29 February shows only in leap years, four years apart: looked for that far ahead.
+  if (e.repeat === 'yearly') within = Math.max(within, 1500);
   const last = addDays(from, within - 1);
   const extra = (e.keep?.extra ?? []).filter(day => day >= from && day <= last && occursOn(e, day)).sort()[0] ?? null;
   if (e.repeat === 'none') return extra;

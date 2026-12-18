@@ -15,5 +15,9 @@ export const shortcutsApp: AppDef = {
       ]),
       h('p', { class: 'hint' }, 'Alt+Tab, the Windows key and Alt+F4 belong to your computer, so the desktop uses the keys above instead.'),
     );
+    // The list scrolls by itself: it takes the keyboard on opening, so the arrows, Page Down and End move it at once.
+    app.root.tabIndex = 0;
+    app.root.setAttribute('aria-label', 'Keyboard shortcuts');
+    app.root.focus();
   },
 };

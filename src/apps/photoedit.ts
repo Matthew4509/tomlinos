@@ -670,20 +670,32 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
         ...(l.text ? { text: l.text } : {}),
         ...(l.mask ? { mask: { mask: `data/layer${top.length - 1 - i}-mask.png`, unmasked: `data/layer${top.length - 1 - i}-unmasked.png` } } : {}),
       }));
+      // Every picture is started before the first wait: a canvas is copied when its file is asked for, so an edit, New
+      // or Open while the files are being made cannot put two different pictures into one save.
       // A masked layer's own PNG has the mask applied (as other programs show it); its parts go in as well.
-      const pngs: Uint8Array[] = [];
-      const extra: Array<{ name: string; data: Uint8Array }> = [];
+      const pngs: Array<Promise<Uint8Array>> = [];
+      const extra: Array<{ name: string; data: Promise<Uint8Array> }> = [];
       for (const [i, l] of top.entries()) {
-        pngs.push(await toPng(doc.maskedCanvas(l)));
+        pngs.push(toPng(doc.maskedCanvas(l)));
         const m = layers[i].mask;
-        if (l.mask && m) extra.push({ name: m.unmasked, data: await toPng(l.canvas) }, { name: m.mask, data: await toPng(l.mask.canvas) });
+        if (l.mask && m) extra.push({ name: m.unmasked, data: toPng(l.canvas) }, { name: m.mask, data: toPng(l.mask.canvas) });
       }
+      const { width, height } = doc;
       const flat = doc.flatten();
-      const [tw, th] = thumbSize(doc.width, doc.height);
+      const [tw, th] = thumbSize(width, height);
       const [tc, tx] = makeCanvas(tw, th);
       tx.imageSmoothingQuality = 'high';
       tx.drawImage(flat, 0, 0, tw, th);
-      return buildOra({ stack: { width: doc.width, height: doc.height, layers }, layerPngs: pngs, merged: await toPng(flat), thumbnail: await toPng(tc), extra });
+      const merged = toPng(flat), thumbnail = toPng(tc);
+      // (Every one is waited for, so a failure is not left unhandled while another is waited on.)
+      const done = await Promise.all([...pngs, ...extra.map(e => e.data), merged, thumbnail]);
+      return buildOra({
+        stack: { width, height, layers },
+        layerPngs: done.slice(0, pngs.length),
+        merged: done[done.length - 2],
+        thumbnail: done[done.length - 1],
+        extra: extra.map((e, i) => ({ name: e.name, data: done[pngs.length + i] })),
+      });
     }
     let source = doc.flatten();
     if (type === 'image/jpeg') {
@@ -816,6 +828,11 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       // Layers (or text, or a mask) put into a flat file: the file is saved, the picture as it is here is not.
       const flatLayers = extensionOf(dest) !== 'ora' && (doc.layers.length > 1 || doc.layers.some(l => l.text || l.mask));
       const data = await encode(extensionOf(dest));
+      // A file bigger than Photo Editor opens would not open again: not written, and the picture stays unsaved here.
+      if (data.length > MAX_FILE) {
+        await shell.dialogs.alert('Too big to save', `This picture would make a file of ${formatSize(data.length)}. Photo Editor opens pictures up to ${formatSize(MAX_FILE)}, so it was not saved. The picture is still here: save it as .jpg or .webp, or make it smaller.`);
+        return false;
+      }
       const entry = how === 'opened'
         ? await saveOver(shell, dest, data, loadedId)
         : await shell.fs.writeFile(dest, data, how === 'new' ? { mustBeNew: true } : {});
@@ -867,6 +884,8 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     if (!flat) return false;
     return write(path, 'opened', true);
   }
+  // The close question offers Save. A picture saved flat that still has its layers stays unsaved, so the window stays open.
+  app.onSave?.(save);
 
   async function guard(): Promise<boolean> {
     if (!dirty) return true;

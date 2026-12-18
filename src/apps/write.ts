@@ -19,7 +19,7 @@ import { decodeText as decodeRecordText, MAX_RECORD_FILE } from '../shell/record
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { FONT_FACES, FONT_SIZES } from './sheet/fonts.ts';
-import { DocxProblem, headingsOf, readDocx, writeDocx, type DocxSource } from './write/docx.ts';
+import { DocxProblem, headingsOf, keptLeftOut, readDocx, writeDocx, type DocxSource } from './write/docx.ts';
 import { CONTACT_COLUMNS, contactsList, fieldsIn, mergeAll, rowsList, tableList, TEMPLATES, type MergeList } from './write/merge.ts';
 import { pageAt } from './write/layout.ts';
 import { findAll, findPlugin, replaceAll, type FindOptions, type Hit } from './write/find.ts';
@@ -643,9 +643,10 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       finder.plugin,
     ],
   });
-  // A recovered copy starts unsaved: Save asks where.
+  // A recovered copy starts unsaved: Save asks where. Its page setup counts as unsaved too, so a copy whose only change
+  // is the margins (an empty page, say) is not taken for saved and its recovery copy dropped.
   let savedDoc = recovered ? schema.nodeFromJSON(EMPTY_DOC) : state.doc;
-  let savedPage = JSON.stringify(page);
+  let savedPage = recovered ? '' : JSON.stringify(page);
   /** The page setup the document had when it was opened (what a page attribute of null stands for). */
   const basePage = page;
 
@@ -1297,6 +1298,11 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       if (headerFooter) loses.push('the header and footer');
       if (loses.length) return shell.dialogs.confirm({ title: 'Save as Markdown?', text: `Markdown keeps headings, bold, italic, lists and tables. These are left out of “${name}”: ${loses.join('; ')}. Save as a Word document (.docx) to keep them.`, ok: 'Save as Markdown', cancel: 'Cancel' });
     }
+    if (as === 'docx') {
+      // A chart or text box pasted in from another Word file needs parts of that file: a new file holds its name only.
+      const kinds = keptLeftOut(view.state.doc.toJSON(), source);
+      if (kinds.length) return shell.dialogs.confirm({ title: 'Save without them?', text: `${kinds.slice(0, 3).join(', ')}${kinds.length > 3 ? ' and more' : ''} came from another Word file and cannot go into “${name}”: each is saved as its name in brackets. To keep them, copy them in from the original in Word.`, ok: 'Save anyway', cancel: 'Cancel' });
+    }
     return true;
   };
   // The page setup is compared on its own (the document's page attribute is only its undo record).
@@ -1393,13 +1399,15 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       } else if (as === 'docx' && !/\.docx$/i.test(target)) target += '.docx';
       if (!(await okToSaveAs(as, baseName(target)))) return null;
       let replace = chosen.replace;
+      let id = chosen.id;
       if (target !== chosen.path) {
         const existing = await shell.fs.stat(target).catch(() => null);
         if (existing && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return null;
         replace = !!existing;
+        id = existing?.id;
       }
       writeAs = as;
-      return { path: target, replace };
+      return { path: target, replace, id };
     },
   });
   if (path) file.open(path, loadedId);

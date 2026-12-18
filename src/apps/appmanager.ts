@@ -226,7 +226,7 @@ export const appManagerApp: AppDef = {
         if (c.owner) {
           if (c.missing?.length) rows.push(h('p', { class: 'hint' }, `${c.missing.join(' ')} Until then, update by unzipping the new version in cPanel.`));
           const install = h('button', { type: 'button', class: 'btn primary' }, `Install ${l.version}`);
-          on(install, 'click', () => void act('install', install, `Installing ${l.version}... keep this window open.`), signal);
+          on(install, 'click', () => void act('install', install, `Installing ${l.version}... keep this window open.`, l.version), signal);
           rows.push(install);
         } else {
           rows.push(h('p', { class: 'hint' }, 'The owner of this TOMLIN OS installs updates.'));
@@ -241,7 +241,7 @@ export const appManagerApp: AppDef = {
     }
 
     /** Install or Go back: the owner's own password first (the server asks for it), as for the store apps above. */
-    async function act(op: 'install' | 'rollback', button: HTMLButtonElement, words: string): Promise<void> {
+    async function act(op: 'install' | 'rollback', button: HTMLButtonElement, words: string, version?: string): Promise<void> {
       if (!api) return;
       const who = await askIdentity(shell, op === 'install'
         ? { title: 'Install this update?', text: 'The new version replaces this TOMLIN OS\'s own files; everyone\'s files and settings are kept, and the version from before is kept to go back to.', ok: 'Install', signal }
@@ -251,7 +251,8 @@ export const appManagerApp: AppDef = {
       const note = h('p', { class: 'hint', role: 'status' }, words);
       button.after(note);
       try {
-        const r = await api.call<{ version: string }>(op, { body: { password: who.password, code: who.code } });
+        // The version shown goes along: the server installs that one only, never a newer one published meanwhile.
+        const r = await api.call<{ version: string }>(op, { body: { password: who.password, code: who.code, ...(version ? { version } : {}) } });
         note.textContent = `TOMLIN OS ${r.version} is installed. Restarting the desktop to use it...`;
         setTimeout(() => location.reload(), 1500);
       } catch (error) {

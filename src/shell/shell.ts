@@ -225,6 +225,9 @@ class DesktopShell implements Shell {
       onSave: save => {
         win.save = save;
       },
+      onClosing: prepare => {
+        win.prepareClose = prepare;
+      },
       onReopen: listener => {
         win.reopen = listener;
       },

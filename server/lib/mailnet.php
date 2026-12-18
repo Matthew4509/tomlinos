@@ -7,7 +7,8 @@
 // never an address inside the server's own network (127.x, 10.x, 192.168.x, the cloud metadata address...), always
 // with the certificate checked, and to the address the name was checked for (a name cannot change address between
 // the check and the connection). An owner running their own mail on their network lists it in config
-// 'mail_allow_hosts'; only hosts listed there may use an unencrypted connection, and only if 'mail_allow_plain' is on.
+// 'mail_allow_hosts'; only hosts listed there may use an unencrypted connection, and only if 'mail_allow_plain' is on
+// (read by config_on() from http.php, which every caller loads first: the text 'false' leaves it off).
 declare(strict_types=1);
 
 final class MailError extends RuntimeException
@@ -77,7 +78,7 @@ function mail_resolve(string $host, int $port, string $security): array
     foreach ($ips as $ip) {
         $public = mail_public_ip($ip);
         if ($public || $listed) {
-            if ($security === 'none' && !($listed && !empty($config['mail_allow_plain']))) {
+            if ($security === 'none' && !($listed && config_on($config, 'mail_allow_plain'))) {
                 throw new MailError('This desktop only connects to mail servers over an encrypted connection (SSL/TLS or STARTTLS).');
             }
 

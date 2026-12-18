@@ -18,7 +18,7 @@ const PLACES_MAX = 500;
 /** The largest book file the Reader opens from the files. */
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
-interface SavedBook {
+export interface SavedBook {
   id: number;
   title: string;
   author: string;
@@ -47,6 +47,26 @@ export function cleanShelf(raw: unknown): SavedBook[] {
     if (!Number.isInteger(id) || id < 1 || !r?.title || !path.startsWith(`${BOOKS_FOLDER}/`)) return [];
     return [{ id, title: String(r.title).slice(0, 300), author: String(r.author ?? '').slice(0, 200), years: String(r.years ?? '').slice(0, 40), genres: Array.isArray(r.genres) ? r.genres.map(String).slice(0, 8) : [], saved: Number(r.saved) || 0, path }];
   });
+}
+
+/**
+ * Remove on My books: the book's text file goes to the Recycle Bin (so the removal can be undone there), and its row
+ * leaves the shelf only once the file has gone, or was gone already. A file kept (the bin refused it, the person chose
+ * not to delete it for good, or the move failed) keeps its row: 'kept', for saying so.
+ */
+export async function removeShelfBook(id: number, o: {
+  readShelf(): Promise<SavedBook[]>;
+  exists(path: string): Promise<boolean>;
+  deleteToBin(paths: string[]): Promise<{ kept: number }>;
+  changeShelf(apply: (list: SavedBook[]) => SavedBook[]): Promise<unknown>;
+}): Promise<'removed' | 'kept'> {
+  const b = (await o.readShelf()).find(x => x.id === id);
+  if (b && (await o.exists(b.path))) {
+    const done = await o.deleteToBin([b.path]).catch(() => ({ kept: 1 }));
+    if (done.kept > 0) return 'kept';
+  }
+  await o.changeShelf(now => now.filter(x => x.id !== id));
+  return 'removed';
 }
 
 /**
@@ -203,11 +223,15 @@ export const readerApp: AppDef = {
         }).catch(fail);
       } else if (d.type === 'reader-remove') {
         inTurn(async () => {
-          const list = await readShelf();
-          const b = list.find(x => x.id === Number(d.id));
-          // The text file goes to the Recycle Bin, so a removal can be undone from there.
-          if (b) await shell.actions.deleteToBin([b.path]).catch(() => undefined);
-          await changeShelf(now => now.filter(x => x.id !== Number(d.id)));
+          const id = Number(d.id);
+          const b = (await readShelf()).find(x => x.id === id);
+          const done = await removeShelfBook(id, {
+            readShelf, changeShelf,
+            exists: path => fs.exists(path),
+            deleteToBin: paths => shell.actions.deleteToBin(paths),
+          });
+          // The shelf is shown again either way; a kept book is still on it, and this says why.
+          if (done === 'kept' && b) shell.toast(`“${b.title}” stays on My books: its file was not moved to the Recycle Bin.`);
           reply({ ok: true });
         }).catch(fail);
       } else if (d.type === 'reader-place-get' || d.type === 'reader-place-set') {

@@ -76,13 +76,15 @@ export function titleFrom(question: string): string {
 export interface ThreadFile {
   name: string;
   modified: number;
+  /** The copy listed (every save makes a new one). */
+  id: string;
 }
 
 /** Every kept thread, newest first. */
 export async function listThreads(fs: FileSystem): Promise<ThreadFile[]> {
   try {
     const entries = await fs.list(AGENT_FOLDER);
-    return entries.filter(e => e.kind === 'file' && /\.md$/i.test(e.name)).map(e => ({ name: e.name, modified: e.modified })).sort((a, b) => b.modified - a.modified);
+    return entries.filter(e => e.kind === 'file' && /\.md$/i.test(e.name)).map(e => ({ name: e.name, modified: e.modified, id: e.id })).sort((a, b) => b.modified - a.modified);
   } catch {
     return [];
   }
@@ -97,8 +99,9 @@ export const threadLabel = (fileName: string): string => fileName.replace(/\.md$
 export async function clearOldThreads(fs: FileSystem, days: number, now = Date.now()): Promise<number> {
   if (!days) return 0;
   const old = (await listThreads(fs)).filter(t => t.modified < now - days * 86400000);
-  if (old.length) await fs.remove(old.map(t => joinPath(AGENT_FOLDER, t.name)));
-  return old.length;
+  if (!old.length) return 0;
+  // Only the copies listed as old: a chat added to in another tab since the list was taken is kept.
+  return fs.remove(old.map(t => joinPath(AGENT_FOLDER, t.name)), { ids: old.map(t => t.id) });
 }
 
 /**

@@ -9,7 +9,7 @@ import { css, h, on } from '../core/dom.ts';
 import { baseName, joinPath, parentPath, uniqueName } from '../fs/names.ts';
 import type { MenuItem } from '../shell/menu.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
-import { PDF_TYPES, pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
+import { PDF_TYPES, pickFile, pickSave, writeChosen, type FileTypeChoice } from '../shell/filepicker.ts';
 import { createRecovery } from '../shell/recovery.ts';
 import { createDocWindow } from '../shell/docwindow.ts';
 import type { AppDef } from '../shell/types.ts';
@@ -118,11 +118,11 @@ function fromBase64(b64: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 /** The print settings kept between windows, checked (anything odd goes back to the usual). */
-function readPrintSettings(v: unknown): Omit<PrintSetup, 'title'> {
+export function readPrintSettings(v: unknown): Omit<PrintSetup, 'title'> {
   const { title: _t, ...out } = DEFAULT_SETUP;
   if (!v || typeof v !== 'object') return out;
   const o = v as Record<string, unknown>;
-  if (typeof o.paper === 'string' && o.paper in CAD_PAPERS) out.paper = o.paper as CadPaper;
+  if (typeof o.paper === 'string' && Object.hasOwn(CAD_PAPERS, o.paper)) out.paper = o.paper as CadPaper;
   if (o.scale === 'fit' || (typeof o.scale === 'number' && Number.isFinite(o.scale) && o.scale > 0)) out.scale = o.scale as number | 'fit';
   if (o.what === 'all' || o.what === 'view') out.what = o.what;
   if (typeof o.drawnBy === 'string') out.drawnBy = o.drawnBy.slice(0, 80);
@@ -140,6 +140,13 @@ interface Snapshot {
   style: Drawing['style'];
   workpiece: Workpiece | null;
   version: number;
+  /** Where the view was: put back with the units when Undo or Redo changes them (a conversion scaled the view too). */
+  view?: View;
+}
+
+/** The view Undo or Redo puts back: the one kept with the snapshot when the units change, otherwise none (the view stays). */
+export function viewAfterUndo(_now: View, unitsNow: Units, s: { units: Units; view?: View }): View | null {
+  return s.units !== unitsNow && s.view ? { ...s.view } : null;
 }
 
 export const cadApp: AppDef = {
@@ -316,7 +323,7 @@ export const cadApp: AppDef = {
     const f = (v: number) => fmt(v, drawing.units);
 
     // ---- Changes and undo ------------------------------------------------------------------------------------------
-    const snap = (): Snapshot => ({ ents: drawing.ents, layers: drawing.layers.map(l => ({ ...l })), current: drawing.current, photo: drawing.photo, units: drawing.units, style: drawing.style, workpiece: drawing.workpiece, version });
+    const snap = (): Snapshot => ({ ents: drawing.ents, layers: drawing.layers.map(l => ({ ...l })), current: drawing.current, photo: drawing.photo, units: drawing.units, style: drawing.style, workpiece: drawing.workpiece, version, view: { ...view } });
     /** What Undo leaves as it is: layers shown and locked, the layer drawn on, how the photo shows. */
     const lookOf = (layers: Layer[], current: string, photo: Photo | null) => JSON.stringify([layers.map(l => [l.name, l.on, l.locked]), current, photo ? [photo.on, photo.opacity] : null]);
     function commit(apply: () => void): void {
@@ -336,14 +343,19 @@ export const cadApp: AppDef = {
       drawing.layers = s.layers.map(l => ({ ...l, on: now.get(l.name)?.on ?? l.on, locked: now.get(l.name)?.locked ?? l.locked }));
       drawing.current = drawing.layers.some(l => l.name === drawing.current) ? drawing.current : s.current;
       drawing.photo = s.photo && photoNow ? { ...s.photo, on: photoNow.on, opacity: photoNow.opacity } : s.photo;
-      // The grid spacing the user chose stays, unless Undo changes the units (then the usual one for them).
-      if (drawing.units !== s.units) gridSpacing = s.units === 'mm' ? 10 : 0.5;
+      // The grid spacing the user chose stays, unless Undo changes the units (then the usual one for them). The view
+      // goes back with the units, so the drawing is not shown 25.4 times too big or small; the status says which units.
+      const unitsChanged = drawing.units !== s.units;
+      if (unitsChanged) gridSpacing = s.units === 'mm' ? 10 : 0.5;
+      const viewBack = viewAfterUndo(view, drawing.units, s);
       drawing.units = s.units;
       drawing.style = s.style;
       drawing.workpiece = s.workpiece;
       // Back to the saved shapes with a different look kept is still a change from the file.
       version = lookOf(drawing.layers, drawing.current, drawing.photo) === lookOf(s.layers, s.current, s.photo) ? s.version : ++stamp;
       for (const id of [...selected]) if (!drawing.ents.some(e => e.id === id)) selected.delete(id);
+      if (viewBack) setView(viewBack, false);
+      if (unitsChanged) say(`Now in ${s.units === 'mm' ? 'millimetres' : 'inches'}.`);
       afterChange();
     }
     function undo(): void {
@@ -1236,7 +1248,7 @@ export const cadApp: AppDef = {
      * already (and its kind), so only the options are asked. True when a file was written; the drawing's own file and
      * its saved state never change.
      */
-    async function outputDxf(to?: { path: string; replace: boolean; kind: 'dxf' | 'svg' }): Promise<boolean> {
+    async function outputDxf(to?: { path: string; replace: boolean; id?: string; kind: 'dxf' | 'svg' }): Promise<boolean> {
       const format = h('select', { class: 'field', 'aria-label': 'Write as' },
         ...(to?.kind === 'svg' ? [] : DXF_VERSION_LIST.map(v => h('option', { value: v }, `${DXF_VERSIONS[v].label}${v === 'R12' ? ' (the oldest CAM programs)' : v === DEFAULT_DXF_VERSION ? ' (most CAM programs)' : ''}`))),
         ...(to?.kind === 'dxf' ? [] : [h('option', { value: 'svg' }, 'SVG (laser and vinyl cutters, Inkscape, the web)')]));
@@ -1296,7 +1308,7 @@ export const cadApp: AppDef = {
         problem(`There is nothing to write: draw something first (or tick ${ext === 'svg' ? 'construction lines' : 'hidden layers or construction lines'} if that is all there is).`);
         return false;
       }
-      let chosen: { path: string; replace: boolean } | null = to ?? null;
+      let chosen: { path: string; replace: boolean; id?: string } | null = to ?? null;
       if (!chosen) {
         const folder = path ? parentPath(path) : folderHint ?? '/Documents';
         let taken: string[] = [];
@@ -1315,10 +1327,12 @@ export const cadApp: AppDef = {
       const target = joinPath(parentPath(chosen.path), withExtension(baseName(chosen.path), ext));
       try {
         let replacing = chosen.replace;
+        let id = chosen.id;
         if (target !== chosen.path) {
           const existing = await shell.fs.stat(target).catch(() => null);
           if (existing && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return false;
           replacing = !!existing;
+          id = existing?.id;
         }
         if (lossyDxf && target.toLowerCase() === lossyDxf.toLowerCase() && !(await shell.dialogs.confirm({
           title: 'Write over the DXF this came from?',
@@ -1327,7 +1341,9 @@ export const cadApp: AppDef = {
           danger: true,
           cancel: 'Cancel',
         }))) return false;
-        const entry = await shell.fs.writeFile(target, out.bytes, replacing ? {} : { mustBeNew: true });
+        // Replacing a file that changed since it was chosen asks again (writeChosen); declined, nothing is written.
+        const entry = await writeChosen(shell, { path: target, replace: replacing, id }, out.bytes);
+        if (!entry) return false;
         for (const n of out.notes) say(n);
         shell.toast(to ? `Saved a ${ext.toUpperCase()} copy, “${entry.name}”; the drawing itself is not saved as .tcad.` : `Saved “${entry.name}”.`);
         return true;
@@ -1679,13 +1695,16 @@ export const cadApp: AppDef = {
         if (!chosen) return;
         let target = chosen.path;
         let replacing = chosen.replace;
+        let id = chosen.id;
         if (!/\.pdf$/i.test(target)) {
           target += '.pdf';
           const existing = await shell.fs.stat(target).catch(() => null);
           if (existing && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return;
           replacing = !!existing;
+          id = existing?.id;
         }
-        const entry = await shell.fs.writeFile(target, bytes, replacing ? {} : { mustBeNew: true });
+        const entry = await writeChosen(shell, { path: target, replace: replacing, id }, bytes);
+        if (!entry) return;
         say(`PDF of ${plan.pages.length} page${plan.pages.length === 1 ? '' : 's'} at ${scaleText(plan.n)} saved. Print it at actual size (100%), then measure the 50 mm bar.`);
         shell.toast(`Saved “${entry.name}”.`, { label: 'Open', run: () => void shell.openPath(target) });
       } catch (error) {
@@ -2137,10 +2156,10 @@ export const cadApp: AppDef = {
         }
         let target = chosen.path;
         if (!/\.tcad$/i.test(target)) target += '.tcad';
-        if (target === chosen.path) return { path: target, replace: chosen.replace };
+        if (target === chosen.path) return { path: target, replace: chosen.replace, id: chosen.id };
         const existing = await shell.fs.stat(target).catch(() => null);
         if (existing && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return null;
-        return { path: target, replace: !!existing };
+        return { path: target, replace: !!existing, id: existing?.id };
       },
     });
     if (path) file.open(path, loadedId);
@@ -3222,6 +3241,15 @@ export const cadApp: AppDef = {
     refreshTitle();
     refreshStatus();
     if (arg && !recovered) void remember(arg);
+    // A part-way polyline, curve or leader is made first when the window starts to close, so the question counts it
+    // and Keep it open leaves it drawn. The close question then offers Save.
+    app.onClosing?.(() => {
+      if (tool && !tool.done) tool.keep?.();
+    });
+    app.onSave?.(async () => {
+      if (tool && !tool.done) tool.keep?.();
+      return save();
+    });
     app.onClose(async () => {
       // A polyline, curve or leader part-way is made first, so closing never drops it without the question below.
       if (tool && !tool.done) tool.keep?.();

@@ -329,6 +329,8 @@ export const panelApp: AppDef = {
     let padSaved = { name: '', text: '' };
     let padSaving: Promise<void> = Promise.resolve();
     let padBusy = 0;
+    /** Counts every edit typed in the pad, so a wait can tell whether the person typed during it. */
+    let padEdits = 0;
     const setPadDirty = () => {
       padDirty = padText.value !== padSaved.text || padName.value.trim() !== padSaved.name;
       padState.textContent = padDirty ? 'not saved' : padFile ? 'saved' : '';
@@ -360,12 +362,16 @@ export const panelApp: AppDef = {
     // Opening the pad already open reads it again (to see changes made elsewhere).
     async function openPad(name: string): Promise<void> {
       if (!(await keepPad())) return;
+      const edits = padEdits;
       // A save on its way finishes first, so what is read is not overtaken by it.
       await padSaving;
       const gen = ++padGen;
       try {
         const got = await readPad(shell.fs, name);
         if (!got) throw new Error(`"${padLabel(name)}" is not there any more. It may have been moved or deleted.`);
+        if (gen !== padGen) return;
+        // Typed into the pad while it was being read: asked again before that typing is replaced.
+        if (padEdits !== edits && padDirty && !(await keepPad())) return;
         if (gen !== padGen) return;
         padText.value = got.text;
         padFile = got.name;
@@ -441,8 +447,8 @@ export const panelApp: AppDef = {
       if (padDirty || !padFile) await savePadNow();
       if (padFile) void shell.openApp('notepadpro', joinPath(PAD_FOLDER, padFile));
     }
-    on(padText, 'input', setPadDirty, signal);
-    on(padName, 'input', setPadDirty, signal);
+    on(padText, 'input', () => (padEdits++, setPadDirty()), signal);
+    on(padName, 'input', () => (padEdits++, setPadDirty()), signal);
     for (const el of [padText, padName]) {
       on(el, 'keydown', (e: KeyboardEvent) => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {

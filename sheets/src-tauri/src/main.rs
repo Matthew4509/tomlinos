@@ -105,17 +105,23 @@ fn read_file(path: String) -> Result<String, String> {
 
 /// Writes the whole file next to the old one first, then swaps it in, so a failed save never leaves half a file.
 /// With `replacing`, the file must still be the copy that was opened; otherwise nothing is written and the answer
-/// starts with "CHANGED:" and the id of the copy there now.
+/// starts with "CHANGED:" and the id of the copy there now, or "GONE:" when nothing is there any more. With `must_be_new`, the name is claimed with an empty
+/// placeholder that only succeeds if nothing is there, so another file cannot slip in between a look and the write.
 #[tauri::command]
-fn write_file(path: String, data: String, replacing: Option<String>) -> Result<Stat, String> {
+fn write_file(path: String, data: String, replacing: Option<String>, must_be_new: Option<bool>) -> Result<Stat, String> {
     let p = PathBuf::from(&path);
     let bytes = STANDARD.decode(data.as_bytes()).map_err(|_| "The program could not prepare the file to save. Nothing was written.".to_string())?;
     if let Some(expect) = replacing.filter(|s| !s.is_empty()) {
-        if let Ok(meta) = fs::metadata(&p) {
-            let now = stat_of(&p, &meta);
-            if now.id != expect {
-                return Err(format!("CHANGED:{}", now.id));
+        match fs::metadata(&p) {
+            Ok(meta) => {
+                let now = stat_of(&p, &meta);
+                if now.id != expect {
+                    return Err(format!("CHANGED:{}", now.id));
+                }
             }
+            // Deleted or moved since it was opened: not made again unasked ("GONE:"); the page asks first.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err("GONE:".into()),
+            Err(_) => {}
         }
     }
     let dir = p.parent().ok_or_else(|| format!("“{}” is not a place a file can be saved.", p.display()))?;
@@ -124,8 +130,22 @@ fn write_file(path: String, data: String, replacing: Option<String>) -> Result<S
         let _ = fs::remove_file(&temp);
         return Err(words(&e, &p, "save"));
     }
+    let claimed = must_be_new.unwrap_or(false);
+    if claimed {
+        if let Err(e) = fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+            let _ = fs::remove_file(&temp);
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                return Err(format!("There is already a file called “{}” there.", name_of(&p)));
+            }
+            return Err(words(&e, &p, "save"));
+        }
+    }
     if let Err(e) = fs::rename(&temp, &p) {
         let _ = fs::remove_file(&temp);
+        if claimed {
+            // Only the empty placeholder made above is there: taken away again.
+            let _ = fs::remove_file(&p);
+        }
         // Replacing a file another program holds open is refused as "access denied": said as what it is.
         if e.kind() == io::ErrorKind::PermissionDenied && held_open(&p) {
             return Err(words(&io::Error::from_raw_os_error(32), &p, "save"));
@@ -211,7 +231,7 @@ fn main() {
     update::clear_old_downloads();
     tauri::Builder::default()
         .on_page_load(|window, _| harden(&window))
-        .invoke_handler(tauri::generate_handler![launch_file, stat, read_file, write_file, list, read_setting, write_setting, update::update_check, update::update_install])
+        .invoke_handler(tauri::generate_handler![launch_file, stat, read_file, write_file, list, read_setting, write_setting, update::update_check, update::update_download, update::update_start])
         .run(tauri::generate_context!())
         .expect("TOMLIN Sheets could not start");
 }

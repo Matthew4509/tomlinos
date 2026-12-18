@@ -7,7 +7,7 @@ import { AuthApi, type AuthStatus, type PublicUser } from './auth/api.ts';
 import { forgetMemoryPasswords } from './apps/mail/account.ts';
 import { FilesVault } from './auth/files.ts';
 import { chooseEncryption, confirmDecryptScreen, encryptionOffScreen, openFilesScreen, showRecoveryKey, signIn, unlockFirst } from './auth/gate.ts';
-import { forgetKeys, lockPending, markLockPending, markSignOutPending, signOutPending } from './auth/vault.ts';
+import { forgetKeys, lockPending, markLockPending, markSignOutPending, retrySignOutWhenOnline, signOutPending } from './auth/vault.ts';
 import { h } from './core/dom.ts';
 import { fitAboveKeyboard } from './core/keyboard.ts';
 import { startDesktop } from './shell/shell.ts';
@@ -73,7 +73,9 @@ async function boot(root: HTMLElement): Promise<void> {
   const api = new AuthApi(chosen.auth);
   // A Sign out that did not reach the server (the connection dropped): finished before anything is shown, and while it
   // still does not get through, nobody is let in on the old session.
-  if (await signOutPending()) await api.logout().then(() => markSignOutPending(false), () => undefined);
+  // Still waiting: tried again when the browser is back online, until someone signs in here (then stopped).
+  let stopRetry = () => {};
+  if (await signOutPending()) await api.logout().then(() => markSignOutPending(false), () => { stopRetry = retrySignOutWhenOnline(() => api.logout()); });
   let status: AuthStatus = await api.status();
   if (status.signedIn && (await signOutPending())) status = { signedIn: false, front: status.front };
   document.getElementById('boot')?.remove();
@@ -90,6 +92,7 @@ async function boot(root: HTMLElement): Promise<void> {
     if (!status.signedIn) await forgetKeys();
   }
   if (!status.signedIn) status = await signIn(root, api, status);
+  stopRetry();
   await markSignOutPending(false);
   let user = status.user as PublicUser;
   const files = new FilesVault(api, store, () => user, next => (user = next));
@@ -199,7 +202,8 @@ async function boot(root: HTMLElement): Promise<void> {
         // A sign-out the server did not take (out of reach, or refused) is remembered in this browser and finished on
         // the next load, and this screen shows the sign-in all the same, saying so.
         const unsent = !message && !(await api.logout().then(() => true, () => false));
-        if (unsent) await markSignOutPending(true);
+        const remembered = unsent && (await markSignOutPending(true));
+        const stopRetry = remembered ? retrySignOutWhenOnline(() => api.logout()) : () => {};
         shell?.lock.cover();
         let now = await api.status().catch((): AuthStatus => ({ signedIn: false }));
         if (unsent) now = { signedIn: false, front: now.front };
@@ -209,8 +213,11 @@ async function boot(root: HTMLElement): Promise<void> {
           await forgetKeys();
           forgetMemoryPasswords();
         }
-        const said = unsent ? 'You have signed out on this screen, but the server could not be reached to end the session there. It is ended the next time this browser connects.' : 'You have signed out.';
+        const said = !unsent ? 'You have signed out.'
+          : remembered ? 'You have signed out on this screen, but the server could not be reached to end the session there. It is ended when this browser is back online, or the next time TOMLIN OS is opened here.'
+          : 'You have signed out on this screen, but the server could not be reached to end the session there, and this browser could not keep a note to end it later. Sign in and out again once you are connected.';
         const next = now.signedIn ? now : await signIn(root, api, now, message ?? said);
+        stopRetry();
         await markSignOutPending(false);
         if (next.user?.id === user.id) {
           user = next.user;

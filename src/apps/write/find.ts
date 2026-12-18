@@ -120,5 +120,8 @@ export function replaceAll(state: any, hits: Hit[], text: string): any {
     if (text) tr.replaceWith(h.from, h.to, state.schema.text(text, marks));
     else tr.delete(h.from, h.to);
   }
+  // Its own Undo, even straight after typing (which otherwise joins steps less than half a second apart). The history
+  // plugin's "close the group" flag, set by the name its key has in the editor bundle (which does not export closeHistory).
+  tr.setMeta('closeHistory$', true);
   return tr;
 }

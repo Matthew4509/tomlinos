@@ -73,7 +73,8 @@ export const calculatorApp: AppDef = {
     body.append(pad, sheet);
 
     const cells = new Map<string, HTMLElement>();
-    const dirty = () => content() !== savedJson;
+    // A sum being made (a cell clicked for it) is work too: closing asks, rather than dropping it without a word.
+    const dirty = () => content() !== savedJson || (!!building && building.sum.refs.length > 0);
     const title = () => {
       const path = file.path;
       app.setTitle(path ? `${baseName(path)} - Calculator` : 'Calculator');
@@ -427,6 +428,13 @@ export const calculatorApp: AppDef = {
     const snapshot = () => ({ json: content(), bytes: new TextEncoder().encode(JSON.stringify(data, null, 1)) });
     /** Which file this window has open, and its Save and Save as (one at a time; a sheet opened meanwhile is left alone). */
     const file = createDocWindow(shell, {
+      // A sum still being made is not in the sheet yet: Save says to finish or stop it, so it is neither lost nor
+      // marked saved without it.
+      prepare: async () => {
+        if (!building) return true;
+        await shell.dialogs.alert('Finish the sum first', `${cellName(building.target, data.rows)} is still being made, so the sheet was not saved. Press ${building.chain ? 'Enter' : '='} to finish it, or Esc to stop, then save.`);
+        return false;
+      },
       snapshot,
       saved: snap => {
         savedJson = snap.json;
@@ -454,13 +462,17 @@ export const calculatorApp: AppDef = {
         if (!chosen) return null;
         // The window gives the path the .calc ending; added here only if it ever comes back without one.
         const target = /\.calc$/i.test(chosen.path) ? chosen.path : `${chosen.path}.calc`;
-        const replace = target === chosen.path ? chosen.replace : !!(await shell.fs.stat(target).catch(() => null));
-        if (replace && target !== chosen.path && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return null;
-        return { path: target, replace };
+        if (target === chosen.path) return { path: target, replace: chosen.replace, id: chosen.id };
+        const existing = await shell.fs.stat(target).catch(() => null);
+        const replace = !!existing;
+        if (replace && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return null;
+        return { path: target, replace, id: existing?.id };
       },
     });
     const saveAs = () => file.saveAs();
     const save = () => file.save();
+    // The close question offers Save.
+    app.onSave?.(save);
 
     /** Reads a .calc file into this window. False (after saying why) when it cannot be read. */
     async function load(name: string, fresh: boolean): Promise<boolean> {

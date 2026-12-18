@@ -374,6 +374,24 @@ export function subtractRange(a: Range, b: Range): Range[] {
 }
 
 /** Ranges with a block taken out of each. */
+/** A rule formula written for another top-left cell, (dc, dr) away; kept as it is when it cannot move (it would run off the sheet). */
+export function shiftRuleFormula(f: string, dc: number, dr: number): string {
+  if ((!dc && !dr) || !/[A-Za-z]/.test(f)) return f;
+  try {
+    return shiftFormula(f, dc, dr);
+  } catch {
+    return f;
+  }
+}
+
+/** A rule with its formulas written for another top-left cell, (dc, dr) away. */
+export function shiftCfRule(rule: CfRule, dc: number, dr: number): CfRule {
+  if (!dc && !dr) return rule;
+  if (rule.t === 'expr') return { ...rule, f: shiftRuleFormula(rule.f, dc, dr) };
+  if (rule.t === 'cell') return { ...rule, f1: shiftRuleFormula(rule.f1, dc, dr), ...(rule.f2 !== undefined ? { f2: shiftRuleFormula(rule.f2, dc, dr) } : {}) };
+  return rule;
+}
+
 export function subtractAll(ranges: Range[], b: Range): Range[] {
   return ranges.flatMap(r => subtractRange(r, b));
 }

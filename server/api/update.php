@@ -80,6 +80,7 @@ try {
         if (!update_newer($r['version'], update_current_version())) {
             api_fail(409, 'This TOMLIN OS is already up to date.');
         }
+        update_check_offered($r, body_str($body, 'version'));
         api_json(['version' => update_install($r, $webRoot, $spend)]);
     }
     $v = update_rollback(null, $spend);
@@ -88,5 +89,5 @@ try {
     }
     api_json(['version' => $v]);
 } catch (RuntimeException $e) {
-    api_fail($e->getCode() === 403 ? 403 : 502, $e->getMessage());
+    api_fail(in_array($e->getCode(), [403, 409], true) ? $e->getCode() : 502, $e->getMessage());
 }

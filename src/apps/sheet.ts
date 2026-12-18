@@ -67,7 +67,7 @@ const CELL_STYLES: Array<{ label: string; look: CellStyle }> = [
 ];
 import { createDocWindow } from '../shell/docwindow.ts';
 import { createRecovery } from '../shell/recovery.ts';
-import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
+import { pickFile, pickSave, writeChosen, type FileTypeChoice } from '../shell/filepicker.ts';
 
 /** What the desktop's Save as window offers; the path it gives back ends in the chosen kind's extension. */
 const SAVE_TYPES: FileTypeChoice[] = [
@@ -162,12 +162,35 @@ export const sheetApp: AppDef = {
     const recovery = createRecovery(shell, app.signal, {
       appId: 'sheet', folder: '/System/sheet-recovery', ext: '.sheet',
       appName: 'The spreadsheet', one: 'spreadsheet', many: 'spreadsheets',
-      unsaved: () => wb.version !== savedVersion,
-      token: () => wb.version,
-      snapshot: () => wb.serialize(),
+      unsaved: () => unsaved(),
+      // A cell still being typed is part of the work: a copy kept now takes it in, and typing in it is a change to keep.
+      token: () => `${wb.version}|${typedCell()?.text ?? ''}`,
+      snapshot: () => withTypedCell(),
       note: () => ({ label, path }),
     });
     let recovered = false;
+    /** The text still being typed in a cell and not yet put in, or null. */
+    const typedCell = (): { col: number; row: number; text: string } | null =>
+      grid.editPending() ? { ...grid.active(), text: grid.formulaInput.value } : null;
+    /** The workbook as a file, with the cell being typed put in a copy of it (the window's own workbook is left as it is). */
+    function withTypedCell(): string {
+      const typed = typedCell();
+      if (!typed) return wb.serialize();
+      const copy = new Workbook();
+      copy.dateOrder = wb.dateOrder;
+      copy.load(JSON.parse(wb.serialize()));
+      try {
+        copy.setInput(wb.active, typed.col, typed.row, typed.text);
+      } catch {
+        // A formula not finished yet: kept as the words typed, so nothing is lost.
+        try {
+          copy.setInput(wb.active, typed.col, typed.row, `'${typed.text}`);
+        } catch {
+          return wb.serialize();
+        }
+      }
+      return copy.serialize();
+    }
 
     if (arg && recovery.owns(arg)) {
       try {
@@ -261,7 +284,7 @@ export const sheetApp: AppDef = {
     const refresh = () => {
       app.setDirty(unsaved());
       app.setTitle(label);
-      if (wb.version === savedVersion) recovery.drop();
+      if (!unsaved()) recovery.drop();
     };
 
     // ---- Small helpers ---------------------------------------------------------------------------------------------
@@ -1586,7 +1609,8 @@ export const sheetApp: AppDef = {
           const csv = csvBytes();
           if (await refusedAsTooBig(csv.length)) return null;
           try {
-            const entry = await shell.fs.writeFile(to, csv, replace ? {} : { mustBeNew: true });
+            const entry = await writeChosen(shell, { path: to, replace, id: to === target.path ? target.id : undefined }, csv);
+            if (!entry) return null;
             shell.toast(`Saved the sheet “${wb.sheets[wb.active].name}” as “${entry.name}”. A CSV keeps only one sheet's values, so the spreadsheet itself is not saved.`);
           } catch (error) {
             await shell.report('Could not save', error);
@@ -1594,7 +1618,7 @@ export const sheetApp: AppDef = {
           return null;
         }
         writeAs = /\.xlsx$/i.test(to) ? 'xlsx' : 'sheet';
-        return { path: to, replace };
+        return { path: to, replace, id: to === target.path ? target.id : undefined };
       },
     });
     if (path) file.open(path, loadedId);
@@ -1685,7 +1709,17 @@ export const sheetApp: AppDef = {
         }
         try {
           const a = grid.active();
-          const n = wb.importText(wb.active, a.col, a.row, decodeText(new Uint8Array(await file.arrayBuffer())));
+          const text = decodeText(new Uint8Array(await file.arrayBuffer()));
+          // Cells that hold something are not written over without asking (Undo would bring them back, but only if noticed).
+          const over = wb.importCovers(wb.active, a.col, a.row, text);
+          if (over && !(await shell.dialogs.confirm({
+            title: 'Replace the cells already filled?',
+            text: `Importing “${file.name}” here writes over ${over.toLocaleString()} ${over === 1 ? 'cell that holds' : 'cells that hold'} something. To keep them, cancel and choose an empty cell or a new sheet first.`,
+            ok: 'Replace',
+            cancel: 'Cancel',
+            danger: true,
+          }))) return;
+          const n = wb.importText(wb.active, a.col, a.row, text);
           const left = cutInWords(wb.lastCut);
           onChange();
           if (left) await shell.dialogs.alert(`Not all of “${file.name}” fitted`, `${n.toLocaleString()} cells were imported. ${left}`, `${a.col || a.row ? 'Starting the import at cell A1 fits more. ' : ''}A bigger file can be split into smaller parts, each imported on its own sheet.`);
@@ -2340,6 +2374,9 @@ export const sheetApp: AppDef = {
         if (answer === 'save') return save();
         return answer === 'drop';
       });
+    } else {
+      // On the desktop the close question offers Save too (a cell being typed is put in first, as Save does).
+      app.onSave?.(save);
     }
     void addressOf;
     grid.focus();

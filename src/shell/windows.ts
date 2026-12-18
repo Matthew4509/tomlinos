@@ -40,6 +40,8 @@ export class Win {
   guard: (() => boolean | Promise<boolean>) | null = null;
   /** The app's own save, offered when the window closes with unsaved work; false when it was not saved. */
   save: (() => Promise<boolean>) | null = null;
+  /** Runs first when a close starts, before anything is asked (an app finishes a part-made shape so it counts). */
+  prepareClose: (() => void) | null = null;
   /** A close that is still asking: a second close of the same window waits for its answer instead of asking again. */
   closing: Promise<boolean> | null = null;
   /** Hears the argument when a single-window app is opened again while this window is open. */
@@ -344,6 +346,7 @@ export class WindowManager {
   }
 
   private async closeAsking(win: Win): Promise<boolean> {
+    win.prepareClose?.();
     // An app with a save of its own is asked Save / Close without saving / Keep it open; after a save that worked, its
     // own close check (if any) still runs. "Close without saving" closes without it.
     if (win.dirty && win.save) {

@@ -4,7 +4,8 @@
 // Sizes on paper are in points (72 to the inch); a column 64 pixels wide is 48 points, as in Excel. No browser needed.
 import { chartData, drawChart } from './chart.ts';
 import { cfLook } from './condfmt.ts';
-import { fitText, OffsetPainter, textWidth, wrapText, type Painter } from './paint.ts';
+import { fitText, OffsetPainter, RecordPainter, textWidth, wrapText, type Painter } from './paint.ts';
+import { pdfCannotShow } from './pdf.ts';
 import { fontKind } from './fonts.ts';
 import { colName, MAX_COLS, MAX_ROWS } from './refs.ts';
 import { CellError, type CellStyle, type Line } from './values.ts';
@@ -254,6 +255,15 @@ export const HEADER_PRESETS: Array<{ label: string; code: string }> = [
 // ---- Drawing a page -------------------------------------------------------------------------------------------------
 
 const GRID = '#a6a6a6';
+
+/** The letters on the printed pages of a sheet that a PDF made here would show as "?" (each once; none for an empty sheet). */
+export function pdfLettersLost(wb: Workbook, s: number, file = ''): string[] {
+  const plan = planPages(wb, s);
+  if (!plan) return [];
+  const rec = new RecordPainter();
+  for (let i = 0; i < plan.pages.length; i++) drawPage(rec, wb, s, plan, i, file);
+  return pdfCannotShow(rec.texts().join(''));
+}
 
 /** Draws one printed page (points, from the top-left of the paper). */
 export function drawPage(p: Painter, wb: Workbook, s: number, plan: PrintPlan, index: number, file = ''): void {
@@ -517,7 +527,7 @@ export function drawPage(p: Painter, wb: Workbook, s: number, plan: PrintPlan, i
 export function cleanPage(raw: unknown, range: (raw: unknown) => Range | null): PageSetup | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
-  const out = defaultPage(r.paper && (r.paper as string) in PAPERS ? (r.paper as Paper) : defaultPaper());
+  const out = defaultPage(typeof r.paper === 'string' && Object.hasOwn(PAPERS, r.paper) ? (r.paper as Paper) : defaultPaper());
   if (r.orient === 'landscape') out.orient = 'landscape';
   const m = r.margins as Record<string, unknown> | undefined;
   if (m && typeof m === 'object') {

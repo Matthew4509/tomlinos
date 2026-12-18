@@ -4,12 +4,16 @@
 //
 //   1. read the update list (sheets/latest.json on GitHub, or a test build's own address);
 //   2. if its version is newer than this one, offer it;
-//   3. on install: download the zip it names, check it carries the update signature (the public half of the key is
-//      in tauri.conf.json; anything else is refused), take the installer out of it, start it without questions
+//   3. on install: download the zip it names (only if it is still the version that was shown), check it carries the
+//      update signature (the public half of the key is in tauri.conf.json; anything else is refused) and take the
+//      installer out of it;
+//   4. once the page has asked every window again that nothing is unsaved: start the installer without questions
 //      (/P), telling it to open the program again afterwards (/R), and close.
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
+use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::api::http::{ClientBuilder, HttpRequestBuilder, ResponseType};
 
@@ -120,19 +124,36 @@ pub fn clear_old_downloads() {
     });
 }
 
-/// Downloads, checks and starts the installer, then closes this program; the installer opens it again.
+/// The checked installer, once downloaded, waiting for `update_start`.
+static READY: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Downloads and checks the installer for the version the person was shown, and keeps it ready. A newer version
+/// published since is refused ("CHANGED"), so what installs is what was shown. Nothing closes yet: the page first asks
+/// every window again whether anything is unsaved, since the download can take minutes.
 #[tauri::command]
-pub async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
-    let Some((feed, version)) = newer(&app).await? else { return Err("UPTODATE".into()) };
+pub async fn update_download(app: tauri::AppHandle, version: String) -> Result<(), String> {
+    let Some((feed, newest)) = newer(&app).await? else { return Err("UPTODATE".into()) };
+    if semver::Version::parse(version.trim_start_matches('v')).ok().as_ref() != Some(&newest) {
+        return Err(format!("CHANGED: the update list now offers {newest}, not {version}"));
+    }
     let platform = feed.platforms.get(PLATFORM).ok_or("BADLIST: the update list has nothing for 64-bit Windows")?;
     let zip_bytes = get(&platform.url, Duration::from_secs(600)).await?;
     let pubkey = app.config().tauri.updater.pubkey.clone();
     verify(&zip_bytes, &platform.signature, &pubkey)?;
     let installer = installer_from(&zip_bytes)?;
-    let dir = std::env::temp_dir().join(format!("{FOLDER_PREFIX}{version}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("{FOLDER_PREFIX}{newest}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("DISK: {e}"))?;
-    let path = dir.join(format!("TOMLIN-Sheets-Setup-{version}.exe"));
+    let path = dir.join(format!("TOMLIN-Sheets-Setup-{newest}.exe"));
     std::fs::write(&path, installer).map_err(|e| format!("DISK: {e}"))?;
+    *READY.lock().map_err(|_| "NOTREADY: the download could not be kept".to_string())? = Some(path);
+    Ok(())
+}
+
+/// Starts the installer `update_download` kept, then closes this program; the installer opens it again.
+#[tauri::command]
+pub fn update_start(app: tauri::AppHandle) -> Result<(), String> {
+    let path = READY.lock().ok().and_then(|mut ready| ready.take()).ok_or("NOTREADY: nothing has been downloaded")?;
+    let dir = path.parent().ok_or("NOTREADY: nothing has been downloaded")?.to_path_buf();
     std::process::Command::new(&path)
         .args(["/P", "/R", "/NS", "/UPDATE", "/ARGS"])
         .current_dir(&dir)

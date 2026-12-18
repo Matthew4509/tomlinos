@@ -220,14 +220,20 @@ export const editorApp: AppDef = {
     } else setZoom(100);
 
     // What a save writes, taken when the save starts: typing while it is on its way stays unsaved (and marked so).
+    // Western text that holds a letter Windows-1252 cannot is written as UTF-8 (Save asked first, in encodingFits).
     const snapshot = () => {
       const text = area.value;
       const ends = mixed ? keptEndings(text, mixed.text, mixed.ends, eol) : null;
-      return { text, eol, ends, bytes: encodeFile(ends ? withEndings(text, ends, eol) : toFile(text, eol), encoding, bom) };
+      const as: Encoding = cannotHold(text, encoding) === null ? encoding : 'utf-8';
+      const mark = as === encoding ? bom : false;
+      return { text, eol, ends, encoding: as, bom: mark, bytes: encodeFile(ends ? withEndings(text, ends, eol) : toFile(text, eol), as, mark) };
     };
-    const markSaved = (snap: { text: string; eol: Eol; ends: Eol[] | null }) => {
+    const markSaved = (snap: { text: string; eol: Eol; ends: Eol[] | null; encoding: Encoding; bom: boolean }) => {
       saved = snap.text;
       savedEol = snap.eol;
+      // The file's encoding changes only once it has been written that way (not when the question was answered).
+      encoding = snap.encoding;
+      bom = snap.bom;
       // The endings just written are the file's own now (a line typed in the middle has the main kind).
       if (mixed && snap.ends) mixed = { text: snap.text, ends: snap.ends };
       savedMixed = !!mixed;
@@ -242,10 +248,7 @@ export const editorApp: AppDef = {
         text: `This file is stored as ${ENCODING_NAMES[encoding]} (Western) text, which cannot hold “${odd}” and maybe other letters in it. Save it as UTF-8 instead? Older programs may show its accents differently.`,
         ok: 'Save as UTF-8',
       });
-      if (!yes) return false;
-      encoding = 'utf-8';
-      bom = false;
-      return true;
+      return yes;
     }
 
     /** Says so, before anything is written or a name asked for, when the text is more than Light Notes opens. */
@@ -274,7 +277,7 @@ export const editorApp: AppDef = {
           ok: 'Save',
           types: SAVE_TYPES,
         });
-        return target ? { path: target.path, replace: target.replace } : null;
+        return target ? { path: target.path, replace: target.replace, id: target.id } : null;
       },
     });
     if (usable && path && loadedId) file.open(path, loadedId);

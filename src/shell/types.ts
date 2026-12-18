@@ -42,6 +42,8 @@ export interface AppHandle {
    * every host has it (the Panel does not), so apps call it as `app.onSave?.(...)`.
    */
   onSave?(save: () => Promise<boolean>): void;
+  /** Runs first when the window starts to close, before any question: to finish something part-made so it counts. */
+  onClosing?(prepare: () => void): void;
   /** A single-window app opened again with an argument while open: `listener` gets it (to go to a page, a book...). */
   onReopen(listener: (arg: string) => void): void;
 }

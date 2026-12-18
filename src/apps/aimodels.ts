@@ -20,6 +20,27 @@ const PAGE = 12;
 /** Repositories read at once (each is two small requests to Hugging Face). */
 const AT_ONCE = 6;
 
+/**
+ * Runs one search and hands back its answer, or its failure, only if no newer search started while it ran (null
+ * then): an older search that answers late must not replace the newer one's list or status.
+ */
+export async function newestOnly<T>(mine: number, current: () => number, work: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; error: unknown } | null> {
+  let answer: { ok: true; value: T } | { ok: false; error: unknown };
+  try {
+    answer = { ok: true, value: await work() };
+  } catch (error) {
+    answer = { ok: false, error };
+  }
+  return mine === current() ? answer : null;
+}
+
+/** The words for a search that failed. The browser's own words for a lost connection ("Failed to fetch") mean nothing to most people. */
+export function searchFailure(error: unknown): string {
+  // fetch() fails with a TypeError only when no answer came back at all (offline, or the site could not be reached).
+  if (error instanceof TypeError) return 'No connection. Check the internet and try again.';
+  return error instanceof Error ? error.message : 'The search did not work.';
+}
+
 export const aiModelsApp: AppDef = {
   ...APPS.aimodels,
   async launch(app) {
@@ -187,13 +208,13 @@ export const aiModelsApp: AppDef = {
       next = 0;
       results.replaceChildren();
       status.textContent = 'Searching Hugging Face...';
-      try {
-        listed = await searchHF(query.value, filters().sort);
-      } catch (error) {
-        status.textContent = error instanceof Error ? error.message : 'The search did not work.';
+      const got = await newestOnly(mineRun, () => run, () => searchHF(query.value, filters().sort));
+      if (!got) return; // a newer search fills the list and the status
+      if (!got.ok) {
+        status.textContent = searchFailure(got.error);
         return;
       }
-      if (mineRun !== run) return;
+      listed = got.value;
       await fill(mineRun);
     }
 

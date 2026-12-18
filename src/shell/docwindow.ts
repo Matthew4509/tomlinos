@@ -19,10 +19,24 @@ export interface DocSnapshot {
   bytes: Uint8Array;
 }
 
-/** Where Save as writes: the path, and whether an existing file there may be replaced (the person said so). */
+/**
+ * Where Save as writes: the path, and whether an existing file there may be replaced (the person said so). `id`: the
+ * copy of that file there when they said so (pickSave gives it), so only that copy is replaced; a save made to it
+ * meanwhile is asked about first. Without it, whatever is there is replaced.
+ */
 export interface DocTarget {
   path: string;
   replace: boolean;
+  id?: string;
+}
+
+/**
+ * Writes a Save as (or an export) where the person chose: a new name must still be free; Replace replaces only the copy
+ * that was there when they confirmed it, asking before it writes over a save made since. Null: they chose not to.
+ */
+export async function writeChosen(shell: Shell, chosen: DocTarget, bytes: Uint8Array, ask: AskReplace = askReplace(shell)): Promise<Entry | null> {
+  if (!chosen.replace) return shell.fs.writeFile(chosen.path, bytes, { mustBeNew: true });
+  return saveOver(shell, chosen.path, bytes, chosen.id ?? '', ask);
 }
 
 export interface DocWindowOptions<S extends DocSnapshot> {
@@ -121,7 +135,8 @@ export function createDocWindow<S extends DocSnapshot>(shell: Shell, o: DocWindo
     try {
       const snap = await o.snapshot();
       if (o.check && !(await o.check(snap))) return false;
-      const entry = await shell.fs.writeFile(chosen.path, snap.bytes, chosen.replace ? {} : { mustBeNew: true });
+      const entry = await writeChosen(shell, chosen, snap.bytes, ask);
+      if (!entry) return false;
       if (gen !== generation) return true;
       // The name as the file system keeps it.
       path = joinPath(parentPath(chosen.path), entry.name);

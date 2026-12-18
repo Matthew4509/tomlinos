@@ -8,9 +8,9 @@ import { formatSize, plural } from '../core/format.ts';
 import { baseName, parentPath } from '../fs/names.ts';
 import { pickFile, pickFolder, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
-import { EOL_NAMES, type Eol } from './notepad/text.ts';
+import { cannotHold, ENCODING_NAMES, EOL_NAMES, type Eol } from './notepad/text.ts';
 import { findInFolder, makePattern, type FileHits, type FindOptions, type Hit } from './notepadpro/findfiles.ts';
-import { codeFileBytes, readCodeFile, savedEndings, type CodeFile, type Mixed } from './notepadpro/filetext.ts';
+import { codeFileBytes, readCodeFile, savedEndings, writtenEncoding, type CodeFile, type Mixed } from './notepadpro/filetext.ts';
 import type { FoundMatch } from './notepadpro/regexjob.ts';
 import { RegexRunner, SupersededError, TOO_SLOW, TooSlowError } from './notepadpro/regexguard.ts';
 import { probeOf, searchGuard } from './notepadpro/searchguard.ts';
@@ -541,10 +541,12 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
         labelTab(d);
       },
       moved: p => void (d.path = p),
-      prepare: () => oddSaveOk(d),
+      prepare: async () => (await oddSaveOk(d)) && (await utf8Ok(d)),
+      // A file bigger than Light Code opens is not written: the tab keeps the text, still marked unsaved.
+      check: async snap => !(await tooBig(snap.bytes.length)),
       pickTarget: async () => {
         const target = await pickSave(shell, { title: 'Save as', folder: d.path ? parentPath(d.path) : '/Documents', name: d.name, types: CODE_TYPES });
-        return target ? { path: target.path, replace: target.replace } : null;
+        return target ? { path: target.path, replace: target.replace, id: target.id } : null;
       },
     });
     if (path) d.file.open(path, fileId);
@@ -638,7 +640,28 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     const text: string = doc.toString();
     // A file with mixed endings keeps each line's own; lines added in between get the file's main ending.
     const ends = savedEndings(text, d.eol, d.mixed);
-    return { doc, text, eol: d.eol, ends, bytes: codeFileBytes(text, d.eol, d.bom, ends, d.encoding) };
+    // The encoding the bytes are written in (UTF-8 for Western text that now holds a letter Windows-1252 cannot), kept
+    // as the tab's own once saved.
+    const encoding = writtenEncoding(text, d.encoding);
+    const bom = encoding === d.encoding ? d.bom : false;
+    return { doc, text, eol: d.eol, ends, encoding, bom, bytes: codeFileBytes(text, d.eol, d.bom, ends, d.encoding) };
+  };
+  /** A Windows-1252 file that now holds a letter it cannot store: asks before saving it as UTF-8 (as Light Notes does). */
+  const utf8Ok = async (d: Doc) => {
+    const text = d === active ? view.state.doc.toString() : d.state.doc.toString();
+    const odd = cannotHold(text, d.encoding);
+    if (odd === null) return true;
+    return shell.dialogs.confirm({
+      title: 'Save as UTF-8?',
+      text: `“${d.name}” is stored as ${ENCODING_NAMES[d.encoding]} (Western) text, which cannot hold “${odd}” and maybe other letters in it. Save it as UTF-8 instead? Older programs may show its accents differently.`,
+      ok: 'Save as UTF-8',
+    });
+  };
+  /** Says so, before anything is written, when the file would be more than Light Code opens. */
+  const tooBig = async (bytes: number) => {
+    if (bytes <= MAX_BYTES) return false;
+    await shell.dialogs.alert('Too big to save', `This text would make a file of ${formatSize(bytes)}. Light Code saves and opens files up to ${formatSize(MAX_BYTES)}, so it was not saved. The text is still here: make it shorter, or split it into more than one file.`);
+    return true;
   };
   /** A file opened after "may not be text": its first save asks before writing it back. */
   const oddSaveOk = async (d: Doc) => {
@@ -670,6 +693,9 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   function markSaved(d: Doc, snap: Snapshot) {
     d.saved = snap.doc;
     d.savedEol = snap.eol;
+    // The encoding the file now has on disk.
+    d.encoding = snap.encoding;
+    d.bom = snap.bom;
     // The endings just written are the file's own now.
     if (d.mixed && snap.ends) d.mixed = { text: snap.text, ends: snap.ends };
     d.savedMixed = !!d.mixed;

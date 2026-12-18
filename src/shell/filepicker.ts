@@ -11,6 +11,7 @@ import type { Entry } from '../fs/fs.ts';
 import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath, uniqueName } from '../fs/names.ts';
 import { protectedReason } from './actions.ts';
 import { describeError } from './dialogs.ts';
+import { writeChosen } from './docwindow.ts';
 import { extensionOf, fileTypeOf } from './filetypes.ts';
 import { icon, STANDARD_FOLDERS, type IconName } from './icons.ts';
 import { allows, finalSaveName, saveNameProblem, startingType, swapExtension, typeChoices } from './picktypes.ts';
@@ -947,11 +948,15 @@ export function pickFolder(shell: Shell, options: PickOptions): Promise<string |
   return picker(shell, options, null, true);
 }
 
+export { writeChosen };
+
 /**
  * Asks where to save and under what name. When the name is already taken, asks whether to replace it; returns the
- * path and whether it already existed, or null when cancelled. The name carries the chosen type's ending.
+ * path and whether it already existed, or null when cancelled. The name carries the chosen type's ending. With Replace,
+ * `id` is the copy of the file there when the person said so: pass the whole result to writeChosen (or write with
+ * { replacing: id }), so a save made to that file meanwhile is asked about instead of written over.
  */
-export async function pickSave(shell: Shell, options: SaveOptions): Promise<{ path: string; replace: boolean } | null> {
+export async function pickSave(shell: Shell, options: SaveOptions): Promise<{ path: string; replace: boolean; id?: string } | null> {
   for (;;) {
     const path = await picker(shell, options, options);
     if (path === null) return null;
@@ -968,7 +973,7 @@ export async function pickSave(shell: Shell, options: SaveOptions): Promise<{ pa
     } else if (existing.kind === 'folder') {
       await shell.dialogs.alert('That is a folder', `“${baseName(path)}” is a folder. Choose another name.`);
     } else if (await shell.dialogs.confirm({ title: 'Replace it?', text: `“${existing.name}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Choose another name' })) {
-      return { path, replace: true };
+      return { path, replace: true, id: existing.id };
     }
     options = { ...options, folder: parentPath(path), name: baseName(path) };
   }
@@ -991,7 +996,8 @@ export async function savePdfAs(shell: Shell, options: { title?: string; folder:
   const chosen = await pickSave(shell, { title: options.title ?? 'Save PDF as', folder: options.folder, name: uniqueName(options.name, taken), ok: 'Save', types: PDF_TYPES });
   if (!chosen) return false;
   const bytes = await make();
-  const entry = await shell.fs.writeFile(chosen.path, bytes, chosen.replace ? {} : { mustBeNew: true });
+  const entry = await writeChosen(shell, chosen, bytes);
+  if (!entry) return false;
   const where = parentPath(chosen.path);
   shell.toast(`Saved “${entry.name}” in ${where === '/' ? 'the top folder' : where}.`, { label: 'Open', run: () => void shell.openPath(chosen.path) });
   return true;

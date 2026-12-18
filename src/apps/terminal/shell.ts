@@ -4,6 +4,7 @@
 // pretend Debian machine that lives in this page's memory, for learning; it is labelled as pretend everywhere.
 // Pure of the page: output comes back as lines, so the unit tests can drive a whole session.
 import type { FileSystem, Entry } from '../../fs/fs.ts';
+import { FileChanged } from '../../fs/errors.ts';
 import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath } from '../../fs/names.ts';
 import { formatSize } from '../../core/format.ts';
 import { copyReason, destinationReason } from '../../shell/actions.ts';
@@ -484,7 +485,13 @@ export class TerminalShell {
     const e = await this.stat(path);
     if (e?.kind === 'folder') throw new Fail(`${redirect.path}: Is a directory`);
     const before = redirect.append && e ? await this.readText(path, redirect.path) : '';
-    await this.machine.fs.writeText(path, before + text);
+    // >> writes the file it read plus the new lines: only over that same copy, so a save made in between is not lost.
+    try {
+      await this.machine.fs.writeText(path, before + text, redirect.append ? (e ? { replacing: 'id' in e ? e.id : '' } : { mustBeNew: true }) : {});
+    } catch (error) {
+      if (error instanceof FileChanged) throw new Fail(`bash: ${redirect.path}: changed in another window while this ran, so nothing was added. Run it again to add to it as it is now.`);
+      throw error;
+    }
     return out.filter(l => l.kind === 'err');
   }
 
@@ -602,7 +609,15 @@ export class TerminalShell {
           this.refuseInto(parentPath(path), `touch: cannot touch '${a}'`);
           const e = await this.stat(path);
           if (!e) await fs.writeFile(path, new Uint8Array(0), { mustBeNew: true });
-          else if (e.kind === 'file') await fs.writeFile(path, await fs.readFile(path)); // a new "modified" time
+          else if (e.kind === 'file') {
+            // A new "modified" time, written over the same copy that was read, so a save made in between is not undone.
+            try {
+              await fs.writeFile(path, await fs.readFile(path), { replacing: 'id' in e ? e.id : '' });
+            } catch (error) {
+              if (error instanceof FileChanged) throw new Fail(`touch: '${a}' was changed in another window while this ran, so it was left as that change made it.`);
+              throw error;
+            }
+          }
         }
         return [];
       }

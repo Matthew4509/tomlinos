@@ -16,6 +16,33 @@ import { clearOldThreads } from './chat/agents.ts';
 
 export const PICTURE_TYPES = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp'];
 
+/**
+ * Keeps AI chats for the days chosen (0: until deleted). The rule is written to the settings file first, then the
+ * chats older than that are deleted (the person has already said yes to that), and only then "Saved." shows. Gives
+ * the words to show.
+ */
+export async function saveAiHistory(session: { data: { aiHistoryDays: number }; touch(): void; flush(): Promise<void> }, days: number, clear: () => Promise<number>): Promise<string> {
+  session.data.aiHistoryDays = days;
+  session.touch();
+  await session.flush();
+  try {
+    const n = await clear();
+    return days ? `Saved. ${n ? `${n} old AI chat${n === 1 ? ' was' : 's were'} deleted.` : 'None were old enough to delete yet.'}` : 'Saved: AI chats are kept until you delete them.';
+  } catch (error) {
+    return error instanceof Error ? error.message : 'Old AI chats could not be deleted just now; they will be at the next start.';
+  }
+}
+
+/**
+ * After a colour is chosen the buttons are drawn again, so the one that had the keyboard is gone and the page has it:
+ * the new button for the chosen colour takes it back. If the person has moved on to something else meanwhile, the
+ * keyboard stays there.
+ */
+export function refocusSwatch(swatches: ParentNode, value: string, active: Element | null, body: Element | null): void {
+  if (active && active !== body) return;
+  swatches.querySelector<HTMLElement>(`.swatch[data-colour="${value}"]`)?.focus();
+}
+
 /** One section of Settings: its picture on the left and its settings as short lines beside it. */
 const tile = (pic: IconName, ...lines: Child[]) => h('div', { class: 'bin-tile' },
   h('span', { class: 'bin-tile-pic', 'aria-hidden': 'true' }, icon(pic, 40)),
@@ -41,7 +68,11 @@ export const settingsApp: AppDef = {
         ...WALLPAPER_COLOURS.map(c => {
           const on = now.kind === 'colour' && now.value === c.value;
           const b = h('button', { type: 'button', class: `swatch${on ? ' on' : ''}`, role: 'radio', 'aria-checked': String(on), 'data-colour': c.value }, h('span', { class: 'swatch-chip', 'data-colour': c.value }), c.name);
-          b.addEventListener('click', () => void shell.setWallpaper({ kind: 'colour', value: c.value }).then(drawSwatches), { signal: app.signal });
+          b.addEventListener('click', () => void shell.setWallpaper({ kind: 'colour', value: c.value }).then(() => {
+            drawSwatches();
+            // The clicked button was replaced: the keyboard goes back to the new one, not to the page.
+            refocusSwatch(swatches, c.value, document.activeElement, document.body);
+          }), { signal: app.signal });
           return b;
         }),
       );
@@ -234,14 +265,7 @@ export const settingsApp: AppDef = {
           return;
         }
       }
-      shell.session.data.aiHistoryDays = days;
-      shell.session.touch();
-      try {
-        const n = await clearOldThreads(shell.fs, days);
-        aiNote.textContent = days ? `Saved. ${n ? `${n} old AI chat${n === 1 ? ' was' : 's were'} deleted.` : 'None were old enough to delete yet.'}` : 'Saved: AI chats are kept until you delete them.';
-      } catch (error) {
-        aiNote.textContent = error instanceof Error ? error.message : 'Old AI chats could not be deleted just now; they will be at the next start.';
-      }
+      aiNote.textContent = await saveAiHistory(shell.session, days, () => clearOldThreads(shell.fs, days));
     }, app.signal);
 
     const lockLink = h('button', { type: 'button', class: 'btn' }, 'Manage my account');

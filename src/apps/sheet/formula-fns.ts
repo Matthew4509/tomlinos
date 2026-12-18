@@ -380,8 +380,10 @@ export function moreFunctions(h: Helpers): { fns: Record<string, Fn>; lists: Rec
       if (d2 === 31) d2 = 30;
     } else {
       const lastFeb = (p: { y: number; m: number; d: number }) => p.m === 2 && p.d === daysInMonth(p.y, 2);
-      if (febEnds && lastFeb(a)) {
-        if (lastFeb(b)) d2 = 30;
+      // A start on the last day of February counts as the 30th (as Excel and LibreOffice do); the end's February
+      // month end only when asked (YEARFRAC's basis 0).
+      if (lastFeb(a)) {
+        if (febEnds && lastFeb(b)) d2 = 30;
         d1 = 30;
       }
       if (d1 === 31) d1 = 30;

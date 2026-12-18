@@ -11,7 +11,7 @@ import type { NativeHost } from '../../src/shell/native.ts';
 import type { AppHandle, Shell } from '../../src/shell/types.ts';
 import { fromWindows, NativeFiles, toWindows } from './files.ts';
 import { tauri, invoke, type FileFilter } from './tauri.ts';
-import { checkForUpdates, startupUpdateCheck } from './updates.ts';
+import { checkForUpdates, startupUpdateCheck, unsavedElsewhere } from './updates.ts';
 import { PRODUCT, showAbout } from './about.ts';
 import { showLicences } from './licences.ts';
 import { readList, readValue, writeList, writeValue } from './prefs.ts';
@@ -163,22 +163,13 @@ if (tauri) {
     }
   });
   void tauri.event.listen<{ nonce: string }>('sheets-who-is-dirty', e => {
-    if (dirty) void tauri!.event.emit('sheets-dirty', { nonce: e.payload.nonce, name: title });
+    if (dirty) void tauri!.event.emit('sheets-dirty', { nonce: e.payload.nonce, name: title, label: win?.label ?? '' });
   });
 }
 
 /** The names of other windows with unsaved changes (before an update closes the program). */
-async function otherUnsaved(): Promise<string[]> {
-  if (!tauri) return [];
-  const nonce = crypto.randomUUID();
-  const names: string[] = [];
-  const stop = await tauri.event.listen<{ nonce: string; name: string }>('sheets-dirty', e => {
-    if (e.payload.nonce === nonce) names.push(e.payload.name);
-  });
-  await tauri.event.emit('sheets-who-is-dirty', { nonce });
-  await new Promise(r => setTimeout(r, 300));
-  stop();
-  return names.filter(n => n !== title || !dirty);
+function otherUnsaved(): Promise<string[]> {
+  return unsavedElsewhere(win?.label ?? '');
 }
 
 // ---- Open and Save boxes -------------------------------------------------------------------------------------------

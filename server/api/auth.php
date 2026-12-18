@@ -805,8 +805,9 @@ try {
             [$token, , $user] = require_full($dataDir);
             $mine = hash('sha256', $token);
             $which = body_str($body, 'id');
+            $failed = 0;
             if ($which === 'others') {
-                $n = auth_sessions_end_all($dataDir, $user['id'], $mine);
+                $n = auth_sessions_end_all($dataDir, $user['id'], $mine, $failed);
             } else {
                 // Under the accounts lock, as in auth_sessions_end_all.
                 $n = auth_locked($dataDir, static function () use ($dataDir, $user, $which, $mine): int {
@@ -821,6 +822,10 @@ try {
                 });
             }
             auth_history_add($dataDir, $user['id'], $n === 1 ? 'Signed out 1 other device' : "Signed out $n other devices");
+            if ($failed > 0) {
+                header('Retry-After: 5');
+                api_fail(503, "Signed out $n other device" . ($n === 1 ? '' : 's') . ", but $failed sign-in" . ($failed === 1 ? '' : 's') . ' could not be ended or checked just now. Try again in a moment.');
+            }
             api_json(['ok' => true, 'ended' => $n]);
         }
 

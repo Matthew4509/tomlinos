@@ -11,7 +11,7 @@ import { colName, MAX_COLS, MAX_ROWS, mapRefs, parseCellRef, renameSheetInFormul
 import { CellError, clean, E, formatNumber, formatValue, type CellStyle, type Value } from './values.ts';
 import { wildSpans, wildTest } from './wild.ts';
 import { cleanChart, mapChartRefs, MAX_CHARTS, type Chart } from './chart.ts';
-import { cleanRule, MAX_RANGES, MAX_RULES, subtractAll, type CfEntry } from './condfmt.ts';
+import { cleanRule, MAX_RANGES, MAX_RULES, shiftCfRule, shiftRuleFormula, subtractAll, type CfEntry } from './condfmt.ts';
 import { cleanPage, type PageSetup } from './print.ts';
 import { cleanValidation, MAX_VALIDATIONS, type Validation } from './validate.ts';
 import { cleanFace } from './fonts.ts';
@@ -63,6 +63,11 @@ export const MAX_NOTE = 32_000;
 const bare = (c: Cell): boolean => c.v === undefined && c.f === undefined && !c.s && c.n === undefined;
 
 export const keyOf = (col: number, row: number): number => row * MAX_COLS + col;
+
+/** How far the top-left of a rule's first block moved when part of it was taken off ([0, 0] when it did not, or none is left).
+ *  A rule's formula is written for that cell, so it moves the same way to keep checking what it checked. */
+const anchorMove = (before: Range[], after: Range[]): [number, number] =>
+  before[0] && after[0] ? [after[0].c0 - before[0].c0, after[0].r0 - before[0].r0] : [0, 0];
 export const colOfKey = (k: number): number => k % MAX_COLS;
 export const rowOfKey = (k: number): number => Math.floor(k / MAX_COLS);
 
@@ -1415,7 +1420,10 @@ export class Workbook {
         right.range = { ...right.range, c1: col };
         right.columns = [...right.columns, { name }];
         const hk = keyOf(col, right.range.r0);
-        sheet.cells.set(hk, { ...sheet.cells.get(hk), v: name });
+        // A header is plain text: a formula typed there gives its name and goes.
+        const head: Cell = { ...sheet.cells.get(hk), v: name };
+        delete head.f;
+        sheet.cells.set(hk, head);
         if (owned && sheet.filter) sheet.filter.range = { ...sheet.filter.range, c1: col };
       });
     }
@@ -1510,7 +1518,8 @@ export class Workbook {
       const c = colOfKey(k);
       const r = rowOfKey(k);
       if (c < nr.c0 || c > nr.c1 || r < nr.r0 || r > nr.r1 || mine(c, r)) continue;
-      if (cell.v !== undefined || cell.f !== undefined) {
+      // A note on its own counts too: the report would wipe it.
+      if (cell.v !== undefined || cell.f !== undefined || cell.n !== undefined) {
         throw new SyntaxProblem(`The PivotTable needs the cells ${colLabel(nr.c0)}${nr.r0 + 1}:${colLabel(nr.c1)}${nr.r1 + 1}, and some of them hold something. Move or clear those cells, or put the PivotTable somewhere else.`);
       }
     }
@@ -1899,10 +1908,11 @@ export class Workbook {
     const seen = new Set<string>();
     const keep: number[] = [];
     for (let row = first; row <= r.r1; row++) {
-      const key = cols.map(c => {
+      // Written as a JSON list, so no character in a cell can make two different rows give the same key.
+      const key = JSON.stringify(cols.map(c => {
         const v = this.value(s, c, row);
         return v === null ? 'b' : v instanceof CellError ? `e${v.code}` : typeof v === 'string' ? `s${v.toLowerCase()}` : typeof v === 'boolean' ? `l${v}` : `n${clean(v)}`;
-      }).join('\u0000');
+      }));
       if (seen.has(key)) continue;
       seen.add(key);
       keep.push(row);
@@ -2893,13 +2903,20 @@ export class Workbook {
 
   /** Takes conditional formatting off a block of cells (or the whole sheet when `r` is null). */
   clearCf(s: number, r: Range | null): void {
-    this.setCf(s, r ? this.sheets[s].cf.map(e => ({ ...e, ranges: subtractAll(e.ranges, r) })) : []);
+    this.setCf(s, r ? this.sheets[s].cf.map(e => {
+      const ranges = subtractAll(e.ranges, r);
+      return { ...e, ranges, rule: shiftCfRule(e.rule, ...anchorMove(e.ranges, ranges)) };
+    }) : []);
   }
 
   /** Puts a validation rule on a block of cells (replacing any rule there), or takes the rules off it (null). */
   setValidation(s: number, r: Range, v: Validation | null): void {
     const sheet = this.sheets[s];
-    const kept = sheet.dv.map(x => ({ ...x, ranges: subtractAll(x.ranges, r) })).filter(x => x.ranges.length);
+    const kept = sheet.dv.map(x => {
+      const ranges = subtractAll(x.ranges, r);
+      const [dc, dr] = anchorMove(x.ranges, ranges);
+      return { ...x, ranges, f1: shiftRuleFormula(x.f1, dc, dr), f2: shiftRuleFormula(x.f2, dc, dr) };
+    }).filter(x => x.ranges.length);
     if (v) kept.push({ ...v, ranges: [r] });
     if (kept.length > MAX_VALIDATIONS) throw new SyntaxProblem(`A sheet holds up to ${MAX_VALIDATIONS} validation rules.`);
     this.snapshotChange(() => {
@@ -3258,6 +3275,18 @@ export class Workbook {
     this.assertRoom(created);
     if (changes.length) this.applyChanges(changes);
     return count;
+  }
+
+  /** How many cells that hold something (a value or a formula) importing this text at (col, row) would write over. */
+  importCovers(s: number, col: number, row: number, textIn: string, delimiter?: '\t'): number {
+    const cells = this.sheets[s].cells;
+    let n = 0;
+    splitDelimited(textIn, delimiter).rows.forEach((line, r) => line.forEach((_, c) => {
+      if (col + c >= MAX_COLS || row + r >= MAX_ROWS) return;
+      const old = cells.get(keyOf(col + c, row + r));
+      if (old?.v !== undefined || old?.f !== undefined) n++;
+    }));
+    return n;
   }
 
   /** The values of a range as CSV (or tab-separated). Text that could run as a formula in another program is defused. */

@@ -80,6 +80,12 @@ class Studio {
     this.file = createDocWindow<{ bytes: Uint8Array; text: string }>(app.shell, {
       // Taken when the save starts: typing while it is on its way stays unsaved.
       snapshot: () => ({ text: this.area.value, bytes: new TextEncoder().encode(this.area.value) }),
+      // A program bigger than the Studio opens is not written: it stays here, still marked unsaved.
+      check: async snap => {
+        if (snap.bytes.length <= MAX_SOURCE_BYTES) return true;
+        await dosAlert(this.app.root, 'Too big to save', [`This program would make a file of ${Math.ceil(snap.bytes.length / 1024)} KB; the Studio saves and opens programs up to 1 MB, so it was not saved.`, 'The program is still here: make it shorter, or split it into more than one file.']);
+        return false;
+      },
       saved: (snap, entry) => {
         this.name = entry.name;
         this.example = false;
@@ -96,7 +102,7 @@ class Studio {
         // The kind the program has now comes first, so the window starts on it.
         const types = /\.asm$/i.test(this.name) ? [CODE_CHOICES[1], CODE_CHOICES[0]] : CODE_CHOICES;
         const chosen = await pickSave(app.shell, { title: 'Save program as', folder: this.folder, name: /\.(s|asm)$/i.test(this.name) ? this.name : 'PROGRAM.S', accept: CODE_TYPES, ok: 'Save', types });
-        return chosen ? { path: chosen.path, replace: chosen.replace } : null;
+        return chosen ? { path: chosen.path, replace: chosen.replace, id: chosen.id } : null;
       },
       ask: async () => true === await dosBox<boolean>(this.app.root, {
         title: 'Changed somewhere else',

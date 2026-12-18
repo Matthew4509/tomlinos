@@ -4,8 +4,10 @@
 // coming up for it and its past entries with their notes (its log). Settings (the gear) holds the defaults and the
 // button list. Projects are kept in Documents/Projects.json; what is booked is ordinary calendar events.
 import { h, on } from '../core/dom.ts';
-import { CALENDAR_PATH, REMIND_CHOICES, addDays, dateKey, dayLabel, isTime, parseIcs, repeatLabel, repeatsAfter, stopRepeating, timeLabel, writeIcs, type CalEvent } from '../core/ical.ts';
+import { CALENDAR_PATH, REMIND_CHOICES, addDays, dateKey, dayArg, dayLabel, isTime, parseIcs, repeatLabel, repeatsAfter, stopRepeating, timeLabel, writeIcs, type CalEvent } from '../core/ical.ts';
 import { parseVcf } from '../core/vcard.ts';
+import { FsError } from '../fs/errors.ts';
+import { formBusy } from '../shell/formbusy.ts';
 import { recordFile } from '../shell/recordfile.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
@@ -32,6 +34,21 @@ function shortDay(day: string): string {
     dayNames.set(day, (name = dayLabel(day)));
   }
   return name;
+}
+
+/** What the edit form changed, compared with the project as the form opened it: only these are saved. */
+export function editedFields(opened: Project, typed: { name: string; site: string; notes: string }): Partial<Project> {
+  const out: Partial<Project> = {};
+  if (typed.name.trim() !== opened.name) out.name = typed.name.trim();
+  if (typed.site.trim() !== opened.site) out.site = typed.site.trim();
+  if (typed.notes !== opened.notes) out.notes = typed.notes;
+  return out;
+}
+
+/** The list with `fields` put onto one project; a project deleted meanwhile (another window) is refused, not skipped. */
+export function patchProject(list: Project[], uid: string, fields: Partial<Project>): Project[] {
+  if (!list.some(p => p.uid === uid)) throw new FsError('This project was deleted in another window, so your change was not saved.');
+  return list.map(p => (p.uid === uid ? { ...p, ...fields, uid } : p));
 }
 
 export const projectsApp: AppDef = {
@@ -105,7 +122,7 @@ export const projectsApp: AppDef = {
         return false;
       }
     }
-    const patch = (uid: string, fields: Partial<Project>) => changeProjects(list => list.map(p => (p.uid === uid ? { ...p, ...fields, uid } : p)));
+    const patch = (uid: string, fields: Partial<Project>) => changeProjects(list => patchProject(list, uid, fields));
 
     async function changeCalendar(apply: (list: CalEvent[]) => CalEvent[]): Promise<boolean> {
       try {
@@ -288,10 +305,17 @@ export const projectsApp: AppDef = {
           h('label', { class: 'form-row' }, 'Notes ', notesIn),
           problem, h('div', { class: 'row-buttons' }, save, cancel));
         const doSave = async () => {
+          if (save.disabled) return;
           if (!nameIn.value.trim()) return void (problem.textContent = 'Give the project a name.');
-          save.disabled = true;
-          const ok = await patch(p.uid, { name: nameIn.value.trim(), site: siteIn.value.trim(), notes: notesIn.value });
-          save.disabled = false;
+          // Locked while saving: the page is drawn again from what was saved, which would wipe anything typed meanwhile.
+          // Only the fields changed here are saved, so a change another window made to the others is kept.
+          const unlock = formBusy(head, [save]);
+          let ok: boolean;
+          try {
+            ok = await patch(p.uid, editedFields(p, { name: nameIn.value, site: siteIn.value, notes: notesIn.value }));
+          } finally {
+            unlock();
+          }
           if (ok) draw();
         };
         on(save, 'click', () => void doSave(), signal);
@@ -465,7 +489,7 @@ export const projectsApp: AppDef = {
     // ---- Booking ---------------------------------------------------------------------------------------------------
     async function saveEntry(entry: CalEvent): Promise<void> {
       if (!(await changeCalendar(list => [...list, entry]))) return;
-      shell.toast(`In the calendar: ${dayWord(entry.date, today())}, ${timeLabel(entry)} · ${entry.title}`, { label: 'Open Calendar', run: () => void shell.openApp('calendar') });
+      shell.toast(`In the calendar: ${dayWord(entry.date, today())}, ${timeLabel(entry)} · ${entry.title}`, { label: 'Open Calendar', run: () => void shell.openApp('calendar', dayArg(entry.date)) });
       if (!busyForm) draw();
     }
 

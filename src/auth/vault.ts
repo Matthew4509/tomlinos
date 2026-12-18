@@ -146,9 +146,11 @@ async function withKeys<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) =>
   const db = await openDb();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const req = run(db.transaction('keys', mode).objectStore('keys'));
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      const tx = db.transaction('keys', mode);
+      const req = run(tx.objectStore('keys'));
+      // Settled once the transaction is committed, not when the request succeeded: only then is a write kept.
+      tx.oncomplete = () => resolve(req.result);
+      tx.onabort = () => reject(tx.error ?? req.error);
     });
   } finally {
     db.close();
@@ -222,13 +224,36 @@ export async function turningOffHere(userId: string): Promise<boolean> {
 /** A Sign out here that has not yet reached the server (see main.ts): kept beside the keys, and kept by forgetKeys. */
 const SIGN_OUT = 'signout';
 
-export async function markSignOutPending(pending: boolean): Promise<void> {
+/** True once the change is stored. */
+export async function markSignOutPending(pending: boolean): Promise<boolean> {
   try {
     if (pending) await withKeys('readwrite', s => s.put(Date.now(), SIGN_OUT));
     else await withKeys('readwrite', s => s.delete(SIGN_OUT));
+    return true;
   } catch {
     // Storage refused (a private window): nothing is kept.
+    return false;
   }
+}
+
+/**
+ * While a sign-out waits, tries it again each time the browser comes back online, and forgets the note once it got
+ * through. The answer stops it: called when someone signs in again here, so their new session is never the one ended.
+ */
+export function retrySignOutWhenOnline(logout: () => Promise<unknown>, target: EventTarget = globalThis): () => void {
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    target.removeEventListener('online', again);
+  };
+  async function again(): Promise<void> {
+    if (stopped || !(await signOutPending())) return stop();
+    if (stopped) return;
+    const through = await logout().then(() => true, () => false);
+    if (through && (await markSignOutPending(false))) stop();
+  }
+  target.addEventListener('online', again);
+  return stop;
 }
 
 export async function signOutPending(): Promise<boolean> {
@@ -250,10 +275,16 @@ export async function forgetKeyOf(userId: string): Promise<void> {
 }
 
 export async function forgetKeys(): Promise<void> {
-  const pending = await signOutPending();
   try {
-    await withKeys('readwrite', s => s.clear());
-    if (pending) await markSignOutPending(true);
+    // Everything but a waiting sign-out, in one transaction: clearing all and putting that back in a second one could
+    // lose it if the second never ran.
+    await withKeys('readwrite', s => {
+      const all = s.getAllKeys();
+      all.onsuccess = () => {
+        for (const key of all.result) if (key !== SIGN_OUT) s.delete(key);
+      };
+      return all;
+    });
   } catch {
     // Nothing kept, or storage refused: nothing to forget.
   }

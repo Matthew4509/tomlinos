@@ -65,6 +65,10 @@ export function bindDesktopKeys(shell: Shell, signal: AbortSignal, notices: () =
     announce.textContent = '';
     if (go && target) shell.windows.focus(target);
   };
+  // The switcher lists window titles: gone the moment the lock comes on.
+  shell.lockChanged.on(locked => {
+    if (locked) finishSwitch(false);
+  }, signal);
 
   // Ctrl+Alt+arrow moves the front window. It is heard on the way down, before any app, and goes no further: the app
   // inside would otherwise act on it too (PDF turned a page on its Alt+arrow, Spreadsheet opened a cell's list).

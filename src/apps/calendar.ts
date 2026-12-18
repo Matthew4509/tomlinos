@@ -12,12 +12,13 @@ import { css, h, on } from '../core/dom.ts';
 import { FsError } from '../fs/errors.ts';
 import { baseName, uniqueName } from '../fs/names.ts';
 import { COUNTRIES, regionOf, schoolNote, schoolYears } from '../core/holidays.ts';
-import { CALENDAR_PATH, REMIND_CHOICES, addDays, addMonths, calendarName, dateKey, eventsShownOn, importEvents, importSummary, isDate, isTime, monthCells, occursOn, parseIcs, repeatLabel, timeLabel, weekdayNames, writeIcs, type CalEvent, type ImportReport, type Repeat } from '../core/ical.ts';
+import { CALENDAR_PATH, REMIND_CHOICES, addDays, addMonths, calendarName, dateKey, dayOfArg, eventsShownOn, importEvents, importSummary, isDate, isTime, monthCells, occursOn, parseIcs, repeatLabel, timeLabel, weekdayNames, writeIcs, type CalEvent, type ImportReport, type Repeat } from '../core/ical.ts';
 import { ServiceApi } from '../net/service.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import { changeFile } from '../shell/jsonfile.ts';
 import { classicBar, type BarItem } from '../shell/menubar.ts';
 import { MAX_RECORD_FILE, decodeText, recordFile } from '../shell/recordfile.ts';
+import { formBusy } from '../shell/formbusy.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { helpMenu } from './classic-menus.ts';
@@ -38,7 +39,18 @@ const CHECK_EVERY_MS = 5 * 60_000;
 export function withoutEvent(list: CalEvent[], e: CalEvent): CalEvent[] {
   const uid = e.keep?.uid;
   const series = e.repeat !== 'none' && !!uid && e.keep?.copy?.of === uid;
-  return list.filter(x => x.uid !== e.uid && !(series && x.keep?.uid === uid && !!x.keep?.copy?.of.startsWith(`${uid}#`)));
+  const left = list.filter(x => x.uid !== e.uid && !(series && x.keep?.uid === uid && !!x.keep?.copy?.of.startsWith(`${uid}#`)));
+  // A moved showing deleted: the series must still skip the day it was moved from, so that day is written into the
+  // series as an EXDATE (the same day, written as the file wrote it), or it comes back after a save and reopen.
+  const from = e.keep?.lines.find(raw => /^RECURRENCE-ID[;:]/i.test(raw));
+  if (!uid || !from) return left;
+  const exdate = `EXDATE${from.slice('RECURRENCE-ID'.length).replace(/;RANGE=[^;:]*/i, '')}`;
+  return left.map(x => {
+    const k = x.keep;
+    if (!k || k.uid !== uid || k.lines.some(raw => /^RECURRENCE-ID[;:]/i.test(raw)) || k.lines.includes(exdate)) return x;
+    if (!k.rule.length && !k.extra) return x;
+    return { ...x, keep: { ...k, lines: [...k.lines, exdate] } };
+  });
 }
 
 /** Where a shown event comes from. */
@@ -66,8 +78,11 @@ export const LINK_HELP: Array<[string, string[]]> = [
 
 export const calendarApp: AppDef = {
   ...APPS.calendar,
-  async launch(app, arg) {
+  async launch(app, given) {
     const shell = app.shell;
+    // Another app (My Projects) may ask for a day rather than a file: the person's own calendar, open on that day.
+    const openDay = dayOfArg(given);
+    const arg = openDay ? undefined : given;
     const file = recordFile(shell.fs, arg ?? CALENDAR_PATH, parseIcs, writeIcs);
     app.root.classList.add('calendar-app');
     if (arg) app.setTitle(`${baseName(arg)} - Calendar`);
@@ -117,6 +132,10 @@ export const calendarApp: AppDef = {
       return sideDraw.signal;
     };
     const showMonthOf = (day: string) => [year, month] = [Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1];
+    if (openDay) {
+      chosen = openDay;
+      showMonthOf(openDay);
+    }
 
     // ---- The calendars shown ----
 
@@ -356,7 +375,9 @@ export const calendarApp: AppDef = {
       back.focus();
     }
 
-    async function save(apply: (list: CalEvent[]) => CalEvent[], busy: HTMLButtonElement[]): Promise<boolean> {
+    /** `form`: the open form, locked while the save runs (it is drawn again after it, which would wipe typing). */
+    async function save(apply: (list: CalEvent[]) => CalEvent[], busy: HTMLButtonElement[], form?: HTMLElement): Promise<boolean> {
+      const unlock = form ? formBusy(form) : () => {};
       for (const b of busy) b.disabled = true;
       try {
         events = await file.change(apply);
@@ -366,6 +387,7 @@ export const calendarApp: AppDef = {
         return false;
       } finally {
         for (const b of busy) b.disabled = false;
+        unlock();
       }
     }
 
@@ -498,7 +520,7 @@ export const calendarApp: AppDef = {
             saved = edited && now ? { ...now, ...changes } : typed;
             if (saved.endDate === undefined) delete saved.endDate;
             return [...list.filter(x => x.uid !== typed.uid), saved];
-          }, [saveBtn, del]))) return;
+          }, [saveBtn, del], side))) return;
           // The form was closed meanwhile (Cancel): what is shown now stays, with the saved event in it.
           if (signal.aborted) return redrawBehind();
           // Saving a later showing stays on that day, unless the event was moved off it.

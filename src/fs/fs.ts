@@ -33,6 +33,19 @@ interface FolderRecord {
 
 export { FileChanged, FsError };
 
+/**
+ * A save meant to replace the copy the person opened found nothing at that path: the file was deleted, or moved
+ * somewhere else, after it was opened. Nothing was written. A kind of FileChanged, so code that reads again on a change
+ * still does; saveOver (shell/savefile.ts) asks before saving it there again.
+ */
+export class FileGone extends FileChanged {
+  constructor(name: string) {
+    super(name, '');
+    this.message = `“${name}” was deleted or moved somewhere else after you opened it, so it was not saved there.`;
+    this.name = 'FileGone';
+  }
+}
+
 export const STANDARD_FOLDERS = ['Desktop', 'Documents', 'Pictures', 'Videos', 'Music'];
 export const SYSTEM_FOLDER = 'System';
 
@@ -385,7 +398,9 @@ export class FileSystem {
   /**
    * Creates the file, or replaces its contents if it exists. Returns the saved entry. With `replacing` (the id of the copy
    * the person opened; every save makes a new id), a different copy found there at the moment of saving is not replaced:
-   * FileChanged is thrown instead. The check is part of the commit, so a save from another device in between is caught.
+   * FileChanged is thrown instead, and FileGone when nothing is there any more (deleted or moved meanwhile), rather
+   * than making the file again unasked. The check is part of the commit, so a save from another device in between is
+   * caught.
    */
   async writeFile(path: string, data: Uint8Array, options: { hidden?: boolean; mustBeNew?: boolean; replacing?: string } = {}): Promise<Entry> {
     const name = baseName(path);
@@ -399,6 +414,7 @@ export class FileSystem {
         throw new FsError(takenMessage(old, `There is already ${old.kind === 'folder' ? 'a folder' : 'a file'} called "${old.name}" here.`));
       }
       if (old && options.replacing && old.id !== options.replacing) throw new FileChanged(old.name, old.id);
+      if (!old && options.replacing) throw new FileGone(name);
       const id = newKey();
       c.putBytes(id, data);
       const entry: Entry = { name: old?.name ?? name, id, kind: 'file', size: data.length, modified: Date.now() };
@@ -562,11 +578,21 @@ export class FileSystem {
     return { ...entry, id, name };
   }
 
-  /** Deletes entries and everything inside them, all at once. */
-  async remove(paths: string[]): Promise<void> {
+  /**
+   * Deletes entries and everything inside them, all at once. With `ids` (the copies as listed before): only an entry
+   * still that same copy goes; one saved again or gone since is left alone, in the same commit, so a change made in
+   * between is never deleted. Returns how many went.
+   */
+  async remove(paths: string[], options: { ids?: string[] } = {}): Promise<number> {
+    const only = options.ids ? new Set(options.ids) : null;
     return this.change(async c => {
       const changed = new Set<string>();
+      let count = 0;
       for (const path of outermost(paths)) {
+        if (only) {
+          const now = findEntry(await c.folder(await c.folderKey(parentPath(path))), baseName(path));
+          if (!now || !only.has(now.id)) continue;
+        }
         const { parent, entry } = await c.entry(path);
         const records: Array<{ key: string; kind: 'file' | 'folder' }> = [];
         await c.collect(entry, records);
@@ -575,8 +601,9 @@ export class FileSystem {
         folder.entries = folder.entries.filter(e => e.id !== entry.id);
         c.saveFolder(parent, folder);
         changed.add(parentPath(path));
+        count++;
       }
-      return { result: undefined, changed: [...changed] };
+      return { result: count, changed: [...changed] };
     });
   }
 

@@ -61,10 +61,15 @@ export function savedEndings(text: string, eol: Eol, mixed: Mixed | null): Eol[]
   return mixed ? keptEndings(text, mixed.text, mixed.ends, eol) : null;
 }
 
+/** The encoding Save writes `text` in: the file's own, or UTF-8 for Western text that holds a letter Windows-1252 has no byte for. */
+export function writtenEncoding(text: string, encoding: Encoding): Encoding {
+  return encoding === 'windows-1252' && cannotHold(text, encoding) !== null ? 'utf-8' : encoding;
+}
+
 /** The bytes Save writes. */
 export function codeFileBytes(text: string, eol: Eol, bom: boolean, ends: Eol[] | null, encoding: Encoding = 'utf-8'): Uint8Array {
   // Western text that now holds a letter Windows-1252 has no byte for is written as UTF-8, so no letter is lost.
-  if (encoding !== 'utf-8' && !(encoding === 'windows-1252' && cannotHold(text, encoding))) {
+  if (encoding !== 'utf-8' && writtenEncoding(text, encoding) === encoding) {
     return encodeFile(ends ? withEndings(text, ends, eol) : toFile(text, eol), encoding, bom);
   }
   const utf8Bom = encoding === 'utf-8' ? bom : false;

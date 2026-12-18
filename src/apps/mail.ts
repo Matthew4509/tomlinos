@@ -22,7 +22,7 @@ import { APPS } from './catalog.ts';
 import { CONTACTS_PATH } from './contacts.ts';
 import { parseVcf } from '../core/vcard.ts';
 
-interface Row {
+export interface Row {
   uid: number;
   seen: boolean;
   flagged: boolean;
@@ -650,33 +650,51 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     }
   }
 
-  /** A message has left the open folder (deleted or moved): its counts follow it to where it went, if anywhere. */
-  function countGone(from: FolderRow, row: Row, to: FolderRow | null) {
-    if (from === folder && total > 0) total--;
-    if (!row.seen) {
-      from.unread = Math.max(0, (from.unread ?? 0) - 1);
-      if (to) to.unread = (to.unread ?? 0) + 1;
-    }
+  /**
+   * A message has left a folder (deleted or moved): its counts follow it, and the list loses its row only while that
+   * folder is still the one shown. Gives where the row was in the list, or -1.
+   */
+  function gone(from: FolderRow, row: Row, to: FolderRow | null): number {
+    const view = { folder, rows, total };
+    const i = settleGone(view, live(from), row, to && live(to));
+    rows = view.rows;
+    total = view.total;
+    return i;
+  }
+
+  /** The folder as the list beside shows it now (⟳ reads the folders again, as new objects). */
+  function live(f: FolderRow): FolderRow {
+    return folders.find(x => x.raw === f.raw) ?? f;
+  }
+
+  /** Whether the window still shows the folder `f`. */
+  function shows(f: FolderRow): boolean {
+    return folder?.raw === f.raw;
   }
 
   async function del() {
     if (!folder || selected === null) return;
     const uid = selected;
     const from = folder;
+    // Found now: once the answer comes, another folder may be shown, with a message of the same number.
+    const row = rows.find(r => r.uid === uid);
     const trash = folders.find(f => f.use === 'trash');
     const forGood = !trash || trash === folder;
     if (forGood && !(await shell.dialogs.confirm({ title: 'Delete for good?', text: trash ? 'This message is already in Deleted. Delete it for good? It cannot be brought back.' : 'This mailbox has no Deleted folder, so the message would be deleted for good. It cannot be brought back.', ok: 'Delete for good', danger: true }))) return;
     try {
-      await client.remove(folder.raw, [uid], forGood ? '' : trash!.raw);
-      const i = rows.findIndex(r => r.uid === uid);
-      if (i >= 0) countGone(from, rows[i], forGood ? null : trash!);
-      if (i >= 0) rows.splice(i, 1);
+      await client.remove(from.raw, [uid], forGood ? '' : trash!.raw);
+      const done = forGood ? 'Deleted for good.' : 'Moved to Deleted.';
+      const i = row ? gone(from, row, forGood ? null : trash!) : -1;
+      if (!shows(from)) {
+        // Another folder is open now: only the counts beside the folders change.
+        paintFolders();
+        return;
+      }
       selected = rows[Math.min(Math.max(i, 0), rows.length - 1)]?.uid ?? null;
       open = null;
       paintFolders();
       paintList();
       paintReader();
-      const done = forGood ? 'Deleted for good.' : 'Moved to Deleted.';
       status.textContent = done;
       // Opening the next message (one not read yet shows the folder's counts) must not hide what just happened.
       if (selected !== null) void openMessage(selected).then(() => (status.textContent = done));
@@ -687,12 +705,13 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
 
   async function toggleRead() {
     const row = rows.find(r => r.uid === selected);
-    if (!row || !folder) return;
+    const from = folder;
+    if (!row || !from) return;
     try {
-      await client.flag(folder.raw, [row.uid], 'seen', !row.seen);
-      row.seen = !row.seen;
-      folder.unread = Math.max(0, (folder.unread ?? 0) + (row.seen ? -1 : 1));
+      await client.flag(from.raw, [row.uid], 'seen', !row.seen);
+      settleSeen(live(from), row, !row.seen);
       paintFolders();
+      if (!shows(from)) return; // another folder is open now: its list and counts are not this message's
       paintList();
       showCounts();
     } catch (error) {
@@ -702,11 +721,12 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
 
   async function toggleFlag() {
     const row = rows.find(r => r.uid === selected);
-    if (!row || !folder) return;
+    const from = folder;
+    if (!row || !from) return;
     try {
-      await client.flag(folder.raw, [row.uid], 'flagged', !row.flagged);
+      await client.flag(from.raw, [row.uid], 'flagged', !row.flagged);
       row.flagged = !row.flagged;
-      paintList();
+      if (shows(from)) paintList();
     } catch (error) {
       await fail(error, 'Could not change it');
     }
@@ -721,11 +741,14 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
         const uid = selected;
         const from = folder;
         if (uid === null || !from) return;
+        const row = rows.find(x => x.uid === uid);
         try {
           await client.move(from.raw, [uid], f.raw);
-          const row = rows.find(x => x.uid === uid);
-          if (row) countGone(from, row, f);
-          rows = rows.filter(x => x.uid !== uid);
+          if (row) gone(from, row, f);
+          if (!shows(from)) {
+            paintFolders(); // another folder is open now: only the counts change
+            return;
+          }
           selected = null;
           open = null;
           paintFolders();
@@ -820,6 +843,30 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     shell.changes.on(paths => paths.includes('/Documents') && void loadContacts(), app.signal);
   }
   list.focus();
+}
+
+/**
+ * A message has left the folder `from` (deleted, or moved to `to`): the unread counts follow it. The list shown
+ * loses its row only while it still shows `from`: by the time the server answers another folder may be open, and a
+ * message there can have the same number. Gives where the row was in the shown list, or -1.
+ */
+export function settleGone(view: { folder: FolderRow | null; rows: Row[]; total: number }, from: FolderRow, row: Row, to: FolderRow | null): number {
+  if (!row.seen) {
+    from.unread = Math.max(0, (from.unread ?? 0) - 1);
+    if (to) to.unread = (to.unread ?? 0) + 1;
+  }
+  if (view.folder?.raw !== from.raw) return -1;
+  if (view.total > 0) view.total--;
+  const i = view.rows.findIndex(r => r.uid === row.uid);
+  if (i >= 0) view.rows.splice(i, 1);
+  return i;
+}
+
+/** A message marked read or not read: the unread count of its own folder follows (not of whichever folder is open by then). */
+export function settleSeen(from: FolderRow, row: Row, seen: boolean): void {
+  if (row.seen === seen) return;
+  row.seen = seen;
+  from.unread = Math.max(0, (from.unread ?? 0) + (seen ? -1 : 1));
 }
 
 /** The picture kinds Mail shows from a message's own bytes. */

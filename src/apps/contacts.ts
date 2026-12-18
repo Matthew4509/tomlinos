@@ -6,6 +6,7 @@
 // chosen person, Delete deletes them (asking first). Ctrl+F goes to the search box, Alt+N starts a new contact.
 import { h, on } from '../core/dom.ts';
 import { FsError } from '../fs/errors.ts';
+import { formBusy } from '../shell/formbusy.ts';
 import { baseName } from '../fs/names.ts';
 import { isDate } from '../core/ical.ts';
 import { cleanGroups, emptyContact, MAX_GROUP_NAME, MAX_GROUPS, parseVcf, STANDARD_GROUPS, writeVcf, type Contact } from '../core/vcard.ts';
@@ -355,9 +356,11 @@ export const contactsApp: AppDef = {
       );
     }
 
-    async function save(apply: (list: Contact[]) => Contact[], busy: HTMLButtonElement[]): Promise<boolean> {
+    /** `form`: the open form, locked while the save runs (the card is drawn again after it, which would wipe typing). */
+    async function save(apply: (list: Contact[]) => Contact[], busy: HTMLButtonElement[], form?: HTMLElement): Promise<boolean> {
       saving = true;
       bar.refresh();
+      const unlock = form ? formBusy(form, busy) : () => {};
       for (const b of busy) b.disabled = true;
       try {
         people = await file.change(list => apply(list).sort(byName));
@@ -370,6 +373,7 @@ export const contactsApp: AppDef = {
       } finally {
         saving = false;
         for (const b of busy) b.disabled = false;
+        unlock();
         bar.refresh();
       }
     }
@@ -527,7 +531,7 @@ export const contactsApp: AppDef = {
           const saved = saveOnto(now ?? c, existing ? opened : null, changes);
           if (saved.phones.length > 20 || saved.emails.length > 20) throw new FsError('With the numbers or addresses added in another window, this contact would have more than 20 phone numbers or email addresses. Take some out, then save again.');
           return [...list.filter(x => x.uid !== uid), saved];
-        }, [saveBtn, del])) {
+        }, [saveBtn, del], card)) {
           drawFilters();
           // A person saved out of the group being shown would vanish from the list: show everyone instead.
           const saved = people.find(x => x.uid === uid);

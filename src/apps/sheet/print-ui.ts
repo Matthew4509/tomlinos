@@ -7,7 +7,7 @@ import type { SheetContext } from './charts-ui.ts';
 import { SvgPainter } from './paint.ts';
 import { PdfDocument } from './pdf.ts';
 import {
-  drawPage, HEADER_PRESETS, headerParts, MARGINS, pageOf, PAPERS, paperSize, planPages, type Margins, type PageSetup, type Paper, type PrintPlan,
+  drawPage, HEADER_PRESETS, headerParts, MARGINS, pageOf, PAPERS, paperSize, pdfLettersLost, planPages, type Margins, type PageSetup, type Paper, type PrintPlan,
 } from './print.ts';
 import { addressOf, colIndex, colName, MAX_COLS, MAX_ROWS } from './refs.ts';
 import { readRanges } from './rules-ui.ts';
@@ -290,8 +290,24 @@ export async function pdfOf(ctx: PrintContext): Promise<Uint8Array<ArrayBuffer> 
 
 const pdfName = (ctx: PrintContext): string => `${ctx.fileLabel().replace(/\.(sheet|xlsx|xlsm|csv|tsv|txt)$/i, '') || 'Spreadsheet'}${ctx.wb.sheets.length > 1 ? ` - ${ctx.wb.sheets[ctx.wb.active].name}` : ''}.pdf`;
 
+/**
+ * The PDF's letters are Helvetica, Times and Courier, which show anything outside Western European alphabets as "?":
+ * says which before the PDF is made, and lets the person stop (Print keeps them).
+ */
+async function pdfLettersOk(ctx: PrintContext): Promise<boolean> {
+  const missing = pdfLettersLost(ctx.wb, ctx.wb.active, ctx.fileLabel());
+  if (!missing.length) return true;
+  return ctx.shell.dialogs.confirm({
+    title: 'Some letters will show as "?"',
+    text: `The PDF uses Helvetica, Times or Courier, which do not have these letters, so they show as "?" in it: ${missing.slice(0, 12).join(' ')}${missing.length > 12 ? ' and more' : ''}. Print keeps them.`,
+    ok: 'Make the PDF anyway',
+    cancel: 'Cancel',
+  });
+}
+
 export async function downloadPdf(ctx: PrintContext): Promise<void> {
   try {
+    if (!(await pdfLettersOk(ctx))) return;
     const bytes = await pdfOf(ctx);
     if (!bytes) {
       await ctx.shell.dialogs.alert('Nothing to put in a PDF', 'This sheet is empty. Type something in it (or set a print area) first.');
@@ -307,6 +323,7 @@ export async function downloadPdf(ctx: PrintContext): Promise<void> {
 export async function savePdfAsFile(ctx: PrintContext): Promise<void> {
   const { shell } = ctx;
   try {
+    if (!(await pdfLettersOk(ctx))) return;
     const bytes = await pdfOf(ctx);
     if (!bytes) {
       await shell.dialogs.alert('Nothing to put in a PDF', 'This sheet is empty. Type something in it (or set a print area) first.');

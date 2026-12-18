@@ -120,6 +120,9 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
   let keeping: Promise<void> | null = null;
   /** When this window last wrote its copy's note. */
   let noted = 0;
+  /** Copies that could not be written, one after another; said once (a toast) when it keeps happening. */
+  let failures = 0;
+  let told = false;
 
   function drop(): void {
     const p = mine;
@@ -139,6 +142,8 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
 
   async function keepNow(): Promise<void> {
     if (off) return;
+    /** True once a copy is being written: a failure before then is the app not ready yet, not a copy lost. */
+    let writing = false;
     try {
       // Asked before the app has finished starting, these may throw: nothing is kept until it has.
       if (!o.unsaved()) {
@@ -153,6 +158,7 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
         if (mine && Date.now() - noted >= RECOVERY_MS / 2) await writeNote(mine);
         return;
       }
+      writing = true;
       await shell.fs.ensureFolder(o.folder, { hidden: true });
       mine ??= `${o.folder}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}${o.ext}`;
       const p = mine;
@@ -171,8 +177,14 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
         return;
       }
       keptToken = token;
+      failures = 0;
+      told = false;
     } catch {
-      // Not kept this time: tried again in two minutes.
+      // Not kept this time: tried again in two minutes. Failing again as well is said once, without stopping the work.
+      if (writing && ++failures >= 2 && !told) {
+        told = true;
+        shell.toast(`${o.appName} could not keep a recovery copy of this ${o.one}: recovery copies are not being kept just now. Save to keep your work.`);
+      }
     }
   }
 

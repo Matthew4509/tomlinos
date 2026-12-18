@@ -63,9 +63,14 @@ export interface Found extends Listed {
   lib: ModelLib | null;
   /** Its details could not be read (offline, or Hugging Face did not answer): whether it can run here is not known. */
   unreadable?: boolean;
+  /** The repository's commit the config was read at, when Hugging Face said: the model is fetched by it once added. */
+  revision?: string;
 }
 
-type Fetch = (url: string) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+type Fetch = (url: string) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; headers?: { get(name: string): string | null } }>;
+
+/** A full commit id; anything else (a branch name, a path) is not a pin. */
+const COMMIT = /^[0-9a-f]{40}$/;
 
 /**
  * The search's addresses on Hugging Face, in the order chosen: MLC-tagged models with the words typed, and (as not every
@@ -144,6 +149,8 @@ export async function describe(item: Listed, fetchFn: Fetch = fetch): Promise<Fo
     // 404: the repository has no MLC config, so no program runs it. Any other refusal says nothing about the model.
     if (!cfgRes.ok && cfgRes.status !== 404) found.unreadable = true;
     if (cfgRes.ok) {
+      const commit = cfgRes.headers?.get('x-repo-commit') ?? '';
+      if (COMMIT.test(commit)) found.revision = commit;
       const config = (await cfgRes.json()) as Parameters<typeof libKey>[0] & { context_window_size?: unknown };
       found.quant = String(config.quantization ?? '');
       found.type = String(config.model_type ?? '');
@@ -189,6 +196,8 @@ export interface MyModel {
   context: number | null;
   lib: string;
   added: number;
+  /** The commit it was added at; models added before this was kept have none and follow the repository's main. */
+  revision?: string;
 }
 
 /** The id WebLLM keeps it under: the repository with "--" for "/" (never the same as a built-in model's). */
@@ -196,7 +205,10 @@ export const myModelId = (repo: string): string => `hf--${repo.replace('/', '--'
 
 export function toMyModel(m: Found, now = Date.now()): MyModel | null {
   if (!m.lib) return null;
-  return { id: myModelId(m.repo), repo: m.repo, name: m.name, uploader: m.uploader, bytes: m.bytes, vram: m.lib.vram, quant: m.quant, context: m.context, lib: m.lib.lib, added: now };
+  return {
+    id: myModelId(m.repo), repo: m.repo, name: m.name, uploader: m.uploader, bytes: m.bytes, vram: m.lib.vram, quant: m.quant, context: m.context, lib: m.lib.lib, added: now,
+    ...(m.revision && COMMIT.test(m.revision) ? { revision: m.revision } : {}),
+  };
 }
 
 /** The MLC program a saved address names, by its file name (addresses saved before programs were pinned still match). */
@@ -219,6 +231,7 @@ export function cleanMyModels(raw: unknown): MyModel[] {
       id: myModelId(repo), repo, name: String(r.name ?? niceName(repo)).slice(0, 80), uploader: repo.split('/')[0],
       bytes: Number(r.bytes) || 0, vram: Number(r.vram) || 0, quant: String(r.quant ?? '').slice(0, 20),
       context: Number(r.context) || null, lib: lib.lib, added: Number(r.added) || 0,
+      ...(typeof r.revision === 'string' && COMMIT.test(r.revision) ? { revision: r.revision } : {}),
     }];
   }).slice(0, MAX_MY_MODELS);
 }
@@ -258,7 +271,8 @@ export function loadableFor(m: MyModel): InstalledModel & { saved: false; from: 
   return {
     id: m.id, lib: m.lib.split('/').pop() ?? m.lib, bytes: m.bytes, vram: m.vram, context,
     overrides: { context_window_size: context }, libSha256: libNamed(m.lib)?.sha256,
-    saved: false, from: { model: `${HF}/${m.repo}`, lib: m.lib },
+    // Pinned: WebLLM takes an address that already names a revision as it is (it adds "resolve/main/" otherwise).
+    saved: false, from: { model: m.revision ? `${HF}/${m.repo}/resolve/${m.revision}/` : `${HF}/${m.repo}`, lib: m.lib },
   };
 }
 

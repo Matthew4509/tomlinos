@@ -3,7 +3,7 @@
 // so the spreadsheet's own path helpers work unchanged; they become Windows paths only on the way to the program.
 // "/System/<name>" is a setting, kept in the program's folder under the person's AppData.
 import { FileChanged, FsError } from '../../src/fs/errors.ts';
-import type { Entry } from '../../src/fs/fs.ts';
+import { FileGone, type Entry } from '../../src/fs/fs.ts';
 import { invoke } from './tauri.ts';
 
 interface Stat { name: string; kind: 'file' | 'folder'; size: number; modified: number; id: string }
@@ -82,11 +82,12 @@ export class NativeFiles {
       await this.writeText(path, new TextDecoder().decode(data));
       return { name: path.slice(SETTINGS.length), id: String(Date.now()), kind: 'file', size: data.length, modified: Date.now() };
     }
-    if (options.mustBeNew && (await this.stat(path))) throw new FsError(`There is already a file called “${path.split('/').pop()}” there.`);
     try {
-      return entryOf(await invoke<Stat>('write_file', { path: toWindows(path), data: encode(data), replacing: options.replacing ?? null }));
+      // "Must be new" is checked by the program as it claims the name, so nothing can slip in between.
+      return entryOf(await invoke<Stat>('write_file', { path: toWindows(path), data: encode(data), replacing: options.replacing ?? null, mustBeNew: options.mustBeNew ?? false }));
     } catch (error) {
       if (typeof error === 'string' && error.startsWith('CHANGED:')) throw new FileChanged(path.split('/').pop() ?? '', error.slice('CHANGED:'.length));
+      if (typeof error === 'string' && error.startsWith('GONE:')) throw new FileGone(path.split('/').pop() ?? '');
       throw asFsError(error);
     }
   }

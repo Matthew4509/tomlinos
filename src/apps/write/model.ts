@@ -185,7 +185,7 @@ export const lineEmpty = (line: HeaderLine): boolean => !line.l.trim() && !line.
 /** A page setup read from anywhere (a file, a setting) with every value checked; anything wrong falls back to the default. */
 export function cleanPage(raw: unknown, fallback: PageSetup = defaultPage()): PageSetup {
   const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  const paper = typeof o.paper === 'string' && o.paper in PAPERS ? (o.paper as Paper) : fallback.paper;
+  const paper = typeof o.paper === 'string' && Object.hasOwn(PAPERS, o.paper) ? (o.paper as Paper) : fallback.paper;
   const orient = o.orient === 'landscape' || o.orient === 'portrait' ? o.orient : fallback.orient;
   const mr = o.margins && typeof o.margins === 'object' ? (o.margins as Record<string, unknown>) : {};
   const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 10 ? v : d);

@@ -103,11 +103,25 @@ function update_read_release(array $signed, string $keyB64, ?string $priv = null
                 $release['version'], substr($release['date'], 0, 10), $seen['version'], substr($seen['date'], 0, 10)));
         }
         if ($seen === null || strcmp($release['date'], $seen['date']) > 0) {
-            update_write_file(update_dir($priv) . '/release-seen.json', (string) json_encode(['version' => $release['version'], 'date' => $release['date']]));
+            // Not remembered, an older replayed note would be believed next time: refused instead.
+            if (!update_write_file(update_dir($priv) . '/release-seen.json', (string) json_encode(['version' => $release['version'], 'date' => $release['date']]))) {
+                throw new RuntimeException('The update folder could not be written (is the disk full?). Nothing was changed.');
+            }
         }
     }
 
     return $release;
+}
+
+/**
+ * Refuses (409) when the release on offer now is not the one the owner was shown and agreed to install: a newer one
+ * published in between is shown first, not installed unseen.
+ */
+function update_check_offered(array $release, string $wanted): void
+{
+    if ($wanted !== $release['version']) {
+        throw new RuntimeException('A different release (' . $release['version'] . ') is on offer now than the one shown. Check for updates again to see it. Nothing was changed.', 409);
+    }
 }
 
 /** The newest release note this server has believed (version and date), or null before the first. */

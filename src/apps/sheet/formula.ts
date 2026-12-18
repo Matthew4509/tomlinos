@@ -1544,7 +1544,8 @@ const LIST_FUNCTIONS: Record<string, (ev: Ev, args: Node[], depth: number) => Gr
     const lines = byCol ? transpose(arr) : arr;
     const seen = new Map<string, { line: Value[]; count: number }>();
     for (const line of lines) {
-      const key = line.map(v => (v === null ? 'b' : v instanceof CellError ? `e${v.code}` : typeof v === 'string' ? `s${v.toLowerCase()}` : typeof v === 'boolean' ? `l${v}` : `n${clean(v)}`)).join('\u0000');
+      // A JSON list: no character in a cell can make two different rows give the same key.
+      const key = JSON.stringify(line.map(v => (v === null ? 'b' : v instanceof CellError ? `e${v.code}` : typeof v === 'string' ? `s${v.toLowerCase()}` : typeof v === 'boolean' ? `l${v}` : `n${clean(v)}`)));
       const hit = seen.get(key);
       if (hit) hit.count++;
       else seen.set(key, { line, count: 1 });

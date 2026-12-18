@@ -518,7 +518,10 @@ function store_apply_journal(string $dataDir): void
             continue;
         }
         if ($tmp === null) {
-            @unlink($path);
+            // A record already gone counts as deleted; one still there keeps the journal, so the delete is tried again.
+            if (!@unlink($path) && file_exists($path)) {
+                throw new RuntimeException('a record could not be deleted');
+            }
         } elseif (is_file($tmp) && !store_rename($tmp, $path)) {
             throw new RuntimeException('a record could not be moved into place');
         }
