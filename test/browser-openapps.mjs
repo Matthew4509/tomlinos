@@ -62,7 +62,7 @@ async function closeEverything() {
 async function threeApps(unsavedLast = false) {
   await closeEverything();
   if (unsavedLast) await openApp('calculator');
-  await openApp('notepad');
+  await openApp('light notes');
   await page.locator('.win', { has: page.locator('.editor') }).last().locator('textarea.editor-text').fill('a line not saved');
   if (!unsavedLast) await openApp('calculator');
   await openApp('calendar');

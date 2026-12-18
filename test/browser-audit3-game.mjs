@@ -295,6 +295,8 @@ await step('GAM3-P0-5: a DAMAGED save (cut short) is kept aside and the person t
     return cut;
   });
   await page.evaluate(() => window.__open());
+  // The saved match is read before the menu is drawn: read the words once the New game button is there.
+  await pz().locator('.pz-setup').getByRole('button', { name: 'New game' }).waitFor();
   const setupText = await pz().innerText();
   await pz().locator('.pz-setup').getByRole('button', { name: 'New game' }).click();
   await endTurn();

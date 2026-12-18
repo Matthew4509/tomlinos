@@ -19,7 +19,7 @@ import { tempDir } from './tmp.ts';
 import { buildMode, checkBuildMode, writeBuildMode } from '../sheets/tools/release.mjs';
 
 const root = join(import.meta.dirname, '..');
-const read = (path: string) => readFileSync(join(root, path), 'utf8');
+const read = (path: string) => readFileSync(join(root, path), 'utf8').replace(/\r\n/g, '\n');
 const between = (src: string, from: string, to: string) => {
   const a = src.indexOf(from);
   assert.ok(a >= 0, `"${from}" is there`);

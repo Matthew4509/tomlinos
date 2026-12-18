@@ -63,6 +63,7 @@ await step('set up the owner (files encrypted, the default)', async () => {
 await step('the page refuses HTML put in as text (Trusted Types), and its policy came with the page', async () => {
   const res = await page.request.get(BASE + '/');
   ok(/require-trusted-types-for 'script'/.test(res.headers()['content-security-policy'] ?? ''), 'the policy header');
+  const before = problems.length;
   const refused = await page.evaluate(() => {
     try {
       const d = document.createElement('div');
@@ -73,6 +74,9 @@ await step('the page refuses HTML put in as text (Trusted Types), and its policy
     }
   });
   ok(refused, 'innerHTML with a plain string was allowed');
+  // Chrome logs the refusal this step asked for: that is not a page error.
+  await page.waitForTimeout(200);
+  for (let i = problems.length - 1; i >= before; i--) if (/requires 'TrustedHTML' assignment/.test(problems[i])) problems.splice(i, 1);
 });
 
 await step('another page cannot show the desktop in a frame', async () => {

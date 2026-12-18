@@ -122,7 +122,10 @@ export class PdfPage implements Painter {
     // F1-F4 Helvetica, F5-F8 Times, F9-F12 Courier: regular, bold, italic, bold italic.
     const base = look.kind === 'serif' ? 4 : look.kind === 'mono' ? 8 : 0;
     const font = `F${base + (look.bold ? (look.italic ? 4 : 2) : look.italic ? 3 : 1)}`;
-    const width = textWidth(text, look.size, !!look.bold, look.kind);
+    const natural = textWidth(text, look.size, !!look.bold, look.kind);
+    // A word placed where a narrower typeface drew it on screen is squeezed across so it does not run into the next.
+    const squeeze = look.fit !== undefined && look.fit > 0 && natural > look.fit ? look.fit / natural : 1;
+    const width = natural * squeeze;
     const shift = look.align === 'c' ? width / 2 : look.align === 'r' ? width : 0;
     // The painter's angle turns clockwise on screen; PDF turns anticlockwise.
     const a = (-(look.rotate ?? 0) * Math.PI) / 180;
@@ -132,7 +135,7 @@ export class PdfPage implements Painter {
     const drop = look.size * 0.36;
     const px = x - shift * cos + drop * sin;
     const py = this.y(y) - shift * sin - drop * cos;
-    this.ops.push(`BT /${font} ${n(look.size)} Tf ${fillOp(look.colour ?? '#000000')} ${n(cos)} ${n(sin)} ${n(-sin)} ${n(cos)} ${n(px)} ${n(py)} Tm ${pdfString(text)} Tj ET`);
+    this.ops.push(`BT /${font} ${n(look.size)} Tf ${fillOp(look.colour ?? '#000000')} ${n(cos * squeeze)} ${n(sin * squeeze)} ${n(-sin)} ${n(cos)} ${n(px)} ${n(py)} Tm ${pdfString(text)} Tj ET`);
     if (look.underline && !look.rotate) {
       const uy = py - look.size * 0.12;
       this.ops.push(`${strokeOp(look.colour ?? '#000000')} ${n(look.size * 0.06)} w ${n(px)} ${n(uy)} m ${n(px + width)} ${n(uy)} l S`);

@@ -15,7 +15,7 @@ import { picture } from './images.ts';
 
 /** A word, a box or a picture on one page, in points from the page's top-left corner. */
 export type Item =
-  | { k: 'text'; x: number; base: number; text: string; size: number; face: string; kind: FontKind; bold: boolean; italic: boolean; underline: boolean; strike: boolean; colour: string; align?: 'r' | 'c' }
+  | { k: 'text'; x: number; base: number; text: string; size: number; face: string; kind: FontKind; bold: boolean; italic: boolean; underline: boolean; strike: boolean; colour: string; align?: 'r' | 'c'; w?: number }
   | { k: 'rect'; x: number; y: number; w: number; h: number; fill: string | null; stroke: string | null; width: number }
   | { k: 'image'; x: number; y: number; w: number; h: number; id: string }
   | { k: 'dots'; x: number; y: number; w: number; colour: string };
@@ -123,7 +123,8 @@ export function snapshot(editor: HTMLElement, paper: HTMLElement, page: PageSetu
         const text = piece.text.replace(/\t/g, ' ');
         if (!text.trim()) continue;
         // The baseline sits about four fifths of the way down the line of letters for the common typefaces.
-        front[at.i].push({ k: 'text', x: at.x, base: at.y + hgt * 0.79, text, size, face: family, kind, bold, italic, underline, strike, colour });
+        // w: its width on screen, so the PDF's wider typeface does not run the word into the next one.
+        front[at.i].push({ k: 'text', x: at.x, base: at.y + hgt * 0.79, text, size, face: family, kind, bold, italic, underline, strike, colour, w: pxToPt(piece.r.width / f.k) });
       }
     }
   }
@@ -244,7 +245,7 @@ export async function pdfOf(snap: Snapshot, title: string): Promise<Uint8Array<A
       else if (it.k === 'dots') page.line([it.x, it.y, it.x + it.w, it.y], it.colour, 0.8, [0.8, 2.4]);
       else if (it.k === 'text') {
         // The painter puts y in the middle of the letters: a third of the size above the baseline.
-        page.text(it.x, it.base - it.size * 0.36, it.text, { size: it.size, bold: it.bold, italic: it.italic, underline: it.underline, strike: it.strike, colour: it.colour, kind: it.kind, align: it.align === 'r' ? 'r' : it.align === 'c' ? 'c' : 'l' });
+        page.text(it.x, it.base - it.size * 0.36, it.text, { size: it.size, bold: it.bold, italic: it.italic, underline: it.underline, strike: it.strike, colour: it.colour, kind: it.kind, align: it.align === 'r' ? 'r' : it.align === 'c' ? 'c' : 'l', fit: it.w });
       } else {
         if (!names.has(it.id)) {
           const jpeg = await jpegOf(it.id).catch(() => null);

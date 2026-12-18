@@ -10,7 +10,7 @@ import { PHP, hasPhp } from './php-bin.ts';
 import { tempDir } from './tmp.ts';
 
 const root = join(import.meta.dirname, '..');
-const read = (name: string) => readFileSync(join(root, name), 'utf8');
+const read = (name: string) => readFileSync(join(root, name), 'utf8').replace(/\r\n/g, '\n');
 
 /**
  * mail_resolve on a listed own-network host over a plain connection, with mail_allow_plain written in config.php as

@@ -305,7 +305,10 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
 
   async function loadFolders() {
     try {
-      folders = (await client.folders()).folders;
+      const got = (await client.folders())?.folders;
+      // An empty or odd reply (a proxy's page) is a failed read, not a script error that closes Mail.
+      if (!Array.isArray(got)) throw new Error('The server sent back something that is not a folder list.');
+      folders = got;
       // Special folders a server does not mark are found by their usual names.
       for (const use of ['sent', 'trash', 'junk', 'drafts']) {
         const f = byUse(use);

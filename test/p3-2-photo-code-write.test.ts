@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { encodingLabel } from '../src/apps/notepadpro/filetext.ts';
 
-const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const between = (src: string, from: string, to: string) => {
   const a = src.indexOf(from);
   assert.ok(a >= 0, `"${from}" is there`);

@@ -426,7 +426,12 @@ await lesser('MAI3-P1-7: a folder list answered with an empty 200 (a proxy page)
   } finally {
     await page.unroute(isOp('folders'));
     if (await page.locator('.dialog').count()) await page.locator('.dialog').getByRole('button').first().click();
-    if (!(await mailWin().count())) await openApp('mail');
+    // Mail stays open after the bad reply (with an empty folder list), so it is closed and opened again to read for real.
+    if (await mailWin().count()) {
+      await mailWin().locator('.win-close').first().click();
+      await mailWin().waitFor({ state: 'detached' });
+    }
+    await openApp('mail');
     await mailWin().locator('.mail-row').first().waitFor({ timeout: 20000 });
   }
 });

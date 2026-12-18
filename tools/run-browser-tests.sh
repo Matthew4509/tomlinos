@@ -81,9 +81,14 @@ for suite in ${SUITES:-$DEFAULT_SUITES}; do
     tomlin|tomlin-off|vault-state) script=test/browser-$suite.mjs; extra=("$DATA") ;;
     # The AI models audit needs the server's models folder and starts the Hugging Face stand-in itself on 3191.
     audit-aimodels) script=test/browser-audit-aimodels.mjs; extra=("$DATA-models" 3191) ;;
+    # These two need no server: they serve out/ to the browser themselves and take a folder for their pictures.
+    menubar|toolbars) script=test/browser-$suite.mjs; extra=() ;;
     *) script=test/browser-$suite.mjs; extra=() ;;
   esac
-  TOMLIN_STAND_INS=1 node "$script" "http://127.0.0.1:$PORT" "${extra[@]}" > "$LOGS/$suite.txt" 2>&1 || status=1
+  case $suite in
+    menubar|toolbars) node "$script" "$LOGS/$suite-pictures" > "$LOGS/$suite.txt" 2>&1 || status=1 ;;
+    *) TOMLIN_STAND_INS=1 node "$script" "http://127.0.0.1:$PORT" "${extra[@]}" > "$LOGS/$suite.txt" 2>&1 || status=1 ;;
+  esac
   kill "$server" 2>/dev/null
   wait "$server" 2>/dev/null
   summary=$(grep -E 'passed, ' "$LOGS/$suite.txt" | tail -1)

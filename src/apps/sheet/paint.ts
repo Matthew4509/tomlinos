@@ -18,6 +18,8 @@ export interface TextLook {
   /** Plain (Helvetica, the default), with serifs (Times) or fixed-width (Courier). */
   kind?: FontKind;
   strike?: boolean;
+  /** At most this wide (points): text wider than this in the typeface drawn is squeezed across to fit (PDF only). */
+  fit?: number;
 }
 
 /** y for text is the middle of the line (where a capital letter's middle sits). */

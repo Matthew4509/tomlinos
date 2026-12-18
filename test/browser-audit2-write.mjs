@@ -123,9 +123,9 @@ async function reopen(name) {
 async function bring(path) {
   await startWrite();
   await doc().waitFor();
-  const chooser = page.waitForEvent('filechooser');
-  await fileMenu('Open a Word file from your computer...');
-  (await chooser).setFiles(path);
+  // Both together: a chooser wait left on its own ends the whole run when the menu click is what failed.
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 30000 }), fileMenu('Open a Word file from your computer...')]);
+  await chooser.setFiles(path);
 }
 /** Files from this computer into Documents, through File Explorer's Upload (Write copies in only what it opens). */
 async function upload(paths) {
@@ -186,6 +186,7 @@ await step('Classic look by keyboard: Alt+F opens File, arrows move, Escape clos
   await W().locator('.cbar-title[data-menu="View"]').click();
   await page.locator('.menu-item', { hasText: 'Modern (ribbon)' }).click();
   await W().locator('.ribbon').waitFor();
+  await page.waitForTimeout(1500); // the look is kept on the server: a reload sooner can lose it
   await reset();
 });
 
@@ -514,6 +515,15 @@ await step('rule 9: 375 px wide, both looks: no sideways scroll, and File > Save
   }
   await reset();
   await page.setViewportSize({ width: 1400, height: 900 });
+  // At 375 px the View menu can sit past the edge, so the switch back above may not happen: the later steps need Modern.
+  await startWrite();
+  if (await W().locator('.cbar').count()) {
+    await W().locator('.cbar-title[data-menu="View"]').click();
+    await page.locator('.menu-item', { hasText: 'Modern (ribbon)' }).click();
+    await W().locator('.ribbon').waitFor();
+    await page.waitForTimeout(1500); // the look is kept on the server: a reload sooner can lose it
+  }
+  await reset();
 });
 
 await step('rule 10: script in a Word file (a text box, a link, a field name) shows as letters and never runs', async () => {
