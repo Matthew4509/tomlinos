@@ -93,6 +93,14 @@ export function show(n: number): string {
   return decimals > 12 ? String(parseFloat(n.toFixed(12))) : full;
 }
 
+/**
+ * The calculator's number as "→ cell" writes it into a cell: the whole number, not the rounded one the display shows,
+ * so the next sum is exact (a third, times three, is one).
+ */
+export function cellText(n: number): string {
+  return Object.is(n, -0) ? '0' : String(n);
+}
+
 // ---- The calculator ------------------------------------------------------------------------------------------------
 
 export class Calculator {

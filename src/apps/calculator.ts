@@ -16,7 +16,7 @@ import { createDocWindow } from '../shell/docwindow.ts';
 import { classicBar } from '../shell/menubar.ts';
 import { helpMenu } from './classic-menus.ts';
 import {
-  Calculator, cellId, cellName, describe, emptySheet, evaluate, isSumCell, OPS, opTitle, chainAdd, chainBack, chainPrompt, chainShown, parseNumber,
+  Calculator, cellId, cellName, cellText, describe, emptySheet, evaluate, isSumCell, OPS, opTitle, chainAdd, chainBack, chainPrompt, chainShown, parseNumber,
   parseSheet, show, sumProblem,
   type Col, type Op, type RowId, type SheetData, type Sum,
 } from './calculator/model.ts';
@@ -202,7 +202,13 @@ export const calculatorApp: AppDef = {
         });
         el = h('div', { class: `calc-cell${col === 'L' ? ' label' : ''}`, role: 'gridcell', 'data-id': id }, input);
         on(input, 'input', () => {
-          if (col !== 'L') input.classList.toggle('bad', input.value.trim() !== '' && parseNumber(input.value) === null);
+          if (col !== 'L') {
+            // Said in words as well as colour: a screen reader hears it, and pointing at the box shows why.
+            const bad = input.value.trim() !== '' && parseNumber(input.value) === null;
+            input.classList.toggle('bad', bad);
+            input.setAttribute('aria-invalid', String(bad));
+            input.title = bad ? 'Not a number: type digits, with a point for decimals.' : '';
+          }
           if (input.value === '') delete data.values[id];
           else data.values[id] = input.value;
           recalc();
@@ -390,11 +396,13 @@ export const calculatorApp: AppDef = {
         note.textContent = 'The display shows an error, so there is no number to put in a cell.';
         return;
       }
-      data.values[selected] = show(calc.value);
+      data.values[selected] = cellText(calc.value);
       const input = cells.get(selected)?.querySelector('input');
       if (input) {
         input.value = data.values[selected];
         input.classList.remove('bad');
+        input.removeAttribute('aria-invalid');
+        input.title = '';
       }
       note.textContent = `Put ${data.values[selected]} in ${cellName(selected, data.rows)}.`;
       recalc();

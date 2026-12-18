@@ -295,6 +295,11 @@ export const contactsApp: AppDef = {
           : show.kind === 'favourites' ? 'No favourites yet. Choose someone and click the star.'
           : `No one is in ${showName(show)} yet. Edit a contact and tick ${showName(show)}.`;
         list.append(h('p', { class: 'hint pad' }, why));
+        // Nobody is shown, so no card is either (unless a form is open, which keeps what is being typed).
+        if (chosen && !formOpen) {
+          chosen = null;
+          drawCard();
+        }
       }
       const parts = [`${people.length} contact${people.length === 1 ? '' : 's'}`];
       if (show.kind !== 'all' || q) parts.push(`${shown.length} shown${show.kind !== 'all' ? ` in ${showName(show)}` : ''}`);

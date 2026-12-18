@@ -125,6 +125,15 @@ await step('FAULT CON-P0-1: an Apple-style card shows its grouped email and phon
   ok(facts.includes('7700 900111'), 'phone not shown: ' + JSON.stringify(facts));
 });
 
+await step('a search that matches no one does not keep showing the card that was chosen before', async () => {
+  const w = await openContacts();
+  await choose(w, 'Anna Apple');
+  await w.locator('.person-facts', { hasText: 'anna@example.com' }).waitFor();
+  await w.getByLabel('Search contacts').fill('zzzz no one');
+  await w.locator('.contacts-list .hint, .hint', { hasText: 'No one matches that.' }).first().waitFor();
+  ok((await w.locator('.person-facts').count()) === 0, 'Anna\'s card is still shown beside an empty list');
+});
+
 await step('FAULT CON-P0-2: editing only the phone keeps an address with a line break as a structured address', async () => {
   const w = await openContacts();
   await choose(w, 'Bob Builder');
