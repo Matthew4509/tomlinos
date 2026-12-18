@@ -222,8 +222,8 @@ function named(losses: string[], kind: string): boolean {
 }
 
 test('Markdown (.md): what the round trip loses is named by markdownLoses, and the words survive', () => {
-  // Already known (HANDOFF-2026-10-29, W5, being fixed on fix/office-data-loss): code blocks, quotes, pictures, rules
-  // and reference links. This test is about everything else a random document holds.
+  // Code blocks, quotes, pictures, rules and reference links are covered by their own tests. This test is about
+  // everything else a random document holds.
   const bad: string[] = [];
   for (const seed of seeds(3)) {
     const doc = randomDoc(new Rng(seed));

@@ -5,7 +5,7 @@
 //   book/<id>            one book's plain text, fetched from Gutenberg (its mirror first) the first time anyone asks for it, then
 //                        kept in the cache folder (gutenberg.org sends no CORS header, so a browser cannot fetch it)
 // Only numbered books at Gutenberg's own address are fetched, one per request: it cannot be used to fetch anything else.
-// Used by server/api/books.php (signed-in people only) and labs/serve-printer.php (local, no accounts).
+// Used by server/api/books.php (signed-in people only).
 declare(strict_types=1);
 
 require_once __DIR__ . '/download.php';
@@ -40,7 +40,7 @@ function gutenberg_fail(int $code, string $message): void
 }
 
 /**
- * $rest: ping, index or book/<id>. $booksDir holds gutenberg.json (tools: labs/reader/tools/build-gutenberg.mjs);
+ * $rest: ping, index or book/<id>. $booksDir holds gutenberg.json (tools/build-gutenberg.mjs);
  * $cacheDir keeps the fetched books and the compressed list. Returns true once it has answered.
  */
 function gutenberg_serve(string $rest, string $booksDir, string $cacheDir): bool
@@ -53,7 +53,7 @@ function gutenberg_serve(string $rest, string $booksDir, string $cacheDir): bool
     if ($rest === 'index') {
         $file = $booksDir . '/gutenberg.json';
         if (!is_file($file)) {
-            gutenberg_fail(404, 'The book list has not been built yet. Run: node labs/reader/tools/build-gutenberg.mjs');
+            gutenberg_fail(404, 'The book list has not been built yet. Run: node tools/build-gutenberg.mjs');
             return true;
         }
         header('Content-Type: application/json');

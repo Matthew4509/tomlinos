@@ -1,6 +1,6 @@
 // The speed reader: a whole book shown at the player's own claimed reading speed. Words per second, every frame,
 // so a claimed 3,000 words a second really is a blur. The headings (book, chapter or scene) come from the Reader's
-// library (labs/reader/library.json), so both show the same chapter names.
+// library (public/reader/library.json), so both show the same chapter names.
 
 const cache = new Map();
 

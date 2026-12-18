@@ -1,15 +1,16 @@
-// Builds the Reader's library index, labs/reader/library.json, from the two text files the game already has:
+// Builds the Reader's library index, public/reader/library.json, from the two text files the game already has:
 //   public/office-printer/texts/complete.txt   Shakespeare, every work (Project Gutenberg eBook #100)
-//   labs/office-printer-b/texts/sherlock.txt   Sherlock Holmes, nine books (fetch-sherlock.mjs)
+//   public/reader/texts/sherlock.txt           Sherlock Holmes, nine books (tools/fetch-sherlock.mjs)
 // For each work: where it starts and ends (line numbers), its word count (counted the way the speed reader counts),
 // and its chapters (scenes for a play, sonnets, stories for a collection, chapters for a novel).
-//   node labs/reader/tools/build-library.mjs
+//   node tools/build-library.mjs
+// Note: public/reader/library.json has since been changed by hand, so a fresh run does not give the same file yet;
+// compare before replacing it.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const labs = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const tomlinos = join(labs, '..');
+const tomlinos = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = p => readFileSync(p, 'utf8').replace(/\r\n/g, '\n').split('\n');
 
 /** Words the way reader.js counts them: whitespace-separated, "## " marker lines left out. */
@@ -140,7 +141,7 @@ const BOOKS = {
 
 function sherlock() {
   const file = 'texts/sherlock.txt';
-  const lines = read(join(labs, 'office-printer-b', file));
+  const lines = read(join(tomlinos, 'public', 'reader', file));
   const heads = lines.map((l, i) => (/^## /.test(l) ? { title: l.slice(3).trim(), at: i } : null)).filter(Boolean);
   let stories = 0;
   let novels = 0;
@@ -197,7 +198,7 @@ function sherlock() {
 }
 
 const library = { built: 'tools/build-library.mjs', authors: [shakespeare(), sherlock()] };
-writeFileSync(join(labs, 'reader', 'library.json'), JSON.stringify(library) + '\n');
+writeFileSync(join(tomlinos, 'public', 'reader', 'library.json'), JSON.stringify(library) + '\n');
 for (const a of library.authors) {
   console.log(`${a.name}: ${a.works.length} works, ${a.all.words.toLocaleString('en-GB')} words, ${a.works.reduce((n, w) => n + w.chapters.length, 0)} chapters`);
   for (const w of a.works) console.log(`  ${w.title}: ${w.words.toLocaleString('en-GB')} words, ${w.chapters.length} chapters (first: ${w.chapters[0].title}${w.chapters[1] ? `; ${w.chapters[1].title}` : ''})`);

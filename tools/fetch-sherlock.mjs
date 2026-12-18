@@ -1,9 +1,9 @@
 // Fetches all of Sherlock Holmes for Office Printer B's "read another" (four novels, five story collections, all
 // public domain), from Project Gutenberg, into one file:
-//   labs/office-printer-b/texts/sherlock.txt
+//   public/reader/texts/sherlock.txt
 // Each book starts with a line "## <title>" (the reader shows it as the heading, never as text). Only Doyle's words
 // are kept: each eBook's Project Gutenberg header, licence and footer are cut off.
-//   node labs/office-printer-b/tools/fetch-sherlock.mjs
+//   node tools/fetch-sherlock.mjs
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +20,7 @@ const BOOKS = [
   [2350, 'His Last Bow'],
   [69700, 'The Case-Book of Sherlock Holmes'],
 ];
-const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'texts');
+const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'reader', 'texts');
 const words = text => text.trim().split(/\s+/).filter(Boolean).length;
 
 const parts = [];

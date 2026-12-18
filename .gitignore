@@ -13,3 +13,14 @@ desktop-data/
 HANDOFF*
 TOKEN-LOG*
 /server/update/
+# Local reports, reviews and audit evidence: never published.
+/REVIEW-*
+/AUDIT-*
+/REPORT-*
+/NOTE-*
+/audit-*/
+/screenshots-*/
+/usage.json
+/docs/photo-editor-review.md
+# Downloads kept by tools/build-gutenberg.mjs.
+/.cache/

@@ -1,8 +1,8 @@
 // Builds server/books/gutenberg.json, the Reader's index of Project Gutenberg's English books, from Gutenberg's own catalogue.
-//   node labs/reader/tools/build-gutenberg.mjs            downloads the catalogue (one file, about 21 MB) and the
+//   node tools/build-gutenberg.mjs            downloads the catalogue (one file, about 21 MB) and the
 //                                                         "top 100 last 30 days" page, once each
-//   node labs/reader/tools/build-gutenberg.mjs <csv> [top.html]   uses copies you already have
-// The downloads are kept in labs/reader/.cache/ (not in git). The books themselves are never downloaded here: the
+//   node tools/build-gutenberg.mjs <csv> [top.html]   uses copies you already have
+// The downloads are kept in .cache/gutenberg/ (not in git). The books themselves are never downloaded here: the
 // Reader fetches one when someone opens or saves it (gutenberg.php).
 //
 // One row a book: [id, title, author, years, genre indexes, topic indexes, rank in the top 100 (0 = not in it)].
@@ -13,8 +13,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const readerDir = path.resolve(here, '..');
-const cacheDir = path.join(readerDir, '.cache');
+const root = path.resolve(here, '..');
+const cacheDir = path.join(root, '.cache', 'gutenberg');
 const CATALOGUE = 'https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv';
 const TOP = 'https://www.gutenberg.org/browse/scores/top';
 const TOPICS_KEPT = 150;
@@ -114,7 +114,7 @@ const out = {
   topics,
   books: parsed.map(b => [b.id, b.title, b.author, b.years, b.genres.map(g => gi.get(g)), b.topics.filter(t => ti.has(t)).map(t => ti.get(t)), rank.get(b.id) ?? 0]),
 };
-const file = path.resolve(readerDir, '..', '..', 'server', 'books', 'gutenberg.json');
+const file = path.join(root, 'server', 'books', 'gutenberg.json');
 fs.writeFileSync(file, JSON.stringify(out));
 fs.writeFileSync(path.join(cacheDir, '.gitignore'), '*\n');
 console.log(`${out.books.length} books, ${genres.length} genres, ${topics.length} topics, ${rank.size} ranked; ${(fs.statSync(file).size / 1e6).toFixed(1)} MB -> ${path.relative(process.cwd(), file)}`);
