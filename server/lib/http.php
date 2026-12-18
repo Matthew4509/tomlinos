@@ -7,6 +7,8 @@ declare(strict_types=1);
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');
 
+require_once __DIR__ . '/housekeeping.php';
+
 function api_config(): array
 {
     static $config = null;
@@ -29,6 +31,8 @@ function config_on(array $config, string $key): bool
 
 function api_headers(): void
 {
+    // Errors to today's log in the data folder, and the once-a-day clearing of old server files (lib/housekeeping.php).
+    housekeeping_request(api_config());
     // PHP announces its version unless the host turns expose_php off (a .user.ini cannot); the app removes it itself.
     header_remove('X-Powered-By');
     header('X-Content-Type-Options: nosniff');

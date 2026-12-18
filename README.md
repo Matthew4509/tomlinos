@@ -165,6 +165,14 @@ key that opened them before.
 System update keeps the version from before the last update: Application manager > Updates > Go back, or, if the
 desktop will not open, `php tomlinos/tools/rollback-update.php` in cPanel > Terminal.
 
+### Logs and old server files
+
+PHP's error log is kept in `tomlinos/data/logs/`, one file a day (`php-errors-YYYY-MM-DD.log`), not in the web root.
+Once a day the server clears what it wrote for itself: error logs older than 7 days (one a week is kept for 4 more
+weeks), AI cost day logs older than last month, AI cost books older than 13 months, all but the newest 3 copies of any
+damaged file it set aside, and the `error_log` files cPanel's PHP left in `public_html/` and `public_html/api/`.
+People's own files are never touched.
+
 ## Build from source
 
 Needs Node.js 22.13 or newer. PHP 8.2+ is needed for the server and its tests.
