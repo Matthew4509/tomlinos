@@ -1,11 +1,16 @@
 // An EPUB book as plain text for the Reader: the zip is read, its contents list (the OPF file) gives the order of the
 // pages, and each page's words are taken out paragraph by paragraph. Nothing in the book is run or shown as a page:
-// only its text is kept.
-import { readZip } from './archive/read.ts';
+// only its text is kept. Every page is parsed through the page's one Trusted Types policy (src/core/inert.ts) into a
+// document that is never shown, so nothing in it runs or loads.
+import { ArchiveError, readZip } from './archive/read.ts';
+import { parseInert } from '../core/inert.ts';
 
 export interface PlainBook { title: string; author: string; text: string }
 
 const MAX_BOOK_TEXT = 20 * 1024 * 1024;
+
+/** A reason in plain words, shown to the person as it is. */
+class BookError extends Error {}
 const BLOCKS = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote', 'pre', 'tr', 'section', 'article', 'header', 'footer', 'dt', 'dd', 'figcaption']);
 
 /** A path inside the zip, from a link relative to the file that holds it ("../Text/ch1.xhtml#top"). */
@@ -48,21 +53,33 @@ function pageText(doc: Document): string {
   return out.join('\n\n');
 }
 
-function parseXml(text: string, type: DOMParserSupportedType): Document {
-  return new DOMParser().parseFromString(text, type);
+const parseXml = parseInert;
+
+/**
+ * The book's title, author and words. A reason it cannot be read is in plain words; a fault inside the browser is kept
+ * for the console and the person is told only that the book could not be read.
+ */
+export async function epubToText(bytes: Uint8Array, fallbackTitle: string): Promise<PlainBook> {
+  try {
+    return await readBook(bytes, fallbackTitle);
+  } catch (error) {
+    if (error instanceof BookError || error instanceof ArchiveError) throw error;
+    console.error('Reader: an EPUB book could not be read:', error);
+    throw new BookError('This book could not be read. It may be damaged, or not an EPUB book.');
+  }
 }
 
-export async function epubToText(bytes: Uint8Array, fallbackTitle: string): Promise<PlainBook> {
+async function readBook(bytes: Uint8Array, fallbackTitle: string): Promise<PlainBook> {
   const entries = new Map(readZip(bytes).filter(e => !e.folder).map(e => [e.parts.join('/'), e]));
   const decode = async (path: string): Promise<string | null> => {
     const entry = entries.get(path);
     return entry && !entry.locked ? new TextDecoder().decode(await entry.read()) : null;
   };
   const container = await decode('META-INF/container.xml');
-  if (!container) throw new Error('This is not an EPUB book (it has no META-INF/container.xml).');
+  if (!container) throw new BookError('This is not an EPUB book (it has no META-INF/container.xml).');
   const opfPath = parseXml(container, 'application/xml').querySelector('rootfile')?.getAttribute('full-path') ?? '';
   const opfText = await decode(opfPath);
-  if (!opfText) throw new Error('This EPUB book has no list of its pages.');
+  if (!opfText) throw new BookError('This EPUB book has no list of its pages.');
   const opf = parseXml(opfText, 'application/xml');
   const meta = (name: string) => opf.getElementsByTagNameNS('*', name)[0]?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
   const manifest = new Map<string, string>();
@@ -85,6 +102,6 @@ export async function epubToText(bytes: Uint8Array, fallbackTitle: string): Prom
     size += text.length;
     if (size > MAX_BOOK_TEXT) break;
   }
-  if (!pages.length) throw new Error('This EPUB book has no text the Reader can show (it may be locked or only pictures).');
+  if (!pages.length) throw new BookError('This EPUB book has no text the Reader can show (it may be locked or only pictures).');
   return { title: meta('title') || fallbackTitle, author: meta('creator'), text: pages.join('\n\n\n') };
 }
