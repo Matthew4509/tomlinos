@@ -8,7 +8,7 @@ import { evaluateCell, givesList, leadingFunction, MAX_FORMULA_LENGTH, parseForm
 import { codeProblem, formatCode, isDateCode, type Formatted } from './numfmt.ts';
 import { formatSize, plural } from '../../core/format.ts';
 import { colName, MAX_COLS, MAX_ROWS, mapRefs, parseCellRef, renameSheetInFormula, shiftFormula, SyntaxProblem, tokenize, type Ref } from './refs.ts';
-import { CellError, clean, E, formatNumber, formatValue, type CellStyle, type Value } from './values.ts';
+import { CellError, clean, E, formatValue, type CellStyle, type Value } from './values.ts';
 import { wildSpans, wildTest } from './wild.ts';
 import { cleanChart, mapChartRefs, MAX_CHARTS, type Chart } from './chart.ts';
 import { cleanRule, MAX_RANGES, MAX_RULES, shiftCfRule, shiftRuleFormula, subtractAll, type CfEntry } from './condfmt.ts';
@@ -339,6 +339,23 @@ function dateEditText(v: number, order: DateOrder): string {
 }
 
 /**
+ * A number as a percent with every digit it holds (0.4567 is 45.67%), so that typing it back gives the same number.
+ * Null when that would be too long to read (a huge or tiny number), and the plain number is edited instead.
+ */
+function percentEditText(v: number): string | null {
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(String(v));
+  if (!m) return null;
+  const digits = m[2] + (m[3] ?? '');
+  const point = m[2].length + Number(m[4] ?? 0) + 2;
+  let int = point <= 0 ? '0' : digits.slice(0, point).padEnd(point, '0');
+  let frac = point <= 0 ? '0'.repeat(-point) + digits : digits.slice(point);
+  int = int.replace(/^0+(?=\d)/, '');
+  frac = frac.replace(/0+$/, '');
+  const body = frac ? `${int}.${frac}` : int;
+  return body.length > 40 ? null : `${m[1]}${body}%`;
+}
+
+/**
  * What typing `input` into a cell means. Throws SyntaxProblem for a formula that is not written correctly. `order` is
  * how a typed date is read (13/10/2026 is 13 October when day comes first).
  */
@@ -357,7 +374,8 @@ export function parseEntry(input: string, order: DateOrder = 'dmy'): Entry {
   const pct = /^([-+]?[\d.,]+)%$/.exec(t);
   if (pct && NUMBER.test(pct[1]) && /\d/.test(pct[1])) {
     const digits = pct[1].split('.')[1]?.length ?? 0;
-    return { cell: { v: clean(Number(pct[1].replace(/,/g, '')) / 100) }, fmt: { fmt: 'percent', dec: digits } };
+    // Moving the point two places in the text, not dividing, gives the nearest number with no binary noise and every digit.
+    return { cell: { v: Number(`${pct[1].replace(/,/g, '')}e-2`) }, fmt: { fmt: 'percent', dec: digits } };
   }
   const cur = /^(-?)\$\s?([\d.,]+)$/.exec(t);
   if (cur && NUMBER.test(cur[2]) && /\d/.test(cur[2])) {
@@ -853,7 +871,8 @@ export class Workbook {
       const style = this.styleOf(cell);
       // A date is edited as a date (13/10/2026), not as its number of days.
       if (isDateStyle(style) && v >= 0 && v < 2_958_466) return dateEditText(v, this.dateOrder);
-      return style?.fmt === 'percent' ? `${formatNumber(v, { fmt: 'percent', dec: style.dec }, this.symbol)}` : String(clean(v));
+      // Every digit, so Enter with nothing typed keeps the value: a percent as its full percent (45.67%, though 46% is shown).
+      return (style?.fmt === 'percent' ? percentEditText(v) : null) ?? String(v);
     }
     if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
     if (typeof v === 'string') {
