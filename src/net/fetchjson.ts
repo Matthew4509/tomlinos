@@ -23,6 +23,39 @@ export const UNREACHABLE = "The desktop's server could not be reached. Check the
 export const UNREADABLE = "The server's answer could not be read. Try again; if it keeps happening, the server needs looking at.";
 const errorWords = (status: number) => `The server answered with an error (${status}). Try again; if it keeps happening, the server needs looking at.`;
 
+/** Said when the server refused a request because this page was opened for someone other than the session's person. */
+export const OTHER_PERSON = "You signed in as someone else in another tab. This window was closed to keep your files apart. Unsaved work in it was not saved to the other person's files.";
+
+// The person this page was opened for, named on every request to the desktop's server once someone is signed in. The
+// session cookie is shared by every tab of the browser: after another tab signs in as someone else, the server refuses
+// this page's requests (server/lib/auth.php auth_refuse_other_person) rather than act for the other person.
+let pageUser = '';
+let otherPerson: (() => void) | null = null;
+
+/** Names the person this page was opened for ('' before anyone is signed in: nothing is named then). */
+export function setPageUser(id: string): void {
+  pageUser = id;
+}
+
+export function pageUserId(): string {
+  return pageUser;
+}
+
+/** What the page does once the server says it was opened for someone else (it stops, and says so). */
+export function onOtherPerson(handler: (() => void) | null): void {
+  otherPerson = handler;
+}
+
+/** The headers every request to the desktop's server carries: its own header, and the page's person once known. */
+export function desktopHeaders(): Record<string, string> {
+  return { 'X-Desktop-Store': '1', ...(pageUser ? { 'X-Desktop-User': pageUser } : {}) };
+}
+
+/** Tells the page when an answer is the server's refusal for a page opened for someone else. */
+export function noticeOtherPerson(res: Response): void {
+  if (res.headers.get('X-Desktop-Refused') === 'other-person') otherPerson?.();
+}
+
 export interface FetchJsonOptions {
   /** Sent as JSON with POST; without it the request is a GET. */
   body?: unknown;
@@ -33,14 +66,16 @@ export interface FetchJsonOptions {
 export async function desktopFetch(url: string, options: FetchJsonOptions = {}): Promise<Response> {
   const post = options.body !== undefined;
   try {
-    return await fetch(url, {
+    const res = await fetch(url, {
       method: post ? 'POST' : 'GET',
       cache: 'no-store',
       credentials: 'same-origin',
-      headers: { 'X-Desktop-Store': '1', ...(post ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { ...desktopHeaders(), ...(post ? { 'Content-Type': 'application/json' } : {}) },
       body: post ? JSON.stringify(options.body) : undefined,
       signal: options.signal,
     });
+    noticeOtherPerson(res);
+    return res;
   } catch (error) {
     if ((error as Error).name === 'AbortError') throw error;
     throw new AuthFailure(0, UNREACHABLE, {});

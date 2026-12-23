@@ -1,5 +1,6 @@
 // The store kept on this desktop's own server (server/api/store.php). It never keeps a copy in the browser, and it
 // never falls back to the browser if the server cannot be reached: the person is told instead.
+import { desktopHeaders, noticeOtherPerson } from '../net/fetchjson.ts';
 import { collapseOps, StoreConflict, StoreError, type Store, type StoreOp, type StoreRecord } from './store.ts';
 
 const OP_PUT = 1;
@@ -97,12 +98,14 @@ export class ServerStore implements Store {
 
   private async send(url: string, init: RequestInit): Promise<Response> {
     try {
-      return await fetch(url, {
+      const res = await fetch(url, {
         ...init,
         cache: 'no-store',
         credentials: 'same-origin',
-        headers: { 'X-Desktop-Store': '1', ...(init.headers ?? {}) },
+        headers: { ...desktopHeaders(), ...(init.headers ?? {}) },
       });
+      noticeOtherPerson(res);
+      return res;
     } catch {
       throw new StoreError("The desktop's server could not be reached. Check the connection, then try again. Nothing was changed.");
     }

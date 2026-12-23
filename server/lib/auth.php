@@ -1037,8 +1037,29 @@ function set_session_cookie(string $token, int $days): void
     ]);
 }
 
-/** @return array{0: string, 1: array, 2: array}|null [token, session, user] */
-function current_session(string $dataDir): ?array
+/** Said, and refused, when the desktop's page was opened for someone other than the session's person. */
+const AUTH_OTHER_PERSON = "You signed in as someone else in another tab. This window was closed to keep your files apart. Unsaved work in it was not saved to the other person's files.";
+
+/**
+ * The desktop's page names the person it was opened for (X-Desktop-User) on every request once someone is signed in.
+ * The session cookie is shared by every tab of the browser, so after another tab signs in as someone else it names that
+ * person: a page still open for the first one is refused here, before anything is read or written. A request that
+ * names no one (before sign-in, the home PC's door, the AI library's model files) is answered as before.
+ */
+function auth_refuse_other_person(array $user): void
+{
+    $page = (string) ($_SERVER['HTTP_X_DESKTOP_USER'] ?? '');
+    if ($page !== '' && !hash_equals((string) $user['id'], $page)) {
+        header('X-Desktop-Refused: other-person');
+        api_fail(401, AUTH_OTHER_PERSON, ['auth' => 'signin', 'reason' => 'other-person']);
+    }
+}
+
+/**
+ * @return array{0: string, 1: array, 2: array}|null [token, session, user]
+ * $samePerson: refuse a page opened for someone else (auth_refuse_other_person), before "last seen" is touched.
+ */
+function current_session(string $dataDir, bool $samePerson = false): ?array
 {
     $token = (string) ($_COOKIE[cookie_name()] ?? '');
     $session = $token === '' ? null : auth_session_load($dataDir, $token);
@@ -1050,6 +1071,9 @@ function current_session(string $dataDir): ?array
         auth_session_end($dataDir, $token);
 
         return null;
+    }
+    if ($samePerson) {
+        auth_refuse_other_person($user);
     }
     // A locked screen is not someone at work: the requests its page keeps sending (and being refused for) do not count
     // as activity, or a desktop left locked would never idle out. Unlocking is the activity that counts again.
@@ -1068,7 +1092,7 @@ function current_session(string $dataDir): ?array
 function require_full(string $dataDir): array
 {
     try {
-        $current = current_session($dataDir);
+        $current = current_session($dataDir, true);
     } catch (RuntimeException $e) {
         // The accounts could not be read or written just now (a busy disk, a file held open on Windows): said in words,
         // not as a bare error page.

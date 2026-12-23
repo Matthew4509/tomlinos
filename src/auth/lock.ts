@@ -18,6 +18,7 @@ import { icon } from '../shell/icons.ts';
 import { SHEET_KINDS, type LockSettings, type LockWords } from '../shell/session.ts';
 import type { Shell } from '../shell/types.ts';
 import { AuthFailure, type AuthApi, type PublicUser } from './api.ts';
+import { OTHER_PERSON, pageUserId } from '../net/fetchjson.ts';
 import { passwordField } from './gate.ts';
 import { lockPending, markLockPending } from './vault.ts';
 
@@ -115,21 +116,37 @@ export class LockScreen {
       if (document.hidden || !this.o.api || this.phase !== 'open') return;
       this.o.api.status().then(async status => {
         if (!status.signedIn) this.o.signedOut('You were signed out in another tab or on another device.');
+        // Someone else signed in in another tab of this browser: this page stops before it saves anything as them.
+        else if (this.otherPerson(status.user?.id)) this.o.signedOut(OTHER_PERSON);
         else if (status.locked || (status.user && (await lockPending(status.user.id)))) void this.show(true);
       }).catch(() => undefined);
     }, signal);
 
-    // A lock made in another window of this browser reaches this one at once, even while it stays in view.
+    // A lock made in another window of this browser reaches this one at once, even while it stays in view; so does a
+    // sign-in there as someone else (announceSignIn), which stops this page at once.
     if ('BroadcastChannel' in window) {
       this.channel = new BroadcastChannel('tomlinos-lock');
       this.channel.onmessage = event => {
         if (event.data === 'locked' && this.phase === 'open' && this.canLock) this.lockedByServer();
+        const signedIn = (event.data as { signedIn?: unknown } | null)?.signedIn;
+        if (typeof signedIn === 'string' && this.canLock && this.otherPerson(signedIn)) this.o.signedOut(OTHER_PERSON);
       };
       signal.addEventListener('abort', () => this.channel?.close(), { once: true });
     }
   }
 
   private channel: BroadcastChannel | null = null;
+
+  /** Whether `id` (the person the server or another tab now names) is not the person this page was opened for. */
+  private otherPerson(id: string | undefined): boolean {
+    const mine = pageUserId();
+    return !!id && !!mine && id !== mine;
+  }
+
+  /** Tells the other tabs of this browser who has just signed in here, so a tab opened for someone else stops at once. */
+  announceSignIn(id: string): void {
+    this.channel?.postMessage({ signedIn: id });
+  }
 
   /**
    * Shows the screensaver. `lock` forces the lock on (Lock now, the panic key); otherwise the person's setting decides.

@@ -9,6 +9,7 @@ import { FilesVault } from './auth/files.ts';
 import { chooseEncryption, confirmDecryptScreen, encryptionOffScreen, openFilesScreen, showRecoveryKey, signIn, unlockFirst } from './auth/gate.ts';
 import { forgetKeys, lockPending, markLockPending, markSignOutPending, retrySignOutWhenOnline, signOutPending } from './auth/vault.ts';
 import { h } from './core/dom.ts';
+import { OTHER_PERSON, onOtherPerson, setPageUser } from './net/fetchjson.ts';
 import { fitAboveKeyboard } from './core/keyboard.ts';
 import { startDesktop } from './shell/shell.ts';
 import type { Account, Shell } from './shell/types.ts';
@@ -95,6 +96,8 @@ async function boot(root: HTMLElement): Promise<void> {
   stopRetry();
   await markSignOutPending(false);
   let user = status.user as PublicUser;
+  // From here on every request names this person, and the server refuses any once the session is someone else's.
+  setPageUser(user.id);
   const files = new FilesVault(api, store, () => user, next => (user = next));
   // Every unlocked signed-in answer carries the wrapped file key; if one ever does not while the account says it is
   // encrypted, ask again rather than treat the files as plain. A locked answer carries no key (the server keeps it from
@@ -207,6 +210,9 @@ async function boot(root: HTMLElement): Promise<void> {
         shell?.lock.cover();
         let now = await api.status().catch((): AuthStatus => ({ signedIn: false }));
         if (unsent) now = { signedIn: false, front: now.front };
+        // Someone else signed in in another tab of this browser (the shared cookie names them now): this page is never
+        // shown or used as them. Their session stays, and so does the file key this browser keeps, which is theirs.
+        const other = now.signedIn && !!now.user && now.user.id !== user.id;
         // However the session ended (Sign out here or on the lock screen, wrong PINs, signed out elsewhere), the file
         // key this browser kept and the mail passwords in memory go with it, so the next person cannot use them.
         if (!message || !now.signedIn) {
@@ -216,7 +222,8 @@ async function boot(root: HTMLElement): Promise<void> {
         const said = !unsent ? 'You have signed out.'
           : remembered ? 'You have signed out on this screen, but the server could not be reached to end the session there. It is ended when this browser is back online, or the next time TOMLIN OS is opened here.'
           : 'You have signed out on this screen, but the server could not be reached to end the session there, and this browser could not keep a note to end it later. Sign in and out again once you are connected.';
-        const next = now.signedIn ? now : await signIn(root, api, now, message ?? said);
+        const next = now.signedIn && !other ? now
+          : await signIn(root, api, other ? { signedIn: false, front: now.front } : now, other ? OTHER_PERSON : message ?? said);
         stopRetry();
         await markSignOutPending(false);
         if (next.user?.id === user.id) {
@@ -229,12 +236,15 @@ async function boot(root: HTMLElement): Promise<void> {
           delete next.password;
           if (!stay) return;
           shell?.lock.reset();
+          shell?.lock.announceSignIn(user.id);
           if (next.locked) shell?.lock.lockedByServer();
         } else location.reload();
       })().finally(() => (asking = null));
       return asking;
     },
   };
+  // The server refused a request because the session is now someone else's: stop, and say so.
+  onOtherPerson(() => void account.signOut(OTHER_PERSON));
   server.onAuthLost = (kind, message) => {
     if (kind === 'locked') shell?.lock.lockedByServer();
     else void account.signOut(message);
@@ -262,6 +272,8 @@ async function boot(root: HTMLElement): Promise<void> {
   // A record that does not fit this page's idea of the encryption is checked against the server's word first.
   store.recheck = catchUp;
   shell = await startDesktop(root, store, account);
+  // Any tab of this browser still open for someone else stops at once.
+  shell.lock.announceSignIn(user.id);
   if (status.adopted) shell.toast('Welcome. The files that were already on this desktop are now yours.');
   if (firstRunNote) shell.toast(firstRunNote);
   else if (!user.recoveryKey) shell.toast('You have no recovery key yet. Make one in My account, so a forgotten password can be recovered.');

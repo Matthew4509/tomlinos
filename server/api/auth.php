@@ -362,7 +362,7 @@ try {
         }
 
         case 'lock': {
-            $current = current_session($dataDir);
+            $current = current_session($dataDir, true);
             if ($current === null || $current[1]['stage'] !== 'full') {
                 api_fail(401, 'You are signed out. Sign in again to carry on.', ['auth' => 'signin']);
             }
@@ -374,7 +374,7 @@ try {
 
         case 'unlock': {
             $body = api_body();
-            $current = current_session($dataDir);
+            $current = current_session($dataDir, true);
             if ($current === null || $current[1]['stage'] !== 'full') {
                 api_fail(401, 'You are signed out. Sign in again to carry on.', ['auth' => 'signin']);
             }
