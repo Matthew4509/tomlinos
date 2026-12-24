@@ -122,6 +122,11 @@ export class Calculator {
    * sum uses this, not the rounded text. Null once the entry is typed or edited.
    */
   private exact: number | null = null;
+  /**
+   * The last operator and the number after it, from the last =: = again does it again on the number shown, as a desk
+   * calculator does (2 + 3 = = is 8, and 2 + 3 = 10 = is 13). An operator, C or an error forgets it.
+   */
+  private repeat: { op: Op; n: number } | null = null;
 
   get display(): string {
     return this.error ?? this.entry;
@@ -180,6 +185,7 @@ export class Calculator {
   private fail(error: unknown): void {
     this.error = error instanceof CalcError ? error.message : 'Error';
     this.exact = null;
+    this.repeat = null;
     this.values = [];
     this.ops = [];
     this.fresh = true;
@@ -188,6 +194,7 @@ export class Calculator {
 
   operator(op: Op): void {
     if (this.error) return;
+    this.repeat = null;
     if (this.op !== null && !this.touched) {
       // Pressed twice: the second one counts, and the display shows the running result for it.
       this.ops[this.ops.length - 1] = op;
@@ -208,13 +215,23 @@ export class Calculator {
 
   equals(): void {
     if (this.error) return;
-    // = with no sum waiting settles the number on the display: the next digit starts a new one, as on Windows.
+    // = with no sum waiting does the last operation again on the number shown; with none to repeat it settles the
+    // number on the display. Either way the next digit starts a new one, as on Windows.
     if (this.op === null) {
+      if (this.repeat) {
+        try {
+          this.result(run([this.value, this.repeat.n], [this.repeat.op]));
+        } catch (error) {
+          this.fail(error);
+        }
+        this.touched = false;
+      }
       this.fresh = true;
       return;
     }
     this.values.push(this.value);
     try {
+      this.repeat = { op: this.ops[this.ops.length - 1], n: this.values[this.values.length - 1] };
       this.result(run(this.values, this.ops));
       this.values = [];
       this.ops = [];
@@ -239,6 +256,7 @@ export class Calculator {
     this.values = [];
     this.ops = [];
     this.error = null;
+    this.repeat = null;
     this.fresh = true;
     this.touched = false;
   }
