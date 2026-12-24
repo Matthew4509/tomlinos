@@ -239,13 +239,14 @@ function chat_trim_fair(array $messages): array
 
 /**
  * A conversation, without the messages older than the owner's "vanish after" setting. 'pruned' says some were dropped
- * just now: a caller holding the lock writes the conversation back, so they leave the server's disk too.
+ * just now: a caller holding the lock writes the conversation back, so they leave the server's disk too. A caller reading
+ * many conversations passes $days (chat_vanish_days) so settings.json is read once, not once a conversation.
  */
-function chat_read_conv(string $dir, string $conv): array
+function chat_read_conv(string $dir, string $conv, ?int $days = null): array
 {
     $c = auth_read_json("$dir/conv-$conv.json", ['next' => 1, 'messages' => []]);
     $messages = array_values((array) ($c['messages'] ?? []));
-    $days = chat_vanish_days($dir);
+    $days ??= chat_vanish_days($dir);
     $kept = $days > 0 ? array_values(array_filter($messages, static fn (array $m): bool => (int) $m['at'] >= time() - $days * 86400)) : $messages;
 
     return ['next' => (int) ($c['next'] ?? 1), 'messages' => $kept, 'gone' => array_values(array_map('intval', (array) ($c['gone'] ?? []))),
@@ -264,9 +265,10 @@ function chat_write_conv(string $dir, string $conv, array $c): void
  * otherwise keep its messages on the server for ever. Every visit to Chat calls this, so it runs at most once a minute
  * (the marker file's time) to keep from reading every conversation on every poll.
  */
-function chat_sweep_vanished(string $dir, bool $always = false): void
+function chat_sweep_vanished(string $dir, bool $always = false, ?int $days = null): void
 {
-    if (chat_vanish_days($dir) === 0) {
+    $days ??= chat_vanish_days($dir);
+    if ($days === 0) {
         return;
     }
     $marker = "$dir/.swept";
@@ -276,7 +278,7 @@ function chat_sweep_vanished(string $dir, bool $always = false): void
     }
     foreach (glob("$dir/conv-*.json") ?: [] as $file) {
         $conv = substr(basename($file, '.json'), 5);
-        $c = chat_read_conv($dir, $conv);
+        $c = chat_read_conv($dir, $conv, $days);
         if ($c['pruned']) {
             chat_write_conv($dir, $conv, $c);
         }
@@ -293,7 +295,8 @@ try {
 
     if ($method === 'GET' && $op === 'state') {
         $out = chat_locked($root, static function (string $dir) use ($uid, $users): array {
-            chat_sweep_vanished($dir);
+            $days = chat_vanish_days($dir);
+            chat_sweep_vanished($dir, false, $days);
             $now = time();
             $presence = auth_read_json("$dir/presence.json", []);
             if ($now - (int) ($presence[$uid] ?? 0) >= 10) {
@@ -317,7 +320,7 @@ try {
             }
             $convs = [];
             foreach (chat_convs_of($uid, $users) as $conv) {
-                $c = chat_read_conv($dir, $conv);
+                $c = chat_read_conv($dir, $conv, $days);
                 if ($c['pruned']) {
                     chat_write_conv($dir, $conv, $c);
                 }
@@ -333,7 +336,7 @@ try {
             }
 
             return [
-                'me' => $uid, 'people' => $people, 'convs' => (object) $convs, 'vanishDays' => chat_vanish_days($dir),
+                'me' => $uid, 'people' => $people, 'convs' => (object) $convs, 'vanishDays' => $days,
                 'general' => ['epoch' => (int) $general['epoch'], 'wrap' => $general['wraps'][$uid] ?? null, 'started' => count((array) $general['wraps']) > 0],
             ];
         });
