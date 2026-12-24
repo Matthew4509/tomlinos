@@ -729,18 +729,23 @@ try {
             // The page names the key whose files it was shown as locked (its public id): a tab or device left open while
             // encryption was turned off and on again elsewhere must not set aside the files of the new key.
             $keyId = auth_key_id($body['keyId'] ?? null);
-            // The code is used up before the files move, so one code cannot set them aside twice.
-            update_user($dataDir, $user['id'], static function (array $u) use ($keyId): array {
-                if (!auth_key_current($u, $keyId)) {
-                    api_fail(409, 'Encryption of your files was turned off and on again in another window or on another device since this page last heard, so nothing was set aside. Reload the page, then see whether your files open.', ['vault' => true]);
-                }
-
-                return $u;
-            }, $proof);
             $store = auth_user_store($dataDir, $user['id']);
             $aside = $store . '/locked-' . date('Ymd-His');
-            // Under the store's lock, so a save part-way through finishes before (and never lands half in) the files set aside.
-            if (!store_locked($store, static fn (): bool => !is_dir($store . '/objects') || @rename($store . '/objects', $aside))) {
+            $id = $user['id'];
+            // Under the store's lock, so a save part-way through finishes before (and never lands half in) the files set
+            // aside. The code is used up inside it, before the files move, so one code cannot set them aside twice, and a
+            // lock held by another program for a moment (the 503 below) leaves the code unused.
+            if (!store_locked($store, static function () use ($dataDir, $id, $keyId, $proof, $store, $aside): bool {
+                update_user($dataDir, $id, static function (array $u) use ($keyId): array {
+                    if (!auth_key_current($u, $keyId)) {
+                        api_fail(409, 'Encryption of your files was turned off and on again in another window or on another device since this page last heard, so nothing was set aside. Reload the page, then see whether your files open.', ['vault' => true]);
+                    }
+
+                    return $u;
+                }, $proof);
+
+                return !is_dir($store . '/objects') || @rename($store . '/objects', $aside);
+            })) {
                 api_fail(500, 'The encrypted files could not be moved aside, so nothing was changed. Try again.');
             }
             // Both totals describe the files just set aside: the empty store starts from nothing (worked out again).
@@ -1114,6 +1119,12 @@ try {
     error_log('auth.php: ' . $busy->getMessage());
     header('Retry-After: 5');
     api_fail(503, 'The server could not read its files just now. Try again in a moment; nothing was changed.');
+} catch (StoreUnreadable $busy) {
+    // The person's store lock (encryption on or off, starting again with empty files) held open by another program for a
+    // moment (a virus scanner, a backup): "try again", not a fault. Each of those takes the lock before it writes anything.
+    error_log('auth.php: ' . $busy->getMessage());
+    header('Retry-After: 5');
+    api_fail(503, 'The server could not make this change just now (another program may have one of your files open). Try again in a moment; nothing was changed.');
 } catch (AuthUsersDamaged) {
     // Never "nobody is set up yet": the first-owner set-up stays closed, and the file is left as it is to be mended.
     api_fail(500, 'The server\'s list of accounts (accounts/users.json in its data folder) is damaged, and there is no good copy of it to put back, so nobody can sign in. The owner of this server can put back users.json from a backup. Nothing was changed.', ['damaged' => true]);
