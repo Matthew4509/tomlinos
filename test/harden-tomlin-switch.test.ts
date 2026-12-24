@@ -8,6 +8,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { get as httpGet } from 'node:http';
 import { join } from 'node:path';
 import { codeKeys, joinCodes, newCode, sealRequest, webAsk, webFinish } from '../src/apps/tomlin/crypto.ts';
 import { specAnswer, specCodeKeys } from './tomlin-home.ts';
@@ -217,6 +218,28 @@ test('allow_remote: only true, 1, \'1\', \'true\', \'on\' or \'yes\' let other c
     ['true', 'on'], ['1', 'on'], ["'1'", 'on'], ["'true'", 'on'], ["' TRUE '", 'on'], ["'on'", 'on'], ["'yes'", 'on'],
   ] as const) {
     assert.deepEqual(remoteSays(value), { guard: want, modelfile: want }, `'allow_remote' => ${value}`);
+  }
+  rmSync(join(priv, 'config.php'), { force: true });
+});
+
+test('the model files door, on this computer, answers only its own address names (DNS rebinding), as every other door does', { skip: noPhp }, async () => {
+  cpSync(join(root, 'server', 'api', 'modelfile.php'), join(priv, 'api', 'modelfile.php'));
+  writeFileSync(join(web, 'api', 'modelfile.php'), `<?php\nrequire __DIR__ . '/../../tomlinos/api/modelfile.php';\n`);
+  writeConfig(SWITCH_LINE);
+  // fetch() will not send another Host, so a plain request.
+  const at = (host: string) => new Promise<string>((done, fail) => {
+    httpGet({ host: '127.0.0.1', port: PORT, path: '/api/modelfile.php', headers: { Host: host } }, res => {
+      let text = '';
+      res.on('data', c => { text += c; });
+      res.on('end', () => done(`${res.statusCode} ${text}`));
+    }).on('error', fail);
+  });
+  for (const host of [`evil.example:${PORT}`, `127.0.0.1.evil.example:${PORT}`]) {
+    assert.match(await at(host), /^403 .*only answers its own address/, host);
+  }
+  // Its own names go on to the sign-in check.
+  for (const host of [`127.0.0.1:${PORT}`, `localhost:${PORT}`]) {
+    assert.doesNotMatch(await at(host), /only answers its own address/, host);
   }
   rmSync(join(priv, 'config.php'), { force: true });
 });

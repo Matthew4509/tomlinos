@@ -11,25 +11,13 @@ require __DIR__ . '/../lib/auth.php';
 require __DIR__ . '/../lib/models.php';
 
 api_headers();
-$config = api_config();
 // The checks of api_guard() less the desktop's own header, which the AI library cannot add to the requests it makes.
-if (!api_is_local() && !config_on($config, 'allow_remote')) {
-    api_fail(403, 'This desktop only answers the computer it runs on.');
-}
-if (!api_is_local() && !api_https()) {
-    api_fail(403, 'This desktop only answers over a secure connection. Open it with https:// at the start of the address.');
-}
+api_guard(false, false);
+$config = api_config();
 // Only the desktop's own page: not another site, and not an address typed or pasted into a browser tab.
 $site = (string) ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '');
 if ($site !== '' && $site !== 'same-origin') {
     api_fail(403, 'The AI model files are only for the desktop itself.');
-}
-$origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
-if ($origin !== '') {
-    $host = parse_url($origin, PHP_URL_HOST) . (parse_url($origin, PHP_URL_PORT) ? ':' . parse_url($origin, PHP_URL_PORT) : '');
-    if ($host !== ($_SERVER['HTTP_HOST'] ?? '')) {
-        api_fail(403, 'Requests from other sites are refused.');
-    }
 }
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 if ($method !== 'GET' && $method !== 'HEAD') {
