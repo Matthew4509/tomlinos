@@ -160,7 +160,10 @@ interface ReadFile {
   lost: string[];
   kept: string[];
   source?: DocxSource;
-  kind: 'docx' | 'txt' | 'md';
+  /** What the file was read as. */
+  format: 'docx' | 'rtf' | 'odt' | 'md' | 'txt';
+  /** What Save writes: an .rtf or .odt is saved as a Word document. */
+  savesAs: 'docx' | 'txt' | 'md';
   /** A kind Write reads but does not save (.rtf, .odt): Save makes a Word document beside it. */
   readOnly: boolean;
 }
@@ -170,21 +173,21 @@ async function readDocumentFile(bytes: Uint8Array, name: string): Promise<ReadFi
   const ext = splitExtension(name)[1].toLowerCase();
   if (ext === '.docx') {
     const read = await readDocx(bytes);
-    return { doc: read.doc, page: read.page, lost: read.dropped, kept: read.kept, source: read.source, kind: 'docx', readOnly: false };
+    return { doc: read.doc, page: read.page, lost: read.dropped, kept: read.kept, source: read.source, format: 'docx', savesAs: 'docx', readOnly: false };
   }
   if (ext === '.rtf') {
     const read = readRtf(bytes);
-    return { doc: read.doc, lost: read.dropped, kept: [], kind: 'docx', readOnly: true };
+    return { doc: read.doc, lost: read.dropped, kept: [], format: 'rtf', savesAs: 'docx', readOnly: true };
   }
   if (ext === '.odt') {
     const read = await readOdt(bytes);
-    return { doc: read.doc, page: read.page, lost: read.dropped, kept: [], kind: 'docx', readOnly: true };
+    return { doc: read.doc, page: read.page, lost: read.dropped, kept: [], format: 'odt', savesAs: 'docx', readOnly: true };
   }
   if (ext === '.md' || ext === '.markdown') {
     const changes = new Set<string>();
     const read = decodeText(bytes);
     const doc = readMarkdown(read.text, changes);
-    return { doc, lost: read.guessed ? [GUESSED_TEXT, ...changes] : [...changes], kept: [], kind: 'md', readOnly: false };
+    return { doc, lost: read.guessed ? [GUESSED_TEXT, ...changes] : [...changes], kept: [], format: 'md', savesAs: 'md', readOnly: false };
   }
   if (ext === '.txt' || ext === '.text' || ext === '') {
     // Each line is a paragraph laid out on pages: past these the page stops answering, so the file is refused first.
@@ -192,7 +195,7 @@ async function readDocumentFile(bytes: Uint8Array, name: string): Promise<ReadFi
     const read = decodeText(bytes);
     const tooBig = textTooBig(read.text);
     if (tooBig) throw new Problem(tooBig);
-    return { doc: docFromText(read.text), lost: read.guessed ? [GUESSED_TEXT] : [], kept: [], kind: 'txt', readOnly: false };
+    return { doc: docFromText(read.text), lost: read.guessed ? [GUESSED_TEXT] : [], kept: [], format: 'txt', savesAs: 'txt', readOnly: false };
   }
   if (ext === '.doc') throw new Problem('This is an older Word file (.doc), which Write cannot open. In Word, use File > Save As > Word Document (.docx), and open that file.');
   throw new Problem('Write opens Word documents (.docx), WordPad files (.rtf), LibreOffice files (.odt), Markdown (.md) and plain text (.txt). This file is none of those.');
@@ -299,6 +302,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   let path: string | null = null;
   let loadedId = '';
   let label = 'Document';
+  /** What Save writes (ReadFile.savesAs): docx for a Word document and for an .rtf or .odt opened here. */
   let kind: 'docx' | 'txt' | 'md' = 'docx';
   /** What opening a file left out: saving over it asks first while this is set. */
   let lost: string[] = [];
@@ -406,7 +410,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       lost = read.lost;
       keptParts = read.kept;
       source = read.source;
-      kind = read.kind;
+      kind = read.savesAs;
       label = name;
       if (readOnly) folderHint = parentPath(arg);
       else {
