@@ -306,8 +306,9 @@ function ai_month(?int $now = null): string
 }
 
 /**
- * A cost book's day log: the same name ending in .log, one line added per set-aside ("r") and per booking ("b"), never
- * rewritten. Adding a line cannot damage the lines before it, so a damaged book can be rebuilt from it (ai_ledger_rebuild).
+ * A cost book's day log: the same name ending in .log, one line added per set-aside ("r"), per booking ("b") and per
+ * set-aside taken out to be booked in the next month ("x"), never rewritten. Adding a line cannot damage the lines
+ * before it, so a damaged book can be rebuilt from it (ai_ledger_rebuild).
  */
 function ai_ledger_log_path(string $bookPath): string
 {
@@ -349,6 +350,10 @@ function ai_ledger_rebuild(string $bookPath, ?int $now = null): ?array
         }
         if (isset($x['r']) && is_string($x['r'])) {
             $l['reserved'][$x['r']] = ['m' => ai_micro_of($x['m'] ?? null), 'at' => (int) ($x['at'] ?? 0)];
+            $read++;
+        } elseif (isset($x['x']) && is_string($x['x'])) {
+            // A set-aside taken out here and booked in the next month (a request that ran over midnight on the last day).
+            unset($l['reserved'][$x['x']]);
             $read++;
         } elseif (isset($x['b']) && is_string($x['b'])) {
             unset($l['reserved'][$x['b']]);
@@ -546,6 +551,9 @@ function ai_book(string $dataDir, string $userId, string $reserveId, array $entr
             if (isset($earlier['reserved'][$reserveId])) {
                 $setAside = (int) $earlier['reserved'][$reserveId]['m'];
                 unset($earlier['reserved'][$reserveId], $earlier['unbooked']);
+                // Its day log says so too ("x": taken out, booked in another month), or a rebuild of that month would
+                // count the set-aside as one that died.
+                ai_ledger_log(ai_user_file($dataDir, $userId, $book . '-' . $before), ['x' => $reserveId, 'at' => $now, 'to' => $month]);
                 auth_write_json(ai_user_file($dataDir, $userId, $book . '-' . $before), $earlier);
             }
         }
