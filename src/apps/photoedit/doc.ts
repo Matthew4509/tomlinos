@@ -78,6 +78,28 @@ export function maskToAlpha(d: Uint8ClampedArray): void {
   for (let i = 0; i < d.length; i += 4) d[i + 3] = ((d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) * d[i + 3] + 32640) / 65280 | 0;
 }
 
+/**
+ * The canvas's pixels as already read for the rectangle `r` (`data`): a read inside it is copied from them, one
+ * reaching outside it goes to the canvas (still as it was). For keeping undo tiles without reading them again.
+ */
+export function heldSurface(ctx: CanvasRenderingContext2D, data: Uint8ClampedArray, r: Rect): Surface {
+  const canvas = surfaceOf(ctx);
+  return {
+    width: canvas.width,
+    height: canvas.height,
+    read: (x, y, w, hgt) => {
+      if (x < r.x || y < r.y || x + w > r.x + r.w || y + hgt > r.y + r.h) return canvas.read(x, y, w, hgt);
+      const out = new Uint8ClampedArray(w * hgt * 4);
+      for (let row = 0; row < hgt; row++) {
+        const from = ((y - r.y + row) * r.w + (x - r.x)) * 4;
+        out.set(data.subarray(from, from + w * 4), row * w * 4);
+      }
+      return out;
+    },
+    write: canvas.write,
+  };
+}
+
 export function surfaceOf(ctx: CanvasRenderingContext2D): Surface {
   return {
     get width() {
@@ -453,7 +475,7 @@ export class Doc {
     const changed = diffBounds(before.data, after, r);
     if (!changed) return false;
     const patch = new PixelPatch(surfaceOf(layer.ctx));
-    patch.touch(changed);
+    patch.touch(changed, heldSurface(layer.ctx, before.data, r));
     layer.ctx.putImageData(new ImageData(after as Uint8ClampedArray<ArrayBuffer>, r.w, r.h), r.x, r.y, changed.x - r.x, changed.y - r.y, changed.w, changed.h);
     this.pushPixels(label, layer, patch);
     this.render(changed);

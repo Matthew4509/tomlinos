@@ -72,7 +72,8 @@ export class PixelPatch {
     return { x, y, w: Math.min(TILE, this.surface.width - x), h: Math.min(TILE, this.surface.height - y) };
   }
 
-  touch(r: Rect): void {
+  /** Keeps the tiles `r` touches as they are now, read from the surface (or from `from`, the same pixels in hand). */
+  touch(r: Rect, from?: Surface): void {
     const c = clipRect(r, this.surface.width, this.surface.height);
     if (!c) return;
     const tx0 = Math.floor(c.x / TILE), tx1 = Math.floor((c.x + c.w - 1) / TILE);
@@ -87,7 +88,7 @@ export class PixelPatch {
     const bx = tx0 * TILE, by = ty0 * TILE;
     const bw = Math.min(this.surface.width, (tx1 + 1) * TILE) - bx;
     const bh = Math.min(this.surface.height, (ty1 + 1) * TILE) - by;
-    const block = this.surface.read(bx, by, bw, bh);
+    const block = (from ?? this.surface).read(bx, by, bw, bh);
     for (const i of missing) {
       const t = this.tileRect(i);
       const out = new Uint8ClampedArray(t.w * t.h * 4);
