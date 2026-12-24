@@ -553,7 +553,9 @@ export async function readArchive(bytes: Uint8Array, name: string, signal?: Abor
     const inner = await gunzipAll(bytes, signal);
     if (isTar(inner)) return readTar(inner);
     const plain = gzipName(bytes) ?? (cleanName(name.replace(/\.(gz|tgz)$/i, '')) || 'file');
-    return [{ parts: [plain], folder: false, size: inner.length, read: async () => inner }];
+    // The gzip header's MTIME (seconds since 1970, 0 when not stored) is the date of the file it holds.
+    const seconds = (bytes[4] | (bytes[5] << 8) | (bytes[6] << 16) | (bytes[7] << 24)) >>> 0;
+    return [{ parts: [plain], folder: false, size: inner.length, modified: seconds ? seconds * 1000 : undefined, read: async () => inner }];
   }
   if (isTar(bytes)) return readTar(bytes);
   // A zip with something in front of it (a self-extracting program) starts with other bytes but still ends in a zip.

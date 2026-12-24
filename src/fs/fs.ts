@@ -74,6 +74,11 @@ function findEntry(folder: FolderRecord, name: string): Entry | undefined {
   return folder.entries.find(e => nameKey(e.name) === key);
 }
 
+/** A date a caller asks a new file to keep (ms since 1970), or undefined if it is not one a file can have. */
+function keptDate(ms: number | undefined): number | undefined {
+  return typeof ms === 'number' && Number.isFinite(ms) && ms > 0 && ms < 8.64e15 ? Math.round(ms) : undefined;
+}
+
 /** The words for a name already taken. A hidden entry (the desktop's own System folder) is never named. */
 function takenMessage(taken: Entry, words: string): string {
   return taken.hidden ? 'That name is kept for the desktop itself. Choose another name.' : words;
@@ -434,8 +439,9 @@ export class FileSystem {
    * Makes several new files in one folder in ONE change, so the folder's record is sent once for all of them, not once
    * per file (the Archive Opener's Extract all: thousands of small files in one folder). All or nothing: a name already
    * there, or used twice in the batch, refuses the whole batch, as writeFile with mustBeNew does for one file.
+   * `modified` (ms), when given, is the date the file keeps (the one an archive stores for it); otherwise it is now.
    */
-  async writeFiles(folderPath: string, files: Array<{ name: string; data: Uint8Array }>): Promise<Entry[]> {
+  async writeFiles(folderPath: string, files: Array<{ name: string; data: Uint8Array; modified?: number }>): Promise<Entry[]> {
     if (!files.length) return [];
     for (const f of files) checkName(f.name);
     return this.change(async c => {
@@ -448,7 +454,7 @@ export class FileSystem {
         if (old) throw new FsError(takenMessage(old, `There is already ${old.kind === 'folder' ? 'a folder' : 'a file'} called "${old.name}" here.`));
         const id = newKey();
         c.putBytes(id, f.data);
-        const entry: Entry = { name: f.name, id, kind: 'file', size: f.data.length, modified: now };
+        const entry: Entry = { name: f.name, id, kind: 'file', size: f.data.length, modified: keptDate(f.modified) ?? now };
         folder.entries.push(entry);
         made.push({ ...entry });
       }

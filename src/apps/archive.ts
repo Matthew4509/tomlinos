@@ -302,7 +302,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
       };
       // Files of one folder are written in batches, one save each, so the folder's list is sent once per batch, not once
       // per file (which grew with the square of the count: thousands of files took hours). A batch is all or nothing.
-      let batch: Array<{ name: string; data: Uint8Array }> = [];
+      let batch: Array<{ name: string; data: Uint8Array; modified?: number }> = [];
       let batchDir = '';
       let batchBytes = 0;
       const flush = async () => {
@@ -345,7 +345,8 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
         const dirPath = joinPath(root, ...dir);
         if (batch.length && batchDir !== dirPath) await flush();
         batchDir = dirPath;
-        batch.push({ name: fileName, data: bytes });
+        // Each file keeps the date the archive stores for it (today's only when it stores none).
+        batch.push({ name: fileName, data: bytes, modified: e.modified });
         batchBytes += bytes.length;
         if (batch.length >= BATCH_FILES || batchBytes >= BATCH_BYTES) await flush();
         if (stopped) break;
