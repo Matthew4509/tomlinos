@@ -6,6 +6,7 @@ import { formatSize } from '../core/format.ts';
 import { baseName, joinPath, nameKey, parentPath } from '../fs/names.ts';
 import { fileTypeOf } from '../shell/filetypes.ts';
 import type { FileTypeChoice } from '../shell/filepicker.ts';
+import type { BarItem } from '../shell/menubar.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { blobUrl, mediaTypeOf } from './media.ts';
 import { pictureTooBig } from '../core/imagesize.ts';
@@ -21,7 +22,12 @@ export const photosApp: AppDef = {
   ...APPS.photos,
   launch(app, arg) {
     app.root.classList.add('photos');
-    return openableViewer(app, arg, { name: 'Pictures', openTitle: 'Open a picture', folder: '/Pictures', types: PICTURE_TYPES, load: showPictures });
+    /** Sends the picture showing to the Recycle Bin (none while no picture shows). */
+    let deleteShown: (() => Promise<void>) | null = null;
+    // File > Delete and the Del key (the menu bar runs it): no "are you sure" box, as the Recycle Bin is the undo.
+    const fileItems: BarItem[] = [{ label: 'Delete', icon: 'delete', shortcut: 'Delete', enabled: () => !!deleteShown, action: () => void deleteShown?.() }];
+    return openableViewer(app, arg, { name: 'Pictures', openTitle: 'Open a picture', folder: '/Pictures', types: PICTURE_TYPES, fileItems,
+      load: (a, path) => showPictures(a, path, fn => (deleteShown = fn)) });
   },
 };
 
@@ -51,8 +57,18 @@ export function picturesKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altK
   return null;
 }
 
-async function showPictures(app: AppHandle, arg: string | undefined): Promise<void> {
+/**
+ * The pictures left once the one at `index` is deleted, and the one to show: the next, or the one before after the
+ * last (-1 when none is left).
+ */
+export function afterDelete(names: string[], index: number): { names: string[]; index: number } {
+  const left = names.filter((_, i) => i !== index);
+  return { names: left, index: Math.min(index, left.length - 1) };
+}
+
+async function showPictures(app: AppHandle, arg: string | undefined, setDelete: (fn: (() => Promise<void>) | null) => void): Promise<void> {
   const shell = app.shell;
+  setDelete(null);
   if (!arg) {
     app.setTitle(APPS.photos.title);
     app.root.append(h('p', { class: 'app-message' }, 'Use File > Open to choose a picture.'));
@@ -128,6 +144,7 @@ async function showPictures(app: AppHandle, arg: string | undefined): Promise<vo
     }
   }
   const step = (d: number) => {
+    if (!names.length) return;
     const to = Math.max(0, Math.min(names.length - 1, index + d));
     if (to !== index) {
       index = to;
@@ -136,7 +153,38 @@ async function showPictures(app: AppHandle, arg: string | undefined): Promise<vo
   };
   on(prev, 'click', () => step(-1), app.signal);
   on(next, 'click', () => step(1), app.signal);
-  const editThis = () => void shell.openApp('photoedit', joinPath(folder, names[index]));
+  const editThis = () => {
+    if (names.length) void shell.openApp('photoedit', joinPath(folder, names[index]));
+  };
+  let deleting = false;
+  async function deleteThis(): Promise<void> {
+    if (deleting || !names.length) return;
+    deleting = true;
+    try {
+      const name = names[index];
+      const done = await shell.actions.deleteToBin([joinPath(folder, name)]);
+      // Another picture opened meanwhile, or the picture was kept (protected, or too big for the bin and not deleted).
+      if (app.signal.aborted || done.kept || names[index] !== name) return;
+      ({ names, index } = afterDelete(names, index));
+      if (names.length) {
+        await show();
+        return;
+      }
+      generation++;
+      drop(url);
+      url = null;
+      css(img, { display: 'none' });
+      img.alt = '';
+      label.textContent = '';
+      prev.disabled = next.disabled = zoom.disabled = edit.disabled = true;
+      app.setTitle(APPS.photos.title);
+      status.textContent = `${name} was moved to the Recycle Bin. No pictures are left in this folder: use File > Open to choose one.`;
+      setDelete(null);
+    } finally {
+      deleting = false;
+    }
+  }
+  setDelete(deleteThis);
   on(edit, 'click', editThis, app.signal);
   on(zoom, 'click', () => {
     fitted = !fitted;
