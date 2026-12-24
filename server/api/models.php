@@ -81,15 +81,18 @@ $savedLibSha = static function (array $saved) use ($dir): string {
     $sha = (string) ($saved['libSha256'] ?? '');
     if ($sha === '' && is_file($dir . '/libs/' . basename((string) ($saved['lib'] ?? '')))) {
         $sha = (string) hash_file('sha256', $dir . '/libs/' . basename((string) $saved['lib']));
-        $index = models_index_read($dir);
-        foreach ($index['models'] as &$m) {
-            if (($m['id'] ?? '') === ($saved['id'] ?? null)) {
-                $m['libSha256'] = $sha;
-            }
-        }
-        unset($m);
+        // Under models.lock, as every change to the index is: a model finishing its save meanwhile keeps its line.
         try {
-            models_index_write($dir, $index);
+            models_index_change($dir, static function (array $index) use ($saved, $sha): array {
+                foreach ($index['models'] as &$m) {
+                    if (($m['id'] ?? '') === ($saved['id'] ?? null)) {
+                        $m['libSha256'] = $sha;
+                    }
+                }
+                unset($m);
+
+                return $index;
+            });
         } catch (RuntimeException) {
             // Worked out again next time.
         }
