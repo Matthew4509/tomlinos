@@ -320,11 +320,14 @@ await step('a small window (320 x 240): the page and the toolbar still fit', asy
   const r = await v.evaluate(el => {
     const bar = el.querySelector('.toolbar').getBoundingClientRect();
     const win = el.getBoundingClientRect();
-    const buttons = [...el.querySelectorAll('.toolbar button, .toolbar input')].map(b => b.getBoundingClientRect()).filter(b => b.right > win.right + 1 || b.width === 0).length;
-    return { hidden: buttons, bar: bar.width, win: win.width, canvas: el.querySelector('canvas').getBoundingClientRect().width };
+    // Only the controls the toolbar shows: Cancel printing is there, hidden, until a print is being got ready.
+    const shown = [...el.querySelectorAll('.toolbar button, .toolbar input')].filter(b => !b.hidden);
+    const cut = shown.filter(b => { const r = b.getBoundingClientRect(); return r.right > win.right + 1 || r.width === 0; });
+    return { hidden: cut.length, cut: cut.map(b => b.getAttribute('aria-label') ?? b.textContent), shown: shown.length, bar: bar.width, win: win.width, canvas: el.querySelector('canvas').getBoundingClientRect().width };
   });
   await shot('small-window');
   eq(r.hidden, 0, `toolbar controls cut off (${JSON.stringify(r)})`);
+  eq(r.shown, 6, `the toolbar's controls (${JSON.stringify(r)})`);
 });
 
 await step('FAULT (P1, fixed): Ctrl+F finds words in the PDF, as every PDF viewer does', async () => {
