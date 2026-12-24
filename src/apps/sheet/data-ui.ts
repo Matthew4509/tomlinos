@@ -5,7 +5,7 @@ import type { MenuItem } from '../../shell/menu.ts';
 import type { SheetContext } from './charts-ui.ts';
 import { readRanges } from './rules-ui.ts';
 import { addressOf, colName, SyntaxProblem } from './refs.ts';
-import type { FilterCond, FilterRule, Range } from './workbook.ts';
+import { splitPieces, type FilterCond, type FilterRule, type Range, type SplitOptions, type Workbook } from './workbook.ts';
 
 const rangeText = (r: Range) => `${addressOf(r.c0, r.r0)}:${addressOf(r.c1, r.r1)}`;
 
@@ -289,6 +289,16 @@ export async function removeDuplicatesDialog(ctx: SheetContext): Promise<void> {
   grid.focus();
 }
 
+/**
+ * The pieces the Text to columns preview shows for the first rows (at most five): cut by the same splitPieces as
+ * Split itself, so the preview is what will happen (text qualifier and all).
+ */
+export function previewSplit(wb: Workbook, s: number, col: number, r0: number, r1: number, opts: SplitOptions): string[][] {
+  const rows: string[][] = [];
+  for (let r = r0; r <= Math.min(r1, r0 + 4); r++) rows.push(splitPieces(wb.display(s, col, r), opts));
+  return rows;
+}
+
 /** Data > Text to columns: split the text of one column at a delimiter into the columns to its right. */
 export async function textToColumnsDialog(ctx: SheetContext): Promise<void> {
   const { shell, wb, grid } = ctx;
@@ -317,18 +327,11 @@ export async function textToColumnsDialog(ctx: SheetContext): Promise<void> {
   const sample = h('pre', { class: 'ttc-sample' });
   const delims = () => [tab.b.checked ? '\t' : '', semi.b.checked ? ';' : '', comma.b.checked ? ',' : '', space.b.checked ? ' ' : '', other.b.checked ? otherIn.value : ''].filter(Boolean);
   const done = new AbortController();
+  const options = (): SplitOptions => ({ delims: delims(), consecutive: consecutive.b.checked, quote: quote.value || null });
   const preview = () => {
-    const lines: string[] = [];
-    for (let r = r0; r <= Math.min(r1, r0 + 4); r++) {
-      const text = wb.display(wb.active, s.c0, r);
-      let parts = [text];
-      for (const d of delims()) parts = parts.flatMap(p => p.split(d));
-      if (consecutive.b.checked) parts = parts.filter((p, i) => p !== '' || i === 0);
-      lines.push(parts.map(p => `[${p}]`).join(' '));
-    }
-    sample.textContent = lines.join('\n');
+    sample.textContent = previewSplit(wb, wb.active, s.c0, r0, r1, options()).map(parts => parts.map(p => `[${p}]`).join(' ')).join('\n');
   };
-  for (const el of [tab.b, semi.b, comma.b, space.b, other.b, consecutive.b]) on(el, 'change', preview, done.signal);
+  for (const el of [tab.b, semi.b, comma.b, space.b, other.b, consecutive.b, quote]) on(el, 'change', preview, done.signal);
   on(otherIn, 'input', preview, done.signal);
   preview();
   const ok = await shell.dialogs.ask<boolean>({

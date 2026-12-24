@@ -260,6 +260,40 @@ export function findPattern(text: string, matchCase = false, whole = false): Fin
   };
 }
 
+/** How Text to columns cuts a cell's text: at these characters, runs of them as one, text in this quote kept whole. */
+export interface SplitOptions {
+  delims: string[];
+  consecutive: boolean;
+  quote: string | null;
+}
+
+/** One cell's text cut into its pieces for Text to columns (Split and its preview both use this). */
+export function splitPieces(text: string, opts: SplitOptions): string[] {
+  const delims = opts.delims.filter(Boolean);
+  const pieces: string[] = [];
+  let cur = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (opts.quote && ch === opts.quote) {
+      if (quoted && text[i + 1] === opts.quote) {
+        cur += ch;
+        i++;
+      } else quoted = !quoted;
+      continue;
+    }
+    if (!quoted && delims.includes(ch)) {
+      pieces.push(cur);
+      cur = '';
+      if (opts.consecutive) while (i + 1 < text.length && delims.includes(text[i + 1])) i++;
+      continue;
+    }
+    cur += ch;
+  }
+  pieces.push(cur);
+  return pieces;
+}
+
 interface Change {
   sheet: number;
   key: number;
@@ -2036,7 +2070,7 @@ export class Workbook {
    * Text to columns (Data tab): each cell of one column split at the delimiters into the cells to its right (or from
    * `dest`); each piece is read as typing would read it (numbers, dates). Text in quotes keeps its delimiters. One Undo.
    */
-  splitText(s: number, col: number, r0: number, r1: number, opts: { delims: string[]; consecutive: boolean; quote: string | null }, dest = { col, row: r0 }): number {
+  splitText(s: number, col: number, r0: number, r1: number, opts: SplitOptions, dest = { col, row: r0 }): number {
     this.useDates();
     const changes: Change[] = [];
     let created = 0;
@@ -2046,27 +2080,7 @@ export class Workbook {
     for (let row = r0; row <= r1; row++) {
       const text = this.display(s, col, row);
       if (text === '' && this.sheets[s].cells.get(keyOf(col, row))?.v === undefined) continue;
-      const pieces: string[] = [];
-      let cur = '';
-      let quoted = false;
-      for (let i = 0; i < text.length; i++) {
-        const ch = text[i];
-        if (opts.quote && ch === opts.quote) {
-          if (quoted && text[i + 1] === opts.quote) {
-            cur += ch;
-            i++;
-          } else quoted = !quoted;
-          continue;
-        }
-        if (!quoted && delims.includes(ch)) {
-          pieces.push(cur);
-          cur = '';
-          if (opts.consecutive) while (i + 1 < text.length && delims.includes(text[i + 1])) i++;
-          continue;
-        }
-        cur += ch;
-      }
-      pieces.push(cur);
+      const pieces = splitPieces(text, opts);
       widest = Math.max(widest, pieces.length);
       pieces.forEach((piece, k) => {
         const c = dest.col + k;
