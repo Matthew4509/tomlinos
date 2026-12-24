@@ -376,22 +376,30 @@ export function mountCharts(ctx: SheetContext): ChartLayer {
       drawChart(p, draft, chartData(wb, wb.active, draft), draft.w, draft.h);
       preview.replaceChildren(p.root);
     };
-    const readData = () => {
+    /** Reads the data box into the draft: false, with the reason shown, when it does not read. */
+    const readData = (): boolean => {
       problem.textContent = '';
       const text = dataInput.value.trim();
-      if (!text || text === dataBlock(draft)) return;
+      // Unchanged (or empty from the start, for series that are not one block): the series stay as they are.
+      if (text === dataBlock(draft)) return true;
+      if (!text) {
+        problem.textContent = 'Type the cells the chart shows, such as A1:C5 or Sheet2!A1:C5.';
+        return false;
+      }
       const got = refRange(wb, wb.active, text);
       if (!got) {
         problem.textContent = 'Type the cells as a block, such as A1:C5 or Sheet2!A1:C5.';
-        return;
+        return false;
       }
       try {
         const made = chartFromRange(wb, got.s, got.range, draft.type);
         draft = { ...draft, series: made.series };
         drawSeries();
         update();
+        return true;
       } catch (error) {
         problem.textContent = error instanceof SyntaxProblem ? error.message : 'Those cells cannot be charted.';
+        return false;
       }
     };
     for (const el of [typeSel, groupSel, legendSel, labels, noTitle]) on(el, 'change', () => { update(); drawSeries(); }, done.signal);
@@ -410,30 +418,37 @@ export function mountCharts(ctx: SheetContext): ChartLayer {
     }, done.signal);
     drawSeries();
     update();
-    const answer = await shell.dialogs.ask<'ok' | 'delete' | null>({
-      title: 'Change chart',
-      body: h('div', { class: 'chart-dialog' },
-        h('div', { class: 'chart-form' },
-          h('label', { class: 'chart-row' }, h('span', {}, 'Chart type'), typeSel),
-          groupRow,
-          h('label', { class: 'chart-row' }, h('span', {}, 'Title'), title),
-          h('label', { class: 'chart-check' }, noTitle, ' No title'),
-          h('label', { class: 'chart-row' }, h('span', {}, 'Data (cells)'), dataInput),
-          h('div', { class: 'chart-row' }, h('span', {}, ''), switchBtn),
-          h('label', { class: 'chart-row' }, h('span', {}, 'Legend'), legendSel),
-          ...axisRows,
-          h('label', { class: 'chart-check' }, labels, ' Show the values on the chart'),
-          seriesBox,
-          problem),
-        preview),
-      buttons: [{ label: 'OK', value: 'ok', primary: true }, { label: 'Delete chart', value: 'delete', danger: true }, { label: 'Cancel', value: null }],
-      cancel: null,
-      focus: () => typeSel,
-    });
+    const form = h('div', { class: 'chart-dialog' },
+      h('div', { class: 'chart-form' },
+        h('label', { class: 'chart-row' }, h('span', {}, 'Chart type'), typeSel),
+        groupRow,
+        h('label', { class: 'chart-row' }, h('span', {}, 'Title'), title),
+        h('label', { class: 'chart-check' }, noTitle, ' No title'),
+        h('label', { class: 'chart-row' }, h('span', {}, 'Data (cells)'), dataInput),
+        h('div', { class: 'chart-row' }, h('span', {}, ''), switchBtn),
+        h('label', { class: 'chart-row' }, h('span', {}, 'Legend'), legendSel),
+        ...axisRows,
+        h('label', { class: 'chart-check' }, labels, ' Show the values on the chart'),
+        seriesBox,
+        problem),
+      preview);
+    let answer: 'ok' | 'delete' | null;
+    let again = false;
+    for (;;) {
+      answer = await shell.dialogs.ask<'ok' | 'delete' | null>({
+        title: 'Change chart',
+        body: form,
+        buttons: [{ label: 'OK', value: 'ok', primary: true }, { label: 'Delete chart', value: 'delete', danger: true }, { label: 'Cancel', value: null }],
+        cancel: null,
+        focus: () => (again ? dataInput : typeSel),
+      });
+      // Data cells that do not read keep the dialog open with the reason, rather than OK keeping the old data unsaid.
+      if (answer !== 'ok' || readData()) break;
+      again = true;
+    }
     done.abort();
     if (answer === 'delete') remove(id);
     else if (answer === 'ok') {
-      readData();
       change(id, () => draft);
       frames.get(id)?.el.focus({ preventScroll: true });
     }
