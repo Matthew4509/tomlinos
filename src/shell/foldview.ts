@@ -87,6 +87,8 @@ export function createFolderView(o: ViewOptions): FolderView {
   const { shell, host, signal, mode } = o;
   const desktop = mode === 'desktop';
   let items: Item[] = [];
+  /** The same items by key, so a big folder's lookups stay linear. */
+  let byKey = new Map<string, Item>();
   let order: Item[] = [];
   let cells = new Map<string, Cell>();
   const selected = new Set<string>();
@@ -151,10 +153,11 @@ export function createFolderView(o: ViewOptions): FolderView {
     next.push(...(o.virtual ?? []).map(v => ({ key: v.key, name: v.name, kind: 'virtual' as const, path: '', virtual: v, typeLabel: 'Shortcut' })));
     next.sort(compare);
     items = next;
+    byKey = new Map(items.map(i => [i.key, i]));
     failure = problem;
-    for (const key of [...selected]) if (!items.some(i => i.key === key)) selected.delete(key);
-    if (anchor && !items.some(i => i.key === anchor)) anchor = null;
-    if (focusKey && !items.some(i => i.key === focusKey)) focusKey = null;
+    for (const key of [...selected]) if (!byKey.has(key)) selected.delete(key);
+    if (anchor && !byKey.has(anchor)) anchor = null;
+    if (focusKey && !byKey.has(focusKey)) focusKey = null;
     render();
   }
 
@@ -285,7 +288,7 @@ export function createFolderView(o: ViewOptions): FolderView {
       }
       if (saved[k]) byItem[item.key] = saved[k];
     }
-    const ids = [...priority, ...items.map(i => i.key).filter(k => !priority.includes(k))].filter(k => items.some(i => i.key === k));
+    const ids = [...new Set([...priority, ...byKey.keys()])].filter(k => byKey.has(k));
     const result = allocate(ids, byItem, cols, rows);
     cells = result.cells;
     priority = [];
@@ -430,7 +433,7 @@ export function createFolderView(o: ViewOptions): FolderView {
   }
 
   function startRename(key: string): void {
-    const item = items.find(i => i.key === key);
+    const item = byKey.get(key);
     const el = els.get(key);
     if (!item || !el || item.kind === 'virtual') return;
     const nameEl = el.querySelector<HTMLElement>('.item-name');
@@ -656,7 +659,7 @@ export function createFolderView(o: ViewOptions): FolderView {
 
   const itemOf = (target: EventTarget | null): Item | null => {
     const el = target instanceof Element ? target.closest<HTMLElement>('.item') : null;
-    return (el?.dataset.key && items.find(i => i.key === el.dataset.key)) || null;
+    return (el?.dataset.key && byKey.get(el.dataset.key)) || null;
   };
 
   on(host, 'pointerdown', (event: PointerEvent) => {
