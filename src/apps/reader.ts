@@ -117,10 +117,10 @@ function mendShelf(text: string): SavedBook[] | null {
   return books.length ? books : null;
 }
 
-/** The places that can still be read from a damaged places file. */
+/** The places that can still be read from a damaged places file: every kind PLACE_ID allows (pg- and lib-). */
 function mendPlaces(text: string): Places | null {
   const out: Places = {};
-  for (const m of text.matchAll(/"(pg-[0-9a-z-]{1,20})"\s*:\s*(\{[^{}]*\})/g)) {
+  for (const m of text.matchAll(/"((?:pg|lib)-[0-9a-z-]{1,80})"\s*:\s*(\{[^{}]*\})/g)) {
     try {
       Object.assign(out, cleanPlaces({ [m[1]]: JSON.parse(m[2]) }));
     } catch {

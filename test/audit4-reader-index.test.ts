@@ -89,6 +89,9 @@ const PLACE_DAMAGE: [string, string, string[]][] = [
   ['the wrong shape (a list)', '[1,2,3]', []],
   ['empty', '', []],
 ];
+// Places of every kind of book: Gutenberg, a book from the files, and a work of the built-in library.
+const mixedPlaces = JSON.stringify({ 'pg-1': { chapter: 2, ratio: 0.5 }, 'lib-pride-and-prejudice': { chapter: 3, ratio: 0.25 }, [`pg-${fileBookKey('/Documents/a.epub')}`]: { chapter: 1, ratio: 0 }, 'pg-2': { chapter: 0, ratio: 0.1 } });
+PLACE_DAMAGE.push(['of every kind of book, cut short', mixedPlaces.slice(0, mixedPlaces.length - 8), ['pg-1', 'lib-pride-and-prejudice', `pg-${fileBookKey('/Documents/a.epub')}`]]);
 
 for (const [kind, text, still] of PLACE_DAMAGE) {
   test(`Reading places ${kind}: places read and save again, and the old copy is kept aside`, async () => {
