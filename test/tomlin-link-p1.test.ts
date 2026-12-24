@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { ANSWER_TEXT_MOST, HomeLink, HomeSaid, fitTurns, type Door, type KeyStore, type LinkOptions } from '../src/apps/tomlin/link.ts';
+import { ANSWER_TEXT_MOST, HomeLink, HomeSaid, answerWait, fitTurns, type Door, type KeyStore, type LinkOptions } from '../src/apps/tomlin/link.ts';
 import { REQUEST_BOX_MOST } from '../src/apps/tomlin/crypto.ts';
 import { specOpen, specSeal, u } from './tomlin-home.ts';
 
@@ -229,4 +229,20 @@ test('UI: an answer the keys cannot open no longer tells the person to remove a 
   const { link } = linkedTo(opened(() => []), {}, () => null, op => (op === 'answers' ? { parts: [{ n: 0, box: 'A'.repeat(60), done: true }], taken: true, gone: false } : undefined));
   await link.load();
   await assert.rejects(link.request('hello', {}), (e: unknown) => e instanceof HomeSaid && !/remove the link/i.test(e.message));
+});
+
+test('waiting for an answer asks four times a second only while parts are arriving, and backs off after a quiet second', () => {
+  assert.equal(answerWait(250, 0, 0), 250, 'parts arriving');
+  assert.equal(answerWait(250, 1500, 0), 500, 'a quiet second and more');
+  assert.equal(answerWait(250, 3500, 0), 1000, 'quiet for over three seconds: about once a second');
+  assert.equal(answerWait(250, 0, 3), 2000, 'after refusals, slower each time');
+  assert.equal(answerWait(250, 0, 9), 250 * 64, 'up to a limit');
+  // Asks in the first five seconds of a wait with nothing arriving: 11, where four a second for five seconds was 20.
+  let t = 0;
+  let asks = 0;
+  while (t < 5000) {
+    t += answerWait(250, t, 0);
+    asks++;
+  }
+  assert.ok(asks <= 11, `${asks} asks in five quiet seconds`);
 });

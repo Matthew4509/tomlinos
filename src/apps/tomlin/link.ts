@@ -117,6 +117,16 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/**
+ * How long to wait before the next look for answer parts: `every` (250 ms) while parts are arriving, twice that after
+ * a quiet second and four times after three, so a wait for a slow answer asks about once a second; after a refusal,
+ * slower each time.
+ */
+export function answerWait(every: number, quietFor: number, faults: number): number {
+  if (faults) return Math.min(every * 2 ** faults, every * 64);
+  return quietFor > 3000 ? every * 4 : quietFor > 1000 ? every * 2 : every;
+}
+
 const utf8 = new TextEncoder();
 /**
  * Room for the turns themselves in a request's box: the box is the sealed words in base64 (3 bytes in 4 characters,
@@ -469,8 +479,7 @@ export class HomeLink {
     let faults = 0;
     const every = this.o.answerEveryMs;
     for (;;) {
-      // Asked often while parts are arriving, less often after five quiet seconds; after a refusal, slower each time.
-      await sleep(faults ? Math.min(every * 2 ** faults, every * 64) : this.o.now() - last > 5000 ? every * 4 : every, options.signal);
+      await sleep(answerWait(every, this.o.now() - last, faults), options.signal);
       let r: Record<string, unknown>;
       try {
         r = await this.door('answers', { tokenHash: k.tokenHash, id, after });
