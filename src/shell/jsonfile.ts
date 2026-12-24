@@ -146,7 +146,7 @@ export function jsonFile<T>(fs: FileSystem, path: string, clean: (raw: unknown) 
 }
 
 /** A damaged copy kept beside the file ("trash.damaged-1733300000000.json"), so what it held can still be found. */
-async function keepDamaged(fs: FileSystem, path: string, text: string, hidden: boolean): Promise<string> {
+export async function keepDamaged(fs: FileSystem, path: string, text: string, hidden: boolean): Promise<string> {
   const stem = baseName(path).replace(/\.json$/i, '');
   const folder = parentPath(path);
   const keptAs = `${folder === '/' ? '' : folder}/${stem}.damaged-${Date.now()}.json`;

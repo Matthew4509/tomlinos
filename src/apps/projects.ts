@@ -3,18 +3,19 @@
 // reminder tool, not a workload planner: no hours added up, no finish dates worked out. Click a project to see what is
 // coming up for it and its past entries with their notes (its log). Settings (the gear) holds the defaults and the
 // button list. Projects are kept in Documents/Projects.json; what is booked is ordinary calendar events.
-import { h, on } from '../core/dom.ts';
+import { css, h, on } from '../core/dom.ts';
 import { CALENDAR_PATH, REMIND_CHOICES, addDays, dateKey, dayArg, dayLabel, isTime, parseIcs, repeatLabel, repeatsAfter, stopRepeating, timeLabel, writeIcs, type CalEvent } from '../core/ical.ts';
 import { parseVcf } from '../core/vcard.ts';
 import { FsError } from '../fs/errors.ts';
 import { formBusy } from '../shell/formbusy.ts';
+import { keepDamaged } from '../shell/jsonfile.ts';
 import { recordFile } from '../shell/recordfile.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { CONTACTS_PATH } from './contacts.ts';
 import { askEntry } from './projects/entry-ui.ts';
 import {
-  DEFAULT_ACTIONS, MAX_ACTIONS, PROJECTS_PATH, actionProblem, cleanSettings, entryTitle, moveAction, newProject, nextFor, parseProjects,
+  DEFAULT_ACTIONS, MAX_ACTIONS, PROJECTS_PATH, ProjectsDamaged, SettingsClash, actionProblem, andList, cleanSettings, entryTitle, mendProjects, moveAction, newProject, nextFor, parseProjects,
   projectEntries, readSettings, removeAction, shortTitle, siteHref, sortProjects, writeProjects, saveSettings as keepSettings, type Project, type ProjectSettings,
 } from './projects/data.ts';
 
@@ -36,18 +37,67 @@ function shortDay(day: string): string {
   return name;
 }
 
+type EditField = 'name' | 'site' | 'notes';
+const FIELD_WORDS: Record<EditField, string> = { name: 'the name', site: 'the site', notes: 'the notes' };
+/** For the changes editedFields gives: what each changed field held when the form opened (the three-way check). */
+const openedWith = new WeakMap<Partial<Project>, Partial<Record<EditField, string>>>();
+
 /** What the edit form changed, compared with the project as the form opened it: only these are saved. */
 export function editedFields(opened: Project, typed: { name: string; site: string; notes: string }): Partial<Project> {
   const out: Partial<Project> = {};
   if (typed.name.trim() !== opened.name) out.name = typed.name.trim();
   if (typed.site.trim() !== opened.site) out.site = typed.site.trim();
   if (typed.notes !== opened.notes) out.notes = typed.notes;
+  const base: Partial<Record<EditField, string>> = {};
+  for (const k of Object.keys(out) as EditField[]) base[k] = opened[k];
+  openedWith.set(out, base);
   return out;
 }
 
-/** The list with `fields` put onto one project; a project deleted meanwhile (another window) is refused, not skipped. */
+/** A field the form changed was changed, to something else, in another window after the form opened. */
+export class EditClash extends FsError {
+  readonly project: string;
+  readonly clashes: { field: EditField; mine: string; theirs: string }[];
+  constructor(project: string, clashes: { field: EditField; mine: string; theirs: string }[]) {
+    super(`${andList(clashes.map(c => FIELD_WORDS[c.field])).replace(/^t/, 'T')} of “${project}” ${clashes.length > 1 || clashes[0].field === 'notes' ? 'were' : 'was'} changed in another window after you opened this form, so your change was not saved yet.`);
+    this.project = project;
+    this.clashes = clashes;
+  }
+}
+
+/**
+ * The changes after the person answered a clash: 'theirs' leaves the clashing fields as the other window saved them
+ * (the rest is still saved); 'mine' saves this form's text over them (asked again should they change once more).
+ */
+export function settleClash(fields: Partial<Project>, clash: EditClash, keep: 'mine' | 'theirs'): Partial<Project> {
+  const out: Partial<Project> = { ...fields };
+  const base = { ...openedWith.get(fields) };
+  for (const c of clash.clashes) {
+    if (keep === 'theirs') {
+      delete out[c.field];
+      delete base[c.field];
+    } else base[c.field] = c.theirs;
+  }
+  openedWith.set(out, base);
+  return out;
+}
+
+/**
+ * The list with `fields` put onto one project; a project deleted meanwhile (another window) is refused, not skipped.
+ * Changes from the edit form (editedFields) are checked against the project as the form opened it: a field another
+ * window changed meanwhile to something else is not saved over without a word (EditClash), while a field only one
+ * side changed is simply kept.
+ */
 export function patchProject(list: Project[], uid: string, fields: Partial<Project>): Project[] {
-  if (!list.some(p => p.uid === uid)) throw new FsError('This project was deleted in another window, so your change was not saved.');
+  const now = list.find(p => p.uid === uid);
+  if (!now) throw new FsError('This project was deleted in another window, so your change was not saved.');
+  const base = openedWith.get(fields);
+  if (base) {
+    const clashes = (Object.keys(base) as EditField[])
+      .filter(k => now[k] !== base[k] && now[k] !== fields[k])
+      .map(k => ({ field: k, mine: String(fields[k] ?? ''), theirs: now[k] }));
+    if (clashes.length) throw new EditClash(now.name, clashes);
+  }
   return list.map(p => (p.uid === uid ? { ...p, ...fields, uid } : p));
 }
 
@@ -118,6 +168,8 @@ export const projectsApp: AppDef = {
         projects = await run;
         return true;
       } catch (error) {
+        // The edit form asks the person what to keep (askClash).
+        if (error instanceof EditClash) throw error;
         await shell.report('Could not save your projects', error);
         return false;
       }
@@ -283,6 +335,39 @@ export const projectsApp: AppDef = {
         stop);
     }
 
+    /** Asks what to keep when a field the form changed was changed in another window too, showing the other text. */
+    function askClash(clash: EditClash): Promise<'mine' | 'theirs' | 'copy' | 'cancel'> {
+      const shown = (t: string) => (t ? (t.length > 400 ? t.slice(0, 400) + '…' : t) : '(empty)');
+      const body = h('div', {},
+        h('p', {}, clash.message.replace(/, so your change was not saved yet\.$/, '.') + ' Which do you want to keep?'),
+        ...clash.clashes.map(c => {
+          const other = h('p', { class: 'hint' }, `${FIELD_WORDS[c.field].replace(/^t/, 'T')} saved in the other window: ${shown(c.theirs)}`);
+          css(other, { 'white-space': 'pre-wrap' });
+          return other;
+        }));
+      return shell.dialogs.ask({
+        title: 'Changed in another window',
+        body,
+        buttons: [
+          { label: 'Keep mine', value: 'mine', primary: true },
+          { label: 'Keep the other', value: 'theirs' },
+          { label: 'Copy mine, keep the other', value: 'copy' },
+          { label: 'Cancel', value: 'cancel' },
+        ],
+        cancel: 'cancel',
+      });
+    }
+    /** Puts this form's text of the clashing fields on the clipboard, so it can be pasted somewhere after all. */
+    async function copyMine(clash: EditClash): Promise<void> {
+      const text = clash.clashes.map(c => c.mine).join('\n\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        shell.toast('What you typed is copied: paste it wherever you want.');
+      } catch {
+        await shell.dialogs.alert('Copy this before it is gone', 'The browser did not allow copying. Select the text below and press Ctrl+C.', text);
+      }
+    }
+
     function drawProject(p: Project, from: 'list' | 'finished', editing = false): void {
       const backBtn = h('button', { type: 'button', class: 'btn', 'data-key': 'back' }, from === 'finished' ? '‹ Finished projects' : '‹ All projects');
       on(backBtn, 'click', () => go({ kind: from }), signal);
@@ -310,9 +395,22 @@ export const projectsApp: AppDef = {
           // Locked while saving: the page is drawn again from what was saved, which would wipe anything typed meanwhile.
           // Only the fields changed here are saved, so a change another window made to the others is kept.
           const unlock = formBusy(head, [save]);
-          let ok: boolean;
+          let ok = false;
           try {
-            ok = await patch(p.uid, editedFields(p, { name: nameIn.value, site: siteIn.value, notes: notesIn.value }));
+            let fields = editedFields(p, { name: nameIn.value, site: siteIn.value, notes: notesIn.value });
+            for (;;) {
+              try {
+                ok = await patch(p.uid, fields);
+                break;
+              } catch (error) {
+                if (!(error instanceof EditClash)) throw error;
+                // Changed in another window too: the person chooses; Cancel leaves the form as it is, nothing saved.
+                const keep = await askClash(error);
+                if (keep === 'cancel') break;
+                if (keep === 'copy') await copyMine(error);
+                fields = settleClash(fields, error, keep === 'mine' ? 'mine' : 'theirs');
+              }
+            }
           } finally {
             unlock();
           }
@@ -445,7 +543,28 @@ export const projectsApp: AppDef = {
         const next = cleanSettings({ time: timeIn.value, hours, day: daySel.value, remind: Number(remindSel.value), actions });
         save.disabled = true;
         try {
-          settings = await keepSettings(shell.fs, settings, next);
+          let keep: 'mine' | 'theirs' | undefined;
+          for (;;) {
+            try {
+              settings = await keepSettings(shell.fs, settings, next, keep);
+              break;
+            } catch (error) {
+              if (!(error instanceof SettingsClash) || keep) throw error;
+              // Changed in another window too: the person chooses; Cancel leaves the form as it is, nothing saved.
+              const answer = await shell.dialogs.ask({
+                title: 'Changed in another window',
+                text: error.message.replace(/, so your settings were not saved yet\.$/, '.') + ' Which do you want to keep?',
+                buttons: [
+                  { label: 'Keep mine', value: 'mine' as const, primary: true },
+                  { label: 'Keep the other', value: 'theirs' as const },
+                  { label: 'Cancel', value: 'cancel' as const },
+                ],
+                cancel: 'cancel' as const,
+              });
+              if (answer === 'cancel') return;
+              keep = answer;
+            }
+          }
           shell.toast('My Projects settings saved.');
           formChanged = null;
           void go({ kind: 'list' });
@@ -552,6 +671,36 @@ export const projectsApp: AppDef = {
     file.watch(shell.changes, signal, list => !same(list, projects) && refresh(() => (projects = list)));
     calendar.watch(shell.changes, signal, list => !same(list, events) && refresh(() => (events = list)));
 
+    /**
+     * Projects.json is damaged: says so and offers a way out. Starting again keeps the damaged copy beside it (nothing
+     * is lost) and writes in its place the projects that could still be read. Closing leaves the file as it is.
+     * True when the list was started again and loaded.
+     */
+    async function setDamagedAside(error: ProjectsDamaged): Promise<boolean> {
+      const again = await shell.dialogs.ask({
+        title: 'My Projects cannot read its list',
+        text: `${error.message} You can open it in Light Notes to look, or start again: the damaged copy is kept beside it in Documents under another name, and the projects that can still be read are kept.`,
+        buttons: [{ label: 'Start again', value: true, primary: true }, { label: 'Close', value: false }],
+        cancel: false,
+      });
+      if (!again) return false;
+      try {
+        const entry = await shell.fs.stat(PROJECTS_PATH);
+        if (!entry || entry.kind !== 'file') throw new FsError('Projects.json is not there any more, so nothing was changed. Open My Projects again.');
+        const text = await shell.fs.readText(PROJECTS_PATH);
+        const keptAs = await keepDamaged(shell.fs, PROJECTS_PATH, text, false);
+        const mended = mendProjects(text);
+        // Only over the copy just read: one another window saved meanwhile is not replaced.
+        await shell.fs.writeText(PROJECTS_PATH, writeProjects(mended, null), { replacing: entry.id });
+        await loadAll();
+        shell.toast(`The damaged list is kept as ${keptAs.slice(keptAs.lastIndexOf('/') + 1)} in Documents. ${mended.length === 1 ? '1 project' : `${mended.length} projects`} could still be read.`);
+        return true;
+      } catch (failed) {
+        await shell.report('Could not start the list again', failed);
+        return false;
+      }
+    }
+
     /** "project:<uid>" (from the Panel's Focus tile) opens that project's page. */
     const openArg = (a: string | undefined) => {
       const uid = a?.startsWith('project:') ? a.slice(8) : '';
@@ -562,9 +711,11 @@ export const projectsApp: AppDef = {
     try {
       await loadAll();
     } catch (error) {
-      await shell.report('Could not open My Projects', error);
-      app.close();
-      return;
+      if (!(error instanceof ProjectsDamaged) || !(await setDamagedAside(error))) {
+        if (!(error instanceof ProjectsDamaged)) await shell.report('Could not open My Projects', error);
+        app.close();
+        return;
+      }
     }
     draw();
     openArg(arg);

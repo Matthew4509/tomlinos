@@ -84,7 +84,12 @@ function readProjects(textIn: string): { kept: { p: Project; raw: unknown }[]; o
   const kept: { p: Project; raw: unknown }[] = [];
   const other: { at: number; raw: unknown }[] = [];
   if (!textIn.trim()) return { kept, other };
-  const data: unknown = JSON.parse(textIn);
+  let data: unknown;
+  try {
+    data = JSON.parse(textIn);
+  } catch {
+    throw new ProjectsDamaged();
+  }
   if (!Array.isArray(data)) throw new FsError('Projects.json is not a list of projects. It was left as it is; open it in Light Notes to look.');
   const seen = new Map<string, { p: Project; raw: unknown }>();
   data.forEach((raw: unknown, at) => {
@@ -109,6 +114,42 @@ function readProjects(textIn: string): { kept: { p: Project; raw: unknown }[]; o
     kept.push(item);
   });
   return { kept, other };
+}
+
+/** Projects.json cannot be read as JSON (cut short, half written, typed over by hand): it is left as it is. */
+export class ProjectsDamaged extends FsError {
+  constructor() {
+    super('Projects.json in Documents is damaged (it may have been cut short), so My Projects cannot read it. It was left as it is and nothing was saved over it.');
+  }
+}
+
+/**
+ * The projects that can still be read from a damaged Projects.json: each whole record ("{...}") in it, in order, as
+ * reading a whole file would give them (the same record twice is one). Braces inside quoted text are skipped.
+ */
+export function mendProjects(textIn: string): Project[] {
+  const raws: unknown[] = [];
+  let depth = 0;
+  let start = -1;
+  let quoted = false;
+  let escaped = false;
+  for (let i = 0; i < textIn.length; i++) {
+    const c = textIn[i];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (c === '\\') escaped = true;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === '{' && depth++ === 0) start = i;
+    else if (c === '}' && depth > 0 && --depth === 0) {
+      try {
+        raws.push(JSON.parse(textIn.slice(start, i + 1)));
+      } catch {
+        // Not a whole record.
+      }
+    }
+  }
+  return parseProjects(JSON.stringify(raws));
 }
 
 /** The file's projects. A file that is not a list (damaged, or something else) throws, so it is never saved over. */
@@ -203,13 +244,35 @@ export function readSettings(fs: FileSystem, strict = false): Promise<ProjectSet
   return strict ? settingsFile(fs).read() : settingsFile(fs).load();
 }
 
+/** The settings a person picks one value for, in words. */
+const SETTING_WORDS: [Exclude<keyof ProjectSettings, 'actions'>, string][] = [['time', 'the default time'], ['hours', 'the default hours'], ['day', 'the day'], ['remind', 'the reminder']];
+
+/** A setting this window changed was changed to something else in another window after this one read it. */
+export class SettingsClash extends FsError {
+  readonly fields: string[];
+  constructor(fields: string[]) {
+    super(`${andList(fields).replace(/^t/, 'T')} ${fields.length > 1 ? 'were' : 'was'} changed in another window after you opened the settings, so your settings were not saved yet.`);
+    this.fields = fields;
+  }
+}
+
+/** "a", "a and b", "a, b and c". */
+export function andList(words: string[]): string {
+  return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
 /**
  * Keeps what this window changed, made on the settings as kept now: `base` is what the window read, `next` what it
  * shows. A field it did not change keeps another window's value, and buttons added or taken away elsewhere stay so.
  */
-export function saveSettings(fs: FileSystem, base: ProjectSettings, next: ProjectSettings): Promise<ProjectSettings> {
+export function saveSettings(fs: FileSystem, base: ProjectSettings, next: ProjectSettings, keep?: 'mine' | 'theirs'): Promise<ProjectSettings> {
   return settingsFile(fs).change(now => {
-    const pick = <K extends keyof ProjectSettings>(k: K) => (next[k] !== base[k] ? next[k] : now[k]);
+    // Changed here and, to something else, in another window since this one read them: asked about (SettingsClash),
+    // unless `keep` says which side the person chose.
+    const clashes = SETTING_WORDS.filter(([k]) => next[k] !== base[k] && now[k] !== base[k] && now[k] !== next[k]);
+    if (clashes.length && !keep) throw new SettingsClash(clashes.map(([, words]) => words));
+    const theirs = new Set<keyof ProjectSettings>(keep === 'theirs' ? clashes.map(([k]) => k) : []);
+    const pick = <K extends keyof ProjectSettings>(k: K) => (next[k] !== base[k] && !theirs.has(k) ? next[k] : now[k]);
     // This window's buttons in its own order, less any another window took away, plus any another window added.
     const theirsAdded = now.actions.filter(a => !base.actions.includes(a) && !next.actions.includes(a));
     const theirsRemoved = new Set(base.actions.filter(a => !now.actions.includes(a)));
