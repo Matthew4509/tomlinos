@@ -8,7 +8,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
@@ -303,7 +303,8 @@ test('SRV3 guard: 20 saves at once never take a person past the storage or file-
 test('SRV3 guard: with encryption on, the store takes no plain record, and a locked screen never sees the wrapped key', { skip: noPhp }, async () => {
   forgetTries();
   const b64 = (n: number) => Buffer.alloc(n, 7).toString('base64');
-  const on = await call(bob, 'auth.php?op=vault', { state: 'migrating-on', password: BOB_PASS, salt: b64(16), iter: 100000, wrapPw: b64(40), wrapRk: b64(40), rkAuth: 'ab'.repeat(32) });
+  const keyId = randomBytes(16).toString('hex');
+  const on = await call(bob, 'auth.php?op=vault', { state: 'migrating-on', password: BOB_PASS, salt: b64(16), iter: 100000, wrapPw: b64(40), wrapRk: b64(40), rkAuth: 'ab'.repeat(32), keyId });
   assert.equal(on.status, 200, on.text);
   const plain = await call(bob, 'store.php?op=commit', commit([{ op: 1, key: crypto.randomUUID(), expect: '', data: 'plain words' }]), { 'X-Store-Sealed': '1' });
   assert.equal(plain.status, 409, 'a plain record while sealing');
@@ -318,7 +319,7 @@ test('SRV3 guard: with encryption on, the store takes no plain record, and a loc
   assert.equal(locked.json.vaultKeys.salt, undefined);
   assert.equal((await call(bob, 'auth.php?op=unlock', { password: BOB_PASS })).status, 200);
   // Back to off for the tests after this one.
-  assert.equal((await call(bob, 'auth.php?op=vault', { state: 'migrating-off', password: BOB_PASS })).status, 200);
+  assert.equal((await call(bob, 'auth.php?op=vault', { state: 'migrating-off', password: BOB_PASS, keyId })).status, 200);
   assert.equal((await call(bob, 'auth.php?op=vault', { state: 'off' })).status, 200);
 });
 

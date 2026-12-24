@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { base32Decode } from '../src/core/totp.ts';
-import { newFileKey, newRecoveryKey, recoveryParts, seal, wrapWithPassword, wrapWithRecovery } from '../src/auth/vault.ts';
+import { keyId, newFileKey, newRecoveryKey, recoveryParts, seal, wrapWithPassword, wrapWithRecovery } from '../src/auth/vault.ts';
 import { PHP, hasPhp, portFree } from './php-bin.ts';
 import { tempDir } from './tmp.ts';
 
@@ -62,7 +62,10 @@ let php: ChildProcess;
 
 class Client {
   cookie = '';
+  /** The public id of the file key this "page" holds: named, as the real page does, when it starts a move or seals. */
+  storeKey = '';
   async call(op: string, body?: unknown, solve = true): Promise<{ status: number; json: any }> {
+    if (op === 'vault' && this.storeKey && body && typeof body === 'object' && !('keyId' in body)) body = { ...body, keyId: this.storeKey };
     const res = await fetch(`${BASE}/api/auth.php?op=${op}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json', ...(this.cookie ? { Cookie: this.cookie } : {}) },
@@ -73,7 +76,10 @@ class Client {
       const c = await this.call('captcha');
       return this.call(op, { ...(body as object), captchaId: c.json.id, captcha: c.json.answer }, false);
     }
-    return { status: res.status, json: await res.json().catch(() => null) };
+    const json = await res.json().catch(() => null);
+    const named = body && typeof body === 'object' ? (body as { keyId?: unknown }).keyId : undefined;
+    if (op === 'vault' && res.status === 200 && typeof named === 'string') this.storeKey = named;
+    return { status: res.status, json };
   }
   async api(file: string, op: string, body: unknown): Promise<{ status: number; json: any }> {
     const res = await fetch(`${BASE}/api/${file}?op=${op}`, {
@@ -101,7 +107,7 @@ class Client {
     const body = new Uint8Array(head.length + bytes.length);
     body.set(head);
     body.set(bytes, head.length);
-    const res = await fetch(`${BASE}/api/store.php?op=commit`, { method: 'POST', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/octet-stream', ...(this.cookie ? { Cookie: this.cookie } : {}) }, body });
+    const res = await fetch(`${BASE}/api/store.php?op=commit`, { method: 'POST', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/octet-stream', ...(this.cookie ? { Cookie: this.cookie } : {}), ...(this.storeKey ? { 'X-Store-Key': this.storeKey } : {}) }, body });
     await res.arrayBuffer();
     return res.status;
   }
@@ -204,7 +210,7 @@ test('owner-only actions outside the people list (deleting a store app; the same
 test('encryption: "turn on" sent while it is being turned off keeps the new key material, or is refused', { skip: noPhp }, async () => {
   const fileKey = await newFileKey();
   const parts = await recoveryParts(newRecoveryKey());
-  const on = await owner.call('vault', { state: 'migrating-on', ...(await wrapWithPassword(fileKey, PASS, ROUNDS)), wrapRk: await wrapWithRecovery(fileKey, parts.kek), rkAuth: parts.auth, password: PASS });
+  const on = await owner.call('vault', { state: 'migrating-on', keyId: await keyId(fileKey), ...(await wrapWithPassword(fileKey, PASS, ROUNDS)), wrapRk: await wrapWithRecovery(fileKey, parts.kek), rkAuth: parts.auth, password: PASS });
   assert.equal(on.status, 200, JSON.stringify(on.json));
   assert.equal(await owner.put('/', await seal(fileKey, '/', new TextEncoder().encode('[]'))), 200);
   assert.equal((await owner.call('vault', { state: 'on' })).json.vaultKeys.state, 'on');

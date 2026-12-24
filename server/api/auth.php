@@ -103,6 +103,21 @@ function vault_key_checked(array $u, ?string $keyId): array
 }
 
 /**
+ * The public id of the file key a new wrap was made from (turning encryption on, a password change or reset, a recovery
+ * key, a re-wrap), which every page since the key ids came sends. A page cached from before then sends none: it is
+ * refused, so no key is ever kept without its id (and the stale-key guard always has one to check against).
+ */
+function vault_key_id_required(array $body): string
+{
+    $keyId = auth_key_id($body['keyId'] ?? null);
+    if ($keyId === null) {
+        api_fail(400, 'Reload this page, then try again.');
+    }
+
+    return $keyId;
+}
+
+/**
  * Changes one person's record under the lock. $fn gets the record and returns it changed. With a $proof (from
  * confirm_identity without spending), the two-step or recovery code is used up in the same write, on $proofUser's record
  * (the person's own unless named): a change that is refused keeps the code, and a code used meanwhile refuses the change.
@@ -460,7 +475,7 @@ try {
                 api_fail(400, $problem);
             }
             $keys = auth_vault_for_owner($user) ? auth_vault_keys($body) : null;
-            $keyId = $keys ? auth_key_id($body['keyId'] ?? null) : null;
+            $keyId = $keys ? vault_key_id_required($body) : null;
             $hash = auth_hash_password($next);
             update_user($dataDir, $user['id'], static function (array $u) use ($hash, $keys, $keyId): array {
                 $u['hash'] = $hash;
@@ -576,7 +591,7 @@ try {
             $proof = confirm_identity($dataDir, $user, $body, false);
             $hash = auth_rkey_hash($dataDir, body_str($body, 'rkAuth'));
             $wrapRk = auth_vault_for_owner($user) ? auth_wrap_rk($body) : null;
-            $keyId = $wrapRk !== null ? auth_key_id($body['keyId'] ?? null) : null;
+            $keyId = $wrapRk !== null ? vault_key_id_required($body) : null;
             $user = update_user($dataDir, $user['id'], static function (array $u) use ($hash, $wrapRk, $keyId): array {
                 $u['rkey'] = $hash;
                 $u['rkeyMade'] = time();
@@ -618,10 +633,10 @@ try {
             }
             $vault = $user['vault'] ?? null;
             $rkey = null;
-            $keyId = auth_key_id($body['keyId'] ?? null);
+            // Turning on, the new key's public id is required and kept with its wraps (vault_key_id_required).
+            $keyId = $from === 'off' ? vault_key_id_required($body) : auth_key_id($body['keyId'] ?? null);
             if ($from === 'off') {
-                // The new key's public id is kept with its wraps (an older page sends none: then nothing is checked).
-                $vault = auth_vault_keys($body) + ['wrapRk' => auth_wrap_rk($body), 'stale' => false] + ($keyId !== null ? ['keyId' => $keyId] : []);
+                $vault = auth_vault_keys($body) + ['wrapRk' => auth_wrap_rk($body), 'stale' => false, 'keyId' => $keyId];
                 $rkey = auth_rkey_hash($dataDir, body_str($body, 'rkAuth'));
             }
             // Under the store's lock: no save is part-way through while the state changes, so every later save is checked
@@ -685,7 +700,7 @@ try {
             auth_throttle_refund($dataDir, $ip);
             auth_throttle_clear($dataDir, $user['name']);
             $keys = auth_vault_keys($body);
-            $keyId = auth_key_id($body['keyId'] ?? null);
+            $keyId = vault_key_id_required($body);
             $user = update_user($dataDir, $user['id'], static function (array $u) use ($keys, $keyId): array {
                 $u['vault'] = array_merge($u['vault'], $keys, ['stale' => false], vault_key_checked($u, $keyId));
 
@@ -799,7 +814,7 @@ try {
                 api_fail(400, $problem);
             }
             $keys = auth_vault_for_owner($user) ? auth_vault_keys($body) : null;
-            $keyId = $keys ? auth_key_id($body['keyId'] ?? null) : null;
+            $keyId = $keys ? vault_key_id_required($body) : null;
             $hash = auth_hash_password($next);
             $codeProof = is_array($session['proof'] ?? null) ? $session['proof'] : [];
             $user = update_user($dataDir, $user['id'], static function (array $u) use ($hash, $keys, $keyId, $codeProof, $dataDir, $token): array {

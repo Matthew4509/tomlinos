@@ -13,7 +13,7 @@ import { FileSystem, FsError } from '../src/fs/fs.ts';
 import { EncryptedStore } from '../src/store/encrypted-store.ts';
 import { ServerStore } from '../src/store/server-store.ts';
 import { StoreError } from '../src/store/store.ts';
-import { isSealed, newFileKey, newRecoveryKey, recoveryParts, wrapWithPassword, wrapWithRecovery } from '../src/auth/vault.ts';
+import { isSealed, keyId, newFileKey, newRecoveryKey, recoveryParts, wrapWithPassword, wrapWithRecovery } from '../src/auth/vault.ts';
 import { PHP, hasPhp, portFree } from './php-bin.ts';
 import { tempDir } from './tmp.ts';
 
@@ -209,7 +209,7 @@ let key: CryptoKey;
 test('the same with encryption on: every record on the server is sealed, and every file opens whole', { skip: !hasPhp && 'no PHP', timeout: 600000 }, async () => {
   key = await newFileKey();
   const parts = await recoveryParts(newRecoveryKey());
-  const on = await auth('vault', { state: 'migrating-on', password: PASS, ...(await wrapWithPassword(key, PASS, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth });
+  const on = await auth('vault', { state: 'migrating-on', password: PASS, keyId: await keyId(key), ...(await wrapWithPassword(key, PASS, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth });
   assert.equal(on.status, 200, JSON.stringify(on));
   const tabs = ALL.map(tab);
   for (const t of tabs) {
@@ -249,9 +249,10 @@ test('encryption switched off and back on while two other tabs keep working: no 
   const stats: Record<string, number> = {};
   /** Tab 0 switches: starts the move, converts, says it is done (again, if a file came in the old kind meanwhile). */
   const switchTo = async (to: 'on' | 'off') => {
-    // Turning on from off sends the key wrapped for the password and a new recovery key, as My account does.
+    // Turning on from off sends the key wrapped for the password and a new recovery key, as My account does; either way
+    // the page names the key it holds (its public id).
     const parts = await recoveryParts(newRecoveryKey());
-    const wrap = to === 'on' ? { ...(await wrapWithPassword(key, PASS, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth } : {};
+    const wrap = to === 'on' ? { keyId: await keyId(key), ...(await wrapWithPassword(key, PASS, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth } : { keyId: await keyId(key) };
     const start = await auth('vault', { state: to === 'on' ? 'migrating-on' : 'migrating-off', password: PASS, ...wrap });
     assert.equal(start.status, 200, JSON.stringify(start));
     tabs[0].store.state = to === 'on' ? 'migrating-on' : 'migrating-off';

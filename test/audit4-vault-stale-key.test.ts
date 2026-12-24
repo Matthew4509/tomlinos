@@ -230,12 +230,17 @@ test('an account encrypted before key ids were kept (none stored) keeps working 
   const { name, password } = await newPerson();
   const raw = device();
   await raw.signIn(name, password);
-  // Turned on as an older page did: no key id sent.
+  // Turned on before key ids were kept: today a turn-on must name its key, so the id is taken out of the users file
+  // afterwards, as a record from then has none.
   const k = await newFileKey();
   const parts = await recoveryParts(newRecoveryKey());
-  const body = { password, code: '', ...(await wrapWithPassword(k, password, 100_000)), wrapRk: await wrapWithRecovery(k, parts.kek), rkAuth: parts.auth };
+  const body = { password, code: '', ...(await wrapWithPassword(k, password, 100_000)), wrapRk: await wrapWithRecovery(k, parts.kek), rkAuth: parts.auth, keyId: await keyId(k) };
   await raw.run(() => raw.api.vault('migrating-on', body));
   await raw.run(() => raw.api.vault('on'));
+  const file = join(data, 'accounts', 'users.json');
+  const users = JSON.parse(readFileSync(file, 'utf8'));
+  delete users[raw.user.id].vault.keyId;
+  writeFileSync(file, JSON.stringify(users));
   const status = await raw.run(() => raw.api.status());
   assert.equal(status.vaultKeys?.keyId ?? null, null, 'no key id is stored for it');
   // A page of today signs in: it opens the files and saves (sending its key id), and the server takes it.

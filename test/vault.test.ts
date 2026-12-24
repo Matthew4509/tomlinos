@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  isSealed, newFileKey, newRecoveryKey, recoveryParts, seal, unseal, unwrapWithPassword, unwrapWithRecovery, wrapWithPassword, wrapWithRecovery,
+  isSealed, keyId, newFileKey, newRecoveryKey, recoveryParts, seal, unseal, unwrapWithPassword, unwrapWithRecovery, wrapWithPassword, wrapWithRecovery,
 } from '../src/auth/vault.ts';
 import { PHP, portFree } from './php-bin.ts';
 import { FileSystem } from '../src/fs/fs.ts';
@@ -24,7 +24,10 @@ const ROUNDS = 100_000; // the lowest the server takes: keeps the test quick; th
 
 class Client {
   cookie = '';
+  /** The public id of the file key this "page" holds: named, as the real page does, when it starts a move or seals. */
+  storeKey = '';
   async call(op: string, body?: unknown, solve = true): Promise<{ status: number; json: any }> {
+    if (op === 'vault' && this.storeKey && body && typeof body === 'object' && !('keyId' in body)) body = { ...body, keyId: this.storeKey };
     const res = await fetch(`${BASE}/api/auth.php?op=${op}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json', ...(this.cookie ? { Cookie: this.cookie } : {}) },
@@ -38,7 +41,10 @@ class Client {
       const c = await this.call('captcha');
       return this.call(op, { ...(body as object), captchaId: c.json.id, captcha: c.json.answer }, false);
     }
-    return { status: res.status, json: await res.json().catch(() => null) };
+    const json = await res.json().catch(() => null);
+    const named = body && typeof body === 'object' ? (body as { keyId?: unknown }).keyId : undefined;
+    if ((op === 'vault' || op === 'vault-rewrap') && res.status === 200 && typeof named === 'string') this.storeKey = named;
+    return { status: res.status, json };
   }
   async keys(): Promise<{ status: number; json: any }> {
     const res = await fetch(`${BASE}/api/store.php?op=keys`, { headers: { 'X-Desktop-Store': '1', Cookie: this.cookie } });
@@ -57,7 +63,7 @@ class Client {
     const body = new Uint8Array(head.length + bytes.length);
     body.set(head);
     body.set(bytes, head.length);
-    const res = await fetch(`${BASE}/api/store.php?op=commit`, { method: 'POST', headers: { 'X-Desktop-Store': '1', Cookie: this.cookie }, body });
+    const res = await fetch(`${BASE}/api/store.php?op=commit`, { method: 'POST', headers: { 'X-Desktop-Store': '1', Cookie: this.cookie, ...(this.storeKey ? { 'X-Store-Key': this.storeKey } : {}) }, body });
     await res.arrayBuffer();
     return res.status;
   }
@@ -157,7 +163,7 @@ test('encryption: turning on needs the password and a new recovery key; states o
   fileKey = await newFileKey();
   recovery = newRecoveryKey();
   const parts = await recoveryParts(recovery);
-  const body = { state: 'migrating-on', ...(await wrapWithPassword(fileKey, pw, ROUNDS)), wrapRk: await wrapWithRecovery(fileKey, parts.kek), rkAuth: parts.auth };
+  const body = { state: 'migrating-on', keyId: await keyId(fileKey), ...(await wrapWithPassword(fileKey, pw, ROUNDS)), wrapRk: await wrapWithRecovery(fileKey, parts.kek), rkAuth: parts.auth };
   assert.equal((await owner.call('vault', { ...body, password: 'wrong' })).status, 403);
   assert.equal((await owner.call('vault', { ...body, password: pw, iter: 10 })).status, 400, 'too few rounds refused');
   assert.equal((await owner.call('vault', { state: 'on' })).status, 409, 'cannot jump to on');
@@ -195,7 +201,7 @@ test('a locked screen says the files are encrypted but hands out no wrapped key;
 test('a password change must carry the file key wrapped for the new password', async () => {
   assert.equal((await owner.call('password', { password: pw, next: 'harbour-kettle-maple-7' })).status, 400, 'no wrap: refused, nothing changed');
   const next = 'harbour-kettle-maple-7';
-  const r = await owner.call('password', { password: pw, next, ...(await wrapWithPassword(fileKey, next, ROUNDS)) });
+  const r = await owner.call('password', { password: pw, next, keyId: await keyId(fileKey), ...(await wrapWithPassword(fileKey, next, ROUNDS)) });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   pw = next;
   const keys = (await owner.call('status')).json.vaultKeys;
@@ -208,7 +214,7 @@ test('after the owner resets someone\'s password, their files are marked for re-
   assert.equal((await jo.call('login', { name: 'jo', password: 'harbour-kettle-19' })).status, 200);
   const joKey = await newFileKey();
   const joRecovery = await recoveryParts(newRecoveryKey());
-  const joOn = await jo.call('vault', { state: 'migrating-on', password: 'harbour-kettle-19', ...(await wrapWithPassword(joKey, 'harbour-kettle-19', ROUNDS)), wrapRk: await wrapWithRecovery(joKey, joRecovery.kek), rkAuth: joRecovery.auth });
+  const joOn = await jo.call('vault', { state: 'migrating-on', password: 'harbour-kettle-19', keyId: await keyId(joKey), ...(await wrapWithPassword(joKey, 'harbour-kettle-19', ROUNDS)), wrapRk: await wrapWithRecovery(joKey, joRecovery.kek), rkAuth: joRecovery.auth });
   assert.equal(joOn.status, 200, JSON.stringify(joOn.json));
   await jo.call('vault', { state: 'on' });
   const joId = (await jo.call('status')).json.user.id;
@@ -220,9 +226,9 @@ test('after the owner resets someone\'s password, their files are marked for re-
   await assert.rejects(unwrapWithPassword(stale, 'owner-set-password-3'), 'the new password cannot open the old wrap');
   // Jo types the recovery key: the page opens the file key and wraps it for the new password.
   const opened = await unwrapWithRecovery(stale.wrapRk, joRecovery.kek, true);
-  const wrongProof = await jo.call('vault-rewrap', { rkAuth: (await recoveryParts(newRecoveryKey())).auth, ...(await wrapWithPassword(opened, 'owner-set-password-3', ROUNDS)) });
+  const wrongProof = await jo.call('vault-rewrap', { rkAuth: (await recoveryParts(newRecoveryKey())).auth, keyId: await keyId(opened), ...(await wrapWithPassword(opened, 'owner-set-password-3', ROUNDS)) });
   assert.equal(wrongProof.status, 403);
-  const re = await jo.call('vault-rewrap', { rkAuth: joRecovery.auth, ...(await wrapWithPassword(opened, 'owner-set-password-3', ROUNDS)) });
+  const re = await jo.call('vault-rewrap', { rkAuth: joRecovery.auth, keyId: await keyId(opened), ...(await wrapWithPassword(opened, 'owner-set-password-3', ROUNDS)) });
   assert.equal(re.status, 200, JSON.stringify(re.json));
   assert.equal(re.json.vaultKeys.stale, false);
   await unwrapWithPassword(re.json.vaultKeys, 'owner-set-password-3');
@@ -235,7 +241,7 @@ test('forgot password with encryption on: the recovery key reopens the files und
   assert.equal(started.status, 200, JSON.stringify(started.json));
   const opened = await unwrapWithRecovery(started.json.vaultKeys.wrapRk, parts.kek, true);
   assert.equal((await c.call('recover-finish', { password: 'another-new-one-44' })).status, 400, 'no wrap: refused');
-  const done = await c.call('recover-finish', { password: 'another-new-one-44', ...(await wrapWithPassword(opened, 'another-new-one-44', ROUNDS)) });
+  const done = await c.call('recover-finish', { password: 'another-new-one-44', keyId: await keyId(opened), ...(await wrapWithPassword(opened, 'another-new-one-44', ROUNDS)) });
   assert.equal(done.status, 200, JSON.stringify(done.json));
   const k = await unwrapWithPassword(done.json.vaultKeys, 'another-new-one-44');
   const rec = await fetch(`${BASE}/api/store.php?key=/`, { headers: { 'X-Desktop-Store': '1', Cookie: c.cookie } });
@@ -257,13 +263,16 @@ test('turning encryption off moves back in order; starting again sets the locked
   // Jo lost everything: start again.
   const jo = new Client();
   await jo.call('login', { name: 'jo', password: 'owner-set-password-3' });
-  const joId = (await jo.call('status')).json.user.id;
+  const joStatus = (await jo.call('status')).json;
+  const joId = joStatus.user.id;
+  // The page names the key it was shown the locked files of (its public id), as My account does.
+  jo.storeKey = joStatus.vaultKeys.keyId;
   // Jo's encryption is on, so only a sealed record is taken (the server cannot open it, only see that it is sealed).
   assert.equal(await jo.put('/', new Uint8Array([1, 2, 3])), 409, 'nothing plain is taken while encryption is on');
   assert.equal(await jo.put('/', await seal(await newFileKey(), '/', new Uint8Array([1, 2, 3]))), 200);
   assert.equal((await jo.call('vault-abandon', { confirm: 'yes' })).status, 400);
   assert.equal((await jo.call('vault-abandon', { confirm: 'start again' })).status, 403, 'the password is needed');
-  const fresh = await jo.call('vault-abandon', { confirm: 'start again', password: 'owner-set-password-3' });
+  const fresh = await jo.call('vault-abandon', { confirm: 'start again', password: 'owner-set-password-3', keyId: jo.storeKey });
   assert.equal(fresh.status, 200, JSON.stringify(fresh.json));
   assert.equal(fresh.json.user.vault, 'off');
   const store = join(data, 'users', joId);
@@ -278,7 +287,7 @@ test('the server tool resets a password and marks encrypted files for the recove
   await jo.call('login', { name: 'jo', password: 'owner-set-password-3' });
   const k = await newFileKey();
   const r = await recoveryParts(newRecoveryKey());
-  const on = await jo.call('vault', { state: 'migrating-on', password: 'owner-set-password-3', ...(await wrapWithPassword(k, 'owner-set-password-3', ROUNDS)), wrapRk: await wrapWithRecovery(k, r.kek), rkAuth: r.auth });
+  const on = await jo.call('vault', { state: 'migrating-on', password: 'owner-set-password-3', keyId: await keyId(k), ...(await wrapWithPassword(k, 'owner-set-password-3', ROUNDS)), wrapRk: await wrapWithRecovery(k, r.kek), rkAuth: r.auth });
   assert.equal(on.status, 200, JSON.stringify(on.json));
   const out = spawnSync(PHP, ['server/tools/reset-password.php', 'jo'], { env: { ...process.env, DESKTOP_DATA_DIR: data }, encoding: 'utf8' });
   assert.equal(out.status, 0, out.stderr);
@@ -299,7 +308,7 @@ test('after an owner reset, the new password alone cannot start decryption, chan
   assert.equal((await kim.call('login', { name: 'kim', password: 'copper-meadow-33' })).status, 200);
   const kimKey = await newFileKey();
   const kimRecovery = await recoveryParts(newRecoveryKey());
-  const on = await kim.call('vault', { state: 'migrating-on', password: 'copper-meadow-33', ...(await wrapWithPassword(kimKey, 'copper-meadow-33', ROUNDS)), wrapRk: await wrapWithRecovery(kimKey, kimRecovery.kek), rkAuth: kimRecovery.auth });
+  const on = await kim.call('vault', { state: 'migrating-on', password: 'copper-meadow-33', keyId: await keyId(kimKey), ...(await wrapWithPassword(kimKey, 'copper-meadow-33', ROUNDS)), wrapRk: await wrapWithRecovery(kimKey, kimRecovery.kek), rkAuth: kimRecovery.auth });
   assert.equal(on.status, 200, JSON.stringify(on.json));
   assert.equal(await kim.put('/', await seal(kimKey, '/', new TextEncoder().encode('[]'))), 200);
   assert.equal((await kim.call('vault', { state: 'on' })).status, 200);
@@ -313,7 +322,7 @@ test('after an owner reset, the new password alone cannot start decryption, chan
   const off = await taken.call('vault', { state: 'migrating-off', password: 'owner-chose-this-9' });
   assert.equal(off.status, 409, `decryption started with the reset password alone: ${off.status} ${JSON.stringify(off.json)}`);
   const otherKey = await newFileKey();
-  const swap = await taken.call('password', { password: 'owner-chose-this-9', next: 'and-then-this-one-10', ...(await wrapWithPassword(otherKey, 'and-then-this-one-10', ROUNDS)) });
+  const swap = await taken.call('password', { password: 'owner-chose-this-9', next: 'and-then-this-one-10', keyId: await keyId(otherKey), ...(await wrapWithPassword(otherKey, 'and-then-this-one-10', ROUNDS)) });
   assert.equal(swap.status, 409, `the wrapped key was replaced with the reset password alone: ${swap.status} ${JSON.stringify(swap.json)}`);
   assert.equal((await taken.call('status')).json.vaultKeys.wrapPw, stale.wrapPw, 'the wrap is as it was');
   const rk = await taken.call('recovery-key', { password: 'owner-chose-this-9', rkAuth: (await recoveryParts(newRecoveryKey())).auth, wrapRk: await wrapWithRecovery(otherKey, (await recoveryParts(newRecoveryKey())).kek) });
@@ -321,7 +330,7 @@ test('after an owner reset, the new password alone cannot start decryption, chan
 
   // Kim, with the recovery key, re-opens the files; after that the new password works everywhere, decryption included.
   const opened = await unwrapWithRecovery(stale.wrapRk, kimRecovery.kek, true);
-  const re = await taken.call('vault-rewrap', { rkAuth: kimRecovery.auth, ...(await wrapWithPassword(opened, 'owner-chose-this-9', ROUNDS)) });
+  const re = await taken.call('vault-rewrap', { rkAuth: kimRecovery.auth, keyId: await keyId(opened), ...(await wrapWithPassword(opened, 'owner-chose-this-9', ROUNDS)) });
   assert.equal(re.status, 200, JSON.stringify(re.json));
   assert.equal(re.json.vaultKeys.stale, false);
   const now = await taken.call('vault', { state: 'migrating-off', password: 'owner-chose-this-9' });
@@ -373,7 +382,7 @@ test('a page that missed encryption being turned on cannot leave a plain file be
     // Tab A turns encryption on and starts converting; tab B has not heard.
     const key = await newFileKey();
     const parts = await recoveryParts(newRecoveryKey());
-    const on = await sam.call('vault', { state: 'migrating-on', password: SAM_PW, ...(await wrapWithPassword(key, SAM_PW, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth });
+    const on = await sam.call('vault', { state: 'migrating-on', password: SAM_PW, keyId: await keyId(key), ...(await wrapWithPassword(key, SAM_PW, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth });
     assert.equal(on.status, 200, JSON.stringify(on.json));
     a.store.state = 'migrating-on';
     a.store.fileKey = key;
@@ -459,7 +468,7 @@ test('turning off: a plain file that starts with the seal marker does not block 
     const p = page();
     const key = await newFileKey();
     const parts = await recoveryParts(newRecoveryKey());
-    assert.equal((await sam.call('vault', { state: 'migrating-on', password: SAM_PW, ...(await wrapWithPassword(key, SAM_PW, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth })).status, 200);
+    assert.equal((await sam.call('vault', { state: 'migrating-on', password: SAM_PW, keyId: await keyId(key), ...(await wrapWithPassword(key, SAM_PW, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth })).status, 200);
     p.store.state = 'migrating-on';
     p.store.fileKey = key;
     await p.store.migrate(() => undefined);
@@ -498,7 +507,7 @@ test('turning off: only a file this page itself opened counts as plain, so a pag
     const p = page();
     const key = await newFileKey();
     const parts = await recoveryParts(newRecoveryKey());
-    assert.equal((await sam.call('vault', { state: 'migrating-on', password: SAM_PW, ...(await wrapWithPassword(key, SAM_PW, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth })).status, 200);
+    assert.equal((await sam.call('vault', { state: 'migrating-on', password: SAM_PW, keyId: await keyId(key), ...(await wrapWithPassword(key, SAM_PW, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth })).status, 200);
     p.store.state = 'migrating-on';
     p.store.fileKey = key;
     await p.store.migrate(() => undefined);

@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname } from 'node:path';
 import { join } from 'node:path';
 import {
-  PBKDF2_ROUNDS, fromB64, isSealed, newFileKey, newRecoveryKey, recoveryParts, seal, unwrapWithPassword, unwrapWithRecovery, wrapWithPassword, wrapWithRecovery,
+  PBKDF2_ROUNDS, fromB64, isSealed, keyId, newFileKey, newRecoveryKey, recoveryParts, seal, unwrapWithPassword, unwrapWithRecovery, wrapWithPassword, wrapWithRecovery,
 } from '../src/auth/vault.ts';
 import { base32Decode } from '../src/core/totp.ts';
 import { FileSystem } from '../src/fs/fs.ts';
@@ -81,7 +81,7 @@ const sam = new Client('sam', 'quarry-bramble-61');
 async function encryptionOn(who: Client): Promise<void> {
   const key = await newFileKey();
   const parts = await recoveryParts(newRecoveryKey());
-  const on = await who.call('vault', { state: 'migrating-on', password: who.pw, ...(await wrapWithPassword(key, who.pw, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth });
+  const on = await who.call('vault', { state: 'migrating-on', password: who.pw, keyId: await keyId(key), ...(await wrapWithPassword(key, who.pw, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth });
   assert.equal(on.status, 200, JSON.stringify(on.json));
   assert.equal((await who.call('vault', { state: 'on' })).status, 200);
   who.key = await unwrapWithPassword((await who.call('status')).json.vaultKeys, who.pw);
@@ -255,7 +255,8 @@ test('H3.4 with encryption on, no file\'s words, no file or folder name, and no 
 test('H3.7 after a password change the files still open, the new password opens the wrap, and the old one no longer does', { skip: noPhp }, async () => {
   const old = alex.pw;
   const next = 'harbour-kettle-maple-7';
-  const r = await alex.call('password', { password: old, next, ...(await wrapWithPassword((await unwrapWithPassword((await alex.call('status')).json.vaultKeys, old, true)), next, ROUNDS)) });
+  const held = await unwrapWithPassword((await alex.call('status')).json.vaultKeys, old, true);
+  const r = await alex.call('password', { password: old, next, keyId: await keyId(held), ...(await wrapWithPassword(held, next, ROUNDS)) });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   alex.pw = next;
   const keys = (await alex.call('status')).json.vaultKeys;
@@ -322,7 +323,7 @@ test('H3.5 turning encryption on, cut off at three points (the tab closed twice,
   }
   const key = await newFileKey();
   const parts = await recoveryParts(newRecoveryKey());
-  const on = await kim.call('vault', { state: 'migrating-on', password: kim.pw, ...(await wrapWithPassword(key, kim.pw, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth });
+  const on = await kim.call('vault', { state: 'migrating-on', password: kim.pw, keyId: await keyId(key), ...(await wrapWithPassword(key, kim.pw, ROUNDS)), wrapRk: await wrapWithRecovery(key, parts.kek), rkAuth: parts.auth });
   assert.equal(on.status, 200, JSON.stringify(on.json));
   const total = countRecords(kim);
   // Cut 1 and 2: the tab closes (its work stops) after 10%, then after 60%. Cut 3: the server dies part-way.
