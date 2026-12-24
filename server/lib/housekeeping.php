@@ -154,15 +154,23 @@ function housekeeping_prune_logs(string $dir, int $now): int
     return housekeeping_delete($dir, housekeeping_logs_to_delete(housekeeping_names($dir), $now));
 }
 
-/** AI cost files past their keeping time, judged by the month in the name (not the file's date). */
+/** AI cost files past their keeping time, judged by the month in the name against this month (see below), not by the file's date. */
 function housekeeping_prune_costs(string $dir, int $now): int
 {
-    $thisMonth = (int) gmdate('Y', $now) * 12 + (int) gmdate('n', $now) - 1;
-    $gone = [];
+    $files = [];
+    $newest = 0;
     foreach (housekeeping_names($dir) as $name) {
-        if (!preg_match('/^[A-Za-z0-9_-]+-cost-(\d{4})-(0[1-9]|1[0-2])\.(json|log)$/', $name, $m)) {
-            continue;
+        if (preg_match('/^[A-Za-z0-9_-]+-cost-(\d{4})-(0[1-9]|1[0-2])\.(json|log)$/', $name, $m)) {
+            $files[$name] = $m;
+            $newest = max($newest, (int) @filemtime($dir . '/' . $name));
         }
+    }
+    // "This month" is never later than the newest write to these files: on a day the server's clock runs months fast,
+    // this month's day logs (all that can rebuild a damaged book) and books are not taken for old ones.
+    $at = $newest > 0 ? min($now, $newest) : $now;
+    $thisMonth = (int) gmdate('Y', $at) * 12 + (int) gmdate('n', $at) - 1;
+    $gone = [];
+    foreach ($files as $name => $m) {
         $age = $thisMonth - ((int) $m[1] * 12 + (int) $m[2] - 1);
         if ($age >= ($m[3] === 'log' ? HOUSEKEEPING_DAY_LOG_MONTHS : HOUSEKEEPING_BOOK_MONTHS)) {
             $gone[] = $name;
