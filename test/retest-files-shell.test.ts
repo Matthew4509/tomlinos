@@ -14,7 +14,7 @@ import { RecycleBin } from '../src/shell/trash.ts';
 import { FileActions } from '../src/shell/actions.ts';
 import { Session, SESSION_PATH } from '../src/shell/session.ts';
 import { dueReminders } from '../src/shell/reminders.ts';
-import { readInstalled, writeInstalled } from '../src/shell/installed.ts';
+import { changeInstalled, readInstalled } from '../src/shell/installed.ts';
 import { matchesAll, searchWords, snippetOf } from '../src/shell/search.ts';
 import { addToDesktop } from '../src/shell/appshortcut.ts';
 import { planUpload } from '../src/shell/transfer.ts';
@@ -222,17 +222,8 @@ test('two tabs adding different store apps keep both', async () => {
   const store = new MemoryStore();
   const a = new FileSystem(store);
   const b = new FileSystem(store);
-  const ra = await readInstalled(a, true);
-  const rb = await readInstalled(b, true);
-  await writeInstalled(a, [...ra, 'foo']);
-  let second: unknown = null;
-  try {
-    await writeInstalled(b, [...rb, 'bar']);
-  } catch (error) {
-    second = error;
-  }
-  const now = await readInstalled(a);
-  assert.ok(now.includes('foo') || second !== null, `foo was lost silently: ${JSON.stringify(now)}`);
+  await Promise.all([changeInstalled(a, ids => void ids.add('foo')), changeInstalled(b, ids => void ids.add('bar'))]);
+  assert.deepEqual((await readInstalled(a)).sort(), ['bar', 'foo']);
 });
 
 // ---- Reminders --------------------------------------------------------------------------------------------------------

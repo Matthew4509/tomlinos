@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FileSystem } from '../src/fs/fs.ts';
 import { MemoryStore } from '../src/store/memory-store.ts';
-import { cleanInstalled, INSTALLED_PATH, isStoreId, readInstalled, writeInstalled } from '../src/shell/installed.ts';
+import { changeInstalled, cleanInstalled, INSTALLED_PATH, isStoreId, readInstalled } from '../src/shell/installed.ts';
 import { NO_PREFS, readPrefs, writePrefs } from '../src/apps/assistant/prefs.ts';
 import { Session, SESSION_PATH } from '../src/shell/session.ts';
 import { StoreError, type Store } from '../src/store/store.ts';
@@ -25,12 +25,12 @@ test('only possible store app names are kept, once each; anything else in the fi
 test('the list is written to and read back from the person\'s files; a missing or damaged file means none', async () => {
   const fs = new FileSystem(new MemoryStore());
   assert.deepEqual(await readInstalled(fs), []);
-  await writeInstalled(fs, ['officeprinter', 'no-good']);
+  await changeInstalled(fs, ids => void ids.add('officeprinter').add('no-good'));
   assert.deepEqual(JSON.parse(await fs.readText(INSTALLED_PATH)), { installed: ['officeprinter'] });
   assert.deepEqual(await readInstalled(fs), ['officeprinter']);
   await fs.writeText(INSTALLED_PATH, '{not json', { hidden: true });
   assert.deepEqual(await readInstalled(fs), []);
-  await writeInstalled(fs, []);
+  await changeInstalled(fs, ids => ids.clear());
   assert.deepEqual(await readInstalled(fs), []);
 });
 
@@ -46,7 +46,7 @@ function flaky(): { fs: FileSystem; down: () => void } {
 
 test('reading strictly (before a change) throws when the list is there but cannot be read; for showing it reads as none', async () => {
   const { fs, down } = flaky();
-  await writeInstalled(fs, ['officeprinter', 'chess2']);
+  await changeInstalled(fs, ids => void ids.add('officeprinter').add('chess2'));
   down();
   assert.deepEqual(await readInstalled(fs), [], 'shown as none for now');
   await assert.rejects(readInstalled(fs, true), StoreError);
