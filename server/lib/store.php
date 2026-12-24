@@ -26,6 +26,9 @@ const STORE_OP_CHECK = 3;
 // Far above any real change (a folder copy of thousands of files), far below a flood of empty records meant to use up
 // the disk's file slots, which the byte quota alone would not stop.
 const STORE_MAX_OPS = 10000;
+// A commit body that is not in the store's form, or stops part-way through a change: said as that (it is not always cut
+// short; JSON or text sent here is not the form at all). The page shows it after "could not read: ".
+const STORE_NOT_A_COMMIT = 'the change is not in the form the store expects';
 
 final class StoreConflict extends RuntimeException
 {
@@ -206,7 +209,8 @@ function store_reading(string $dataDir, callable $fn, bool $finish = true): mixe
     }
     $lock = @fopen($dataDir . '/.lock', 'c');
     if ($lock === false || !flock($lock, LOCK_SH)) {
-        throw new RuntimeException('the store lock cannot be taken');
+        // Held open by another program for a moment (a virus scanner, a backup): "try again", not a fault.
+        throw new StoreUnreadable('the store lock is held by another program just now');
     }
     try {
         // $finish false: look only (tools/store-check.php without --repair changes nothing, a cut-off commit included).
@@ -235,9 +239,10 @@ function store_locked(string $dataDir, callable $fn, ?array &$recovered = null):
     if (!is_dir($dataDir) && !@mkdir($dataDir, 0700, true) && !is_dir($dataDir)) {
         throw new RuntimeException('the data folder cannot be created');
     }
-    $lock = fopen($dataDir . '/.lock', 'c');
+    $lock = @fopen($dataDir . '/.lock', 'c');
     if ($lock === false || !flock($lock, LOCK_EX)) {
-        throw new RuntimeException('the store lock cannot be taken');
+        // Held open by another program for a moment (a virus scanner, a backup): "try again", not a fault.
+        throw new StoreUnreadable('the store lock is held by another program just now');
     }
     try {
         $recovered = store_apply_journal($dataDir);
@@ -340,7 +345,8 @@ function store_parse_commit(string $body): array
     $len = strlen($body);
     $take = static function (int $n) use ($body, $len, &$at): string {
         if ($n < 0 || $at + $n > $len) {
-            throw new InvalidArgumentException('commit body is cut short');
+            // A body that stops part-way through a change (or is not this form at all, read as if it were).
+            throw new InvalidArgumentException(STORE_NOT_A_COMMIT);
         }
         $chunk = substr($body, $at, $n);
         $at += $n;
@@ -349,6 +355,10 @@ function store_parse_commit(string $body): array
     };
     while ($at < $len) {
         $op = ord($take(1));
+        // Said before the rest is read: JSON or text sent here starts with a byte that is no operation.
+        if ($op !== STORE_OP_PUT && $op !== STORE_OP_DEL && $op !== STORE_OP_CHECK) {
+            throw new InvalidArgumentException(STORE_NOT_A_COMMIT);
+        }
         $key = $take(unpack('v', $take(2))[1]);
         $expect = $take(ord($take(1)));
         if (!store_valid_key($key)) {
@@ -357,13 +367,7 @@ function store_parse_commit(string $body): array
         if ($expect !== '*' && $expect !== '' && !preg_match('/^[0-9a-f]{32}$/', $expect)) {
             throw new InvalidArgumentException('commit carries a malformed version');
         }
-        if ($op === STORE_OP_PUT) {
-            $data = $take(unpack('V', $take(4))[1]);
-        } elseif ($op === STORE_OP_DEL || $op === STORE_OP_CHECK) {
-            $data = '';
-        } else {
-            throw new InvalidArgumentException('commit has an unknown operation');
-        }
+        $data = $op === STORE_OP_PUT ? $take(unpack('V', $take(4))[1]) : '';
         $ops[] = ['op' => $op, 'key' => $key, 'expect' => $expect, 'data' => $data];
         if (count($ops) > STORE_MAX_OPS) {
             throw new InvalidArgumentException('it changes more than ' . number_format(STORE_MAX_OPS) . ' files at once; do it in smaller parts, a few folders at a time');
