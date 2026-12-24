@@ -19,6 +19,12 @@ const MAIL_PORTS = [143, 993, 465, 587, 25, 2525];
 const MAIL_MAX_MESSAGE = 25 * 1024 * 1024;
 /** Seconds to wait for the answer to a whole message (SMTP's final dot, IMAP's APPEND): RFC 5321 4.5.3.2.6 allows 10 minutes. */
 const MAIL_FINAL_WAIT = 600;
+/** Seconds one read or write may wait with nothing moving before the server is taken as stalled. */
+const MAIL_READ_WAIT = 15;
+/** Seconds a conversation may go on with nothing sent or received; each time data moves, the wait starts again. */
+const MAIL_IDLE = 25;
+/** Seconds a conversation may go on at most while data keeps moving (a big message on a slow link): 10 minutes. */
+const MAIL_LONGEST = 600;
 /** MailError code: the message reached the sending server, but whether it took it is not known. */
 const MAIL_MAYBE_SENT = 2;
 
@@ -88,19 +94,29 @@ function mail_resolve(string $host, int $port, string $security): array
     throw new MailError("“{$host}” points inside the server's own network, so this desktop will not connect to it. (An owner running their own mail server lists it in mail_allow_hosts.)");
 }
 
-/** A line-based connection with TLS, a deadline, and a cap on what is read. */
+/**
+ * A line-based connection with TLS, deadlines, and a cap on what is read. The deadline moves on each time data moves,
+ * so a slow server that keeps sending (a big message on a slow link) is not cut off, and one that stops is; past
+ * $longest seconds in all it is stopped even while data still trickles.
+ */
 final class MailLine
 {
     /** @var resource */
     private $s;
     private string $host;
+    private int $idle;
     private int $deadline;
+    private int $end;
+    private int $longest;
 
-    public function __construct(string $host, int $port, string $security, int $seconds = 25)
+    public function __construct(string $host, int $port, string $security, int $seconds = MAIL_IDLE, int $longest = MAIL_LONGEST)
     {
         [$ip] = mail_resolve($host, $port, $security);
         $this->host = $host;
+        $this->idle = $seconds;
+        $this->longest = $longest;
         $this->deadline = time() + $seconds;
+        $this->end = time() + $longest;
         if (!extension_loaded('openssl') && $security !== 'none') {
             throw new MailError('This server\'s PHP has no secure-connection support (the openssl extension is off). The owner can switch it on in the host\'s PHP settings.');
         }
@@ -112,8 +128,24 @@ final class MailLine
                 ? "The mail server “{$host}” did not show a valid certificate, so the connection was stopped (your password was not sent)."
                 : "The mail server “{$host}” did not answer on port $port. Check the server name, the port and the security setting.");
         }
-        stream_set_timeout($s, 15);
+        stream_set_timeout($s, MAIL_READ_WAIT);
         $this->s = $s;
+    }
+
+    /** Data moved: the wait starts again (never past the longest the conversation may take), and so does PHP's own
+     *  time limit for the request, when it has one. */
+    private function moved(): void
+    {
+        $this->deadline = max($this->deadline, min($this->end, time() + $this->idle));
+        if ((int) ini_get('max_execution_time') > 0) {
+            @set_time_limit($this->idle + 60);
+        }
+    }
+
+    /** Why a read or write that moved nothing failed: the server went quiet, or the connection dropped. */
+    private function stalled(string $quiet): MailError
+    {
+        return new MailError(is_resource($this->s) && stream_get_meta_data($this->s)['timed_out'] ? $quiet : 'The connection to the mail server dropped.');
     }
 
     public function startTls(): void
@@ -129,9 +161,10 @@ final class MailLine
         for ($done = 0; $done < strlen($data);) {
             $n = @fwrite($this->s, substr($data, $done, 65536));
             if ($n === false || $n === 0) {
-                throw new MailError('The connection to the mail server dropped.');
+                throw $this->stalled('The mail server stopped taking what was sent (nothing moved for ' . MAIL_READ_WAIT . ' seconds), so the desktop stopped. Try again; the server or the link to it may be very slow just now.');
             }
             $done += $n;
+            $this->moved();
         }
     }
 
@@ -140,8 +173,9 @@ final class MailLine
         $this->check();
         $line = fgets($this->s, $max);
         if ($line === false) {
-            throw new MailError(stream_get_meta_data($this->s)['timed_out'] ? 'The mail server took too long to answer.' : 'The connection to the mail server dropped.');
+            throw $this->stalled('The mail server took too long to answer.');
         }
+        $this->moved();
 
         return $line;
     }
@@ -156,9 +190,10 @@ final class MailLine
             $this->check();
             $chunk = fread($this->s, min(65536, $n - strlen($out)));
             if ($chunk === false || $chunk === '') {
-                throw new MailError('The connection to the mail server dropped.');
+                throw $this->stalled('The mail server stopped sending part way through (nothing came for ' . MAIL_READ_WAIT . ' seconds), so the desktop stopped waiting. Try again; the server or the link to it may be very slow just now.');
             }
             $out .= $chunk;
+            $this->moved();
         }
 
         return $out;
@@ -174,18 +209,24 @@ final class MailLine
         @set_time_limit($seconds + 120);
         stream_set_timeout($this->s, $seconds);
         $this->deadline = max($this->deadline, time() + $seconds);
+        $this->end = max($this->end, time() + $seconds + $this->idle);
         try {
             return $fn();
         } finally {
             if (is_resource($this->s)) {
-                stream_set_timeout($this->s, 15);
+                stream_set_timeout($this->s, MAIL_READ_WAIT);
             }
-            $this->deadline = max($this->deadline, time() + 25);
+            $this->end = max($this->end, time() + $this->idle);
+            $this->deadline = max($this->deadline, time() + $this->idle);
         }
     }
 
     private function check(): void
     {
+        if (time() > $this->end) {
+            $minutes = intdiv($this->longest + 59, 60);
+            throw new MailError("The mail server is sending so slowly that this did not finish in $minutes minute" . ($minutes === 1 ? '' : 's') . ", so the desktop stopped. Try again later; a very big message may be easier to read on your provider's own mail page.");
+        }
         if (time() > $this->deadline) {
             throw new MailError('The mail server is taking too long. Try again; a very full folder may need a moment.');
         }

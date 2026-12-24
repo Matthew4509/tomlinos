@@ -120,9 +120,9 @@ test('MAI3-P0-1: a message the sending server accepted after a pause (it scans b
   }
 });
 
-test('MAI3-P1-1: a 3 MB message on a slow sending link is not given up as "took too long" (15-second read wait, 25-second limit on the whole conversation)', { todo: 'P1', skip: !hasPhp && 'no PHP', timeout: 120000 }, async () => {
-  // MailLine's deadline is 25 s from connecting, for the whole SMTP talk. 18 MB of attachments needs about 8 Mbit/s
-  // to fit; on a slower uplink every big send fails, and the message given talks about a full folder.
+test('MAI3-P1-1: a 3 MB message on a slow sending link is not given up as "took too long" (the wait starts again each time data moves)', { skip: !hasPhp && 'no PHP', timeout: 120000 }, async () => {
+  // MailLine's deadline was 25 s from connecting, for the whole SMTP talk: 18 MB of attachments needed about 8 Mbit/s
+  // to fit, and on a slower uplink every big send failed. Now it moves on while data moves (see audit4-l5-mail-deadline).
   const smtp = await smtpStandIn({ readRate: true });
   try {
     const r = String(await phpAsync(deliverPhp(3 * 1024 * 1024), ENV));
