@@ -320,6 +320,10 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       : why === 'lost' ? 'Disconnected: the AI stopped part-way.'
         : why === 'idle' ? `Disconnected after ${IDLE_MINUTES} minutes without a question, to free graphics memory. Your next message starts it again by itself.`
           : 'The built-in AI stopped. Press Connect to start it again.';
+  /** The note for a paid service once connected: what it costs, with the month's spending as last heard. */
+  const paidWords = (service: 'claude' | 'openrouter'): string => service === 'claude'
+    ? `Connected: ${agentName('claude')}, with your API key. What you send goes to Anthropic and is paid by your account (${money(claude!.spent)} of your ${money(claude!.cap)} limit used this month).`
+    : `Connected: ${agentName('openrouter')}, with your OpenRouter key. What you send goes to OpenRouter and the model's maker, paid from your credit (${money(openrouter!.spent)} of your ${money(openrouter!.cap)} limit used this month).`;
   const connectedWords = (id: string, already: boolean) =>
     `${already ? 'Already connected' : 'Connected'}: ${modelName(id)}, on this device. Nothing you type leaves it. It is small and can be wrong.`;
 
@@ -352,9 +356,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     if (chosen === 'claude' || chosen === 'openrouter') {
       if (chosen === 'claude' ? !claude?.hasKey : !(openrouter?.hasKey && openrouter.model)) return;
       connected = chosen;
-      setNote(chosen === 'claude'
-        ? `Connected: ${agentName('claude')}, with your API key. What you send goes to Anthropic and is paid by your account (${money(claude!.spent)} of your ${money(claude!.cap)} limit used this month).`
-        : `Connected: ${agentName('openrouter')}, with your OpenRouter key. What you send goes to OpenRouter and the model's maker, paid from your credit (${money(openrouter!.spent)} of your ${money(openrouter!.cap)} limit used this month).`);
+      setNote(paidWords(chosen));
       renderControls();
       renderThread();
       box.focus();
@@ -563,6 +565,15 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
           throw error;
         });
         answer = r.text;
+        // The month's spending after this answer: the note still showing the connected words follows it, so it does not
+        // say $0.00 after a paid answer.
+        const service = agent === 'claude' ? claude : openrouter;
+        if (service && typeof r.done?.spent === 'number') {
+          const shown = noteText.textContent === paidWords(agent);
+          service.spent = r.done.spent;
+          if (typeof r.done.cap === 'number') service.cap = r.done.cap;
+          if (shown && connected === agent) setNote(paidWords(agent));
+        }
         if (r.error) failed = r.error;
         // Cut at the length limit: said, so a part answer is not taken for a whole one (CH-P1-4).
         else if (r.done?.stop === 'max_tokens') setNote('The answer reached the length limit, so it ends part-way. Ask it to carry on, or ask for a shorter answer.');

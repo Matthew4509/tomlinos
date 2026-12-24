@@ -158,8 +158,13 @@ await step('Chat › Agents: the line under the answer says how long it took; Co
   await w.getByLabel('Message to the agent').press('Enter');
   const answer = w.locator('.agent-pane .chat-msg.agent').last();
   await answer.locator('.chat-text', { hasText: 'Stand-in Claude heard: Tell me about the ISS' }).waitFor({ timeout: 20000 });
+  // The words stream in: the answer is done once Stop has gone (the foot says "Writing..." until then).
+  await w.getByRole('button', { name: 'Stop' }).waitFor({ state: 'hidden', timeout: 20000 });
   const foot = await answer.locator('.agent-foot').innerText();
   ok(/^Answered in \d+ s$/.test(foot), 'foot: ' + foot);
+  // AI4-P2-2: the connected note follows the month's spending after a paid answer (it said $0.00 until reconnected).
+  const note = await w.locator('.agent-note').innerText();
+  ok(/Connected: Claude/.test(note) && /\(\$0\.0\d{3} of your \$1\.00 limit used this month\)/.test(note), 'note after a paid answer: ' + note);
   await answer.getByRole('button', { name: 'Copy' }).click();
   eq(await page.evaluate(() => navigator.clipboard.readText()), await answer.locator('.chat-text').innerText(), 'the answer is on the clipboard');
   await shot('aichat-answer');
