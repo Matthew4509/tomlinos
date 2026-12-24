@@ -214,7 +214,8 @@ echo json_encode(['steps' => $steps]);`);
     assert.match(stopped.steps.at(-1).error, /answered 404 .* no longer where it was published, so it cannot be saved\. Find AI models/);
     assert.doesNotMatch(stopped.steps.at(-1).error, /mirror/);
     const twice = await run(wrong.base);
-    assert.equal(twice.steps.filter((s: { changed?: boolean }) => s.changed).length, 1, 'the first miss is tried again');
+    // The plan changes twice: the small config file checked against its pin (noted, AI4-P2-4), and the first miss.
+    assert.equal(twice.steps.filter((s: { changed?: boolean }) => s.changed).length, 2, 'the first miss is tried again');
     assert.match(twice.steps.at(-1).error, /was not the pinned version .* Find AI models/, 'the second stops the save');
     assert.equal(wrongMode.ranges.filter(x => x.includes('params')).length, 4, 'fetched twice (two pieces each), no more');
   } finally {
