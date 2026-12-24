@@ -36,8 +36,9 @@ export function oddBytes(bytes: Uint8Array, text: string): CodeFile['odd'] {
 }
 
 /**
- * The file's bytes read as Light Code's text, or null when they are not text. UTF-8 first; failing that, a UTF-16 file
- * with its mark (Windows Notepad's "Unicode") or Western text from an older program, read as Light Notes reads them.
+ * The file's bytes read as Light Code's text, or null when they are not text. UTF-8 first (but UTF-16 with no mark, which
+ * also reads as UTF-8, as UTF-16); failing that, a UTF-16 file with its mark (Windows Notepad's "Unicode") or Western
+ * text from an older program, read as Light Notes reads them.
  */
 export function readCodeFile(bytes: Uint8Array): CodeFile | null {
   let raw: string;
@@ -46,6 +47,13 @@ export function readCodeFile(bytes: Uint8Array): CodeFile | null {
   try {
     raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     bom = hasBom(bytes);
+    // Windows "Unicode" (UTF-16) saved with no mark is valid UTF-8 full of NULs: read as UTF-16, as Light Notes reads it
+    // (and saved back the same way, with no mark), not as letters with a NUL between each.
+    const wide = !bom && hasControlBytes(raw) ? utf16WithoutMark(bytes) : null;
+    if (wide) {
+      raw = new TextDecoder(wide, { fatal: true, ignoreBOM: true }).decode(bytes);
+      encoding = wide;
+    }
   } catch {
     const file = decodeFile(bytes);
     if (!file) return null;

@@ -115,7 +115,7 @@ test('NOT3 guard: an invalid pattern is refused with a message, not thrown raw',
 function lightCodeRoundTrip(bytes: Uint8Array, refuseOdd = false): Uint8Array | null {
   const file = readCodeFile(bytes);
   if (!file || (refuseOdd && file.odd)) return null; // refused: "does not look like text", or Cancel
-  return codeFileBytes(file.text, file.eol, file.bom, savedEndings(file.text, file.eol, file.mixed));
+  return codeFileBytes(file.text, file.eol, file.bom, savedEndings(file.text, file.eol, file.mixed), file.encoding);
 }
 
 /** Light Notes' open -> Save with no edit, as editor.ts does it (launch, snapshot): a copy of the steps. */
@@ -142,7 +142,9 @@ test('NOT3-P0-4: Light Code does not open and save back damaged a file with NUL 
   // Windows "Unicode" text written without its mark (Notepad++ "UCS-2 LE without BOM", many tools' logs) is valid UTF-8
   // full of NULs, so Light Code opens it with no warning; Ctrl+S then drops every 0x0D byte.
   const bytes = Uint8Array.from(Buffer.from('hi\r\nyo\r\n', 'utf16le'));
-  assert.equal(readCodeFile(bytes)?.odd, 'utf-16', 'opened with no warning that it may not be text');
+  // Since audit 4 (NOT4-P2-1) it is read as UTF-16, as Light Notes reads it, so there is nothing to warn about.
+  assert.equal(readCodeFile(bytes)?.encoding, 'utf-16le', 'read as the UTF-16 it is');
+  assert.equal(readCodeFile(bytes)?.odd, null);
   const back = lightCodeRoundTrip(bytes);
   assert.ok(back === null || hex(back) === hex(bytes), `opened anyway and saved back as ${hex(back)} (was ${hex(bytes)})`);
   // A single NUL in a UTF-8 file is not asked about; binary that happens to be UTF-8 is.

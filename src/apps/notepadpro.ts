@@ -820,6 +820,8 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
 
   // ---- Find in files ----
   let searching: AbortController | null = null;
+  // One listener for the window's life stops whichever search is running when it closes (one per search piled up).
+  app.signal.addEventListener('abort', () => searching?.abort(), { once: true });
   const findOptions = (): FindOptions => ({ matchCase: fCase.checked, regex: fRegex.checked });
 
   function openFiles() {
@@ -835,7 +837,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     searching?.abort();
     const ctl = new AbortController();
     searching = ctl;
-    app.signal.addEventListener('abort', () => ctl.abort(), { once: true });
+    if (app.signal.aborted) ctl.abort();
     const query = fQuery.value;
     fList.replaceChildren();
     if (!query) {
