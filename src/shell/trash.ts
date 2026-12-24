@@ -14,6 +14,8 @@ const FALLBACK_FOLDER = '/Documents';
 const originPath = (slot: string) => `${TRASH_DIR}/${slot}.json`;
 /** How long an empty slot is left alone before it is tidied away: one may be filling in another tab or device. */
 const EMPTY_SLOT_GRACE = 10 * 60 * 1000;
+/** Slot folders read at once when the bin is listed: one after another is slow on a slow link, all at once too many. */
+const SLOT_READS_AT_ONCE = 4;
 
 export interface BinItem {
   /** The slot's folder name; identifies the item in every call below. */
@@ -202,9 +204,19 @@ export class RecycleBin {
       if (note.kind !== 'file' || !note.name.endsWith('.json')) continue;
       if (!slotNames.has(note.name.slice(0, -5)) && Date.now() - note.modified > EMPTY_SLOT_GRACE) void this.fs.remove([`${TRASH_DIR}/${note.name}`]).catch(() => {});
     }
+    // Each slot's folder is what is really in the bin: read a few at a time, then gone through one by one as before.
+    const insides: (Entry | undefined)[] = new Array(slots.length);
+    let next = 0;
+    const reader = async (): Promise<void> => {
+      while (next < slots.length) {
+        const i = next++;
+        insides[i] = (await this.fs.list(`${TRASH_DIR}/${slots[i].name}`, true))[0];
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(SLOT_READS_AT_ONCE, slots.length) }, reader));
     const items: BinItem[] = [];
-    for (const slot of slots) {
-      const inside = (await this.fs.list(`${TRASH_DIR}/${slot.name}`, true))[0];
+    for (const [at, slot] of slots.entries()) {
+      const inside = insides[at];
       if (!inside) {
         // An empty slot (a restore that moved its item out but could not tidy up) is removed when seen, so the count is
         // right. Not one being filled now, here or in another tab or device (a slot made in the last minutes): removing

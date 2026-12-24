@@ -95,3 +95,32 @@ test('RB-P1-5: a restore whose origin is unknown is not reported as "the origina
   // restoreFromBin (actions.ts) says "is not known" for these, and "is gone" only for a known folder that went.
   assert.equal(restored[0].unknown, true, 'the restore does not tell an unknown origin from a folder that is gone');
 });
+
+test('T-shell-15: listing the bin reads its slot folders a few at a time, not one after another, and lists every item', async () => {
+  const fs = new FileSystem(new MemoryStore());
+  const bin = new RecycleBin(fs);
+  await fs.ensureFolder('/Documents');
+  const paths: string[] = [];
+  for (let i = 0; i < 10; i++) {
+    await fs.writeText(`/Documents/note-${i}.txt`, `note ${i}`);
+    paths.push(`/Documents/note-${i}.txt`);
+  }
+  assert.deepEqual((await bin.put(paths)).failures, []);
+  const list = fs.list.bind(fs);
+  let now = 0;
+  let most = 0;
+  fs.list = async (path: string, withHidden?: boolean) => {
+    if (!path.startsWith(TRASH_DIR + '/')) return list(path, withHidden);
+    now++;
+    most = Math.max(most, now);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    try {
+      return await list(path, withHidden);
+    } finally {
+      now--;
+    }
+  };
+  const items = await bin.list();
+  assert.deepEqual(items.map(i => i.name).sort(), paths.map(p => p.slice('/Documents/'.length)).sort());
+  assert.equal(most, 4, 'four slot folders read at once');
+});
