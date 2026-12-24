@@ -171,7 +171,7 @@ export async function renderPage(
     if (!(error instanceof Stop) && !(error instanceof BudgetSpent)) throw error;
   }
   if (!run.abandoned) ctx.restore();
-  const text = run.text.join('').slice(0, 300_000);
+  const text = run.text.join('').slice(0, MAX_LETTERS);
   const boxes: number[] = [];
   for (let i = 0; i < run.boxes.length; i += 6) if (run.boxes[i] + run.boxes[i + 1] <= text.length) for (let k = 0; k < 6; k++) boxes.push(run.boxes[i + k]);
   return { text, note: run.note, boxes };
