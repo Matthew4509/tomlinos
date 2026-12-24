@@ -37,7 +37,7 @@ export const BUILT_IN_MODELS = [
 export const DEFAULT_MODEL = BUILT_IN_MODELS[0].id;
 export const MODEL_NAME = BUILT_IN_MODELS[0].name;
 
-/** Names of models a person added from Hugging Face (assistant/mymodels.ts tells this list as it reads theirs). */
+/** Names of models a person added from Hugging Face (assistant/hfsearch.ts tells this list each time it reads or changes theirs). */
 const addedNames = new Map<string, { name: string; maker: string }>();
 export function nameAddedModels(list: Array<{ id: string; name: string; maker: string }>): void {
   addedNames.clear();
