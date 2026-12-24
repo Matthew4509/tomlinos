@@ -148,12 +148,14 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
       const key = keyOf([...here, row.name]) + (row.folder ? '/' : '');
       const tick = h('input', { type: 'checkbox', 'aria-label': `Choose ${row.name}`, checked: chosen.has(key) });
       const locked = !row.folder && row.entry?.locked;
+      // A link, device or the like in a .tar: listed with why it is not made.
+      const leftOut = row.folder ? undefined : row.entry?.leftOut;
       const el = h('div', {
         class: 'archive-row', role: 'option', tabindex: '-1', 'aria-selected': String(chosen.has(key)),
-        title: row.folder ? 'Double-click or press Enter to look inside' : locked ? 'Locked with a password: it cannot be opened or extracted here' : 'Double-click or press Enter to open',
+        title: row.folder ? 'Double-click or press Enter to look inside' : locked ? 'Locked with a password: it cannot be opened or extracted here' : leftOut ?? 'Double-click or press Enter to open',
       },
         tick, icon(row.folder ? 'folder' : fileTypeOf(row.name).icon, 20), h('span', { class: 'archive-name' }, row.name),
-        h('span', { class: 'archive-size' }, row.folder ? '' : locked ? 'Locked' : formatSize(row.size)));
+        h('span', { class: 'archive-size' }, row.folder ? '' : locked ? 'Locked' : leftOut ? 'Not a file' : formatSize(row.size)));
       on(tick, 'change', () => {
         if (tick.checked) chosen.add(key);
         else chosen.delete(key);

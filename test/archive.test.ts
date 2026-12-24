@@ -27,11 +27,13 @@ test('a zip lists folders and files, unpacks deflate and stored, and cleans host
   assert.deepEqual([...(await entries[2].read())], [...Array(256).keys()]);
 });
 
-test('tar and tar.gz: long names, leading slash dropped, links skipped', async () => {
+test('tar and tar.gz: long names, leading slash dropped, links not made (listed as left out, with why)', async () => {
   for (const k of ['tar', 'tgz']) {
     const entries = await readArchive(bytes(k), `x.${k}`);
-    assert.deepEqual(entries.map(e => e.parts.join('/')), ['dir/one.txt', `abs/${'L'.repeat(120)}.txt`]);
+    assert.deepEqual(entries.map(e => e.parts.join('/')), ['dir/one.txt', `abs/${'L'.repeat(120)}.txt`, 'link']);
     assert.equal(text(await entries[1].read()), 'long');
+    assert.match(entries[2].leftOut ?? '', /^“link” is a link to another place \(“\/etc\/passwd”\)/);
+    await assert.rejects(entries[2].read(), ArchiveError);
   }
 });
 

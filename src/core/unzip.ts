@@ -35,6 +35,11 @@ export interface ArchiveEntry {
   modified?: number;
   /** Locked with a zip password: listed, but read() refuses it (an extract skips it and says so). */
   locked?: boolean;
+  /**
+   * Not a file this opener makes (a link, a sparse file, a device or a pipe in a .tar): listed with the reason, and
+   * read() refuses it with that reason, so an extract names it under "Left out" instead of losing it without a word.
+   */
+  leftOut?: string;
   read(): Promise<Uint8Array>;
 }
 
@@ -432,8 +437,11 @@ export function readTar(b: Uint8Array): ArchiveEntry[] {
   const entries: ArchiveEntry[] = [];
   let at = 0;
   let longName: string | null = null;
+  let longLink: string | null = null;
   let paxTime: number | undefined;
   let total = 0;
+  // The files read so far, by their safe path: a hard link names one of them (tar stores the file first).
+  const files = new Map<string, ArchiveEntry>();
   while (at + 512 <= b.length) {
     const head = b.subarray(at, at + 512);
     if (head.every(x => x === 0)) break;
@@ -449,10 +457,17 @@ export function readTar(b: Uint8Array): ArchiveEntry[] {
       longName = text(data);
       continue;
     }
+    // GNU's long link target, for the entry that follows (as "L" is its long name).
+    if (type === 'K') {
+      longLink = text(data);
+      continue;
+    }
     if (type === 'x') {
       const pax = new TextDecoder().decode(data);
       const m = /\d+ path=([^\n]*)\n/.exec(pax);
       if (m) longName = m[1];
+      const l = /\d+ linkpath=([^\n]*)\n/.exec(pax);
+      if (l) longLink = l[1];
       const t = /\d+ mtime=(\d+(?:\.\d+)?)\n/.exec(pax);
       if (t) paxTime = Math.round(Number(t[1]) * 1000);
       continue;
@@ -464,6 +479,8 @@ export function readTar(b: Uint8Array): ArchiveEntry[] {
       if (prefix) raw = prefix + '/' + raw;
     }
     longName = null;
+    const link = longLink ?? text(head.subarray(157, 257));
+    longLink = null;
     // When the file was last changed: seconds since 1970 in octal (a long-header "mtime" wins, as it is exact).
     const seconds = parseInt(text(head.subarray(136, 148)).trim(), 8);
     const modified = paxTime ?? (Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined);
@@ -471,13 +488,35 @@ export function readTar(b: Uint8Array): ArchiveEntry[] {
     const parts = safeParts(raw);
     if (parts.length === 0) continue;
     // Old tar programs wrote a folder as an ordinary entry (type 0 or none) whose name ends in "/": a folder too.
-    if (type === '5' || ((type === '0' || type === '7') && /[\/\\]$/.test(raw))) entries.push({ parts, folder: true, size: 0, modified, read: async () => new Uint8Array() });
+    // GNU's "D" is a folder with a list of its names, which is not needed to make it.
+    if (type === '5' || type === 'D' || ((type === '0' || type === '7') && /[\/\\]$/.test(raw))) entries.push({ parts, folder: true, size: 0, modified, read: async () => new Uint8Array() });
     else if (type === '0' || type === '7') {
       total += size;
       if (total > MAX_TOTAL) throw new ArchiveError('This archive unpacks to more than 500 MB, which is more than this opener will unpack.');
-      entries.push({ parts, folder: false, size, modified, read: async () => data.slice() });
+      const file: ArchiveEntry = { parts, folder: false, size, modified, read: async () => data.slice() };
+      entries.push(file);
+      files.set(parts.join('/'), file);
+    } else if (type === '1' && files.has(safeParts(link).join('/'))) {
+      // A hard link: the second and later names of one file. Its bytes are the earlier file's, which is already inside
+      // the archive and already given a safe name, so it comes out as a copy of that file.
+      const target = files.get(safeParts(link).join('/'))!;
+      total += target.size;
+      if (total > MAX_TOTAL) throw new ArchiveError('This archive unpacks to more than 500 MB, which is more than this opener will unpack.');
+      const file: ArchiveEntry = { parts, folder: false, size: target.size, modified, read: target.read };
+      entries.push(file);
+      files.set(parts.join('/'), file);
+    } else if (type !== 'V') {
+      // Anything else is not made: a symbolic link could point outside the folder, and devices and pipes are not files
+      // here. It is still listed, with why, so an extract names it rather than leaving it out without a word. (A "V" is
+      // the tape's own label, not an item.)
+      const name = `“${parts.join('/')}”`;
+      const leftOut = type === '1' ? `${name} is a hard link to “${safeParts(link).join('/')}”, which this archive does not hold before it.`
+        : type === '2' ? `${name} is a link to another place (“${link}”). Links are not made, so nothing outside the folder can be reached.`
+        : type === 'S' ? `${name} is a sparse file, which this opener does not unpack.`
+        : type === '3' || type === '4' || type === '6' ? `${name} is a device or a pipe, not a file.`
+        : `${name} is a kind of item this opener does not unpack (tar type “${type}”).`;
+      entries.push({ parts, folder: false, size: 0, modified, leftOut, read: async () => { throw new ArchiveError(leftOut); } });
     }
-    // Links, devices and the like are skipped: they are not files, and a link could point outside the folder.
     if (entries.length > MAX_ENTRIES) throw new ArchiveError(`This archive holds more than ${MAX_ENTRIES} items, which is more than this opener will list.`);
   }
   return entries;
