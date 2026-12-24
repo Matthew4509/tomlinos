@@ -76,7 +76,8 @@ export class MenuLayer {
     if (options.fromKeyboard) this.move(first, 1);
   }
 
-  private level(items: MenuItem[], x: number, y: number, depth: number, opener: HTMLElement | null = null): HTMLElement {
+  /** $flipX: for a submenu, its parent row's left edge, where it goes instead when it does not fit on the right. */
+  private level(items: MenuItem[], x: number, y: number, depth: number, opener: HTMLElement | null = null, flipX = x): HTMLElement {
     const state = this.open!;
     while (state.levels.length > depth) state.levels.pop()!.remove();
     const menu = h('div', { class: 'menu', role: 'menu', tabindex: -1 });
@@ -116,7 +117,7 @@ export class MenuLayer {
         if (item.disabled) return;
         if (item.submenu) {
           const rect = row.getBoundingClientRect();
-          const sub = this.level(item.submenu, rect.right - 2, rect.top - 4, depth + 1, row);
+          const sub = this.level(item.submenu, rect.right - 2, rect.top - 4, depth + 1, row, rect.left + 2);
           sub.focus({ preventScroll: true });
           this.move(sub, 1);
           return;
@@ -132,7 +133,7 @@ export class MenuLayer {
         while (state.levels.length > depth + 1) state.levels.pop()!.remove();
         if (item.submenu && !item.disabled) {
           const rect = row.getBoundingClientRect();
-          this.level(item.submenu, rect.right - 2, rect.top - 4, depth + 1, row);
+          this.level(item.submenu, rect.right - 2, rect.top - 4, depth + 1, row, rect.left + 2);
         }
       });
       menu.append(row);
@@ -141,7 +142,7 @@ export class MenuLayer {
     state.root.append(menu);
     state.levels.push(menu);
     const { width, height } = menu.getBoundingClientRect();
-    const left = x + width > innerWidth ? Math.max(4, (depth > 0 ? x - width - 200 : x - width)) : x;
+    const left = x + width > innerWidth ? Math.max(4, flipX - width) : x;
     css(menu, { left: clamp(left, 4, Math.max(4, innerWidth - width - 4)), top: clamp(y, 4, Math.max(4, innerHeight - height - 4)) });
     return menu;
   }

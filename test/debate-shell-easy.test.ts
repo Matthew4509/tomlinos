@@ -87,6 +87,19 @@ test('T-shell-5: the same when the submenu was opened by the mouse and the point
   menus.close(false);
 });
 
+// ---- T-shell-6: a submenu with no room on the right ----------------------------------------------------------------
+
+test('T-shell-6: a submenu with no room on the right opens against its parent\'s left edge, whatever the parent\'s width', () => {
+  const menus = menuWithSubmenu();
+  const rows = (standInDocument.activeElement!.parent!).children.filter(r => r.classList.contains('menu-item'));
+  // A wide parent menu (450 px) near the right edge of a 1280 px page; the stand-in submenu is 100 px wide.
+  rows[1].getBoundingClientRect = () => ({ left: 800, top: 40, right: 1250, bottom: 60, width: 450, height: 20, x: 800, y: 40, toJSON() {} }) as DOMRect;
+  rows[1].dispatchEvent(new Event('pointerenter'));
+  const sub = rows[1].parent!.parent!.children.at(-1)!;
+  assert.equal(sub.style.props.get('left'), '702px', 'just left of the parent, not over it');
+  menus.close(false);
+});
+
 // ---- T-shell-11: the file picker's thumbnails and preview ------------------------------------------------------------
 const { thumbOf } = await import('../src/shell/filepicker.ts');
 const { pictureTooBig } = await import('../src/core/imagesize.ts');
