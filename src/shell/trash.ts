@@ -2,7 +2,7 @@
 // and both ask first. Each deleted item sits in its own slot folder under /System/Trash, keeping its name, and a
 // small list (/System/trash.json) remembers where each one came from. Each slot also keeps its own note of that
 // (<slot>.json beside it), so a lost or damaged list still knows where every item goes back to.
-import { FsError, type Entry, type FileSystem } from '../fs/fs.ts';
+import { FolderDamaged, FsError, type Entry, type FileSystem } from '../fs/fs.ts';
 import { jsonFile, type JsonFile } from './jsonfile.ts';
 import { baseName, joinPath, parentPath, splitPath } from '../fs/names.ts';
 import { newKey, StoreError } from '../store/store.ts';
@@ -81,11 +81,20 @@ export function isStorageFull(error: unknown): boolean {
   return error instanceof StoreError && error.status === 507;
 }
 
+export interface RecycleBinOptions {
+  /** Told, in words for the person, when the bin's own folder was damaged and has been mended (see mendNote). */
+  onMended?: (words: string) => void;
+}
+
 export class RecycleBin {
   private fs: FileSystem;
+  private onMended: ((words: string) => void) | undefined;
+  /** What the last mend of the bin's folder said, for the Recycle Bin window to show; null when none was needed. */
+  mendNote: string | null = null;
 
-  constructor(fs: FileSystem) {
+  constructor(fs: FileSystem, options: RecycleBinOptions = {}) {
     this.fs = fs;
+    this.onMended = options.onMended;
     this.meta = jsonFile<Meta>(fs, META_PATH, cleanMeta, () => ({ v: 1, items: [] }), { mend: mendMeta });
   }
 
@@ -114,13 +123,40 @@ export class RecycleBin {
     return (await this.binEntries()).filter(e => e.kind === 'folder');
   }
 
-  /** Everything in the bin's folder: the slots and their origin notes. */
+  /**
+   * Everything in the bin's folder: the slots and their origin notes; none when the bin was never made. A bin folder
+   * (or System folder) whose record is damaged is mended first (FileSystem.mendFolder), never read as an empty bin.
+   */
   private async binEntries(): Promise<Entry[]> {
     try {
       return await this.fs.list(TRASH_DIR, true);
     } catch (error) {
+      if (error instanceof FolderDamaged) {
+        await this.mend();
+        return this.fs.list(TRASH_DIR, true);
+      }
       if (error instanceof FsError) return [];
       throw error;
+    }
+  }
+
+  /** Mends the System folder and the bin's folder where damaged, and says so once for each. */
+  private async mend(): Promise<void> {
+    for (const path of ['/System', TRASH_DIR]) {
+      const mended = await this.fs.mendFolder(path);
+      if (!mended) continue;
+      const kept = `A copy of the damaged list was kept as “${mended.keptAs}”.`;
+      let words: string;
+      if (path === TRASH_DIR) {
+        const items = mended.entries.filter(e => e.kind === 'folder').length;
+        words = items
+          ? `The Recycle Bin's own list of what it holds was damaged. ${items === 1 ? '1 item' : `${items} items`} could still be read and ${items === 1 ? 'is' : 'are'} shown. ${kept} Nothing was deleted.`
+          : `The Recycle Bin's own list of what it holds was damaged and none of it could be read, so the bin shows as empty. ${kept} Nothing was deleted: what it held is still kept, and a store check on the server can find it.`;
+      } else {
+        words = `The desktop's System folder was damaged. ${mended.entries.length === 1 ? '1 entry' : `${mended.entries.length} entries`} in it could still be read. ${kept} Nothing was deleted.`;
+      }
+      this.mendNote = words;
+      this.onMended?.(words);
     }
   }
 
@@ -143,6 +179,8 @@ export class RecycleBin {
   }
 
   private async ensureDir(): Promise<void> {
+    // A damaged bin folder is mended rather than met with "That name is kept for the desktop itself".
+    await this.binEntries();
     await this.fs.ensureFolder('/System', { hidden: true });
     await this.fs.ensureFolder(TRASH_DIR, { hidden: true });
   }

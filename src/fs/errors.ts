@@ -18,3 +18,16 @@ export class FileChanged extends FsError {
     this.current = current;
   }
 }
+
+/**
+ * A folder's record is there but cannot be read as a folder (cut short or written over). Never taken as "not there"
+ * or "empty": FileSystem.mendFolder can keep a copy of it aside and put back every entry that can still be read.
+ */
+export class FolderDamaged extends FsError {
+  readonly key: string;
+  constructor(key: string) {
+    super(`A folder's record is damaged (${key}). Its files may still be safe; the store needs repairing.`);
+    this.name = 'FolderDamaged';
+    this.key = key;
+  }
+}

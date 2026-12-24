@@ -90,7 +90,8 @@ class DesktopShell implements Shell {
     this.fs = new FileSystem(store);
     this.storeLabel = store.label;
     this.session = new Session(this.fs);
-    this.bin = new RecycleBin(this.fs);
+    // A damaged bin folder is mended where it is met (src/shell/trash.ts); the person is told, and it stays in the notices.
+    this.bin = new RecycleBin(this.fs, { onMended: words => this.notify('The Recycle Bin was mended', words) });
     this.menus = new MenuLayer(layers.menus);
     this.dialogs = new DialogLayer(layers.modal);
     this.toasts = layers.toasts;

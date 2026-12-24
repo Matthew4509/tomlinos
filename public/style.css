@@ -282,6 +282,7 @@ body.is-dragging .win-body { pointer-events: none; }
 .field { width: 100%; min-height: 28px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: #fff; color: var(--ink); }
 
 .bin { overflow: hidden; }
+.bin-note { margin: 4px 8px; }
 .bin-list { flex: 1; min-height: 0; overflow: auto; background: #fff; outline: none; }
 .bin-head, .bin-row { display: grid; grid-template-columns: minmax(140px, 3fr) 2fr 2fr 1fr; gap: 8px; padding: 3px 8px; align-items: center; }
 .bin-head { font-weight: 700; background: var(--face-hi); border-bottom: 1px solid var(--line); position: sticky; top: 0; }

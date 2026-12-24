@@ -9,8 +9,8 @@
 // Saving over a file writes its bytes to a NEW record and deletes the old one in the same commit. That way the
 // folder record changes too, so two devices saving the same file are caught like any other clash.
 import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath, uniqueName } from './names.ts';
-import { FileChanged, FsError } from './errors.ts';
-import { newKey, ROOT_KEY, StoreConflict, type Store, type StoreOp } from '../store/store.ts';
+import { FileChanged, FolderDamaged, FsError } from './errors.ts';
+import { isStoreKey, newKey, ROOT_KEY, StoreConflict, type Store, type StoreOp } from '../store/store.ts';
 
 export interface Entry {
   name: string;
@@ -31,7 +31,7 @@ interface FolderRecord {
 }
 
 
-export { FileChanged, FsError };
+export { FileChanged, FolderDamaged, FsError };
 
 /**
  * A save meant to replace the copy the person opened found nothing at that path: the file was deleted, or moved
@@ -66,7 +66,59 @@ function decodeFolder(key: string, data: Uint8Array): FolderRecord {
   } catch {
     // Reported below.
   }
-  throw new FsError(`A folder's record is damaged (${key}). Its files may still be safe; the store needs repairing.`);
+  throw new FolderDamaged(key);
+}
+
+const isEntry = (e: any): e is Entry =>
+  !!e && typeof e.name === 'string' && !!e.name && typeof e.id === 'string' && e.id !== ROOT_KEY && isStoreKey(e.id) && (e.kind === 'file' || e.kind === 'folder')
+  && typeof e.size === 'number' && Number.isFinite(e.size) && typeof e.modified === 'number' && Number.isFinite(e.modified);
+
+/** The start of an entry as JSON.stringify writes it (name, id, kind first): enough to find its record again. */
+const ENTRY_HEAD = /^\{"name":("(?:[^"\\]|\\.)*"),"id":"([0-9a-f-]{36})","kind":"(file|folder)"/;
+
+/**
+ * The entries that can still be read from a damaged folder record's text (one cut short, say): every whole entry, and
+ * an entry cut part-way whose name, record and kind are still there (its size and date are then not known). The same
+ * record or name twice keeps the first; nothing is made up.
+ */
+export function mendFolderText(text: string): Entry[] {
+  const found: Entry[] = [];
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  const keep = (e: Entry) => {
+    if (ids.has(e.id) || names.has(nameKey(e.name))) return;
+    ids.add(e.id);
+    names.add(nameKey(e.name));
+    found.push(e);
+  };
+  for (let at = text.indexOf('{"name"'); at >= 0; at = text.indexOf('{"name"', at + 1)) {
+    let whole: Entry | null = null;
+    // An entry ends at one of the next few "}" (a name may hold one); the first that reads as a whole entry is it.
+    for (let end = text.indexOf('}', at), tries = 0; end >= 0 && tries < 20; end = text.indexOf('}', end + 1), tries++) {
+      try {
+        const e: unknown = JSON.parse(text.slice(at, end + 1));
+        if (isEntry(e)) whole = { name: e.name, id: e.id, kind: e.kind, size: e.size, modified: e.modified, ...(e.hidden === true ? { hidden: true } : {}) };
+        break;
+      } catch {
+        // Not the end of this entry yet.
+      }
+    }
+    if (!whole) {
+      const head = ENTRY_HEAD.exec(text.slice(at, at + 4096));
+      if (head) {
+        let name = '';
+        try {
+          name = JSON.parse(head[1]);
+        } catch {
+          // Not a name that can be read.
+        }
+        const part = { name, id: head[2], kind: head[3] as Entry['kind'], size: 0, modified: Date.now() };
+        if (isEntry(part)) whole = part;
+      }
+    }
+    if (whole) keep(whole);
+  }
+  return found;
 }
 
 function findEntry(folder: FolderRecord, name: string): Entry | undefined {
@@ -178,6 +230,12 @@ class Change {
   saveFolder(key: string, folder: FolderRecord, isNew = false): void {
     this.written.set(key, folder);
     this.ops.push({ op: 'put', key, expect: isNew ? '' : this.versionOf(key), data: encodeFolder(folder) });
+  }
+
+  /** Writes a mended folder over a damaged record, which must still be the copy read (`version`). */
+  replaceDamaged(key: string, version: string, folder: FolderRecord): void {
+    this.written.set(key, folder);
+    this.ops.push({ op: 'put', key, expect: version, data: encodeFolder(folder) });
   }
 
   putBytes(key: string, data: Uint8Array): void {
@@ -378,7 +436,8 @@ export class FileSystem {
       const siblings = await this.list(parentPath(path), true);
       return siblings.find(e => nameKey(e.name) === nameKey(name)) ?? null;
     } catch (error) {
-      if (error instanceof FsError) return null;
+      // A damaged folder on the way is not "nothing there": something made in its place would hide what it holds.
+      if (error instanceof FsError && !(error instanceof FolderDamaged)) return null;
       throw error;
     }
   }
@@ -399,6 +458,40 @@ export class FileSystem {
   }
 
   // ---- Changing ------------------------------------------------------------------------------------------------
+
+  /**
+   * Mends the folder at `path` when its own record is damaged (FolderDamaged): the damaged record is first kept, whole,
+   * as a file beside the folder ("Trash.damaged-1733300000000.json", hidden when the folder is), then the folder is
+   * written again with every entry that can still be read from it (mendFolderText). Both in one change, over the damaged
+   * copy read, so a mend made meanwhile in another window is not done twice. No record is deleted: what the damaged
+   * record no longer names stays in the store (the server's store check lists it). Null when the folder needs no mending.
+   */
+  async mendFolder(path: string): Promise<{ keptAs: string; entries: Entry[] } | null> {
+    const name = baseName(path);
+    if (!name) return null;
+    return this.change(async c => {
+      const parentKey = await c.folderKey(parentPath(path));
+      const parent = await c.folder(parentKey);
+      const entry = findEntry(parent, name);
+      if (!entry || entry.kind !== 'folder') return { result: null, changed: [] };
+      const record = await this.store.get(entry.id);
+      if (!record) return { result: null, changed: [] };
+      try {
+        decodeFolder(entry.id, record.data);
+        return { result: null, changed: [] };
+      } catch (error) {
+        if (!(error instanceof FolderDamaged)) throw error;
+      }
+      const entries = mendFolderText(fromUtf8.decode(record.data));
+      const keptName = uniqueName(`${entry.name}.damaged-${Date.now()}.json`, parent.entries.map(e => e.name), false);
+      const keptId = newKey();
+      c.putBytes(keptId, record.data);
+      parent.entries.push({ name: keptName, id: keptId, kind: 'file', size: record.data.length, modified: Date.now(), ...(entry.hidden ? { hidden: true } : {}) });
+      c.saveFolder(parentKey, parent);
+      c.replaceDamaged(entry.id, record.version, { v: 1, entries });
+      return { result: { keptAs: joinPath(parentPath(path), keptName), entries: entries.map(e => ({ ...e })) }, changed: [parentPath(path), joinPath(path)] };
+    });
+  }
 
   /**
    * Creates the file, or replaces its contents if it exists. Returns the saved entry. With `replacing` (the id of the copy

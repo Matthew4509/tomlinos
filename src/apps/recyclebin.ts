@@ -26,7 +26,9 @@ export const recycleBinApp: AppDef = {
     const list = h('div', { class: 'bin-list', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Deleted items', tabindex: 0 });
     const statusEl = h('div', { class: 'statusbar', role: 'status' });
     app.root.classList.add('bin');
-    app.root.append(h('div', { class: 'toolbar' }, restoreBtn, deleteBtn, emptyBtn), list, statusEl);
+    // Said when the bin's own folder was found damaged and mended: what could be read, and where the damaged copy went.
+    const mendNote = h('p', { class: 'hint bin-note', role: 'status', hidden: true });
+    app.root.append(h('div', { class: 'toolbar' }, restoreBtn, deleteBtn, emptyBtn), mendNote, list, statusEl);
 
     async function refresh(): Promise<void> {
       const mine = ++generation;
@@ -40,6 +42,8 @@ export const recycleBinApp: AppDef = {
         await shell.report('Could not read the Recycle Bin', error);
       }
       for (const slot of [...selected]) if (!items.some(i => i.slot === slot)) selected.delete(slot);
+      mendNote.textContent = shell.bin.mendNote ?? '';
+      mendNote.hidden = !shell.bin.mendNote;
       render();
     }
 
