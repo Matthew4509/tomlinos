@@ -26,6 +26,7 @@ import {
   COLOUR_NAMES, CONSTRUCTION, DIMENSIONS, TEXT, isNote, CadProblem, LAYER_COLOURS, LINE_TYPES, TYPE_NAMES, addPreset, changePreset, colourName, describe, fitWorkpiece, hasOwnLayers, outsideWorkpiece, presetName, readPresets, readWorkpiece, MAX_PRESETS, MAX_WORKPIECE, type WorkpiecePreset, type LineType, type Workpiece, fmt, newDrawing, readTcad, tooBigToSave, writeTcad, type Drawing, type Ent, type Layer, type Shape, type Units,
 } from './cad/model.ts';
 import { SNAP_NAMES, SNAP_ORDER, findSnaps, type Snap, type SnapMode } from './cad/snap.ts';
+import { HELP, KEYS } from './cad/help.ts';
 import { PARTS_FOLDER, PART_EXT, layerFor, partList, partNameProblem, placePart, readPart, unitFactor, writePart, type Part } from './cad/parts.ts';
 import { COMMAND_WORDS, TOOLS, partPlaceTool, type PolarAnswer, type TextAnswer, type TextAsk, type TextFormAsk, type Tool, type ToolCtx, type ToolId } from './cad/tools.ts';
 import { POSITION_NAMES, TEXT_ON_NAMES, previewOf, type TextForm, type TextOn } from './cad/textform.ts';
@@ -2058,34 +2059,10 @@ export const cadApp: AppDef = {
       void (at >= 0 ? editPreset(at) : newWorkpiece());
     }
     function showHelp(): void {
-      void shell.dialogs.alert('What CAD Draft does', [
-        'Draws: lines, polylines, rectangles (two corners, centre and size, rounded corners), circles (centre and radius or diameter, two points, three points, touching two items with a radius, touching three items), arcs (three points; centre, start, end; start, end, radius; touching two items), ellipses, polygons, slots, curves through points, points, construction lines, and lines touching arcs and circles.',
-        'Snaps: end, middle, centre, intersection, quadrant, nearest, perpendicular, tangent and the grid. Tab steps through the snaps under the pointer; F3 turns them all off and on.',
-        'Edits (Edit menu): choose by clicking, by a window (drag to the right: wholly inside) or a crossing box (drag to the left: touching), a chain, a layer or a colour; move, copy, rotate, mirror, scale; arrays in rows and columns, round a centre, or along a line; delete.',
-        'Typed points: X and Y in their boxes (an empty box is 0), or in the X box x,y   @dx,dy (from the last point)   @length<angle. Numbers may be sums, such as 600/2+15.',
-        'CAD menu: trim, extend, break (at a point or between two), fillet and chamfer (two lines or arcs, one corner of a polyline, or every corner), offset (lines, arcs, circles and polylines of them; not ellipses or curves), join lines and arcs into closed geometries, close, set the start point, reverse, explode, and arrows showing which way each runs.',
-        'Utils: measure a distance or an angle, area and perimeter, list an item, information about the drawing.',
-        'Workpiece (CAD > Workpiece): the material or machine table at its true size, from 0,0 to the width across and the height up. New... sets one and keeps it as a preset (up to ten, named or called Preset width x height); choose a preset to use it, or its pencil (or F2) to change or delete it. Zoom fit shows all of it and it cannot be panned out of sight; parts reaching outside it are shown in yellow and counted in the status bar. New drawings start on the last one used; its size goes into a DXF as the drawing limits.',
-        'Layout (View > Layout): Basic keeps layers out of the way, so everything goes on the usual layers. Advanced shows the Layer menu, the layer in the status bar and the layer items in Edit: show, hide, lock, rename, colour, line type, delete, move items onto a layer. A drawing that has layers of its own opens in Advanced by itself.',
-        'Text (Geometry > Text): one window for the words in CAD Draft’s own single-line letters, with a preview beside them. They sit on a point (any angle), on a line you pick (its left end, middle or right end), round an arc or circle (outside or inside it), or fill a box you drag; any of them can be upside down, and bent by a Warp (arch, arcs, bulge, pinch, wave, flag, rise, perspective). Change text (or a double-click) opens the same window for a text there already. A text box is stretched by its square handles (Shift keeps its proportions), turned by the round one and moved by dragging inside it, and Edit the shape by hand gives its top and bottom curves handles to drag. Stretched or bent text goes into a DXF, SVG or DWG as lines. CAD > Explode turns text into lines a cutter can follow.',
-        'Dimensions (Utils > Dimensions): linear (across or up), horizontal, vertical, aligned, radius, diameter, angle and leader notes, on the Dimensions layer. They measure their own points: move or scale one and its number follows (they are not tied to the shapes they measure). Double-click text or a dimension to change it.',
-        'DXF: File > Open reads DXF of any release saved as text (from CAM programs, AutoCAD and others); File > Output > CAD > DXF writes a DXF for the CAM program (R12, 2000, 2004, 2007, 2010, 2013 or 2018; the last one chosen is offered next time) or an SVG at full size, a group per layer, for laser and vinyl cutters and Inkscape. What a DXF holds that CAD Draft does not draw (hatches, pictures, 3D) is listed when it opens.',
-        'Photo to trace (View > Photo to trace, or the photo button): open a phone photo under the drawing, scale it by clicking two marks a known distance apart (a tape measure in the photo) and typing that distance, line up an edge that should run straight, move it, and draw over it. It stays in the .tcad, can be hidden or made fainter, and never goes into a DXF. A photo taken at a slant: Straighten a slanted photo, then click the four corners of something rectangular lying flat in it (a benchtop, a door, a sheet of A4 at 297 x 210 mm) in order round its edge and type its real width and height; it is redrawn square and to scale. Only what lies flat on that surface comes out true: anything standing up from it (a splashback, a tap) leans.',
-        'Parts (Geometry > Parts): choose items and save them as a named part with a base point (a hinge-hole pattern, a sink cut-out); insert a part at a point and a turn, as many times as needed. A few common ones come with CAD Draft (a 35 mm hinge cup, a 32 mm shelf-pin row, handle holes): their sizes are the usual ones, and the hardware maker’s drilling sheet decides. Placed parts are plain items, so the DXF needs nothing new. Your parts are drawings in /Documents/CAD parts.',
-        'Print to scale (File > Print to scale, Ctrl+P): A4 to A1, Letter and Tabloid; Fit, 1:1, 1:2, 1:5, 1:10 and more, or any 1:n; too big for one sheet, it prints across several to tape together. A title block carries the title, scale, date, page and a 50 mm bar to check with a ruler. Print at actual size (100%). The same pages save as a PDF.',
-        'Saves its own drawings (.tcad), with File > Recent drawings, and keeps a recovery copy of unsaved changes every two minutes (if a flat battery or a closed page stopped it, the next CAD Draft window offers it back; File > Drawings not saved lists them). Not here yet: a CAM program’s own drawing files (open their DXF instead) and outline (hollow) letters. Never here: CAM (toolpaths, G-code), 3D.',
-      ].join('\n\n'));
+      void shell.dialogs.alert('What CAD Draft does', HELP.join('\n\n'));
     }
     function showKeys(): void {
-      void shell.dialogs.alert('Keys', [
-        'Points: type X, Enter, Y, Enter (an empty box is 0). Or type a whole point in the X box: 600,400   @dx,dy (from the last point)   @length<angle.',
-        'Done, a right-click, or Enter in the drawing: finish a tool (a polyline, a curve), or start the last tool again.   Escape: stop the tool, or clear the choice.',
-        'F3 snaps on and off   F7 grid   F8 ortho (straight across or up)   F9 snap to the grid   Tab: the next snap under the pointer.',
-        'Ctrl+Z undo   Ctrl+Y redo   Ctrl+A choose all   Delete: delete the chosen items   Ctrl+S save   Ctrl+Shift+S save as   Ctrl+O open   Ctrl+P print to scale.',
-        'Mouse wheel: zoom at the pointer.   Middle button drag, or the Pan tool: move the view.   Double-click an item: choose its chain.',
-        'Touch screen or tablet: tap to place a point (the snap shows where your finger lands; slide to another snap before lifting, as it catches from twice as far as the mouse). Two fingers move the view; pinch to zoom. Hold a finger still for half a second for the right-click (Enter while a tool runs, else the menu). A pen works as a mouse. View > Large icons makes the buttons easier to tap.',
-        'Alt and the underlined letter, or F10: the menus.   Start typing anywhere in the drawing to use the command line.',
-      ].join('\n\n'));
+      void shell.dialogs.alert('Keys', KEYS.join('\n\n'));
     }
 
     // ---- Files -------------------------------------------------------------------------------------------------
