@@ -21,14 +21,17 @@ import type { Store } from './store/store.ts';
 /** Only a path on this same site is accepted, so a config file cannot point the desktop at another host. */
 const samePath = (value: unknown): value is string => typeof value === 'string' && /^\/[A-Za-z0-9._\/-]*$/.test(value) && !value.includes('//') && !value.includes('..');
 
+/** storage.json could not be read, or says nothing this desktop knows: the start stops with these words. */
+class ConfigProblem extends Error {}
+
 /**
  * Where the files are kept, as storage.json says (every build writes one: "server" on a server, "browser" for a copy kept
  * in this browser). A file that cannot be read or says neither stops the start with the reason: guessing "browser" would
  * open an empty desktop on a server whose files are only out of reach, and new work would stay in this browser.
  */
 async function chooseStore(): Promise<{ store: Store; auth: string | null }> {
-  const unread = (why: string) => new Error(`The desktop could not find out where your files are kept: ${why}. No desktop was opened, so nothing was saved in the wrong place.`);
-  let config: any;
+  const unread = (why: string) => new ConfigProblem(`The desktop could not find out where your files are kept: ${why}. No desktop was opened, so nothing was saved in the wrong place.`);
+  let config: { backend?: unknown; api?: unknown; auth?: unknown } | null;
   try {
     const res = await fetch('storage.json', { cache: 'no-store', credentials: 'same-origin' });
     if (!res.ok) throw unread(`its settings file (storage.json) answered ${res.status}`);
@@ -36,7 +39,7 @@ async function chooseStore(): Promise<{ store: Store; auth: string | null }> {
       throw unread('its settings file (storage.json) is damaged');
     });
   } catch (error) {
-    throw error instanceof Error && error.message.startsWith('The desktop could not') ? error : unread("the desktop's server could not be reached");
+    throw error instanceof ConfigProblem ? error : unread("the desktop's server could not be reached");
   }
   if (config?.backend === 'server' && samePath(config.api)) {
     return { store: new ServerStore(config.api), auth: samePath(config.auth) ? config.auth : null };
