@@ -101,7 +101,11 @@ export class ServerStore implements Store {
     this.api = api;
   }
 
-  private async send(url: string, init: RequestInit): Promise<Response> {
+  /**
+   * `unheard`: the words when no answer comes back. A read changes nothing either way; a save may have been taken by
+   * the server before the answer was lost, so it must not say "Nothing was changed".
+   */
+  private async send(url: string, init: RequestInit, unheard = "The desktop's server could not be reached. Check the connection, then try again. Nothing was changed."): Promise<Response> {
     try {
       const res = await fetch(url, {
         ...init,
@@ -112,7 +116,7 @@ export class ServerStore implements Store {
       noticeOtherPerson(res);
       return res;
     } catch {
-      throw new StoreError("The desktop's server could not be reached. Check the connection, then try again. Nothing was changed.");
+      throw new StoreError(unheard);
     }
   }
 
@@ -163,7 +167,7 @@ export class ServerStore implements Store {
         ...(keyId === undefined ? {} : { 'X-Store-Key': keyId }),
       },
       body: encodeCommit(ops) as BodyInit,
-    });
+    }, SAVE_NOT_CONFIRMED);
     if (res.status === 409) {
       let body: { keys?: string[]; vault?: boolean; error?: string } = {};
       try {
