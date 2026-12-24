@@ -226,7 +226,9 @@ function picker(shell: Shell, options: PickOptions, save: SaveOptions | null, fo
     h('div', { class: 'pick-bar pick-tools' }, foldersBtn, newFolderBtn, renameBtn, refreshBtn, h('span', { class: 'pick-gap' }), sortSelect, detailsBtn, tilesBtn, previewBtn),
     main, foot, problem);
 
-  const okBtn = () => body.closest('.dialog')?.querySelector<HTMLButtonElement>('.btn.primary');
+  /** The dialog's Save or Open button (handed over by the dialog once it is made). */
+  let okButton: HTMLButtonElement | null = null;
+  const okBtn = () => okButton;
   const changed = () => list.dispatchEvent(new Event('change', { bubbles: true }));
   const showProblem = (error: unknown) => { problem.textContent = error instanceof Error ? describeError(error) : String(error); };
   const okLabel = options.ok ?? (save ? 'Save' : folderOnly ? 'Choose this folder' : 'Open');
@@ -921,6 +923,9 @@ function picker(shell: Shell, options: PickOptions, save: SaveOptions | null, fo
         { label: 'Cancel', value: 'cancel' },
       ],
       cancel: 'cancel',
+      // Save pressed with a folder chosen opens the folder; the dialog must not close and save beside it.
+      onPrimary: () => !openPickedFolder(),
+      primaryButton: button => { okButton = button; },
       primaryEnabled: () => (folderOnly ? true : save ? pickedFolder() !== null || saveProblem() === null : chosen !== null),
       focus: () => {
         if (!nameInput) return list;
@@ -930,13 +935,6 @@ function picker(shell: Shell, options: PickOptions, save: SaveOptions | null, fo
         return nameInput;
       },
     });
-    // Save pressed with a folder chosen opens the folder; the dialog must not close and save beside it.
-    body.closest('.dialog')?.addEventListener('click', event => {
-      if (event.target instanceof Element && event.target.closest('.btn.primary') && openPickedFolder()) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
-    }, { capture: true, signal });
     const answer = await asking;
     abort.abort();
     (observer as IntersectionObserver | null)?.disconnect();

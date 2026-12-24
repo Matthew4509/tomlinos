@@ -1,0 +1,69 @@
+// The question box's primary-button hook (T-shell-10): a dialog can keep itself open when its primary button is
+// pressed (the file picker's Save opens a chosen folder instead), and is handed that button rather than finding it by
+// its CSS class. Built on a stand-in page (test/dom-stand-in.ts). Run: node --test test/p3-shell-dialogs.test.ts
+import { StandInElement, standInDocument } from './dom-stand-in.ts';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+const page = globalThis as Record<string, unknown>;
+page.HTMLElement ??= StandInElement;
+page.HTMLInputElement ??= class { static [Symbol.hasInstance](x: unknown) { return (x as { tagName?: string })?.tagName === 'INPUT'; } };
+const { DialogLayer } = await import('../src/shell/dialogs.ts');
+
+function layer(): InstanceType<typeof DialogLayer> {
+  const host = standInDocument.createElement('div');
+  standInDocument.body.append(host);
+  return new DialogLayer(host as unknown as HTMLElement);
+}
+
+test('T-shell-10: the primary button is handed over, and onPrimary returning false keeps the dialog open', async () => {
+  const dialogs = layer();
+  let primary: HTMLButtonElement | null = null;
+  let stay = true;
+  let asked = 0;
+  const answer = dialogs.ask<string>({
+    title: 'Save as',
+    buttons: [{ label: 'Save', value: 'ok', primary: true }, { label: 'Cancel', value: 'cancel' }],
+    cancel: 'cancel',
+    onPrimary: () => { asked++; return !stay; },
+    primaryButton: b => { primary = b; },
+  });
+  assert.ok(primary, 'the dialog hands over its primary button');
+  assert.equal((primary as unknown as StandInElement).textContent, 'Save');
+  let settled = false;
+  void answer.then(() => { settled = true; });
+  (primary as unknown as HTMLButtonElement).click();
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(asked, 1);
+  assert.equal(settled, false, 'the dialog stayed open');
+  assert.equal(dialogs.isOpen, true);
+  stay = false;
+  (primary as unknown as HTMLButtonElement).click();
+  assert.equal(await answer, 'ok');
+  assert.equal(dialogs.isOpen, false);
+});
+
+test('T-shell-10: Enter in a box goes through onPrimary as well', async () => {
+  const dialogs = layer();
+  const box = standInDocument.createElement('input');
+  let asked = 0;
+  const answer = dialogs.ask<string>({
+    title: 'Name',
+    body: box as unknown as Node,
+    buttons: [{ label: 'OK', value: 'ok', primary: true }, { label: 'Cancel', value: 'cancel' }],
+    cancel: 'cancel',
+    onPrimary: () => ++asked > 1,
+  });
+  // The stand-in does not bubble events: the key is given to the dialog with the box as its target.
+  const dialog = box.parent!.parent!;
+  const enter = () => {
+    const event = new Event('keydown', { cancelable: true });
+    Object.defineProperty(event, 'key', { value: 'Enter' });
+    Object.defineProperty(event, 'target', { value: box });
+    dialog.dispatchEvent(event);
+  };
+  enter();
+  assert.equal(dialogs.isOpen, true, 'the first Enter was kept back');
+  enter();
+  assert.equal(await answer, 'ok');
+});

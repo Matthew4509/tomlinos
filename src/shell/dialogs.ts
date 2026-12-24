@@ -21,6 +21,10 @@ export interface AskOptions<T> {
   cancel: T;
   /** Called on every keystroke or change to decide whether the primary button may be pressed. */
   primaryEnabled?: () => boolean;
+  /** Called when the primary button is pressed (or Enter in a box): false keeps the dialog open. */
+  onPrimary?: () => boolean;
+  /** Handed the primary button once it is made, for a dialog that relabels or presses it. */
+  primaryButton?: (button: HTMLButtonElement) => void;
   focus?: () => HTMLElement | null;
 }
 
@@ -88,7 +92,11 @@ export class DialogLayer {
           if (b.primary) buttons[i].disabled = !options.primaryEnabled!();
         });
       };
-      options.buttons.forEach((b, i) => buttons[i].addEventListener('click', () => finish(b.value), { signal: abort.signal }));
+      const press = (b: DialogButton<T>) => {
+        if (b.primary && options.onPrimary && !options.onPrimary()) return;
+        finish(b.value);
+      };
+      options.buttons.forEach((b, i) => buttons[i].addEventListener('click', () => press(b), { signal: abort.signal }));
       on(dialog, 'input', refresh, abort.signal);
       on(dialog, 'change', refresh, abort.signal);
       on(dialog, 'keydown', (event: KeyboardEvent) => {
@@ -100,7 +108,7 @@ export class DialogLayer {
           const primary = options.buttons.findIndex(b => b.primary);
           if (primary >= 0 && !buttons[primary].disabled) {
             event.preventDefault();
-            finish(options.buttons[primary].value);
+            press(options.buttons[primary]);
           }
         } else if (event.key === 'Tab') {
           const focusable = [...dialog.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex="0"]')].filter(e => !(e as HTMLButtonElement).disabled);
@@ -120,6 +128,8 @@ export class DialogLayer {
       on(backdrop, 'pointerdown', (event: PointerEvent) => {
         if (event.target === backdrop && options.buttons.some(b => b.value === options.cancel)) finish(options.cancel);
       }, abort.signal);
+      const primaryAt = options.buttons.findIndex(b => b.primary);
+      if (primaryAt >= 0) options.primaryButton?.(buttons[primaryAt]);
       refresh();
       const target = options.focus?.() ?? buttons[options.buttons.findIndex(b => b.primary && !b.danger)] ?? buttons[buttons.length - 1];
       (target ?? dialog).focus();
