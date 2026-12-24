@@ -578,7 +578,11 @@ body.is-dragging .win-body { pointer-events: none; }
 /* The Classic look (View > Classic): a menu bar and two toolbars of 16 px pictures in place of the ribbon. */
 .sheet.sheet-classic > .ribbon-tabs, .sheet.sheet-classic > .ribbon, .sheet.sheet-classic > .ribbon-arrow { display: none; }
 .sheet:not(.sheet-classic) > .classic-bar { display: none; }
-.classic-bar { background: #f3f3f3; border-bottom: 1px solid #c8c8c8; }
+.classic-bar { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; background: #f3f3f3; border-bottom: 1px solid #c8c8c8; }
+.classic-bar > .menubar { flex: none; }
+/* In a very short window (320 x 300) the toolbars give up their height first and scroll, down to one row of buttons;
+   the menu bar, the formula bar, the sheet tabs and some rows of the grid keep theirs. */
+.classic-tools { flex: 0 1 auto; min-height: 26px; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
 .menubar { display: flex; flex-wrap: wrap; padding: 2px 4px 1px; }
 .menubar-item { padding: 2px 8px; border: 1px solid transparent; border-radius: 3px; background: none; color: #222; font-size: 13px; cursor: default; }
 .menubar-item:hover, .menubar-item[aria-expanded="true"] { background: #e3efe7; border-color: #b7d3c1; }
@@ -623,12 +627,12 @@ body.is-dragging .win-body { pointer-events: none; }
 .find-hint { margin: 4px 0; font-size: 12px; color: #555; }
 .find-status { min-height: 1.3em; margin: 4px 0; color: #1b3f7a; }
 .sheet-filter-note { color: #1b3f7a; }
-.formula-bar { display: flex; align-items: flex-start; gap: 4px; padding: 3px 6px; background: #fff; border-bottom: 1px solid #c8c8c8; }
+.formula-bar { flex: none; display: flex; align-items: flex-start; gap: 4px; padding: 3px 6px; background: #fff; border-bottom: 1px solid #c8c8c8; }
 .name-box { width: 96px; height: 24px; border: 1px solid #bdbdbd; padding: 0 6px; font: 13px "Segoe UI", Arial, sans-serif; }
 .fx { font-style: italic; font-weight: 700; color: #666; padding: 0 6px; border-left: 1px solid #ddd; border-right: 1px solid #ddd; }
 .formula-input { flex: 1; min-width: 0; box-sizing: border-box; height: 25px; border: 1px solid #bdbdbd; padding: 3px 6px; font: 13px "Segoe UI", Arial, sans-serif; line-height: 17px; resize: none; overflow: hidden auto; white-space: pre; }
 .grid-wrap { position: relative; flex: 1; min-height: 0; background: #fff; overflow: hidden; }
-.sheet-main { display: flex; flex: 1; min-height: 0; }
+.sheet-main { display: flex; flex: 1; min-height: 66px; }
 .sheet-main > .grid-wrap { min-width: 0; }
 .pivot-pane { flex: 0 0 280px; max-width: 45%; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; box-sizing: border-box; overflow: auto; background: #f7f7f7; border-left: 1px solid #c8c8c8; color: #222; font-size: 13px; }
 .pivot-pane[hidden] { display: none; }
@@ -651,7 +655,7 @@ body.is-dragging .win-body { pointer-events: none; }
 .grid-scroll { position: absolute; inset: 0; overflow: auto; outline: none; cursor: cell; }
 .grid-spacer { pointer-events: none; }
 .grid-editor { position: absolute; z-index: 5; box-sizing: border-box; border: 2px solid #1e7a45; padding: 0 3px; font: 13px "Segoe UI", Arial, sans-serif; line-height: 17px; background: #fff; color: #222; color-scheme: light; outline: none; resize: none; overflow: hidden; white-space: pre; }
-.tabs-bar { display: flex; align-items: center; background: #e9e9e9; border-top: 1px solid #c8c8c8; padding: 0 6px; overflow-x: auto; }
+.tabs-bar { flex: none; display: flex; align-items: center; background: #e9e9e9; border-top: 1px solid #c8c8c8; padding: 0 6px; overflow-x: auto; }
 .sheet-tabs { display: flex; align-items: flex-end; gap: 1px; }
 .sheet-tab { border: 1px solid #c8c8c8; border-top: 0; padding: 3px 14px; background: #dcdcdc; cursor: pointer; font-size: 13px; }
 .sheet-tab.active { background: #fff; font-weight: 600; color: #1e7a45; border-bottom: 2px solid #1e7a45; }

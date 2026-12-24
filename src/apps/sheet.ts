@@ -2051,7 +2051,9 @@ export const sheetApp: AppDef = {
     /** The shared menu bar, made while the Classic look is shown (so its Alt and F10 keys are heard only then). */
     let bar: ClassicBar | null = null;
     let barStop: AbortController | null = null;
-    const classicWrap = h('div', { class: 'classic-bar' }, standardBar, formattingBar);
+    // The two toolbars sit in a part of their own under the menu bar: in a very short window that part scrolls, so the
+    // menu bar and some rows of the grid always stay on screen.
+    const classicWrap = h('div', { class: 'classic-bar' }, h('div', { class: 'classic-tools' }, standardBar, formattingBar));
 
     /**
      * Inside the desktop a new spreadsheet is a file, as File Explorer's New > Spreadsheet makes it (the desktop keeps
