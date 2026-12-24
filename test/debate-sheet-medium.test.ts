@@ -93,3 +93,38 @@ test('T-sheet-deep-4: "Replace what is there?" is asked for every cell Split wou
   wb = sheetWith({ A1: 'a,b', A2: 'c,d', A3: 'below' });
   assert.equal(splitWouldReplace(wb, 0, 0, 0, 1, comma, { col: 0, row: 1 }), true, 'A3 is not being split, and is written over');
 });
+
+// ---- T-sheet-2: Undo's whole-workbook copies have a size limit -------------------------------------------------------
+test('T-sheet-2: Undo drops its oldest whole-workbook copies once they pass the size limit, and the newest steps still undo', () => {
+  const wb = new Workbook();
+  for (let r = 0; r < 2000; r++) wb.setInput(0, 0, r, `row ${r} with some words to give the copy some weight`);
+  const copy = (wb as unknown as { dump(prune: boolean): string }).dump(false).length;
+  // A limit of about five copies (each structural step keeps two: before and after).
+  (wb as unknown as { undoLimit: number }).undoLimit = copy * 5;
+  for (let i = 0; i < 40; i++) wb.shiftAxis(0, 'row', 0, 1);
+  let steps = 0;
+  while (wb.canUndo && steps < 200) {
+    wb.undo();
+    steps++;
+  }
+  assert.ok(steps >= 1 && steps <= 3, `${steps} of 40 structural steps are kept; a limit of five copies keeps two`);
+  assert.equal(wb.display(0, 0, 40 - steps), 'row 0 with some words to give the copy some weight', 'what is kept undoes as it should');
+});
+
+test('T-sheet-2 (holds): the newest step is kept even when it alone is over the limit; cell edits are not limited by it', () => {
+  const wb = new Workbook();
+  for (let r = 0; r < 500; r++) wb.setInput(0, 0, r, `row ${r}`);
+  (wb as unknown as { undoLimit: number }).undoLimit = 10;
+  wb.shiftAxis(0, 'row', 0, 1);
+  assert.ok(wb.canUndo, 'the step just made can be undone');
+  wb.undo();
+  assert.equal(wb.display(0, 0, 0), 'row 0');
+  const fresh = new Workbook();
+  for (let r = 0; r < 100; r++) fresh.setInput(0, 1, r, String(r));
+  let steps = 0;
+  while (fresh.canUndo) {
+    fresh.undo();
+    steps++;
+  }
+  assert.equal(steps, 100, 'a hundred typed cells are a hundred Undo steps, as before');
+});

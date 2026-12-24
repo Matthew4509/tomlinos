@@ -38,6 +38,15 @@ const MAX_CHANGES_PER_EDIT = 120_000;
 /** How many different cell looks (styles) a workbook holds, in a file or being worked on. Excel's own limit is under this. */
 export const MAX_STYLES = 70_000;
 const MAX_UNDO = 100;
+/**
+ * How much text Undo's whole-workbook copies may hold together, in characters. Inserting or deleting rows, sorting and
+ * the other structural steps keep a copy from before and after (the only Undo that cannot miss a chart, name or rule).
+ * A copy of the biggest spreadsheet that opens is about MAX_FILE_BYTES of text, so 100 such steps could hold 4 GB and
+ * run the tab out of memory. This keeps two of those steps, about 25 of a 2 MB book, and all of them for books up to
+ * about 0.5 MB; past it the oldest steps go first. Strings shared by back-to-back steps are counted twice, so the real
+ * memory is at most this many characters: about 100 MB, twice that if the sheets hold text beyond Latin letters.
+ */
+const MAX_UNDO_CHARS = 5 * MAX_FILE_BYTES;
 const MAX_TEXT = 32_000;
 const MAX_SHEETS = 50;
 /** How many formulas deep one look may go before the cell it stopped at is worked out first (well inside a browser's stack). */
@@ -506,6 +515,8 @@ export class Workbook {
   /** Parsed formulas, by their text, so a formula that is rewritten in place is always read again. */
   private ast = new Map<string, Node | CellError>();
   private undoStack: UndoEntry[] = [];
+  /** The limit on the text of Undo's whole-workbook copies (MAX_UNDO_CHARS; a property so a test can make it small). */
+  undoLimit = MAX_UNDO_CHARS;
   /** The copy the last structural step ended on: the next one starts from it, if nothing has changed since. */
   private lastDump: { version: number; active: number; text: string } | null = null;
   /** Set while asOneStep runs: the view changes that will be one Undo step. */
@@ -1069,6 +1080,19 @@ export class Workbook {
     this.undoStack.push(entry);
     if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
     this.redoStack = [];
+    // Only a copy can take the stack past its limit (cell steps hold just the cells changed). Trimming then, and not
+    // on a cell step, also keeps sortFilter's count of the stack right while it folds its sort into one step.
+    if (entry.kind === 'snap') this.trimUndo();
+  }
+
+  /** Drops the oldest steps while the copies kept are over undoLimit. The newest step always stays, however big. */
+  private trimUndo(): void {
+    const size = (e: UndoEntry) => (e.kind === 'snap' ? e.before.length + e.after.length : 0);
+    let total = 0;
+    for (const e of this.undoStack) total += size(e);
+    let drop = 0;
+    while (total > this.undoLimit && drop < this.undoStack.length - 1) total -= size(this.undoStack[drop++]);
+    if (drop) this.undoStack.splice(0, drop);
   }
 
   private assertRoom(extra: number): void {
@@ -2129,6 +2153,7 @@ export class Workbook {
     if (run !== undefined && top?.kind === 'snap' && top.run === run) {
       top.after = after;
       this.redoStack = [];
+      this.trimUndo();
     } else this.pushUndo({ kind: 'snap', before, after, ...(run === undefined ? {} : { run }) });
     this.touch();
     this.lastDump = { version: this.version, active: this.active, text: after };
