@@ -138,7 +138,23 @@ interface CardKeep {
   copy?: Copy;
   /** The parts of the address shown (post box, extended, street, town, region, postcode, country), as the card gave them. */
   adr?: string[];
+  /** The groups this card was given only by a group card naming it as a member (not by its own CATEGORIES). */
+  memberOf?: string[];
 }
+
+/** A group card (Apple's X-ADDRESSBOOKSERVER-KIND:group, vCard 4.0's KIND:group): its lines, its name and its members. */
+interface GroupCard {
+  lines: string[];
+  name: string;
+  /** Each member line: the member's UID as matched (see memberKey) and the line's place in lines. */
+  members: Array<{ key: string; at: number }>;
+}
+
+/** A UID as a group card's member line and a card's UID line are matched: without urn:uuid:, in any letter case. */
+const memberKey = (uid: string): string => uid.trim().replace(/^urn:uuid:/i, '').toLowerCase();
+/** A group card's name as a group here (a comma would split it into two groups on the form, so it is a space). */
+const groupCardName = (name: string): string => cleanGroups([name.replace(/,/g, ' ')])[0] ?? '';
+const sameGroup = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 const FAVOURITE = 'X-TOMLINOS-FAVOURITE';
 /** Apple's mark on a birthday given without a year: the made-up year written in its place. */
@@ -245,13 +261,15 @@ export function parseVcf(text: string): Contact[] {
 /**
  * The cards; the lines of each card that never reached its END:VCARD (a damaged or cut-off file); and the group cards
  * (Apple's X-ADDRESSBOOKSERVER-KIND:group, vCard 4.0's KIND:group), which are not people and are not listed. A save
- * keeps the last two as they were.
+ * keeps the last two. A group card's members (matched by UID) are given its name in their groups, as CATEGORIES gives
+ * one; a member with no card is passed over.
  */
-function readVcf(text: string): { contacts: Contact[]; unread: string[][]; groups: string[][] } {
+function readVcf(text: string): { contacts: Contact[]; unread: string[][]; groups: GroupCard[] } {
   const out: Contact[] = [];
   const unread: string[][] = [];
-  const groups: string[][] = [];
+  const groups: GroupCard[] = [];
   let group = false;
+  let members: GroupCard['members'] = [];
   const seen = new Map<string, number>();
   const ids = uniqueIds();
   let cur: Contact | null = null;
@@ -279,8 +297,9 @@ function readVcf(text: string): { contacts: Contact[]; unread: string[][]; group
       raw = [];
       nameFromN = '';
       group = false;
+      members = [];
     } else if (line.name === 'END' && line.value.toUpperCase() === 'VCARD') {
-      if (cur && keep && group) groups.push(['BEGIN:VCARD', ...raw, line.raw]);
+      if (cur && keep && group) groups.push({ lines: ['BEGIN:VCARD', ...raw, line.raw], name: groupCardName(cur.name || nameFromN), members });
       else if (cur && keep) {
         if (!cur.name) cur.name = nameFromN || cur.org || cur.emails[0] || cur.phones[0] || '(no name)';
         // No UID in the file: one worked out from the card itself, the same each time the file is read.
@@ -334,9 +353,24 @@ function readVcf(text: string): { contacts: Contact[]; unread: string[][]; group
       } else if (line.name === 'NOTE') cur.notes = v.slice(0, 20000);
       else if (!field) keep.lines.push(line.raw);
       if ((line.name === 'KIND' || line.name === 'X-ADDRESSBOOKSERVER-KIND') && value.trim().toLowerCase() === 'group') group = true;
+      // Its place in the group card's lines, which start with BEGIN:VCARD.
+      if ((line.name === 'MEMBER' || line.name === 'X-ADDRESSBOOKSERVER-MEMBER') && value.trim()) members.push({ key: memberKey(value), at: raw.length });
     }
   }
   if (cur) unread.push(['BEGIN:VCARD', ...raw]);
+  const named = new Map<string, string[]>();
+  for (const g of groups) {
+    for (const m of g.members) if (g.name) named.set(m.key, [...(named.get(m.key) ?? []), g.name]);
+  }
+  for (const c of out) {
+    const names = c.keep && named.get(memberKey(c.keep.uid));
+    if (!names || !c.keep) continue;
+    const had = c.groups;
+    c.groups = cleanGroups([...had, ...names]);
+    c.keep.memberOf = c.groups.filter(g => !had.some(h => sameGroup(g, h)));
+    // Unchanged until changed here: the card's own CATEGORIES (or none) is written back as it was.
+    c.keep.was.groups = valueOf(c, 'groups');
+  }
   return { contacts: out, unread, groups };
 }
 
@@ -370,6 +404,17 @@ export function nameParts(c: Pick<Contact, 'name' | 'given' | 'family'>): { give
  */
 export function writeVcf(contacts: Contact[], previous?: string | null): string {
   const out: string[] = [];
+  const before = typeof previous === 'string' ? readVcf(previous) : null;
+  // Who each group card in the file names as a member: a group a card has only from there is not written on the card.
+  const listed = new Map<string, string[]>();
+  for (const g of before?.groups ?? []) {
+    for (const m of g.members) listed.set(m.key, [...(listed.get(m.key) ?? []), g.name]);
+  }
+  const people = new Map<string, Contact[]>();
+  for (const c of contacts) {
+    const key = memberKey(c.keep?.uid || c.uid);
+    people.set(key, [...(people.get(key) ?? []), c]);
+  }
   for (const c of copiesInOrder(contacts)) {
     const k = c.keep;
     // Unchanged here: the file's own lines for that field. Changed (or a card made here): written fresh.
@@ -388,7 +433,9 @@ export function writeVcf(contacts: Contact[], previous?: string | null): string 
     out.push(...(kept('org') ?? (c.org ? [fresh('ORG', [c.org])] : [])));
     out.push(...(kept('title') ?? (c.title ? [fresh('TITLE', [c.title])] : [])));
     out.push(...(kept('description') ?? (c.description ? [fresh(DESCRIPTION, [c.description])] : [])));
-    out.push(...(kept('groups') ?? (c.groups.length ? [fresh('CATEGORIES', c.groups, ',')] : [])));
+    const fromGroupCard = (g: string) => !!k?.memberOf?.some(m => sameGroup(m, g)) && !!listed.get(memberKey(k.uid))?.some(m => sameGroup(m, g));
+    const own = c.groups.filter(g => !fromGroupCard(g));
+    out.push(...(kept('groups') ?? (own.length ? [fresh('CATEGORIES', own, ',')] : [])));
     out.push(...(kept('favourite') ?? (c.favourite ? [`${FAVOURITE}:1`] : [])));
     out.push(...(kept('phones') ?? listLines(c, 'phones', 'TEL', fresh, fold)));
     out.push(...(kept('emails') ?? listLines(c, 'emails', 'EMAIL', fresh, fold)));
@@ -402,8 +449,16 @@ export function writeVcf(contacts: Contact[], previous?: string | null): string 
     for (const raw of k?.lines ?? []) out.push(fold(raw));
     out.push('END:VCARD');
   }
-  const before = typeof previous === 'string' ? readVcf(previous) : null;
-  for (const card of before?.groups ?? []) out.push(...card.map(foldLine));
+  // A group card is kept, less the member line of a person here who was in that group when the file was read and has
+  // been taken out of it since (one the group could not be shown for, past the 20 a card keeps, stays in it).
+  const takenOut = (p: Contact, name: string): boolean => {
+    const was: unknown = p.keep ? JSON.parse(p.keep.was.groups ?? '[]') : [];
+    return Array.isArray(was) && was.some(n => sameGroup(String(n), name)) && !p.groups.some(n => sameGroup(n, name));
+  };
+  for (const g of before?.groups ?? []) {
+    const drop = new Set(g.name ? g.members.filter(m => people.get(m.key)?.every(p => takenOut(p, g.name))).map(m => m.at) : []);
+    out.push(...g.lines.filter((_, i) => !drop.has(i)).map(foldLine));
+  }
   for (const fragment of before?.unread ?? []) out.push(...fragment.map(foldLine));
   return out.join('\r\n') + (out.length ? '\r\n' : '');
 }
