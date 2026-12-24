@@ -882,27 +882,101 @@ function auth_history_unknown(string $dataDir, string $event): void
     auth_history_write($dataDir, auth_dir($dataDir) . '/history/unknown-names.json', $event);
 }
 
+/**
+ * Adds one line to a history file. Called after the change it records has been made, so it never throws: a history
+ * file held by another program for a moment (or a disk that refuses the write) must not turn a password change, a new
+ * recovery key or a sign-in that went through into "nothing was changed". It is tried a few times; then the line
+ * waits beside the file (<name>.pending.jsonl), is shown with the history, and is taken into the file at its next
+ * write. Only if that cannot be written either is the line given to the server error log as missed.
+ */
 function auth_history_write(string $dataDir, string $path, string $event): void
 {
-    // Under the lock: two sign-ins at the same moment must not each drop the other's line.
-    auth_locked($dataDir, static function () use ($path, $event): void {
-        $list = auth_read_mendable($path, []);
-        $row = ['at' => time(), 'event' => $event, 'ip' => (string) ($_SERVER['REMOTE_ADDR'] ?? ''), 'agent' => substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 200)];
-        $last = $list[0] ?? null;
-        // The same thing again from the same device within the hour is one line with a count, so a flood of wrong
-        // tries cannot push the older lines out of the list.
-        if (is_array($last) && ($last['event'] ?? '') === $event && ($last['ip'] ?? '') === $row['ip'] && ($last['agent'] ?? '') === $row['agent'] && $row['at'] - (int) ($last['at'] ?? 0) < 3600) {
-            $list[0] = $row + ['times' => (int) ($last['times'] ?? 1) + 1];
-        } else {
-            array_unshift($list, $row);
+    $row = ['at' => time(), 'event' => $event, 'ip' => (string) ($_SERVER['REMOTE_ADDR'] ?? ''), 'agent' => substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 200)];
+    $pending = auth_history_pending_path($path);
+    for ($try = 0; $try < 3; $try++) {
+        if ($try > 0) {
+            usleep(100000);
         }
-        auth_write_json($path, array_slice($list, 0, AUTH_HISTORY_KEEP));
-    });
+        try {
+            // Under the lock: two sign-ins at the same moment must not each drop the other's line.
+            auth_locked($dataDir, static function () use ($path, $pending, $row): void {
+                $list = auth_read_mendable($path, []);
+                $waiting = auth_history_pending($pending);
+                foreach ([...$waiting, $row] as $r) {
+                    auth_history_put($list, $r);
+                }
+                auth_write_json($path, array_slice($list, 0, AUTH_HISTORY_KEEP));
+                if ($waiting && !@unlink($pending) && file_exists($pending)) {
+                    error_log('TOMLIN OS: ' . basename($pending) . ' was taken into its history file but could not be removed');
+                }
+            });
+
+            return;
+        } catch (RuntimeException $e) {
+            $why = $e->getMessage();
+        }
+    }
+    $line = json_encode($row, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
+    $keep = static function () use ($pending, $line): bool {
+        clearstatcache(true, $pending);
+        // Kept short: a history file that can never be written again must not grow a pending file without end.
+        return (!file_exists($pending) || (int) @filesize($pending) < 65536) && @file_put_contents($pending, $line, FILE_APPEND | LOCK_EX) === strlen($line);
+    };
+    try {
+        $kept = auth_locked($dataDir, $keep);
+    } catch (RuntimeException) {
+        $kept = $keep();
+    }
+    error_log('TOMLIN OS: a sign-in history line for ' . basename($path) . ' could not be written (' . ($why ?? '') . '); '
+        . ($kept ? 'it waits in ' . basename($pending) : 'it was missed: ' . trim($line)));
+}
+
+function auth_history_pending_path(string $path): string
+{
+    return preg_replace('/\.json$/', '', $path) . '.pending.jsonl';
+}
+
+/** The lines waiting beside a history file, oldest first. A line cut short is passed over. */
+function auth_history_pending(string $pending): array
+{
+    $raw = @file_get_contents($pending);
+    if ($raw === false) {
+        return [];
+    }
+    $rows = [];
+    foreach (explode("\n", $raw) as $line) {
+        $r = json_decode($line, true);
+        if (is_array($r) && is_int($r['at'] ?? null) && is_string($r['event'] ?? null)) {
+            $rows[] = $r;
+        }
+    }
+
+    return $rows;
+}
+
+/** Puts one line on top of a history list (newest first). */
+function auth_history_put(array &$list, array $row): void
+{
+    $last = $list[0] ?? null;
+    // The same thing again from the same device within the hour is one line with a count, so a flood of wrong
+    // tries cannot push the older lines out of the list.
+    if (is_array($last) && ($last['event'] ?? '') === $row['event'] && ($last['ip'] ?? '') === ($row['ip'] ?? '') && ($last['agent'] ?? '') === ($row['agent'] ?? '') && $row['at'] - (int) ($last['at'] ?? 0) < 3600) {
+        $list[0] = $row + ['times' => (int) ($last['times'] ?? 1) + 1];
+    } else {
+        array_unshift($list, $row);
+    }
 }
 
 function auth_history(string $dataDir, string $userId): array
 {
-    return auth_read_mendable(auth_dir($dataDir) . '/history/' . $userId . '.json', []);
+    $path = auth_dir($dataDir) . '/history/' . $userId . '.json';
+    $list = auth_read_mendable($path, []);
+    // Lines that wait beside the file (it was held when they were made) are shown too, in their place on top.
+    foreach (auth_history_pending(auth_history_pending_path($path)) as $r) {
+        auth_history_put($list, $r);
+    }
+
+    return array_slice($list, 0, AUTH_HISTORY_KEEP);
 }
 
 // ---- Each person's own files --------------------------------------------------------------------------------------------
