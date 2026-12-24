@@ -112,7 +112,8 @@ switch ("$method $op") {
             'in' => (int) ($r['in'] ?? 0), 'out' => (int) ($r['out'] ?? 0), 'cost' => $dollars((int) ($r['cost'] ?? 0)),
             'note' => (string) ($r['note'] ?? ''), 'estimated' => !empty($r['est']),
         ], array_reverse(array_slice($l['log'], -300)));
-        api_json(['month' => ai_month(), 'spent' => $dollars(ai_ledger_total($l)), 'cap' => or_settings($root, $uid)['cap'] / 100, 'rows' => $rows]);
+        $over = $l['over'] === null ? null : ['at' => $l['over']['at'], 'model' => (string) ($l['over']['model']), 'cost' => $dollars($l['over']['cost']), 'most' => $dollars($l['over']['most'])];
+        api_json(['over' => $over, 'month' => ai_month(), 'spent' => $dollars(ai_ledger_total($l)), 'cap' => or_settings($root, $uid)['cap'] / 100, 'rows' => $rows]);
     }
 
     case 'POST chat':
@@ -164,7 +165,11 @@ if ($wait > 0) {
 $worst = or_worst_micro($model, $bytes);
 $reserve = ai_reserve($root, $uid, $s['cap'], $worst, null, OR_BOOK);
 if ($reserve === null) {
-    $spent = ai_ledger_total(ai_ledger_read($root, $uid, ai_month(), OR_BOOK));
+    $l = ai_ledger_read($root, $uid, ai_month(), OR_BOOK);
+    if ($l['over'] !== null) {
+        api_fail(402, ai_over_words($l['over'], $l['over']['model']), ['cap' => true]);
+    }
+    $spent = ai_ledger_total($l);
     api_fail(402, sprintf('This could pass your monthly OpenRouter limit of $%.2f (spent $%.2f so far this month; one answer from %s can cost up to $%.2f). Raise the limit in Settings > AI, choose a cheaper model, or wait until next month.', $s['cap'] / 100, $spent / 1e6, $model['name'], $worst / 1e6), ['cap' => true]);
 }
 

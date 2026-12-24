@@ -14,6 +14,14 @@ interface LogRow {
   note: string;
 }
 
+/** A reply this month whose reported cost was above the most it could cost (the server's ai_ledger_over). */
+interface OverReply {
+  at: number;
+  model: string;
+  cost: number;
+  most: number;
+}
+
 /** A small drawn picture for each tile: a speech bubble with a spark (Claude), a hub with routes (OpenRouter). */
 function tileIcon(kind: 'claude' | 'openrouter'): SVGElement {
   const parts = kind === 'claude'
@@ -76,8 +84,13 @@ export function showCostLog(dialogs: DialogLayer, api: ServiceApi, title: string
   void dialogs.ask({ title, body, buttons: [{ label: 'Close', value: true, primary: true }], cancel: true });
   void (async () => {
     try {
-      const r = await api.call<{ month: string; spent: number; cap: number; rows: LogRow[] }>('log');
+      const r = await api.call<{ month: string; spent: number; cap: number; rows: LogRow[]; over?: OverReply | null }>('log');
       logHead.textContent = `${r.month}: ${money(r.spent)} of your ${money(r.cap)} limit. The log keeps numbers only, never what was asked or answered.`;
+      // A reply reported above the most it could cost was booked in full, and the month now counts as at its limit.
+      if (r.over) {
+        logHead.after(h('p', { class: 'ai-cloud-hint ai-log-over', role: 'note' },
+          `No more questions are sent this month: the reply on ${new Date(r.over.at * 1000).toLocaleDateString()} from ${r.over.model} was reported to cost ${money(r.over.cost)}, more than the most it could cost (${money(r.over.most)}). It was booked in full, as the service bills it.`));
+      }
       logBody.replaceChildren(...r.rows.map(row => h('tr', {},
         h('td', {}, new Date(row.at * 1000).toLocaleString()), h('td', {}, row.model), h('td', {}, row.in.toLocaleString()),
         h('td', {}, row.out.toLocaleString()), h('td', {}, money(row.cost)), h('td', {}, row.note))));

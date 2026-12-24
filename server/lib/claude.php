@@ -425,7 +425,33 @@ function ai_ledger_read(string $dataDir, string $userId, string $month, string $
     }
     $unbooked = ai_micro_of(array_sum(array_map(static fn (array $r): int => !empty($r['unbooked']) ? ai_micro_of($r['m']) : 0, $reserved)));
 
-    return ['spent' => ai_micro_of($l['spent']), 'unbooked' => $unbooked, 'reserved' => $reserved, 'log' => array_values(array_filter(is_array($l['log'] ?? null) ? $l['log'] : [], 'is_array'))];
+    $log = array_values(array_filter(is_array($l['log'] ?? null) ? $l['log'] : [], 'is_array'));
+
+    return ['spent' => ai_micro_of($l['spent']), 'unbooked' => $unbooked, 'reserved' => $reserved, 'log' => $log, 'over' => ai_ledger_over($log)];
+}
+
+/**
+ * The last reply this month whose reported cost was above the most it could cost (its set-aside), or null. Such a reply
+ * is booked in full (the service bills what it reports), and the month then counts as at its cap: no more questions are
+ * taken until next month. Worked out from the log on each reading, never stored on its own.
+ * @return array{at: int, model: string, cost: int, most: int}|null
+ */
+function ai_ledger_over(array $log): ?array
+{
+    for ($i = count($log) - 1; $i >= 0; $i--) {
+        $e = $log[$i];
+        if (is_int($e['most'] ?? null) && is_int($e['cost'] ?? null) && $e['cost'] > $e['most']) {
+            return ['at' => (int) ($e['at'] ?? 0), 'model' => (string) ($e['model'] ?? ''), 'cost' => $e['cost'], 'most' => $e['most']];
+        }
+    }
+
+    return null;
+}
+
+/** The words for a month stopped by a reply reported above the most it could cost (see ai_ledger_over). */
+function ai_over_words(array $over, string $modelName): string
+{
+    return sprintf('No more questions are sent this month: on %s a reply from %s was reported to cost $%.2f, more than the most it could cost ($%.2f). It was booked in full, as the service bills it, and the month counts as at its limit until next month.', gmdate('j M Y', $over['at']), $modelName, $over['cost'] / 1e6, $over['most'] / 1e6);
 }
 
 /**
@@ -514,8 +540,9 @@ function ai_reserve(string $dataDir, string $userId, int $capCents, int $worstMi
                 $held += (int) ($r['m'] ?? 0);
             }
         }
-        unset($l['unbooked']); // worked out on reading, never stored
-        if ($l['spent'] + $held + $worstMicro > $capCents * 10000) {
+        $over = $l['over'];
+        unset($l['unbooked'], $l['over']); // worked out on reading, never stored
+        if ($over !== null || $l['spent'] + $held + $worstMicro > $capCents * 10000) {
             auth_write_json(ai_user_file($dataDir, $userId, $book . '-' . $month), $l);
 
             return null;
@@ -550,14 +577,14 @@ function ai_book(string $dataDir, string $userId, string $reserveId, array $entr
             $earlier = ai_ledger_read($dataDir, $userId, $before, $book, $now);
             if (isset($earlier['reserved'][$reserveId])) {
                 $setAside = (int) $earlier['reserved'][$reserveId]['m'];
-                unset($earlier['reserved'][$reserveId], $earlier['unbooked']);
+                unset($earlier['reserved'][$reserveId], $earlier['unbooked'], $earlier['over']);
                 // Its day log says so too ("x": taken out, booked in another month), or a rebuild of that month would
                 // count the set-aside as one that died.
                 ai_ledger_log(ai_user_file($dataDir, $userId, $book . '-' . $before), ['x' => $reserveId, 'at' => $now, 'to' => $month]);
                 auth_write_json(ai_user_file($dataDir, $userId, $book . '-' . $before), $earlier);
             }
         }
-        unset($l['unbooked']); // worked out on reading, never stored
+        unset($l['unbooked'], $l['over']); // worked out on reading, never stored
         // A cost that is not a whole number from 0 up (a token count or cost below nothing or past any number from a
         // provider) is never booked as nothing: it is booked at what was set aside, the most the request could cost (or
         // at the most any cost can be, with no set-aside to go by). So the month's spending never goes down and the cap
@@ -566,6 +593,11 @@ function ai_book(string $dataDir, string $userId, string $reserveId, array $entr
         if (!is_int($cost) || $cost < 0) {
             $cost = $setAside ?? AI_COST_CEILING;
             $entry['note'] = trim(($entry['note'] ?? '') . ', the count sent could not be read: booked at the most it could cost', ', ');
+        } elseif ($setAside !== null && $cost > $setAside) {
+            // Reported above the most it could cost: booked in full, as the service bills it, with the most it could
+            // cost beside it ("most"). The month then counts as at its cap (ai_ledger_over).
+            $entry['most'] = $setAside;
+            $entry['note'] = trim(($entry['note'] ?? '') . ', reported above the most it could cost: no more questions this month', ', ');
         }
         $entry['cost'] = min($cost, AI_COST_CEILING);
         $l['spent'] = ai_micro_add($l['spent'], $entry['cost']);

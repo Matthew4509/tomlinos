@@ -104,7 +104,8 @@ switch ("$method $op") {
             'in' => (int) ($r['in'] ?? 0), 'out' => (int) ($r['out'] ?? 0), 'cost' => $dollars((int) ($r['cost'] ?? 0)),
             'note' => (string) ($r['note'] ?? ''), 'estimated' => !empty($r['est']),
         ], array_reverse(array_slice($l['log'], -300)));
-        api_json(['month' => ai_month(), 'spent' => $dollars(ai_ledger_total($l)), 'cap' => ai_settings($root, $uid)['cap'] / 100, 'rows' => $rows]);
+        $over = $l['over'] === null ? null : ['at' => $l['over']['at'], 'model' => (string) (AI_MODELS[$l['over']['model']]['name'] ?? $l['over']['model']), 'cost' => $dollars($l['over']['cost']), 'most' => $dollars($l['over']['most'])];
+        api_json(['over' => $over, 'month' => ai_month(), 'spent' => $dollars(ai_ledger_total($l)), 'cap' => ai_settings($root, $uid)['cap'] / 100, 'rows' => $rows]);
     }
 
     case 'POST chat':
@@ -153,7 +154,11 @@ $model = $s['model'];
 $worst = ai_worst_micro($model, $bytes);
 $reserve = ai_reserve($root, $uid, $s['cap'], $worst);
 if ($reserve === null) {
-    $spent = ai_ledger_total(ai_ledger_read($root, $uid, ai_month()));
+    $l = ai_ledger_read($root, $uid, ai_month());
+    if ($l['over'] !== null) {
+        api_fail(402, ai_over_words($l['over'], AI_MODELS[$l['over']['model']]['name'] ?? $l['over']['model']), ['cap' => true]);
+    }
+    $spent = ai_ledger_total($l);
     api_fail(402, sprintf('This could pass your monthly limit of $%.2f (spent $%.2f so far this month; one answer from %s can cost up to $%.2f). Raise the limit in the Claude settings, choose a cheaper model, or wait until next month.', $s['cap'] / 100, $spent / 1e6, AI_MODELS[$model]['name'], $worst / 1e6), ['cap' => true]);
 }
 
