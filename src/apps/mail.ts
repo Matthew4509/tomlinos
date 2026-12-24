@@ -15,7 +15,7 @@ import { writeChosen } from '../shell/docwindow.ts';
 import { pickSave } from '../shell/filepicker.ts';
 import { extensionOf, fileTypeOf } from '../shell/filetypes.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
-import { fromBase64, loadAccount, MailClient, PRESETS, rememberForNow, saveAccount, forgetAccount, type FolderRow, type MailAccount, type Security } from './mail/account.ts';
+import { fromBase64, loadAccount, MailClient, PRESETS, rememberChoice, rememberForNow, saveAccount, forgetAccount, type FolderRow, type MailAccount, type Security } from './mail/account.ts';
 import { composeApp, openCompose, stageDraft, type Draft } from './mail/compose.ts';
 import { fromMailto, parseMessage, quoteForReply, replySubject, showAddress, summary, type Message } from './mail/mime.ts';
 import { htmlToText, safeHtml } from './mail/safehtml.ts';
@@ -87,7 +87,8 @@ function setup(app: AppHandle, existing: MailAccount | null): void {
   const email = h('input', { type: 'email', class: 'field', value: existing?.email ?? '', autocomplete: 'email' });
   const user = h('input', { type: 'text', class: 'field', value: existing?.user ?? '', autocomplete: 'username', spellcheck: false });
   const password = h('input', { type: 'password', class: 'field', value: existing?.password ?? '', autocomplete: 'current-password' });
-  const remember = h('input', { type: 'checkbox', checked: existing?.remember ?? true });
+  const choice = rememberChoice(shell.account?.user().vault, existing);
+  const remember = h('input', { type: 'checkbox', checked: choice.checked });
   const sec = (v: Security) => h('select', { class: 'field' }, h('option', { value: 'ssl', selected: v === 'ssl' }, 'SSL/TLS'), h('option', { value: 'starttls', selected: v === 'starttls' }, 'STARTTLS'), h('option', { value: 'none', selected: v === 'none' }, 'None (own network only)'));
   const iHost = h('input', { type: 'text', class: 'field', value: existing?.imap.host ?? '', spellcheck: false });
   const iPort = h('input', { type: 'number', class: 'field num', value: existing?.imap.port ?? 993 });
@@ -149,7 +150,7 @@ function setup(app: AppHandle, existing: MailAccount | null): void {
     note,
     field('User name (usually the whole email address)', user),
     field('Password', password),
-    h('label', { class: 'check-row' }, remember, ' Remember the password in my files (sealed with my key when file encryption is on). Untick to type it each time you open Mail.'),
+    h('label', { class: 'check-row' }, remember, choice.words),
     h('details', { class: 'mail-adv', open: !!existing },
       h('summary', {}, 'Server settings'),
       h('div', { class: 'mail-servers' },

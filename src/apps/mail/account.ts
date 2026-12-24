@@ -64,6 +64,22 @@ export const PRESETS: Preset[] = [
 ];
 
 const SETTINGS_PATH = '/System/mail.json';
+/**
+ * "Remember the password" in the set-up form. With file encryption on (or being turned on), the remembered password is
+ * sealed with the person's key, so the box starts ticked. With it off, the password would be kept readable on the
+ * server, so the box starts unticked and the form says so: remembering it is a choice made knowingly. A saved account
+ * keeps the choice it has.
+ */
+export function rememberChoice(vault: string | undefined, existing: MailAccount | null): { checked: boolean; words: string } {
+  const sealed = vault === 'on' || vault === 'migrating-on';
+  return {
+    checked: existing?.remember ?? sealed,
+    words: sealed
+      ? ' Remember the password in my files (sealed with my key, as file encryption is on). Untick to type it each time you open Mail.'
+      : ' Remember the password in my files. While file encryption is off, a remembered password is kept readable on the server. Leave this unticked to type it each time you open Mail.',
+  };
+}
+
 /** Passwords not remembered, for this page only. */
 const memoryPasswords = new Map<string, string>();
 
