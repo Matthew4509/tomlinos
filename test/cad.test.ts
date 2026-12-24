@@ -238,6 +238,25 @@ test('snaps: the middle of a side, a crossing, a tangent from the last point', (
   assert.ok(snapPoints(ents[1]).filter(s => s.kind === 'quadrant').length === 4);
 });
 
+test('snaps at a busy crossing: two hundred lines through one point give one crossing, quickly, and the same place is offered once', () => {
+  const ents: Ent[] = [];
+  for (let i = 0; i < 200; i++) {
+    const a = (i * Math.PI) / 200;
+    ents.push({ id: i + 1, layer: 'Geometry', type: 'line', a: P(50 - 40 * Math.cos(a), 50 - 40 * Math.sin(a)), b: P(50 + 40 * Math.cos(a), 50 + 40 * Math.sin(a)) });
+  }
+  const t0 = performance.now();
+  const s = findSnaps(ents, { at: P(50.5, 50.5), reach: 2, modes: new Set(['intersection', 'end', 'mid']), from: null, grid: 0 });
+  const ms = performance.now() - t0;
+  // Every middle is the crossing itself: the same place, kept once under its better name.
+  assert.equal(s.length, 1, `one snap, not ${s.length}`);
+  assert.equal(s[0].kind, 'intersection');
+  near(s[0].p, P(50, 50), 'the crossing');
+  assert.ok(ms < 2000, `took ${ms} ms`);
+  // Two snaps a whisker apart are one place; a little further, two.
+  const two = findSnaps([{ id: 1, layer: 'G', type: 'point', p: P(0, 0) }, { id: 2, layer: 'G', type: 'point', p: P(1e-7, 0) }, { id: 3, layer: 'G', type: 'point', p: P(0.01, 0) }] as Ent[], { at: P(0, 0), reach: 1, modes: new Set(), from: null, grid: 0 });
+  assert.equal(two.length, 2);
+});
+
 test('choosing: window, crossing box and chains', () => {
   const lines: Ent[] = [
     { id: 1, layer: 'G', type: 'line', a: P(0, 0), b: P(10, 0) },

@@ -235,6 +235,19 @@ export function snapPoints(s: Shape): Array<{ p: Pt; kind: SnapKind }> {
   return out;
 }
 
+const snaps = new WeakMap<Shape, Array<{ p: Pt; kind: SnapKind }>>();
+
+/** An item's pieces and fixed snap points, worked out once per item for snapping on every pointer move (read only). */
+export const cachedPieces = (s: Shape): Piece[] => (isNote(s) ? [] : outlineOf(s));
+export function cachedSnapPoints(s: Shape): ReadonlyArray<{ p: Pt; kind: SnapKind }> {
+  let out = snaps.get(s);
+  if (!out) {
+    out = snapPoints(s);
+    snaps.set(s, out);
+  }
+  return out;
+}
+
 /** The box around an item (null for a construction line, which has no end). */
 export function shapeBox(s: Shape): Box | null {
   let box = boxes.get(s);

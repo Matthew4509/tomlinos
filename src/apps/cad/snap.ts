@@ -3,7 +3,7 @@
 // when several are close together.
 import { P, dist, intersect, nearestOn, perpFeet, tangentPoints, type Box, type Piece, type Pt } from './geom.ts';
 import { distToShape } from './edit.ts';
-import { piecesOf, shapeBox, snapPoints, type Ent } from './model.ts';
+import { cachedPieces, cachedSnapPoints, shapeBox, type Ent } from './model.ts';
 
 export type SnapMode = 'end' | 'mid' | 'centre' | 'intersection' | 'quadrant' | 'nearest' | 'perpendicular' | 'tangent' | 'grid';
 
@@ -50,11 +50,11 @@ export function findSnaps(ents: Ent[], q: SnapQuery): Snap[] {
   const m = q.modes;
   const close: Array<{ e: Ent; pieces: Piece[] }> = [];
   const wide = Math.max(q.reach, q.magnet ?? 0);
-  for (const e of ents) if (near(shapeBox(e), q.at, wide)) close.push({ e, pieces: piecesOf(e) });
+  for (const e of ents) if (near(shapeBox(e), q.at, wide)) close.push({ e, pieces: cachedPieces(e) });
   for (const { e, pieces } of close) {
     // On the item itself, its own snap points pull from further away.
     const pull = q.magnet && q.onItem && distToShape(e, q.at) <= q.onItem ? Math.max(q.reach, q.magnet) : q.reach;
-    for (const s of snapPoints(e)) {
+    for (const s of cachedSnapPoints(e)) {
       const on = s.kind === 'point' || (s.kind === 'end' && m.has('end')) || (s.kind === 'mid' && m.has('mid')) || (s.kind === 'centre' && m.has('centre')) || (s.kind === 'quadrant' && m.has('quadrant'));
       if (on && dist(s.p, q.at) <= pull) out.push({ p: s.p, kind: s.kind });
     }
@@ -83,6 +83,21 @@ export function findSnaps(ents: Ent[], q: SnapQuery): Snap[] {
   }
   const score = (s: Snap) => dist(s.p, q.at) + RANK[s.kind] * 0.12 * q.reach;
   out.sort((a, b) => score(a) - score(b));
-  // The same place found two ways is offered once (the better name kept).
-  return out.filter((s, i) => !out.slice(0, i).some(o => dist(o.p, s.p) <= q.reach * 1e-6));
+  // The same place found two ways is offered once (the better name kept): each is looked up among those before it in
+  // a grid of cells as wide as the distance counted as the same place, so a busy crossing is not quadratic.
+  const same = q.reach * 1e-6;
+  if (!(same > 0)) return out.filter((s, i) => !out.slice(0, i).some(o => dist(o.p, s.p) <= same));
+  const cells = new Map<string, Pt[]>();
+  const kept: Snap[] = [];
+  for (const s of out) {
+    const cx = Math.floor(s.p.x / same), cy = Math.floor(s.p.y / same);
+    let dup = false;
+    for (let dx = -1; dx <= 1 && !dup; dx++) for (let dy = -1; dy <= 1 && !dup; dy++) dup = !!cells.get(`${cx + dx},${cy + dy}`)?.some(p => dist(p, s.p) <= same);
+    if (!dup) kept.push(s);
+    const key = `${cx},${cy}`;
+    const cell = cells.get(key);
+    if (cell) cell.push(s.p);
+    else cells.set(key, [s.p]);
+  }
+  return kept;
 }
