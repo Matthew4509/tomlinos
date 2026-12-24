@@ -20,6 +20,29 @@ import {
 const PAGE = 12;
 /** Repositories read at once (each is two small requests to Hugging Face). */
 const AT_ONCE = 6;
+/** The most repositories one Search or Show more reads (about twice as many requests); the next press reads on. */
+const MOST_PER_PRESS = 48;
+/** How long a repository that could not be read is remembered as unreadable (a lost connection must not stick). */
+const UNREADABLE_MS = 30_000;
+
+/**
+ * Keeps what was read about each repository (by its name), so a filter change or a new search does not ask Hugging
+ * Face again. One that could not be read is asked again after a short while.
+ */
+export function describeCache(read: (item: Listed) => Promise<Found & { stopped?: boolean }>, now: () => number = Date.now) {
+  const kept = new Map<string, { at: number; found: Promise<Found & { stopped?: boolean }> }>();
+  return async (item: Listed): Promise<Found> => {
+    let hit = kept.get(item.repo);
+    // A read that was stopped (a newer search began) says nothing about the repository: it is read again.
+    if (hit && ((await hit.found).stopped || ((await hit.found).unreadable && now() - hit.at > UNREADABLE_MS))) hit = undefined;
+    if (!hit) {
+      hit = { at: now(), found: read(item) };
+      kept.set(item.repo, hit);
+    }
+    // The counts come from the newest listing.
+    return { ...(await hit.found), downloads: item.downloads, likes: item.likes, updated: item.updated };
+  };
+}
 
 /**
  * Runs one search and hands back its answer, or its failure, only if no newer search started while it ran (null
@@ -148,10 +171,20 @@ export const aiModelsApp: AppDef = {
     let listed: Listed[] = [];
     let next = 0;
     let shown: Found[] = [];
+    /** Every repository read for this search, in its order, before the filters. */
+    let read: Found[] = [];
     let run = 0;
     // Stops the requests of a search that a newer one (or closing the window) replaced, not only its repaint.
     let requests = new AbortController();
     signal.addEventListener('abort', () => requests.abort(), { once: true });
+    /** A page of results is being read now (for the newest search). */
+    let filling = false;
+    // A read cut short by a newer search is marked, so the cache never keeps it as "could not be read".
+    const details = describeCache(async item => {
+      const stop = requests.signal;
+      const found = await describe(item, fetch, stop);
+      return stop.aborted ? { ...found, stopped: true } : found;
+    });
     const filters = (): Filters => ({ size: size.value as Filters['size'], kind: kind.value as Filters['kind'], sort: sort.value as Filters['sort'] });
 
     function resultRow(m: Found): HTMLElement {
@@ -185,22 +218,33 @@ export const aiModelsApp: AppDef = {
 
     /** Reads repositories until another page of results passes the filters, or the list runs out. */
     async function fill(mineRun: number): Promise<void> {
+      filling = true;
+      try {
+        await fillPage(mineRun);
+      } finally {
+        if (mineRun === run) filling = false;
+      }
+    }
+
+    async function fillPage(mineRun: number): Promise<void> {
       more.hidden = true;
       const want = shown.length + PAGE;
-      while (shown.length < want && next < listed.length) {
-        const batch = listed.slice(next, next + AT_ONCE);
+      const stopAt = next + MOST_PER_PRESS;
+      while (shown.length < want && next < listed.length && next < stopAt) {
+        const batch = listed.slice(next, Math.min(next + AT_ONCE, stopAt));
         next += batch.length;
         status.textContent = `Reading the models' details: ${next} of ${listed.length} found...`;
-        const read = await Promise.all(batch.map(item => describe(item, fetch, requests.signal)));
+        const got = await Promise.all(batch.map(details));
         if (mineRun !== run || signal.aborted) return;
+        read.push(...got);
         const f = filters();
         // Those the engine cannot run are still listed, with the reason, so none silently vanish.
-        shown.push(...read.filter(m => passes(m, f)));
+        shown.push(...got.filter(m => passes(m, f)));
         repaintResults();
       }
       const runnable = shown.filter(m => m.lib).length;
       status.textContent = listed.length
-        ? `${shown.length} shown (${runnable} can start in TOMLIN OS), ${listed.length - next} more not read yet.`
+        ? `${shown.length} shown (${runnable} can start in TOMLIN OS), ${listed.length - next} more not read yet.${next < listed.length ? ' Show more reads on.' : ''}`
         : 'Nothing found. Try other words, or "Any size".';
       if (!shown.length && next >= listed.length && listed.length) status.textContent = `None of the ${listed.length} found match the filters. Try a larger size or "Any kind".`;
       more.hidden = next >= listed.length;
@@ -210,7 +254,9 @@ export const aiModelsApp: AppDef = {
       const mineRun = ++run;
       requests.abort();
       requests = new AbortController();
+      filling = false;
       shown = [];
+      read = [];
       next = 0;
       results.replaceChildren();
       status.textContent = 'Searching Hugging Face...';
@@ -228,7 +274,17 @@ export const aiModelsApp: AppDef = {
       e.preventDefault();
       void search();
     }, signal);
-    for (const s of [size, kind, sort]) on(s, 'change', () => void search(), signal);
+    // Size and kind are judged from what was read, so a change filters that again; a new order is a new search.
+    // A read still going on carries on with the new filters (it looks at them after each batch).
+    const refilter = () => {
+      if (!listed.length) return void search();
+      const f = filters();
+      shown = read.filter(m => passes(m, f));
+      repaintResults();
+      if (!filling) void fill(run);
+    };
+    for (const s of [size, kind]) on(s, 'change', refilter, signal);
+    on(sort, 'change', () => void search(), signal);
     on(more, 'click', () => void fill(run), signal);
 
     paintMine();
