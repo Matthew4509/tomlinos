@@ -70,7 +70,7 @@ export class DrawSide {
       if (!page) throw new PdfError('That page is not in this PDF.');
       this.running.add(id);
       const canvas = this.makeCanvas();
-      const result = await renderPage(doc, page, canvas, job.scale, () => !this.dropped.has(id));
+      const result = await renderPage(doc, page, canvas, job.scale, () => !this.dropped.has(id), { textOnly: !job.picture });
       const picture = job.picture && !this.dropped.has(id) ? canvas.transferToImageBitmap() : null;
       // The canvas is let go at once: its memory is the size of the page drawn.
       canvas.width = canvas.height = 0;

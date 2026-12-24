@@ -105,13 +105,17 @@ function scratchCanvas(width: number, height: number): HTMLCanvasElement | Offsc
   return canvas;
 }
 
-/** Draws `page` into `canvas` at `scale` (pixels per PDF point, already including the screen's pixel ratio). */
+/**
+ * Draws `page` into `canvas` at `scale` (pixels per PDF point, already including the screen's pixel ratio). With
+ * `textOnly` only its words are wanted (Find): the same run of the page, but its pictures are not unpacked or drawn.
+ */
 export async function renderPage(
   doc: PdfDocument,
   page: Page,
   canvas: Surface,
   scale: number,
   isCurrent: () => boolean,
+  options: { textOnly?: boolean } = {},
 ): Promise<RenderResult> {
   const [x0, y0, x1, y1] = page.box;
   const rotated = page.rotate === 90 || page.rotate === 270;
@@ -135,7 +139,7 @@ export async function renderPage(
   ctx.clip();
   ctx.beginPath();
 
-  const run = new Run(doc, ctx, isCurrent);
+  const run = new Run(doc, ctx, isCurrent, !!options.textOnly);
   const contents = doc.resolve(page.dict.map.get('Contents'));
   const parts = Array.isArray(contents) ? contents : [contents];
   const chunks: Uint8Array[] = [];
@@ -217,11 +221,14 @@ class Run {
   private doc: PdfDocument;
   private ctx: CanvasRenderingContext2D;
   private isCurrent: () => boolean;
+  /** Only the words are wanted: pictures are passed over. */
+  private textOnly: boolean;
 
-  constructor(doc: PdfDocument, ctx: CanvasRenderingContext2D, isCurrent: () => boolean) {
+  constructor(doc: PdfDocument, ctx: CanvasRenderingContext2D, isCurrent: () => boolean, textOnly = false) {
     this.doc = doc;
     this.ctx = ctx;
     this.isCurrent = isCurrent;
+    this.textOnly = textOnly;
   }
 
   private add(piece: string): void {
@@ -434,7 +441,9 @@ class Run {
           const xo = doc.resolve(xobjects?.map.get(name));
           if (xo instanceof Stream) {
             const kind = (doc.get(xo.dict, 'Subtype') as Name | null)?.name;
-            if (kind === 'Image') await this.image(xo, resources);
+            if (kind === 'Image') {
+              if (!this.textOnly) await this.image(xo, resources);
+            }
             else if (kind === 'Form' && depth < MAX_FORM_DEPTH) await this.form(xo, resources, depth);
             // A picture or piece can take long by itself: the time limit is looked at after every one.
             this.checkTime();
@@ -472,7 +481,7 @@ class Run {
           while (p < d.length - 1 && !(d[p] === 0x45 && d[p + 1] === 0x49 && (p === start || isSpace(d[p - 1])) && isSpace(d[p + 2]))) p++;
           const end = p > start && isSpace(d[p - 1]) ? p - 1 : p;
           lexer.pos = p + 2;
-          if (end > start) {
+          if (end > start && !this.textOnly) {
             await this.image(new Stream(dict, d.subarray(start, end)), resources);
             this.checkTime();
           }

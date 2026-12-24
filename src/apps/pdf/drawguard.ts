@@ -332,7 +332,7 @@ export class PdfPages {
     if (this.doc) {
       const surface = canvas ?? document.createElement('canvas');
       try {
-        return await renderPage(this.doc, this.doc.pages[page.index], surface, scale, alive);
+        return await renderPage(this.doc, this.doc.pages[page.index], surface, scale, alive, { textOnly: !canvas });
       } finally {
         if (!canvas) surface.width = surface.height = 0;
       }
