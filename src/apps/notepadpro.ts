@@ -3,6 +3,7 @@
 // spaces, word wrap, zoom, line endings kept on save, and a live Markdown preview. The editor is CodeMirror 6 (MIT),
 // bundled as public/vendor/codemirror.js by vendor-src/codemirror and loaded only when this window opens.
 // Nothing in a file is ever run: HTML is letters, and the Markdown preview builds its elements itself (markdown.ts).
+// Each tab with unsaved text keeps a recovery copy (as Write does), offered back by the next window if the page stops.
 import { h, on } from '../core/dom.ts';
 import { formatSize, plural } from '../core/format.ts';
 import { baseName, parentPath } from '../fs/names.ts';
@@ -15,6 +16,8 @@ import type { FoundMatch } from './notepadpro/regexjob.ts';
 import { RegexRunner, SupersededError, TOO_SLOW, TooSlowError } from './notepadpro/regexguard.ts';
 import { probeOf, searchGuard } from './notepadpro/searchguard.ts';
 import { codeTabKey } from './notepadpro/tabkey.ts';
+import { CODE_COPIES } from './notepad/recovery.ts';
+import { createRecovery, type Recovery } from '../shell/recovery.ts';
 import { langById, langFor, LANGS, type Bundle } from './notepadpro/languages.ts';
 import { renderMarkdown, toDom, type MarkdownParser } from './notepadpro/markdown.ts';
 import { APPS } from './catalog.ts';
@@ -125,6 +128,11 @@ interface Doc {
   file: DocWindow;
   lang: string;
   tab: HTMLElement;
+  /** The tab's recovery copy of unsaved text (each tab its own), and the tab's life: closing it on purpose drops the copy. */
+  recovery: Recovery;
+  life: AbortController;
+  /** A recovered tab's folder of the file it came from, where Save as starts. */
+  folderHint: string | null;
 }
 
 export const notepadProApp: AppDef = {
@@ -447,7 +455,12 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   function refresh(changed = false, exact = false) {
     const d = active;
     app.setDirty(docs.some(isDirty));
-    for (const doc of docs) doc.tab.classList.toggle('dirty', isDirty(doc));
+    for (const doc of docs) {
+      const dirty = isDirty(doc);
+      doc.tab.classList.toggle('dirty', dirty);
+      // Saved (or changed back to how it was saved): its recovery copy is no longer needed.
+      if (!dirty) doc.recovery.drop();
+    }
     if (!d) {
       status.textContent = 'No file open. Press New or Open.';
       app.setTitle('Light Code');
@@ -553,7 +566,25 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     const { eol, bom, mixed, odd, encoding } = file;
     const lang = langFor(name).id;
     const state = cm.EditorState.create({ doc: file.text, extensions: extensions(lang) });
-    const d: Doc = { id: nextId++, path, name, state, saved: state.doc, eol, savedEol: eol, bom, encoding, mixed, savedMixed: !!mixed, odd, file: null as unknown as DocWindow, lang, tab: null as unknown as HTMLElement };
+    const life = new AbortController();
+    if (app.signal.aborted) life.abort();
+    else app.signal.addEventListener('abort', () => life.abort(), { once: true });
+    const d: Doc = {
+      id: nextId++, path, name, state, saved: state.doc, eol, savedEol: eol, bom, encoding, mixed, savedMixed: !!mixed, odd, file: null as unknown as DocWindow, lang, tab: null as unknown as HTMLElement,
+      recovery: null as unknown as Recovery, life, folderHint: null,
+    };
+    // A copy of the tab's unsaved text every two minutes (and when the page goes to the background), offered back by
+    // the next Light Code window if the page stops before it is saved: the bytes a save would write, so it opens again
+    // with its encoding and line endings. A text too big for Light Code to open again is not kept.
+    d.recovery = createRecovery(shell, life.signal, {
+      ...CODE_COPIES,
+      unsaved: () => docs.includes(d) && isDirty(d),
+      // A text is never changed in place (a change makes a new one), so the text itself tells a change.
+      token: () => (d === active ? view.state.doc : d.state.doc),
+      snapshot: () => snapshot(d).bytes,
+      note: () => ({ label: d.name, path: d.path }),
+      canKeep: () => savedSize(d === active ? view.state.doc : d.state.doc, d) <= MAX_BYTES,
+    });
     d.file = createDocWindow(shell, {
       // Taken when a save starts, from this tab: typing (or switching tabs) while it is on its way does not count as saved.
       snapshot: () => snapshot(d),
@@ -569,7 +600,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       // A file bigger than Light Code opens is not written: the tab keeps the text, still marked unsaved.
       check: async snap => !(await tooBig(snap.bytes.length)),
       pickTarget: async () => {
-        const target = await pickSave(shell, { title: 'Save as', folder: d.path ? parentPath(d.path) : '/Documents', name: d.name, types: CODE_TYPES });
+        const target = await pickSave(shell, { title: 'Save as', folder: d.path ? parentPath(d.path) : d.folderHint ?? '/Documents', name: d.name, types: CODE_TYPES });
         return target ? { path: target.path, replace: target.replace, id: target.id } : null;
       },
     });
@@ -588,6 +619,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   async function openPath(path: string) {
     const already = docs.find(d => d.path === path);
     if (already) return activate(already);
+    if (path.startsWith(`${CODE_COPIES.folder}/`) && path.endsWith(CODE_COPIES.ext)) return openCopy(path);
     try {
       const entry = await shell.fs.stat(path);
       if (!entry || entry.kind !== 'file') throw new GoneError();
@@ -613,6 +645,31 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     }
   }
 
+  /** A recovery copy from the "not saved" offer: a tab with its text, unsaved, under the name it had (Save asks where). */
+  async function openCopy(path: string) {
+    let file: CodeFile | null = null;
+    try {
+      file = readCodeFile(await shell.fs.readFile(path));
+    } catch {
+      // Said below.
+    }
+    if (!file) {
+      await shell.dialogs.alert('Could not open that', 'This recovery copy could not be read: it may have been cut short while it was being kept. Nothing else was changed.');
+      return;
+    }
+    const d = addDoc(file, null, 'Recovered.txt');
+    // Unsaved, with no file behind it: the file it came from stays as it was.
+    d.saved = cm.EditorState.create({ doc: '' }).doc;
+    const was = await d.recovery.adopt(path);
+    if (!docs.includes(d)) return;
+    d.name = was.label;
+    d.folderHint = was.path ? parentPath(was.path) : null;
+    labelTab(d);
+    if (d === active && langFor(d.name).id !== d.lang) setLang(langFor(d.name).id);
+    refresh();
+    shell.toast(`Recovered “${d.name}”: a copy kept before it was saved. Save it to keep it (Save asks where).`);
+  }
+
   async function openPicked() {
     const path = await pickFile(shell, { title: 'Open', folder: active?.path ? parentPath(active.path) : '/Documents', types: CODE_TYPES });
     if (path) await openPath(path);
@@ -622,6 +679,8 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     const i = docs.indexOf(d);
     docs.splice(i, 1);
     d.tab.remove();
+    // Closed on purpose (after its unsaved question): its recovery copy goes.
+    d.life.abort();
     if (active === d) {
       active = null;
       const next = docs[Math.min(i, docs.length - 1)];
@@ -953,6 +1012,11 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   }, app.signal);
 
   setZoom(100);
+  const recovering = !!arg && arg.startsWith(`${CODE_COPIES.folder}/`) && arg.endsWith(CODE_COPIES.ext);
   if (arg) await openPath(arg);
   if (!docs.length) newTab();
+  // Tabs left unsaved by a page that stopped are offered back: an empty new window the offer came from then goes.
+  if (!recovering && !app.signal.aborted) {
+    void docs[0].recovery.offer(false, { untouched: () => docs.length === 1 && !docs[0].path && !isDirty(docs[0]) && view.state.doc.length === 0, close: () => app.close() });
+  }
 }

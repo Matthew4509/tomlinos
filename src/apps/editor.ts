@@ -1,5 +1,6 @@
 // Light Notes: plain text only. Opens a file (or starts an empty one), saves with Ctrl+S, and asks before losing changes.
-// File > Open and Save as use the desktop's own Open and Save windows.
+// File > Open and Save as use the desktop's own Open and Save windows. Unsaved text keeps a recovery copy (as Write's),
+// offered back by the next window if the page stops before it is saved.
 // Tab types a tab (Escape then Tab, or Shift+Tab, moves on). Find and Replace (Ctrl+F, Ctrl+H), Go to line (Ctrl+G), word wrap, zoom (Ctrl + and -), and a status bar with the
 // line, column and the file's line endings, which are kept on save. It never shows anything as a page, so a .html
 // file is just letters. If the file was changed elsewhere since it was opened, saving asks before replacing it.
@@ -11,7 +12,7 @@ import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts'
 import type { AppDef } from '../shell/types.ts';
 import {
   cannotHold, decodeFile, detectEol, encodedSize, encodeFile, ENCODING_NAMES, EOL_NAMES, fileSize, findNext, keptEndings, lineCol, lineEndings, lineStart,
-  replaceAll, sameMatch, toBox, toFile, tooManyLines, withEndings, type Encoding, type Eol,
+  MAX_BOX_LINES, boxLines, replaceAll, sameMatch, toBox, toFile, tooManyLines, withEndings, type Encoding, type Eol,
 } from './notepad/text.ts';
 import { APPS } from './catalog.ts';
 import { createDocWindow } from '../shell/docwindow.ts';
@@ -19,6 +20,8 @@ import { classicBar } from '../shell/menubar.ts';
 import { describeError } from '../shell/dialogs.ts';
 import { helpMenu, textBoxEdits } from './classic-menus.ts';
 import { lineBreaks, spanOf, TextHistory } from './notepad/history.ts';
+import { NOTES_COPIES } from './notepad/recovery.ts';
+import { createRecovery } from '../shell/recovery.ts';
 
 // One limit for opening and saving (the same as Light Code's), so Light Notes never saves a file it then refuses to open.
 /** The file was not there (as against a read that failed). */
@@ -45,6 +48,12 @@ export const editorApp: AppDef = {
   async launch(app, arg) {
     const shell = app.shell;
     let path: string | null = arg ?? null;
+    /** A recovery copy this window opened (from the "not saved" offer): its text comes in unsaved, with no file behind it. */
+    const recoveredFrom = arg && arg.startsWith(`${NOTES_COPIES.folder}/`) && arg.endsWith(NOTES_COPIES.ext) ? arg : null;
+    if (recoveredFrom) path = null;
+    /** A recovered copy's name and the folder its file was in, for the title and Save as. */
+    let label: string | null = null;
+    let folderHint: string | null = null;
     /** The id of the copy read when the window opened its file (handed to the document plumbing below). */
     let loadedId = '';
     let saved = '';
@@ -137,11 +146,13 @@ export const editorApp: AppDef = {
     const dirty = () => area.value !== saved || eol !== savedEol || !!mixed !== savedMixed;
     /** The text as the file will hold it: each line's ending in place. */
     const fileText = (text: string) => (mixed ? withEndings(text, keptEndings(text, mixed.text, mixed.ends, eol), eol) : toFile(text, eol));
+    /** The bytes the file would take if saved now. */
+    const sizeOf = (text: string) => (!mixed && encoding === 'utf-8' ? fileSize(text, eol, bom) : encodedSize(fileText(text), encoding, bom));
     const drawStatus = () => {
       const text = area.value;
       const { line, col } = lineCol(text, area.selectionStart);
       const lines = text.split('\n').length;
-      const size = !mixed && encoding === 'utf-8' ? fileSize(text, eol, bom) : encodedSize(fileText(text), encoding, bom);
+      const size = sizeOf(text);
       const ends = mixed ? 'Mixed line endings' : EOL_NAMES[eol];
       status.textContent = `Ln ${line}, Col ${col}  ·  ${lines} line${lines === 1 ? '' : 's'}, ${formatSize(size)}  ·  ${ends}  ·  ${ENCODING_NAMES[encoding]}  ·  ${zoom}%${dirty() ? '  ·  not saved' : ''}`;
     };
@@ -152,12 +163,15 @@ export const editorApp: AppDef = {
     let long = false;
     app.signal.addEventListener('abort', () => clearTimeout(statusTimer), { once: true });
     const settle = () => {
-      app.setDirty(dirty());
+      const changed = dirty();
+      app.setDirty(changed);
+      // Saved (or changed back to how it was saved): its recovery copy is no longer needed.
+      if (!changed) recovery.drop();
       drawStatus();
       long = area.value.length > 200_000;
     };
     const refresh = (event?: Event) => {
-      app.setTitle(path ? baseName(path) : 'Untitled');
+      app.setTitle(path ? baseName(path) : label ?? 'Untitled');
       clearTimeout(statusTimer);
       if (!long || !event) return settle(); // a save, zoom or line-ending switch shows at once
       if (event?.type === 'input') app.setDirty(true);
@@ -173,21 +187,34 @@ export const editorApp: AppDef = {
       if (i >= 0 && i < ZOOMS.length) setZoom(ZOOMS[i]);
     };
 
+    // A copy of unsaved text every two minutes (and when the page goes to the background), offered back by the next
+    // Light Notes window if the page stops before it is saved. It is the bytes a save would write, so it opens again
+    // with its encoding and line endings; one Light Notes could not open again (too big, too many lines) is not kept.
+    const recovery = createRecovery(shell, app.signal, {
+      ...NOTES_COPIES,
+      unsaved: () => usable && dirty(),
+      token: () => `${eol}|${!!mixed}|${area.value}`,
+      snapshot: () => snapshot().bytes,
+      note: () => ({ label: path ? baseName(path) : label ?? 'Untitled', path }),
+      canKeep: () => sizeOf(area.value) <= MAX_TEXT_BYTES && boxLines(area.value) <= MAX_BOX_LINES,
+    });
+
     /** Why the file could not be opened; the window then keeps only Open, New and Close working. */
     let refused = '';
     /** The file was refused for its many lines: the window offers to open it in Light Code. */
     let toCode = false;
-    if (path) {
+    const source = recoveredFrom ?? path;
+    if (source) {
       // Nothing can be typed until the file is in: typing now would be thrown away when it arrives.
       area.readOnly = true;
       status.textContent = 'Opening...';
       try {
-        const entry = await shell.fs.stat(path);
+        const entry = await shell.fs.stat(source);
         if (!entry || entry.kind !== 'file') throw new GoneError();
         if (entry.size > MAX_TEXT_BYTES) {
           refused = `This file is ${formatSize(entry.size)}. Light Notes opens text up to ${formatSize(MAX_TEXT_BYTES)}. It is safe where it is.`;
         } else {
-          const bytes = await shell.fs.readFile(path);
+          const bytes = await shell.fs.readFile(source);
           const file = decodeFile(bytes);
           const box = file ? toBox(file.text) : '';
           // So many lines that the text box would freeze the window for many seconds laying them out: Light Code opens it.
@@ -207,12 +234,22 @@ export const editorApp: AppDef = {
             if (ends) mixed = { text: saved, ends };
             savedMixed = !!mixed;
             loadedId = entry.id;
+            if (recoveredFrom) {
+              // Unsaved, with no file behind it: Save asks where, so the file it came from stays as it was.
+              saved = '';
+              loadedId = '';
+              const was = await recovery.adopt(recoveredFrom);
+              label = was.label;
+              folderHint = was.path ? parentPath(was.path) : null;
+            }
             area.readOnly = false;
             if (encoding === 'windows-1252') shell.toast('This file is not UTF-8, so it was opened as Windows-1252 (Western) text and is saved back that way.');
           }
         }
       } catch (error) {
-        refused = error instanceof GoneError
+        refused = recoveredFrom
+          ? 'This recovery copy could not be read: it may have been cut short while it was being kept. Nothing else was changed.'
+          : error instanceof GoneError
           ? 'That file is not there any more. It may have been moved or deleted.'
           : `The file could not be read just now, so it was not opened. It is safe where it is: close this window and open it again. (${describeError(error)})`;
       }
@@ -223,6 +260,7 @@ export const editorApp: AppDef = {
       usable = false;
       bar.refresh();
       if (path) app.setTitle(baseName(path));
+      else if (recoveredFrom) app.setTitle('Recovery copy');
       status.textContent = refused;
       if (toCode && path && shell.hasApp('notepadpro')) {
         // In place of the empty box: what happened, and a button that opens the file in Light Code (this window goes).
@@ -292,8 +330,8 @@ export const editorApp: AppDef = {
       pickTarget: async () => {
         const target = await pickSave(shell, {
           title: 'Save as',
-          folder: path ? parentPath(path) : '/Documents',
-          name: path ? baseName(path) : 'Untitled.txt',
+          folder: path ? parentPath(path) : folderHint ?? '/Documents',
+          name: path ? baseName(path) : label ?? 'Untitled.txt',
           ok: 'Save',
           types: SAVE_TYPES,
         });
@@ -527,5 +565,8 @@ export const editorApp: AppDef = {
       else if (event.key === 'F3') act(() => (findInput.value ? find(event.shiftKey) : openFind(false)));
     }, app.signal);
     area.focus();
+    if (recoveredFrom && usable) shell.toast(`Recovered “${label}”: a copy kept before it was saved. Save it to keep it (Save asks where).`);
+    // Notes left unsaved by a page that stopped are offered back: an empty new window the offer came from then goes.
+    else if (!recoveredFrom) void recovery.offer(false, { untouched: () => !path && usable && area.value === '' && !dirty(), close: () => app.close() });
   },
 };

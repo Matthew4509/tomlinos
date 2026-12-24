@@ -116,6 +116,9 @@ const offering = new WeakMap<object, Set<string>>();
 export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOptions): Recovery {
   const off = !!shell.native;
   let mine: string | null = null;
+  /** The note of `mine` is written. A page that stopped between the work and its note left a copy without one, and
+   *  removing a file that is not there stops the whole remove: only what is there is removed. */
+  let noteOn = false;
   let keptToken: unknown = Symbol('none');
   let keeping: Promise<void> | null = null;
   /** When this window last wrote its copy's note. */
@@ -130,13 +133,16 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
     keptToken = Symbol('none');
     if (!p) return;
     releaseCopy(p);
-    void shell.fs.remove([p, noteOf(p, o.ext)]).catch(() => {
+    const paths = noteOn ? [p, noteOf(p, o.ext)] : [p];
+    noteOn = false;
+    void shell.fs.remove(paths).catch(() => {
       // Left behind: the next window offers it, and it can be deleted there.
     });
   }
 
   async function writeNote(p: string): Promise<void> {
     await shell.fs.writeText(noteOf(p, o.ext), JSON.stringify({ label: o.note().label, path: o.note().path }), { hidden: true });
+    if (mine === p) noteOn = true;
     noted = Date.now();
   }
 
@@ -160,7 +166,10 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
       }
       writing = true;
       await shell.fs.ensureFolder(o.folder, { hidden: true });
-      mine ??= `${o.folder}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}${o.ext}`;
+      if (!mine) {
+        mine = `${o.folder}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}${o.ext}`;
+        noteOn = false;
+      }
       const p = mine;
       holdCopy(p);
       const data = await o.snapshot();
@@ -173,7 +182,9 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
       if (mine !== p || !o.unsaved()) {
         releaseCopy(p);
         if (mine === p) mine = null;
-        await shell.fs.remove([p, noteOf(p, o.ext)]).catch(() => {});
+        // One at a time: a drop meanwhile may have taken the work already, and the note must not be left behind.
+        await shell.fs.remove([noteOf(p, o.ext)]).catch(() => {});
+        await shell.fs.remove([p]).catch(() => {});
         return;
       }
       keptToken = token;
@@ -199,17 +210,28 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
 
   async function adopt(path: string): Promise<RecoveryNote> {
     mine = path;
+    noteOn = false;
     holdCopy(path);
     const untitled = o.untitled ?? 'Untitled';
     let note: RecoveryNote = { label: untitled, path: null };
+    let raw: string | null = null;
     try {
-      const n = JSON.parse(await shell.fs.readText(noteOf(path, o.ext))) as { label?: unknown; path?: unknown };
+      raw = await shell.fs.readText(noteOf(path, o.ext));
+    } catch {
+      // No note (or it cannot be read): opened as "Untitled".
+    }
+    if (raw !== null && mine === path) noteOn = true;
+    try {
+      const n = JSON.parse(raw ?? '') as { label?: unknown; path?: unknown };
       note = { label: typeof n.label === 'string' && n.label ? n.label : untitled, path: typeof n.path === 'string' && n.path ? n.path : null };
     } catch {
       // Opened as "Untitled".
     }
     // Written again as read, so it is fresh: a window offered the same copy a moment later does not open it too.
-    void shell.fs.writeText(noteOf(path, o.ext), JSON.stringify(note), { hidden: true }).then(() => (noted = Date.now()), () => {});
+    void shell.fs.writeText(noteOf(path, o.ext), JSON.stringify(note), { hidden: true }).then(() => {
+      noted = Date.now();
+      if (mine === path) noteOn = true;
+    }, () => {});
     return note;
   }
 
@@ -234,8 +256,11 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
     let left: Entry[] = [];
     let elsewhere = 0;
     let recent = 0;
+    /** The names in the folder: a copy left without its note (the page stopped between the two) is deleted alone. */
+    const there = new Set<string>();
     try {
       const entries = await shell.fs.list(o.folder, true);
+      entries.forEach(e => there.add(e.name));
       const copies = entries.filter(e => e.kind === 'file' && e.name.endsWith(o.ext) && !live.has(`${o.folder}/${e.name}`));
       // A copy a window in another tab is keeping is not left behind, so it is not offered (opening it would make two
       // windows write over each other; Delete would destroy it).
@@ -286,11 +311,13 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
       for (const e of left) await shell.openApp(o.appId, `${o.folder}/${e.name}`);
       if (untouched) after?.close();
     } else if (answer === 'delete') {
-      await shell.fs.remove(left.flatMap(e => [`${o.folder}/${e.name}`, noteOf(`${o.folder}/${e.name}`, o.ext)])).catch(error => shell.report('Could not delete them', error));
+      const paths = left.flatMap(e => [`${o.folder}/${e.name}`, ...(there.has(noteOf(e.name, o.ext)) ? [noteOf(`${o.folder}/${e.name}`, o.ext)] : [])]);
+      await shell.fs.remove(paths).catch(error => shell.report('Could not delete them', error));
     }
   }
 
-  if (!off) {
+  // (A window already closed keeps nothing: an abort that has happened is never heard, so its timer would run on.)
+  if (!off && !signal.aborted) {
     const timer = setInterval(() => void keep(), RECOVERY_MS);
     // The lid closing or the page going to the background keeps a copy at once.
     if (typeof document !== 'undefined') {
