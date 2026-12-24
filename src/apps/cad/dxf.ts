@@ -190,12 +190,15 @@ export const DXF_LINE_TYPES: Record<LineType, { name: string; text: string; mm: 
   dotted: { name: 'DOT', text: '. . . . . .', mm: [0, -6.35] },
 };
 
+/** Smaller than this, a number is written as 0 (it is float noise almost always, and some readers mishandle it). */
+const DXF_ZERO_BELOW = 5e-11;
+
 /** A number as DXF writes it: no exponent, with every digit it needs to read back the same (up to 17 significant). */
 export function dxfNum(v: number): string {
   if (!Number.isFinite(v)) return '0.0';
   // Above this, JavaScript writes an exponent, which an R12 reader refuses.
   if (Math.abs(v) >= 1e15) throw new CadProblem('A number in the drawing is too big for a DXF (more than 1,000,000,000,000,000). Something drawn very far away, or scaled hugely, is the likely cause: Zoom fit shows it.');
-  if (Math.abs(v) < 5e-11) return '0.0';
+  if (Math.abs(v) < DXF_ZERO_BELOW) return '0.0';
   // The shortest form that reads back as the same number; a small one JavaScript would write with an exponent
   // (below a millionth) is written out in full instead.
   let s = String(v);
@@ -359,7 +362,20 @@ function buildDxf(d: Drawing, o: DxfOptions, version: DxfVersion, ascii: boolean
   const since2007 = utf8;
   const body: string[] = [];
   let out = body;
+  // The drawing's own numbers too small to be written (as 0): counted for the note when an item writes one. Numbers
+  // the writer works out itself (a cosine of a right angle) are never counted.
+  const tiny = new Set<number>();
+  const findTiny = (v: unknown): void => {
+    if (typeof v === 'number') {
+      if (v !== 0 && Math.abs(v) < DXF_ZERO_BELOW) tiny.add(v);
+    } else if (Array.isArray(v)) for (const x of v) findTiny(x);
+    else if (v && typeof v === 'object') for (const [key, x] of Object.entries(v)) if (key !== 'id') findTiny(x);
+  };
+  let zeroed = 0;
+  /** Writing the items (not the header, tables or layouts, which repeat the drawing's extents). */
+  let inItems = false;
   const tag = (code: number, value: string | number) => {
+    if (inItems && typeof value === 'number' && tiny.has(value)) zeroed++;
     out.push(String(code), typeof value === 'number' ? (Number.isInteger(value) && intCode(code) ? String(value) : dxfNum(value)) : value);
   };
   // Handles (2000 and later): every table, record, block, item and object has its own, in hexadecimal.
@@ -371,6 +387,7 @@ function buildDxf(d: Drawing, o: DxfOptions, version: DxfVersion, ascii: boolean
   const ents = d.ents.filter(e => (o.hidden || layerOn.get(e.layer)) && (o.construction || e.type !== 'xline'));
   const leftHidden = d.ents.filter(e => !o.hidden && !layerOn.get(e.layer)).length;
   const leftXlines = d.ents.filter(e => (o.hidden || layerOn.get(e.layer)) && !o.construction && e.type === 'xline').length;
+  for (const e of ents) findTiny(e);
 
   // Layer names the release accepts, kept apart if two come out the same (2000 and later: whatever the capitals).
   const names = new Map<string, string>();
@@ -592,6 +609,7 @@ function buildDxf(d: Drawing, o: DxfOptions, version: DxfVersion, ascii: boolean
   // ---- Items --------------------------------------------------------------------------------------------------------
   tag(0, 'SECTION');
   tag(2, 'ENTITIES');
+  inItems = true;
   let count = 0;
   let curves = 0;
   /** An item's head: its type and layer; 2000 and later also its handle, owner (model space) and classes. */
@@ -836,6 +854,7 @@ function buildDxf(d: Drawing, o: DxfOptions, version: DxfVersion, ascii: boolean
       }
     }
   }
+  inItems = false;
   tag(0, 'ENDSEC');
 
   // ---- Objects (2000 and later): the dictionaries and layouts AutoCAD looks for -------------------------------------
@@ -1019,6 +1038,7 @@ function buildDxf(d: Drawing, o: DxfOptions, version: DxfVersion, ascii: boolean
   if (d.ents.some(e => e.type === 'text') && !o.textAsLines) notes.push('Text is written as text: the other program draws it in its own letters, so its width may differ a little.');
   const bent = ents.filter(e => e.type === 'text' && (boxGoesAsLines(e) || arcGoesAsLines(e))).length;
   if (bent && !o.textAsLines) notes.push(`${bent} stretched or bent text box${bent === 1 ? ' is' : 'es are'} written as polylines in CAD Draft's own letters (the other program's letters could not follow a stretch or a bend).`);
+  if (zeroed) notes.push(`${zeroed} value${zeroed === 1 ? '' : 's'} smaller than 0.0000000001 ${zeroed === 1 ? 'was' : 'were'} written as 0.`);
   if (leftHidden) notes.push(`${leftHidden} item${leftHidden === 1 ? '' : 's'} on hidden layers left out.`);
   if (leftXlines) notes.push(`${leftXlines} construction line${leftXlines === 1 ? '' : 's'} left out.`);
   if (!modern && d.layers.some(l => /[a-z]/.test(l.name))) notes.push('Layer names are written in capitals (R12 has no small letters).');

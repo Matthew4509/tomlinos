@@ -110,11 +110,13 @@ test('CAD3-P1-1: a polyline arc that a DXF opens with (bulge 1e200) is either le
   assert.equal(back.damaged, 0, `saved, then opened again: ${back.why}`);
 });
 
-test('CAD3-P2-1: a coordinate under 0.00000000005 (5e-11) keeps its value through a DXF (it is written as 0)', { todo: 'P2: the DXF writer rounds such numbers to 0 on purpose; a DWG keeps them' }, () => {
+test('CAD3-P2-1: a coordinate under 0.00000000005 (5e-11) is written to a DXF as 0, and the output note says so', () => {
   const d = newDrawing('mm');
   d.ents = [{ type: 'line', a: P(3e-11, 7e-13), b: P(10, 5), id: 1, layer: 'Geometry' } as Ent];
-  const back = readDxf(writeDxf(d, { ...opts, version: '2018' }).bytes).drawing.ents[0] as Ent & { a: { x: number; y: number } };
-  assert.equal(back.a.x, 3e-11);
+  const w = writeDxf(d, { ...opts, version: '2018' });
+  const back = readDxf(w.bytes).drawing.ents[0] as Ent & { a: { x: number; y: number } };
+  assert.equal(back.a.x, 0);
+  assert.ok(w.notes.includes('2 values smaller than 0.0000000001 were written as 0.'), w.notes.join(' | '));
 });
 
 test('CAD3-P2-2: a UTF-16 DXF is read, or refused with a message that says why (not "line 1 should be a group code number")', () => {
