@@ -13,9 +13,9 @@
 //
 // Saving over a file writes its bytes to a NEW record and deletes the old one in the same commit. That way the
 // folder record changes too, so two devices saving the same file are caught like any other clash.
-import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath, uniqueName } from './names.ts';
+import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath, uniqueName, uniqueNameAmong } from './names.ts';
 import { FileChanged, FolderDamaged, FsError, RecordMissing } from './errors.ts';
-import { isStoreKey, newKey, ROOT_KEY, StoreConflict, type Store, type StoreOp, type StoreRecord } from '../store/store.ts';
+import { isStoreKey, newKey, ROOT_KEY, StoreConflict, StoreError, type Store, type StoreOp, type StoreRecord } from '../store/store.ts';
 
 export interface Entry {
   name: string;
@@ -70,6 +70,34 @@ const PART_READS_AT_ONCE = 4;
  * saves of this many each (see remove).
  */
 const DELETES_AT_ONCE = 5000;
+/**
+ * A copy of more files than this, or of more bytes, is written in parts (see copy): the server takes at most 10,000
+ * operations and, by default, 256 MB in one save (max_commit_bytes, or less where the host's post_max_size is smaller).
+ */
+const COPY_FILES_AT_ONCE = 5000;
+const COPY_BYTES_AT_ONCE = 32 * 1024 * 1024;
+/**
+ * The most records a copy's last save (its folders), or a copy made in one save (its files and folders), may hold:
+ * under the server's 10,000, with room for the checks on the folders a path goes through and the folder pasted into.
+ */
+const COPY_RECORDS_AT_ONCE = 9000;
+
+/** One item of a copy being planned: the entry as it will be (with its new id), and for a folder what goes in it. */
+interface CopyNode {
+  entry: Entry;
+  /** The id of the original, for refusing to copy a folder into itself. */
+  from: string;
+  children?: CopyNode[];
+}
+
+/** What copying some paths would make (see FileSystem.copyLook). */
+interface CopyLook {
+  tops: CopyNode[];
+  files: Array<{ from: string; to: string; name: string; size: number }>;
+  bytes: number;
+  /** How many records the copy's folders take (each is a head and a part for every 100 entries past the first). */
+  folderRecords: number;
+}
 
 /** One record a folder is kept in (its head, under the folder's own key, or a part), as read or as planned. */
 interface Seg {
@@ -274,6 +302,48 @@ function entryFinder(folder: FolderRecord): { find: (name: string) => Entry | un
   return { find: name => exact.get(name.normalize('NFC')) ?? byKey.get(nameKey(name)), add };
 }
 
+/**
+ * The entries `paths` name, each folder they are in read once (pasting thousands of items from one folder: c.entry
+ * would copy that folder's whole list for each). A name not found is looked up again through c.entry, which says why.
+ */
+async function entriesAt(c: Change, paths: string[]): Promise<Entry[]> {
+  const finders = new Map<string, ReturnType<typeof entryFinder>>();
+  const entries: Entry[] = [];
+  for (const path of paths) {
+    const name = baseName(path);
+    let found: Entry | undefined;
+    if (name) {
+      const parent = await c.folderKey(parentPath(path));
+      let finder = finders.get(parent);
+      if (!finder) {
+        finder = entryFinder(await c.folder(parent));
+        finders.set(parent, finder);
+      }
+      found = finder.find(name);
+    }
+    entries.push(found ?? (await c.entry(path)).entry);
+  }
+  return entries;
+}
+
+/** A big copy's files in batches of at most COPY_FILES_AT_ONCE files and COPY_BYTES_AT_ONCE bytes (a bigger file alone). */
+function copyBatches<T extends { size: number }>(files: T[]): T[][] {
+  const batches: T[][] = [];
+  let batch: T[] = [];
+  let bytes = 0;
+  for (const f of files) {
+    if (batch.length && (batch.length >= COPY_FILES_AT_ONCE || bytes + f.size > COPY_BYTES_AT_ONCE)) {
+      batches.push(batch);
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(f);
+    bytes += f.size;
+  }
+  if (batch.length) batches.push(batch);
+  return batches;
+}
+
 /** A date a caller asks a new file to keep (ms since 1970), or undefined if it is not one a file can have. */
 function keptDate(ms: number | undefined): number | undefined {
   return typeof ms === 'number' && Number.isFinite(ms) && ms > 0 && ms < 8.64e15 ? Math.round(ms) : undefined;
@@ -289,9 +359,17 @@ function takenMessage(taken: Entry, words: string): string {
  * (in another letter case or Unicode spelling) counts once, not as each inside the other and so dropped altogether.
  */
 function outermost(paths: string[]): string[] {
-  const key = (p: string) => nameKey(p) + '/';
-  const norm = [...new Map(paths.map(p => [key(p), joinPath(p)])).values()];
-  return norm.filter(p => !norm.some(q => key(q) !== key(p) && key(p).startsWith(key(q))));
+  const byKey = new Map(paths.map(p => {
+    const path = joinPath(p);
+    return [nameKey(path) + '/', path] as const;
+  }));
+  // Each path's own folders above it, looked up among the keys: thousands of paths are not each checked against all.
+  return [...byKey].filter(([key]) => {
+    for (let cut = key.indexOf('/', 1); cut > 0 && cut < key.length - 1; cut = key.indexOf('/', cut + 1)) {
+      if (byKey.has(key.slice(0, cut + 1))) return false;
+    }
+    return true;
+  }).map(([, path]) => path);
 }
 
 /** A folder reached through a remembered copy is gone: the copy was old, so the change is worked out again from fresh ones. */
@@ -888,25 +966,177 @@ export class FileSystem {
     });
   }
 
-  /** Copies entries into a folder. A name already taken there gets " (2)", " (3)"... added. */
+  /**
+   * Copies entries into a folder. A name already taken there gets " (2)", " (3)"... added. An ordinary copy is one save,
+   * all or nothing. A big one (more than COPY_FILES_AT_ONCE files, COPY_BYTES_AT_ONCE bytes or COPY_RECORDS_AT_ONCE
+   * records with its folders, which one save could not
+   * carry) is written in parts: first the files' records, a batch at a time, where no folder names them yet; then, in
+   * one last save, the copy's folders and its name in `toFolder`. So nothing of the copy can be seen, or opened half
+   * made, before it is all there. If a batch fails, what was written is deleted again and the person is told nothing
+   * was added.
+   */
   async copy(paths: string[], toFolder: string): Promise<Entry[]> {
+    let look: CopyLook;
+    try {
+      look = await this.copyLook(paths, toFolder, false);
+    } catch (error) {
+      if (!(error instanceof StaleRead)) throw error;
+      look = await this.copyLook(paths, toFolder, true);
+    }
+    // Few files but very many folders is big too: every folder is a record of the same save.
+    if (look.files.length <= COPY_FILES_AT_ONCE && look.bytes <= COPY_BYTES_AT_ONCE && look.files.length + look.folderRecords <= COPY_RECORDS_AT_ONCE) {
+      return this.copyAtOnce(paths, toFolder);
+    }
+    // Looked at again from fresh copies of every folder: the parts are written from this look, not checked again later.
+    return this.copyInParts(await this.copyLook(paths, toFolder, true), toFolder);
+  }
+
+  private async copyAtOnce(paths: string[], toFolder: string): Promise<Entry[]> {
     return this.change(async c => {
       const destKey = await c.folderKey(toFolder);
       const ancestors = await this.ancestorKeys(c, toFolder);
       const copies: Entry[] = [];
-      for (const path of outermost(paths)) {
-        const { entry } = await c.entry(path);
+      // The names taken in the folder pasted into, made once and kept up to date (thousands of items pasted at once).
+      const taken = new Set((await c.folder(destKey)).entries.map(e => nameKey(e.name)));
+      for (const entry of await entriesAt(c, outermost(paths))) {
         if (entry.kind === 'folder' && ancestors.includes(entry.id)) {
           throw new FsError(`"${entry.name}" cannot be copied into itself.`);
         }
         const dest = await c.folder(destKey);
-        const copy = await this.copyEntry(c, entry, uniqueName(entry.name, dest.entries.map(e => e.name), entry.kind === 'folder'));
+        const copy = await this.copyEntry(c, entry, uniqueNameAmong(entry.name, taken, entry.kind === 'folder'));
         dest.entries.push(copy);
+        taken.add(nameKey(copy.name));
         c.saveFolder(destKey, dest);
         copies.push({ ...copy });
       }
       return { result: copies, changed: [joinPath(toFolder)] };
     });
+  }
+
+  /** What copying these paths would make, under new ids. Reads only; `fresh` forgets every remembered folder first. */
+  private async copyLook(paths: string[], toFolder: string, fresh: boolean): Promise<CopyLook> {
+    if (fresh) this.cache.clear();
+    const c = new Change(this, fresh);
+    const ancestors = await this.ancestorKeys(c, toFolder);
+    const look: CopyLook = { tops: [], files: [], bytes: 0, folderRecords: 0 };
+    const walk = async (entry: Entry, name: string): Promise<CopyNode> => {
+      const id = newKey();
+      if (entry.kind === 'file') {
+        look.files.push({ from: entry.id, to: id, name: entry.name, size: entry.size });
+        look.bytes += entry.size;
+        return { entry: { ...entry, id, name }, from: entry.id };
+      }
+      const children: CopyNode[] = [];
+      for (const child of (await c.folder(entry.id)).entries) children.push(await walk(child, child.name));
+      look.folderRecords += Math.max(1, Math.ceil(children.length / PART_ENTRIES));
+      return { entry: { ...entry, id, name }, from: entry.id, children };
+    };
+    for (const entry of await entriesAt(c, outermost(paths))) {
+      if (entry.kind === 'folder' && ancestors.includes(entry.id)) throw new FsError(`"${entry.name}" cannot be copied into itself.`);
+      look.tops.push(await walk(entry, entry.name));
+    }
+    return look;
+  }
+
+  /** The big copy (see copy). */
+  private async copyInParts(look: CopyLook, toFolder: string): Promise<Entry[]> {
+    const where = baseName(joinPath(toFolder)) || 'your files';
+    // The last save holds every folder record of the copy: a tree of thousands of folders cannot be copied at once.
+    if (look.folderRecords > COPY_RECORDS_AT_ONCE) {
+      throw new FsError(`That has too many folders to copy in one go (${look.folderRecords.toLocaleString('en-GB')} folder records). Nothing was added to "${where}". Copy a few folders at a time.`);
+    }
+    const written: string[] = [];
+    let sending: string[] = [];
+    try {
+      for (const batch of copyBatches(look.files)) {
+        sending = batch.map(f => f.to);
+        const ops: StoreOp[] = new Array(batch.length);
+        let next = 0;
+        const reader = async (): Promise<void> => {
+          while (next < batch.length) {
+            const i = next++;
+            const record = await this.store.get(batch[i].from);
+            if (!record) throw new FsError(`"${batch[i].name}" is not there any more. It may have been deleted in another window.`);
+            ops[i] = { op: 'put', key: batch[i].to, expect: '', data: record.data };
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(PART_READS_AT_ONCE, batch.length) }, reader));
+        await this.commitPart(ops);
+        written.push(...sending);
+        sending = [];
+      }
+    } catch (error) {
+      // Its answer lost, the failed batch may still have been written: its keys are cleared too (deleting a key that is
+      // not there is no harm).
+      await this.clearUnnamed([...written, ...sending]);
+      throw new FsError(`Copying stopped part-way, so nothing was added to "${where}". ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+      return await this.change(async c => {
+        const destKey = await c.folderKey(toFolder);
+        const ancestors = await this.ancestorKeys(c, toFolder);
+        const dest = await c.folder(destKey);
+        const place = (node: CopyNode): void => {
+          if (!node.children) return;
+          for (const child of node.children) place(child);
+          c.saveFolder(node.entry.id, { v: 1, entries: node.children.map(k => ({ ...k.entry })) }, true);
+        };
+        const copies: Entry[] = [];
+        const taken = new Set(dest.entries.map(e => nameKey(e.name)));
+        for (const top of look.tops) {
+          // The folder pasted into may have been moved into the one copied since the look.
+          if (top.children && ancestors.includes(top.from)) throw new FsError(`"${top.entry.name}" cannot be copied into itself.`);
+          place(top);
+          const copy = { ...top.entry, name: uniqueNameAmong(top.entry.name, taken, top.entry.kind === 'folder') };
+          dest.entries.push(copy);
+          taken.add(nameKey(copy.name));
+          copies.push({ ...copy });
+        }
+        c.saveFolder(destKey, dest);
+        return { result: copies, changed: [joinPath(toFolder)] };
+      });
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      // No answer, or a stumble (the server unreachable, a gateway's 5xx): the last save may have gone through with its
+      // answer lost. Then the copy is there, and is kept; its files must not be cleared away under it.
+      if (error instanceof StoreError && (error.status === 0 || error.status >= 500)) {
+        let there: Entry[] | null = null;
+        try {
+          there = await this.list(toFolder, true);
+        } catch {
+          // Cannot be told now.
+        }
+        const tops = new Set(look.tops.map(t => t.entry.id));
+        const landed = there?.filter(e => tops.has(e.id)) ?? [];
+        if (landed.length) {
+          for (const listener of this.listeners) listener([joinPath(toFolder)]);
+          return landed.map(e => ({ ...e }));
+        }
+        if (!there) throw new FsError(`The copy may not have finished: the server's answer to its last part did not come. Look in "${where}" before copying again. ${why}`);
+      }
+      // Refused, or not there after all: nothing names the files written, so they are cleared away.
+      await this.clearUnnamed(written);
+      throw new FsError(`Copying stopped at the last step, so nothing was added to "${where}". ${why}`);
+    }
+  }
+
+  /**
+   * Writes one batch of a big copy's file records (new keys no folder names yet), tried again while the server cannot be
+   * reached or stumbles. Its keys are new, so a "these are already there" on a later try means the earlier try went
+   * through with its answer lost (a save is all or nothing).
+   */
+  private async commitPart(ops: StoreOp[]): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.store.commit(ops);
+        return;
+      } catch (error) {
+        if (attempt > 1 && error instanceof StoreConflict) return;
+        const passing = error instanceof StoreError && (error.status === 0 || error.status >= 500);
+        if (!passing || attempt >= 3) throw error;
+        await new Promise(resolve => setTimeout(resolve, 500 * attempt));
+      }
+    }
   }
 
   private async copyEntry(c: Change, entry: Entry, name: string): Promise<Entry> {

@@ -92,7 +92,14 @@ export function splitExtension(name: string): [string, string] {
 
 /** The first of "name", "name (2)", "name (3)"... not already taken. A name near the 255-byte limit is shortened to make room. */
 export function uniqueName(name: string, taken: Iterable<string>, folder = false): string {
-  const used = new Set([...taken].map(nameKey));
+  return uniqueNameAmong(name, new Set([...taken].map(nameKey)), folder);
+}
+
+/**
+ * uniqueName, given the name keys (nameKey) already taken: for naming many entries in one folder, whose set is made
+ * once and kept up to date by the caller, rather than made again from every name for each one.
+ */
+export function uniqueNameAmong(name: string, used: ReadonlySet<string>, folder = false): string {
   if (!used.has(nameKey(name))) return name;
   // A folder's dot is part of its name ("Project v1.5 (2)"), not a file ending.
   const [base, ext] = folder ? [name, ''] : splitExtension(name);
