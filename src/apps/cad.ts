@@ -15,7 +15,8 @@ import { createRecovery } from '../shell/recovery.ts';
 import { createDocWindow } from '../shell/docwindow.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
-import { classicBar, type BarItem, type BarMenu, type ClassicBar, type ToolButton, type ToolEntry } from '../shell/menubar.ts';
+import { classicBar, type BarMenu, type ClassicBar, type ToolButton, type ToolEntry } from '../shell/menubar.ts';
+import { fromMenuItems } from './classic-menus.ts';
 import { toolIcon } from '../shell/toolicons.ts';
 import { boxOfShapes, chainFrom, distToShape, inWindow, itemsNear, moveShape, toUnits, touchesBox, unitPlaces } from './cad/edit.ts';
 import { P, add, dist, mul, normAngle, sub, unit, type Box, type Pt } from './cad/geom.ts';
@@ -2958,21 +2959,15 @@ export const cadApp: AppDef = {
       ...(shell.native ? [{ separator: true } as MenuItem, ...shell.native.help().flatMap(g => g.items.map(i => ({ label: i.label, action: i.run })))] : []),
     ];
     /** The menus as the menu bar has them (each is made afresh as it opens). */
-    const barItems = (items: MenuItem[]): BarItem[] => items.map(i => (i.separator ? { separator: true } : {
-      label: i.label, shortcut: i.hint, danger: i.danger, action: i.action, edit: i.edit,
-      enabled: i.disabled ? () => false : undefined,
-      checked: i.checked === undefined ? undefined : () => !!i.checked,
-      submenu: i.submenu ? barItems(i.submenu) : undefined,
-    }));
     const menus: BarMenu[] = [
-        { label: 'File', items: () => barItems(fileMenu()) },
-        { label: 'Edit', items: () => barItems(editMenu()) },
-        { label: 'View', items: () => barItems(viewMenu()) },
-        { label: 'Layer', items: () => barItems(layerMenuItems()), shown: layersShown },
-        { label: 'Geometry', items: () => barItems(geometryMenu()) },
-        { label: 'CAD', items: () => barItems(cadMenu()) },
-        { label: 'Utils', items: () => barItems(utilsMenu()) },
-        { label: 'Help', items: () => barItems(helpMenu()) },
+        { label: 'File', items: () => fromMenuItems(fileMenu()) },
+        { label: 'Edit', items: () => fromMenuItems(editMenu()) },
+        { label: 'View', items: () => fromMenuItems(viewMenu()) },
+        { label: 'Layer', items: () => fromMenuItems(layerMenuItems()), shown: layersShown },
+        { label: 'Geometry', items: () => fromMenuItems(geometryMenu()) },
+        { label: 'CAD', items: () => fromMenuItems(cadMenu()) },
+        { label: 'Utils', items: () => fromMenuItems(utilsMenu()) },
+        { label: 'Help', items: () => fromMenuItems(helpMenu()) },
     ];
     const bar = classicBar({ menus, toolbars }, {
       layer: shell.menus, signal, scope: app.root, doc: () => canvas, label: 'CAD Draft menus',
