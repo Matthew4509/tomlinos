@@ -52,6 +52,8 @@ const MAX_UNDO = 100;
  */
 const MAX_UNDO_CHARS = 5 * MAX_FILE_BYTES;
 const MAX_TEXT = 32_000;
+/** How many list formulas spillHit looks past at once when none of their lists reaches a cell. */
+const SPILL_BLOCK = 32;
 const MAX_SHEETS = 50;
 /** How many formulas deep one look may go before the cell it stopped at is worked out first (well inside a browser's stack). */
 const MAX_CHAIN = 400;
@@ -514,6 +516,13 @@ export class Workbook {
   private spills = new Map<number, Grid | null>();
   /** Per sheet: the cells whose formula can give a list, in key order (top row first), worked out once per change. */
   private listCells: Array<{ v: number; keys: number[] }> = [];
+  /**
+   * Per sheet: its list formulas in blocks of SPILL_BLOCK (in listKeys order), each with the box round the cells its
+   * lists fill once every list in it is worked out (null: they fill none), so spillHit passes over a block whose box
+   * does not hold the cell without looking at each list. Kept while the lists are (`spillsMade` counts each clearing).
+   */
+  private spillBlocks: Array<{ v: number; made: number; boxes: Array<Range | null | undefined> }> = [];
+  private spillsMade = 0;
   private fullBoundsCache: Array<{ v: number; cols: number; rows: number }> = [];
   private visiting = new Set<number>();
   /** Parsed formulas, by their text, so a formula that is rewritten in place is always read again. */
@@ -692,16 +701,45 @@ export class Workbook {
 
   /** The list formula whose list covers this cell (not counting the formula's own cell), and the value it puts there. */
   private spillHit(s: number, col: number, row: number): { key: number; v: Value } | null {
-    for (const k of this.listKeys(s)) {
-      const ac = colOfKey(k);
-      const ar = rowOfKey(k);
-      if (ar > row) break;
-      if (ac > col || (ac === col && ar === row)) continue;
-      const g = this.spillGrid(s, k);
-      // The first list (from the top, then the left) that reaches the cell is the one shown there.
-      if (g && row < ar + g.length && col < ac + g[0].length) return { key: k, v: g[row - ar][col - ac] };
+    const keys = this.listKeys(s);
+    if (!keys.length) return null;
+    let kept = this.spillBlocks[s];
+    if (!kept || kept.v !== this.version || kept.made !== this.spillsMade) kept = this.spillBlocks[s] = { v: this.version, made: this.spillsMade, boxes: [] };
+    for (let start = 0; start < keys.length; start += SPILL_BLOCK) {
+      if (rowOfKey(keys[start]) > row) break;
+      const end = Math.min(keys.length, start + SPILL_BLOCK);
+      const b = start / SPILL_BLOCK;
+      if (kept.boxes[b] === undefined) kept.boxes[b] = this.spillBlockBox(s, keys, start, end);
+      const box = kept.boxes[b];
+      // Every list here is worked out and none reaches the cell: none of them is looked at.
+      if (box === null || (box && (row < box.r0 || row > box.r1 || col < box.c0 || col > box.c1))) continue;
+      for (let i = start; i < end; i++) {
+        const k = keys[i];
+        const ac = colOfKey(k);
+        const ar = rowOfKey(k);
+        if (ar > row) return null;
+        if (ac > col || (ac === col && ar === row)) continue;
+        const g = this.spillGrid(s, k);
+        // The first list (from the top, then the left) that reaches the cell is the one shown there.
+        if (g && row < ar + g.length && col < ac + g[0].length) return { key: k, v: g[row - ar][col - ac] };
+      }
     }
     return null;
+  }
+
+  /** The box round the cells the lists of keys[start..end) fill; null when they fill none; undefined while one of them is
+   *  not worked out yet (nothing is worked out here). */
+  private spillBlockBox(s: number, keys: number[], start: number, end: number): Range | null | undefined {
+    let box: Range | null = null;
+    for (let i = start; i < end; i++) {
+      const mk = s * MAX_ROWS * MAX_COLS + keys[i];
+      if (!this.spills.has(mk)) return undefined;
+      const g = this.spills.get(mk);
+      if (!g) continue;
+      const c0 = colOfKey(keys[i]), r0 = rowOfKey(keys[i]), c1 = c0 + g[0].length - 1, r1 = r0 + g.length - 1;
+      box = box ? { c0: Math.min(box.c0, c0), r0: Math.min(box.r0, r0), c1: Math.max(box.c1, c1), r1: Math.max(box.r1, r1) } : { c0, r0, c1, r1 };
+    }
+    return box;
   }
 
   /** A1#: the list a formula cell fills. */
@@ -1008,6 +1046,7 @@ export class Workbook {
     this.version++;
     this.memo.clear();
     this.spills.clear();
+    this.spillsMade++;
   }
 
   /**
@@ -2963,6 +3002,7 @@ export class Workbook {
     this.version = -++this.tries;
     this.memo.clear();
     this.spills.clear();
+    this.spillsMade++;
     try {
       return fn();
     } finally {
@@ -2971,6 +3011,7 @@ export class Workbook {
       this.version = keep;
       this.memo.clear();
       this.spills.clear();
+      this.spillsMade++;
     }
   }
 

@@ -198,3 +198,32 @@ test('a list formula that reads its own cells does not hang', () => {
   assert.ok(typeof at(wb, 'C1') === 'string');
   assert.ok(typeof at(wb, 'C2') === 'string');
 });
+
+test('many list formulas: every cell shows the list that fills it, the right one where two would, and a SUM over empty cells stays quick', () => {
+  const cells: Record<string, string> = {};
+  // 300 lists: each column gets lists of 3 every 5 rows, so the blocks of lists looked past at once are many.
+  const cols = ['A', 'C', 'E', 'G', 'I', 'K'];
+  for (const [ci, c] of cols.entries()) for (let i = 0; i < 50; i++) cells[`${c}${1 + i * 5}`] = `=SEQUENCE(3,1,${ci * 1000 + i * 10})`;
+  // Two that would both fill M12: the higher one fills it, the lower one waits (#SPILL!).
+  cells.M10 = '=SEQUENCE(4)';
+  cells.L12 = '=SEQUENCE(1,3,7)';
+  cells.Z1 = '=SUM(A1:K300)';
+  const wb = book(cells);
+  for (const [ci, c] of cols.entries()) {
+    for (let i = 0; i < 50; i++) {
+      assert.deepEqual(col(wb, `${c}${1 + i * 5}`, 5), [String(ci * 1000 + i * 10), String(ci * 1000 + i * 10 + 1), String(ci * 1000 + i * 10 + 2), '', ''], `${c}${1 + i * 5}`);
+    }
+  }
+  assert.deepEqual(col(wb, 'M10', 4), ['1', '2', '3', '4']);
+  assert.equal(at(wb, 'L12'), '#SPILL!');
+  // Looked at again (the lists now all worked out), the same.
+  assert.equal(at(wb, 'C8'), '1012');
+  assert.equal(at(wb, 'C9'), '');
+  let want = 0;
+  for (let ci = 0; ci < cols.length; ci++) for (let i = 0; i < 50; i++) want += 3 * (ci * 1000 + i * 10) + 3;
+  assert.equal(at(wb, 'Z1'), String(want));
+  // Asked first, before any list is worked out, the total is the same.
+  const t0 = performance.now();
+  assert.equal(at(book(cells), 'Z1'), String(want));
+  assert.ok(performance.now() - t0 < 5000);
+});
