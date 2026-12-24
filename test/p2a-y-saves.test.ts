@@ -42,9 +42,9 @@ test('Photo Editor: a file bigger than it opens is not written (checked before w
 
 test('Light Code: Save and Save as check the size against what it opens', () => {
   const src = read('src/apps/notepadpro.ts');
-  const opts = src.slice(src.indexOf('d.file = createDocWindow('), src.indexOf('pickTarget:', src.indexOf('d.file = createDocWindow(')));
+  const opts = src.slice(src.indexOf('file: createDocWindow('), src.indexOf('pickTarget:', src.indexOf('file: createDocWindow(')));
   assert.match(opts, /check: async snap =>/, 'no size check: a file Light Code will not open again can be saved');
-  assert.match(src, /MAX_BYTES\)/);
+  assert.match(src, /MAX_TEXT_BYTES\)/);
 });
 
 test('RISC-V Studio: Save and Save as check the size against what it opens', () => {
@@ -171,6 +171,6 @@ test('Light Code: the encoding a save writes is the one recorded, and a Western 
   assert.match(snap, /writtenEncoding\(/, 'the snapshot does not say which encoding it wrote');
   const marked = block(src, 'function markSaved(');
   assert.match(marked, /d\.encoding = snap\.encoding/, 'the tab keeps its old encoding after a save written as UTF-8');
-  const opts = src.slice(src.indexOf('d.file = createDocWindow('), src.indexOf('pickTarget:', src.indexOf('d.file = createDocWindow(')));
+  const opts = src.slice(src.indexOf('file: createDocWindow('), src.indexOf('pickTarget:', src.indexOf('file: createDocWindow(')));
   assert.match(opts, /prepare: [^\n]*utf8Ok\(d\)/, 'a Western file is turned into UTF-8 without asking');
 });
