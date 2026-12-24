@@ -904,9 +904,12 @@ await step('a filter on a big photo runs in its worker: the desktop keeps going,
   page.on('console', listen);
   try {
     await freshPicture(4000, 3000);
+    // The stroke goes on the new picture only once it is there: a blur of a blank picture changes nothing, and is no step.
+    await W().locator('.pe-status', { hasText: '4000 × 3000 pixels' }).waitFor();
     await tool('Brush');
     await dragPic([20, 75], [180, 75]);
     const undo0 = await W().getByRole('button', { name: 'Undo' }).getAttribute('title');
+    ok(undo0.startsWith('Undo Brush'), `the stroke is on the picture: ${undo0}`);
     await menu('Filters', 'Gaussian blur...');
     const d = page.locator('.dialog');
     await d.waitFor();
@@ -932,7 +935,10 @@ await step('a filter on a big photo runs in its worker: the desktop keeps going,
     await d.locator('input[aria-label="Radius"]').fill('2');
     await d.getByRole('button', { name: 'Apply' }).click({ timeout: 60000 });
     await d.waitFor({ state: 'detached', timeout: 60000 });
-    await page.waitForFunction(() => document.querySelector('.pe [data-tool="undo"]')?.title.startsWith('Undo Gaussian blur'), null, { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector('.pe [data-tool="undo"]')?.title.startsWith('Undo Gaussian blur'), null, { timeout: 10000 })
+      .catch(async () => {
+        throw new Error(`not applied: undo says ${await page.evaluate(() => document.querySelector('.pe [data-tool="undo"]')?.title)}; open window: ${await page.evaluate(() => document.querySelector('.dialog')?.innerText ?? 'none')}`);
+      });
     eq(warned, [], 'the worker started (the page allows it)');
   } finally {
     page.off('console', listen);
