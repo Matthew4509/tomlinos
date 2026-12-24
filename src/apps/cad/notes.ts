@@ -2,7 +2,7 @@
 // arrowheads and number), the number a dimension shows, and the box round a text for picking it. They are notes on
 // the drawing, not part of the shape: snaps, trim, extend and offset leave them alone.
 import { lineWidth, letterAdvances, letterStrokes, textStrokes, LINE_SPACING, type Align } from './font.ts';
-import { P, TAU, add, angleOf, dirOf, dist, dot, mid, mul, normAngle, perp, polar, rotatePt, sub, unit, type Piece, type Pt } from './geom.ts';
+import { P, TAU, add, angleOf, dirOf, dist, dot, mid, mul, normAngle, perp, polar, rotatePt, sub, trimZeros, unit, type Piece, type Pt } from './geom.ts';
 import { boxStrokes, distToBoxText, envelopeAt, isFlat, naturalBox, subdivide, type TextBox, type Warp } from './textbox.ts';
 
 export type DimKind = 'linear' | 'aligned' | 'radius' | 'diameter' | 'angle' | 'leader';
@@ -206,7 +206,7 @@ export function dimValue(d: DimShape): number {
 /** A number to `dp` places, with no zeros left trailing (600, 12.5). */
 export function dimNumber(v: number, dp: number): string {
   const s = (Math.abs(v) < 0.5 * 10 ** -dp ? 0 : v).toFixed(Math.max(0, Math.min(8, dp)));
-  return s.includes('.') ? s.replace(/\.?0+$/, '') : s;
+  return trimZeros(s);
 }
 
 /** The words a dimension shows. */

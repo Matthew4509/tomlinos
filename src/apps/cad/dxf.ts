@@ -1334,8 +1334,9 @@ export function readDxf(bytes: Uint8Array): DxfRead {
     if (name && fullNameOf.has(name) && fullNameOf.get(name) !== full) joinedLayers.push(name);
     if (name && !fullNameOf.has(name)) fullNameOf.set(name, full);
     // A set, not a search of every layer read so far: a file listing 60,000 layers froze the page for many seconds.
-    if (!name || layerNames.has(name)) continue;
-    layerNames.add(name);
+    // Kept in capitals, as AutoCAD matches layer names whatever their letter case ("Wall" and "WALL" are one layer).
+    if (!name || layerNames.has(name.toUpperCase())) continue;
+    layerNames.add(name.toUpperCase());
     const colour = num(r, 62, 7);
     const flags = num(r, 70, 0);
     const trueColour = get(r, 420);
@@ -1378,6 +1379,8 @@ export function readDxf(bytes: Uint8Array): DxfRead {
   let ownLineTypes = 0;
   const tol = arcTolerance(units);
   const expanded = new Map<string, Placed[]>();
+  // The blocks being opened up right now, outer to inner: a block found again among them inserts itself.
+  const opening = new Set<string>();
   const counted = (map: Map<string, number>, key: string) => map.set(key, (map.get(key) ?? 0) + 1);
   const leave = (type: string) => counted(leftOut, LEFT_OUT_NAMES[type] ?? `${type.toLowerCase()}`);
 
@@ -1608,13 +1611,24 @@ export function readDxf(bytes: Uint8Array): DxfRead {
             else counted(leftOut, 'block insert whose block is missing');
             break;
           }
+          // Without this a block holding two inserts of itself doubled at every level, and the file was refused as
+          // "more than 200,000 items" instead of the loop being left out.
+          if (opening.has(name)) {
+            counted(leftOut, 'insert of a block inside itself (a block that inserts itself)');
+            break;
+          }
           if (depth > 16) {
             counted(leftOut, 'block nested too deep');
             break;
           }
           let inner = expanded.get(name);
           if (!inner) {
-            inner = convert(b.recs, depth + 1);
+            opening.add(name);
+            try {
+              inner = convert(b.recs, depth + 1);
+            } finally {
+              opening.delete(name);
+            }
             expanded.set(name, inner);
           }
           if (r.type === 'DIMENSION') inner = inner.filter(p => p.shape.type !== 'point');
@@ -1743,9 +1757,12 @@ export function readDxf(bytes: Uint8Array): DxfRead {
     const own = name === null ? undefined : ours.get(name.toUpperCase());
     return own && !given.has(own) ? own : name;
   };
+  // An item may name its layer in any letter case: it goes on the layer the table lists, spelt as the table has it.
+  const listed = new Map(layers.map(l => [l.name.toUpperCase(), l.name]));
+  const asListed = (name: string | null) => (name === null ? null : listed.get(name.toUpperCase()) ?? name);
   for (const l of layers) l.name = spelt(l.name)!;
   // Sizes in feet, centimetres or metres are brought to inches or millimetres.
-  const scaled = (k === 1 ? placed : placed.map(p => ({ shape: scaleShape(p.shape, P(0, 0), k), layer: p.layer }))).map(p => ({ shape: p.shape, layer: spelt(p.layer) }));
+  const scaled = (k === 1 ? placed : placed.map(p => ({ shape: scaleShape(p.shape, P(0, 0), k), layer: p.layer }))).map(p => ({ shape: p.shape, layer: spelt(asListed(p.layer)) }));
   // A size so far out it is no longer a number (1e306 metres, a block scaled 1e300 times) would make the drawing
   // impossible to save and open again: such items are left out and counted.
   const shapes = scaled.filter(p => {
@@ -1755,13 +1772,15 @@ export function readDxf(bytes: Uint8Array): DxfRead {
   });
 
   const d = newDrawing(units);
-  const known = new Set(layers.map(l => l.name));
+  // A layer the table does not list is made, once whatever the letter case of the items that name it.
+  const known = new Map(layers.map(l => [l.name.toUpperCase(), l.name]));
   for (const p of shapes) {
     const name = p.layer ?? '0';
-    if (!known.has(name)) {
-      known.add(name);
+    const had = known.get(name.toUpperCase());
+    if (had === undefined) {
+      known.set(name.toUpperCase(), name);
       layers.push({ name, colour: '#ffffff', on: true, locked: false, lineType: 'continuous' });
-    }
+    } else p.layer = had;
   }
   // Layers with nothing on them (and not one of ours) are kept: the drawing may want them.
   d.layers = layers.length ? layers : d.layers;

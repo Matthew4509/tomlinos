@@ -7,8 +7,8 @@
 // so its capitals stand as tall as in the drawing. Hidden layers are left out. The file holds no scripts and points
 // at nothing outside itself.
 import { textStrokes, type Align } from './font.ts';
-import { P, TAU, add, at, curveThrough, dist, isFull, mul, normAngle, rotatePt, sub, type Box, type Pt } from './geom.ts';
-import { STRAIGHT_BULGE, shapeBox, type Drawing, type Ent, type Shape } from './model.ts';
+import { P, TAU, add, at, curveThrough, dist, isFull, mul, normAngle, rotatePt, sub, trimZeros, type Box, type Pt } from './geom.ts';
+import { CadProblem, STRAIGHT_BULGE, shapeBox, type Drawing, type Ent, type Shape } from './model.ts';
 import { arcGoesAsLines, arcLetters, dimParts, textShapeStrokes, type NoteText, type TextShape } from './notes.ts';
 import { boxAsText, boxGoesAsLines } from './textbox.ts';
 import { paperInk } from './print.ts';
@@ -35,10 +35,14 @@ export interface SvgWritten {
 /** The capital height of a sans-serif letter, as a share of its font size (Arial, Helvetica and the like). */
 export const CAP_SHARE = 0.716;
 
-/** A number for the file: at most six decimals (a millionth of a millimetre), no exponent, no "-0". */
+/** A number for the file: at most six decimals (a millionth of a millimetre), no exponent, no "-0". A number of
+ *  1e15 or more is refused, as the DXF writer refuses it: a drawing number that big cannot hold even a tenth of a
+ *  unit, so no file written from it could be exact. */
 export function svgNum(v: number): string {
   if (!Number.isFinite(v)) return '0';
-  const s = (Math.round(v * 1e6) / 1e6).toFixed(6).replace(/\.?0+$/, '');
+  if (Math.abs(v) >= 1e15) throw new CadProblem('A number in the drawing is too big for an SVG (more than 1,000,000,000,000,000). Something drawn very far away, or scaled hugely, is the likely cause: Zoom fit shows it.');
+  // toFixed straight from the number: rounding v * 1e6 first loses digits past 9e9 (999999999999 became ...0001).
+  const s = trimZeros(v.toFixed(6));
   return s === '-0' ? '0' : s;
 }
 

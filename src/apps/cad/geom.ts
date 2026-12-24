@@ -11,6 +11,11 @@ export interface Pt {
 }
 
 export const TAU = Math.PI * 2;
+
+/** A number written by toFixed with the zeros trailing after its point cut off (600.000 is 600, 12.500 is 12.5). A
+ *  number JavaScript writes with an exponent (1e+30, 1.5e+30) is left whole: cutting its zeros would make it 1e+3. */
+export const trimZeros = (s: string): string => (s.includes('.') && !/e/i.test(s) ? s.replace(/\.?0+$/, '') : s);
+
 export const P = (x: number, y: number): Pt => ({ x, y });
 export const add = (a: Pt, b: Pt): Pt => ({ x: a.x + b.x, y: a.y + b.y });
 export const sub = (a: Pt, b: Pt): Pt => ({ x: a.x - b.x, y: a.y - b.y });

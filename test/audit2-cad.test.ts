@@ -151,10 +151,12 @@ const dxfOf = (blocks: string[], ents: string[], tables: string[] = []) => enc([
 ]);
 const lineAt = (x: string) => ['0', 'LINE', '8', 'A', '10', x, '20', '0', '11', '1', '21', '1'];
 
-test('rule 4: a block that inserts itself, and a 1000 x 1000 repeated insert, are refused in words at once', () => {
+test('rule 4: a block that inserts itself is left out and named at once (CAD4-P1-2), and a 1000 x 1000 repeated insert is refused in words at once', () => {
   const self = ['0', 'BLOCK', '2', 'A', '10', '0', '20', '0', ...lineAt('0'), '0', 'INSERT', '2', 'A', '10', '1', '20', '0', '0', 'INSERT', '2', 'A', '10', '2', '20', '0', '0', 'INSERT', '2', 'A', '10', '3', '20', '0', '0', 'ENDBLK'];
   const t = Date.now();
-  assert.throws(() => readDxf(dxfOf(self, ['0', 'INSERT', '2', 'A', '10', '0', '20', '0'])), /cannot be opened: it holds more than 200,000 items/);
+  const looped = readDxf(dxfOf(self, ['0', 'INSERT', '2', 'A', '10', '0', '20', '0']));
+  assert.equal(looped.drawing.ents.length, 1, 'the block line opens; its inserts of itself are left out');
+  assert.match(looped.report.join(' '), /3 inserts of a block inside itself \(a block that inserts itself\)/);
   assert.throws(() => readDxf(dxfOf(['0', 'BLOCK', '2', 'B', '10', '0', '20', '0', ...lineAt('0'), '0', 'ENDBLK'], ['0', 'INSERT', '2', 'B', '70', '1000', '71', '1000', '44', '1', '45', '1'])), /more than 200,000 items/);
   assert.ok(Date.now() - t < 3000);
 });

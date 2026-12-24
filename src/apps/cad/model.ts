@@ -2,7 +2,7 @@
 // points, points and construction lines), kept as the true shapes in millimetres or inches, never as pixels. Also
 // the pieces each item is made of, its snap points, and the .tcad file (JSON) it is saved as.
 import {
-  P, TAU, add, angleOf, at, boxOf, bulgeArc, curveThrough, dist, domain, ellN, isFull, joinBoxes, mid, mul, normAngle, pieceBox, polar, sub,
+  P, TAU, add, angleOf, at, boxOf, bulgeArc, curveThrough, dist, domain, ellN, isFull, joinBoxes, mid, mul, normAngle, pieceBox, polar, sub, trimZeros,
   type Box, type Piece, type Pt,
 } from './geom.ts';
 import { arcGoesAsLines, arcInside, defaultStyle, dimLabel, notePieces, type DimShape, type NoteStyle, type TextShape } from './notes.ts';
@@ -408,7 +408,7 @@ export function ellipse(c: Pt, axisEnd: Pt, other: number): Shape | null {
 export function fmt(v: number, units: Units): string {
   const d = units === 'mm' ? 3 : 4;
   const s = (Math.abs(v) < 0.5 * 10 ** -d ? 0 : v).toFixed(d);
-  return s.replace(/\.?0+$/, '') || '0';
+  return trimZeros(s) || '0';
 }
 
 export const fmtPt = (p: Pt, u: Units): string => `${fmt(p.x, u)}, ${fmt(p.y, u)}`;
