@@ -1682,20 +1682,11 @@ export const cadApp: AppDef = {
         const chosen = await pickSave(shell, { title: 'Save a PDF to scale', folder, name: uniqueName(`${stemOf(label)}.pdf`, taken), ok: 'Save', types: PDF_TYPES });
         setTimeout(keyboardBack, 0);
         if (!chosen) return;
-        let target = chosen.path;
-        let replacing = chosen.replace;
-        let id = chosen.id;
-        if (!/\.pdf$/i.test(target)) {
-          target += '.pdf';
-          const existing = await shell.fs.stat(target).catch(() => null);
-          if (existing && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return;
-          replacing = !!existing;
-          id = existing?.id;
-        }
-        const entry = await writeChosen(shell, { path: target, replace: replacing, id }, bytes);
+        // The picker's name already ends in .pdf, and it has asked before replacing a file.
+        const entry = await writeChosen(shell, chosen, bytes);
         if (!entry) return;
         say(`PDF of ${plan.pages.length} page${plan.pages.length === 1 ? '' : 's'} at ${scaleText(plan.n)} saved. Print it at actual size (100%), then measure the 50 mm bar.`);
-        shell.toast(`Saved “${entry.name}”.`, { label: 'Open', run: () => void shell.openPath(target) });
+        shell.toast(`Saved “${entry.name}”.`, { label: 'Open', run: () => void shell.openPath(chosen.path) });
       } catch (error) {
         await shell.report('Could not make the PDF', error);
       }
@@ -2148,12 +2139,8 @@ export const cadApp: AppDef = {
           await outputDxf({ ...chosen, kind: copyKind });
           return null;
         }
-        let target = chosen.path;
-        if (!/\.tcad$/i.test(target)) target += '.tcad';
-        if (target === chosen.path) return { path: target, replace: chosen.replace, id: chosen.id };
-        const existing = await shell.fs.stat(target).catch(() => null);
-        if (existing && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return null;
-        return { path: target, replace: !!existing, id: existing?.id };
+        // Anything else ends in .tcad (the picker gives every name one of the listed endings) and has been asked about.
+        return chosen;
       },
     });
     if (path) file.open(path, loadedId);
