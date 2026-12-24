@@ -51,7 +51,8 @@ if ($op === 'check' && $method === 'GET') {
     $out = ['current' => $current, 'owner' => $owner, 'back' => $back, 'latest' => null, 'newer' => false, 'error' => null];
     try {
         $r = update_fetch_release($config);
-        $out['latest'] = ['version' => $r['version'], 'date' => $r['date'], 'notes' => $r['notes'], 'bytes' => $r['bytes']];
+        // A note's date is the full time it was signed (tools/release.mjs); the owner is shown the day.
+        $out['latest'] = ['version' => $r['version'], 'date' => substr($r['date'], 0, 10), 'notes' => $r['notes'], 'bytes' => $r['bytes']];
         $out['newer'] = update_newer($r['version'], $current);
     } catch (RuntimeException $e) {
         $out['error'] = $e->getMessage();

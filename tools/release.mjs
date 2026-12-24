@@ -43,8 +43,8 @@ export function zipFile(bytes, name) {
 
 /**
  * Refuses a zip that is not the one to release: it must say (in its own public_html/version.json, written by
- * tools/package.mjs) that it is this version, built from the commit checked out now. An older zip left in dist/, or one
- * built before the last commit, is never signed.
+ * tools/package.mjs) that it is this version, built from the commit checked out now. An older zip left in dist/, one
+ * built before the last commit, or one packed from a tree with changes (stamped "dirty") is never signed.
  */
 export function checkBuild(bytes, version, head) {
   const file = zipFile(bytes, 'public_html/version.json');
@@ -57,7 +57,20 @@ export function checkBuild(bytes, version, head) {
   }
   if (built.version !== version) throw new Error(`The zip holds version ${built.version ?? '(none)'}, not ${version} as package.json says. Run npm run package again.`);
   if (!built.commit) throw new Error('The zip does not say which commit it was built from (it is older than this check). Run npm run package again.');
+  if (built.commit === 'dirty') throw new Error('The zip was packed from changes no commit holds (npm run package --allow-dirty), so it cannot be signed. Commit them, then run npm run package again.');
   if (built.commit !== head) throw new Error(`The zip was built from commit ${String(built.commit).slice(0, 7)}, but ${head.slice(0, 7)} is checked out now. Run npm run package again.`);
+}
+
+/**
+ * The release note that is signed. Its date is the full time it was made (UTC), not only the day: a server refuses a
+ * note older than the newest it has seen (server/lib/updater.php), so a second release the same day can't be hidden by
+ * replaying the first. The owner is shown the day alone (server/api/update.php).
+ */
+export function releaseNote({ version, notes, name, bytes, now = new Date() }) {
+  return {
+    version, date: now.toISOString(), notes,
+    zip: `https://github.com/${REPO}/releases/download/v${version}/${name}`, sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length,
+  };
 }
 
 /** The steps that send a signed release. The last commit takes only the feed file, whatever else is staged. */
@@ -86,15 +99,11 @@ function main() {
   const name = `tomlinos-${version}.zip`;
   const zip = join(root, 'dist', name);
   if (!existsSync(zip)) throw new Error(`${zip} is missing: run npm run package first.`);
-  const tag = `v${version}`;
   const bytes = readFileSync(zip);
   // The source goes up first, so the release's tag points at the commit the zip was built from.
   const head = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   checkBuild(bytes, version, head);
-  const payload = Buffer.from(JSON.stringify({
-    version, date: new Date().toISOString().slice(0, 10), notes,
-    zip: `https://github.com/${REPO}/releases/download/${tag}/${name}`, sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length,
-  }));
+  const payload = Buffer.from(JSON.stringify(releaseNote({ version, notes, name, bytes })));
   const sig = sign(null, payload, createPrivateKey(readFileSync(keyPath)));
   const latest = join(root, 'releases', 'latest.json');
   mkdirSync(dirname(latest), { recursive: true });

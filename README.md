@@ -188,7 +188,7 @@ library (`server/vendor/`) are longer than Windows allows by default, and the cl
 ```
 npm install
 npm run build      # the page into out/
-npm run package    # the release zip into dist/
+npm run package    # the release zip into dist/ (from a clean tree only; add -- --allow-dirty for a local look)
 npm test           # unit and server tests (set PHP_BIN to your php if it is not on the PATH)
 npm run check      # type check
 ```

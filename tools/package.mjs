@@ -5,6 +5,8 @@
 // Nothing in tomlinos/ can be fetched from the web: it sits beside public_html, not inside it.
 // Left out on purpose: authenticator.* (the 2FA test page), server/dev-router.php, server/config.php (the local one).
 // Run from the repository folder:  npm run package
+// It packs only what a commit holds: a tree with changes or new files stops it (buildCommit). For a local look at a
+// half-done tree:  npm run package -- --allow-dirty  (the zip is stamped "dirty", and tools/release.mjs never signs it).
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, relative, resolve, sep } from 'node:path';
@@ -75,7 +77,31 @@ export function staticImportsOfLeftOut(files, leftOut) {
   return found;
 }
 
+/** The folders and files the zip is made from (tools/build.mjs reads src/ and public/; the rest are copied whole). */
+const SHIPPED = ['src', 'public', 'server/api', 'server/lib', 'server/tools', 'server/vendor', 'server/books', 'server/config.example.php', 'package.json', 'security-headers.json', 'LICENSE', 'README.md'];
+
+/**
+ * The commit the zip is stamped with: HEAD, when the tree holds nothing a commit does not (no changes, no new files
+ * anywhere, and no ignored files in a folder that ships, which the copy would take along). Anything else stops the
+ * packing, naming the files; with allowDirty it packs anyway and stamps "dirty", which tools/release.mjs never signs.
+ */
+export function buildCommit(dir, allowDirty) {
+  const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8' });
+  const changed = git('status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean);
+  const ignored = git('status', '--porcelain', '--ignored', '--untracked-files=all', '--', ...SHIPPED).split('\n').filter(l => l.startsWith('!! '));
+  const found = [...changed, ...ignored].map(l => l.slice(3));
+  if (!found.length) return git('rev-parse', 'HEAD').trim();
+  if (allowDirty) {
+    console.log(`Packing ${found.length} file(s) no commit holds (--allow-dirty): the zip is stamped "dirty" and cannot be signed.`);
+    return 'dirty';
+  }
+  const shown = found.slice(0, 20).map(f => `  ${f}`).join('\n') + (found.length > 20 ? `\n  ...and ${found.length - 20} more` : '');
+  throw new Error(`These files are not as the last commit holds them, so the zip would not match its commit:\n${shown}\nCommit them, remove them, or add them to .gitignore (outside a folder that ships). Nothing was packed. (npm run package -- --allow-dirty packs anyway, for a local look only.)`);
+}
+
 function main() {
+  // Checked before anything is built, so a refused tree leaves dist/ as it was.
+  const commit = buildCommit(root, process.argv.includes('--allow-dirty'));
   execFileSync(process.execPath, [join(root, 'tools', 'build.mjs')], { stdio: 'inherit' });
 
   rmSync(stage, { recursive: true, force: true });
@@ -91,7 +117,6 @@ function main() {
   // The web root: the built page minus the test-only authenticator and what the hidden apps leave out.
   cpSync(outDir, web, { recursive: true, filter: (src) => !/[\\/]authenticator\.[a-z]+$/.test(src) && !isLeftOut(relative(outDir, src).split(sep).join('/'), leftOut) });
   // The version and the commit it is built from: tools/release.mjs signs only a zip of this version and this commit.
-  const commit = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   writeFileSync(join(web, 'version.json'), JSON.stringify({ version, commit }) + '\n');
   writeFileSync(join(web, 'storage.json'), JSON.stringify({ backend: 'server', api: '/api/store.php', auth: '/api/auth.php' }) + '\n');
 
