@@ -168,7 +168,9 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
   const findNote = h('div', { class: 'find-note', role: 'status', 'aria-live': 'polite' });
   const findBar = h('div', { class: 'find-bar', hidden: true }, h('div', { class: 'find-row' }, findInput, findPrev, findNext, findClose), findNote);
 
-  app.root.replaceChildren(h('div', { class: 'toolbar' }, prev, next, pageBox, of, out, inn, fit), findBar, stage, textEl, status);
+  // Shown only while pages are being got ready to print: a long PDF takes a while, and this stops it (so does Escape).
+  const cancelPrint = h('button', { type: 'button', class: 'tool wide', title: 'Stop getting the pages ready to print (Escape)', hidden: true }, 'Cancel printing');
+  app.root.replaceChildren(h('div', { class: 'toolbar' }, prev, next, pageBox, of, out, inn, fit, cancelPrint), findBar, stage, textEl, status);
 
   /** How big to draw: `css` is the size on screen (pixels per point); `scale` is the bitmap's, sharper on dense screens. */
   const scaleFor = (page: Page): { scale: number; css: number; width: number } => {
@@ -317,6 +319,9 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
 
   // ---- Print ----
   let printing = false;
+  /** Set while pages are being got ready to print; Cancel printing (or Escape) aborts it. */
+  let preparing: AbortController | null = null;
+  on(cancelPrint, 'click', () => preparing?.abort(), app.signal);
   async function print(): Promise<void> {
     if (printing) return;
     printing = true;
@@ -358,7 +363,21 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
     const pictures: HTMLImageElement[] = [];
     let style: CSSStyleSheet | null = null;
     let cleaned = false;
+    const stop = new AbortController();
+    preparing = stop;
+    cancelPrint.hidden = false;
+    const going = () => !app.signal.aborted && !stop.signal.aborted;
+    const endPreparing = () => {
+      if (preparing === stop) preparing = null;
+      cancelPrint.hidden = true;
+    };
+    /** Cancel printing was pressed: everything made so far is let go, and the status bar says so. */
+    const cancelled = () => {
+      cleanup();
+      if (!app.signal.aborted) status.textContent = pageStatus('Printing was cancelled');
+    };
     const cleanup = () => {
+      endPreparing();
       if (cleaned) return;
       cleaned = true;
       holder.remove();
@@ -375,10 +394,11 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
         const { w, h: ph } = paper[i];
         const scale = scales[i - from];
         const scratch = document.createElement('canvas');
-        await renderPage(doc, page, scratch, scale, () => !app.signal.aborted);
-        if (app.signal.aborted) return cleanup();
+        await renderPage(doc, page, scratch, scale, going);
+        if (!going()) { scratch.width = scratch.height = 0; return cancelled(); }
         const blob = await new Promise<Blob | null>(done => scratch.toBlob(done, 'image/png'));
         scratch.width = scratch.height = 0;
+        if (!going()) return cancelled();
         if (!blob) throw new Error('The browser could not turn a page into a picture to print.');
         const url = URL.createObjectURL(blob);
         urls.push(url);
@@ -395,7 +415,8 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
         holder.append(h('div', { class: `print-sheet-page pdf-print-size-${k}`, 'data-pdf-print-page': String(i + 1) }, picture));
       }
       await Promise.all(pictures.map(p => p.decode().catch(() => {})));
-      if (app.signal.aborted) return cleanup();
+      if (!going()) return cancelled();
+      endPreparing();
       style = new CSSStyleSheet();
       style.replaceSync(rules.join('\n'));
       document.adoptedStyleSheets = [...document.adoptedStyleSheets, style];
@@ -480,6 +501,7 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
     else if (event.key === 'End') go(doc.pages.length - 1);
     else if (event.key === '+' || event.key === '=') setZoom(currentZoom() * 1.25);
     else if (event.key === '-') setZoom(currentZoom() / 1.25);
+    else if (event.key === 'Escape' && preparing) preparing.abort();
     else if (event.key === 'Escape' && !findBar.hidden) closeFind();
     else return;
     event.preventDefault();
