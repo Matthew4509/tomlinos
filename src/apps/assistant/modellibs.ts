@@ -201,7 +201,7 @@ export const MODEL_LIBS: ModelLib[] = [
   "quant": "q4f32_1"
  },
  {
-  "key": "gemma3|q4f16_1|||||||262144",
+  "key": "gemma3|q4f16_1|1152|6912|26|4|1|256|262144",
   "lib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/025bcaf3780fa8254f5e5efd3bfea0a5397248f4/web-llm-models/v0_2_84/base/gemma3-1b-it-q4f16_1_cs1k-webgpu.wasm",
   "sha256": "c608d6eb62de3b7dd7444d3d48088f073e3b68a719dfe77e111efac70dd2e165",
   "vram": 711,
@@ -507,7 +507,7 @@ export const MODEL_LIBS: ModelLib[] = [
   "quant": "q4f32_1"
  },
  {
-  "key": "phi-msft|q4f16_1||||||80|51200",
+  "key": "phi-msft|q4f16_1|2560|10240|32|32|32|80|51200",
   "lib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/025bcaf3780fa8254f5e5efd3bfea0a5397248f4/web-llm-models/v0_2_84/base/phi-2-q4f16_1_cs1k-webgpu.wasm",
   "sha256": "b89abe35524310f85db3fc533144ff2bf8e8a840adb0d4ff834361bdf4e4b187",
   "vram": 3054,
@@ -516,7 +516,7 @@ export const MODEL_LIBS: ModelLib[] = [
   "quant": "q4f16_1"
  },
  {
-  "key": "phi-msft|q4f32_1||||||80|51200",
+  "key": "phi-msft|q4f32_1|2560|10240|32|32|32|80|51200",
   "lib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/025bcaf3780fa8254f5e5efd3bfea0a5397248f4/web-llm-models/v0_2_84/base/phi-2-q4f32_1_cs1k-webgpu.wasm",
   "sha256": "ca5b18c376b53067a317dc14f13103bce26c256ec2499d96b30fadd1586b122e",
   "vram": 4032,
@@ -525,7 +525,7 @@ export const MODEL_LIBS: ModelLib[] = [
   "quant": "q4f32_1"
  },
  {
-  "key": "phi-msft|q4f16_1||||||64|51200",
+  "key": "phi-msft|q4f16_1|2048|8192|24|32|32|64|51200",
   "lib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/025bcaf3780fa8254f5e5efd3bfea0a5397248f4/web-llm-models/v0_2_84/base/phi-1_5-q4f16_1_cs1k-webgpu.wasm",
   "sha256": "853591c72bf9079f8705b16d2ecf7eb50ee6a9f80eeacb60ec6c50ecab44ee8d",
   "vram": 1210,
@@ -534,7 +534,7 @@ export const MODEL_LIBS: ModelLib[] = [
   "quant": "q4f16_1"
  },
  {
-  "key": "phi-msft|q4f32_1||||||64|51200",
+  "key": "phi-msft|q4f32_1|2048|8192|24|32|32|64|51200",
   "lib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/025bcaf3780fa8254f5e5efd3bfea0a5397248f4/web-llm-models/v0_2_84/base/phi-1_5-q4f32_1_cs1k-webgpu.wasm",
   "sha256": "c651dac7a25eb262f1cfe64c73ea9343f20a71ba60ee8efdb99a6f90f507864e",
   "vram": 1682,

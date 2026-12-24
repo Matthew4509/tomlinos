@@ -10,6 +10,7 @@
 import type { FileSystem } from '../../fs/fs.ts';
 import { jsonFile } from '../../shell/jsonfile.ts';
 import { MODEL_LIBS, type ModelLib } from './modellibs.ts';
+import { libKey } from './libkey.ts';
 import { BUILT_IN_MODELS, nameAddedModels, type InstalledModel } from './engine.ts';
 
 export const HF = 'https://huggingface.co';
@@ -115,17 +116,12 @@ export async function searchHF(query: string, sort: Filters['sort'], fetchFn: Fe
   return found.filter(r => !seen.has(r.repo) && seen.add(r.repo)).sort((a, b) => (key === 'updated' ? b.updated.localeCompare(a.updated) : b[key] - a[key]));
 }
 
-/** The sizes a program is compiled for (the same rule as tools/model-libs.mjs). */
-export function libKey(config: { model_type?: unknown; quantization?: unknown; model_config?: Record<string, unknown> }): string {
-  const c = config.model_config ?? {};
-  const pick = ['hidden_size', 'intermediate_size', 'num_hidden_layers', 'num_attention_heads', 'num_key_value_heads', 'head_dim', 'vocab_size'];
-  return [config.model_type, config.quantization, ...pick.map(k => c[k] ?? '')].join('|');
-}
+export { libKey };
 
-/** The MLC program that runs a model with this config, or null. */
+/** The MLC program that runs a model with this config, or null (none, or its sizes cannot be read). */
 export function libFor(config: Parameters<typeof libKey>[0]): ModelLib | null {
   const key = libKey(config);
-  return MODEL_LIBS.find(l => l.key === key) ?? null;
+  return key === null ? null : MODEL_LIBS.find(l => l.key === key) ?? null;
 }
 
 /** A readable name from a repository's ("Qwen3.5-2B-q4f32_1-MLC" -> "Qwen3.5 2B"). */

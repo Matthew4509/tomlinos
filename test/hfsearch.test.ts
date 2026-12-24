@@ -109,3 +109,39 @@ test('a saved-models list that could not be read is not mistaken for an empty on
   assert.deepEqual(await readMyModels(unreachable), [], 'showing: reads as empty');
   await assert.rejects(readMyModels(unreachable, true), /network down/);
 });
+
+// The sizes of three of the MLC team's own models, from their mlc-chat-config.json (as Hugging Face served them on
+// 25 Dec 2026): Gemma 3 keeps its sizes in text_config, phi-msft names them n_embd, n_layer and so on.
+const GEMMA3_1B = {
+  model_type: 'gemma3', quantization: 'q4f16_1',
+  model_config: { text_config: { hidden_size: 1152, intermediate_size: 6912, num_hidden_layers: 26, num_attention_heads: 4, num_key_value_heads: 1, head_dim: 256 }, vocab_size: 262144 },
+};
+const PHI2 = { model_type: 'phi-msft', quantization: 'q4f16_1', model_config: { vocab_size: 51200, n_embd: 2560, n_layer: 32, n_inner: 10240, n_head: 32, n_head_kv: 32, head_dim: 80 } };
+const PHI15 = { model_type: 'phi-msft', quantization: 'q4f16_1', model_config: { vocab_size: 51200, n_embd: 2048, n_layer: 24, n_inner: 8192, n_head: 32, n_head_kv: 32, head_dim: 64 } };
+
+test('Gemma 3 and phi pair by their own size names: only the model of that size gets its program', () => {
+  assert.equal(libFor(GEMMA3_1B)?.base, 'gemma3-1b-it-q4f16_1-MLC');
+  assert.equal(libFor(PHI2)?.base, 'phi-2-q4f16_1-MLC');
+  assert.equal(libFor(PHI15)?.base, 'phi-1_5-q4f16_1-MLC');
+  assert.equal(libFor({ ...PHI2, quantization: 'q4f32_1' })?.base, 'phi-2-q4f32_1-MLC');
+  // A bigger Gemma 3 (its sizes in text_config) is not the 1B: no program, so it cannot be added.
+  const big = { model_type: 'gemma3', quantization: 'q4f16_1', model_config: { vocab_size: 262144, text_config: { hidden_size: 3840, num_hidden_layers: 48 } } };
+  assert.equal(libFor(big), null);
+  assert.equal(libFor({ ...GEMMA3_1B, model_config: { ...GEMMA3_1B.model_config, text_config: { ...GEMMA3_1B.model_config.text_config, num_hidden_layers: 34 } } }), null);
+  // A phi-msft of another size is not phi-2.
+  assert.equal(libFor({ model_type: 'phi-msft', quantization: 'q4f16_1', model_config: { head_dim: 80, vocab_size: 51200, n_embd: 9999, n_layer: 99 } }), null);
+});
+
+test('a config with its sizes missing matches nothing, and no program in the table is keyed on blank sizes', () => {
+  assert.equal(libFor({ model_type: 'gemma3', quantization: 'q4f16_1', model_config: { vocab_size: 262144 } }), null);
+  assert.equal(libFor({ model_type: 'phi-msft', quantization: 'q4f16_1', model_config: { head_dim: 80, vocab_size: 51200 } }), null);
+  for (const l of MODEL_LIBS) {
+    const [, , hidden, inner, layers, heads, , , vocab] = l.key.split('|');
+    assert.ok(hidden && inner && layers && heads && vocab, `${l.base}: ${l.key}`);
+  }
+  // A family with no separate key-value heads (gpt_neox) still pairs: that size is not one it has.
+  const neox = MODEL_LIBS.find(l => l.type === 'gpt_neox' && l.quant === 'q4f16_1')!;
+  const [, , h, i, n, a, , d, v] = neox.key.split('|');
+  const cfg = { model_type: 'gpt_neox', quantization: 'q4f16_1', model_config: { hidden_size: +h, intermediate_size: +i, num_hidden_layers: +n, num_attention_heads: +a, head_dim: +d, vocab_size: +v } };
+  assert.equal(libFor(cfg)?.base, neox.base);
+});
