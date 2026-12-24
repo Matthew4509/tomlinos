@@ -52,6 +52,19 @@ test('an aside in brackets, and talk about her rather than as her, are dropped',
   assert.equal(inHerOwnWords('(just this)'), '(just this)', 'when nothing else is left, the answer stays as it came');
 });
 
+test('ordinary sentences about a character or a personality stay; talk about how her persona would answer goes', () => {
+  for (const kept of [
+    'Here is your story opening. The character would open the old door slowly. Behind it was rain.',
+    'The character will be escaped in the string, so use a backslash.',
+    'Your personality might suit a quiet job. My personality could be described as nosy!',
+    'In the next scene, this character could hide in the barn.',
+  ]) assert.equal(inHerOwnWords(kept), kept);
+  assert.equal(inHerOwnWords('The persona would greet you warmly. Hey you! How was work?'), 'Hey you! How was work?');
+  assert.equal(inHerOwnWords('This personality might say something cheeky. Hey! Long day?'), 'Hey! Long day?');
+  assert.equal(inHerOwnWords('My character would probably reply with a joke. Ha, you again!'), 'Ha, you again!');
+  assert.equal(inHerOwnWords('The character would say hi back. Hi back!'), 'Hi back!');
+});
+
 test('quotes are taken off only when they wrap the whole reply, not when it starts and ends with two different quotes', () => {
   assert.equal(inHerOwnWords('"Hi! Missed you."'), 'Hi! Missed you.');
   assert.equal(inHerOwnWords('“Hi! Missed you.”'), 'Hi! Missed you.');

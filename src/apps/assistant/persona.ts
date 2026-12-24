@@ -257,7 +257,11 @@ export function recentTurns<T extends { content: string }>(turns: T[], maxChars 
 /** Tell-tale openings of a small model talking about her instead of as her ("A fake personality would say..."). */
 const OUT_OF_HER = [
   /\b(a|an|the|this|my)\s+(fake|fictional|pretend|simulated|virtual)\s+(personality|character|persona|girlfriend|companion|friend)\b/i,
-  /\b(the|this|my)\s+(personality|character|persona)\s+(would|might|could|will)\b/i,
+  // How "the persona" or "this personality" would act, or how "the character" would answer: talk about her. A character
+  // in a story who "would open the door", or "my personality" said as herself, stays (only a way of answering counts
+  // for "character", a word stories and code use all the time).
+  /\b(the|this)\s+(personality|persona)\s+(would|might|could|will)\b/i,
+  /\b(the|this|my)\s+character\s+(would|might|could|will)\s+(probably\s+|likely\s+)?(say|reply|respond|answer|greet|react|chat)\b/i,
   // Only about this chat (breaking character, "I'll stay in character", "this role-play"): an answer about role-play
   // games, or a voice kept "in character" in a story, keeps those sentences (AST-P1-5).
   /\b(out of|breaking|break|broke)\s+character\b/i,
