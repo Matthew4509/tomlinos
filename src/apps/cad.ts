@@ -2815,11 +2815,11 @@ export const cadApp: AppDef = {
 
     // ---- Menus ----------------------------------------------------------------------------------------------------
     const item = (id: ToolId, hint?: string): MenuItem => ({ label: TOOLS[id].name, checked: toolId === id, hint, action: () => startTool(id) });
-    const sub_ = (label: string, items: MenuItem[]): MenuItem => ({ label, submenu: items });
+    const submenu = (label: string, items: MenuItem[]): MenuItem => ({ label, submenu: items });
     const fileMenu = (): MenuItem[] => [
       { label: 'New', action: () => void shell.openApp('cad') },
       { label: 'Open...', hint: 'Ctrl+O', action: () => void openDrawing() },
-      sub_('Recent drawings', settings.recent.length
+      submenu('Recent drawings', settings.recent.length
         ? settings.recent.map(r => ({ label: `${baseName(r)}   (${parentPath(r) || '/'})`, action: () => void openRecent(r) }))
         : [{ label: 'None yet', disabled: true }]),
       { separator: true },
@@ -2827,7 +2827,7 @@ export const cadApp: AppDef = {
       { label: 'Save as...', hint: 'Ctrl+Shift+S', action: () => void saveAs() },
       { separator: true },
       { label: 'Print to scale...', hint: 'Ctrl+P', action: () => void printDialog() },
-      sub_('Output', [sub_('CAD', [{ label: 'DXF or SVG...', action: () => void outputDxf() }, { label: 'DWG 2004...', action: () => void outputDwg() }]), { label: 'PDF to scale...', action: () => void printDialog() }]),
+      submenu('Output', [submenu('CAD', [{ label: 'DXF or SVG...', action: () => void outputDxf() }, { label: 'DWG 2004...', action: () => void outputDwg() }]), { label: 'PDF to scale...', action: () => void printDialog() }]),
       { separator: true },
       { label: 'Keep a recovery copy every 2 minutes', checked: settings.autosave, action: () => setAutosave(!settings.autosave) },
       { label: 'Drawings not saved...', action: () => void offerRecovery(true) },
@@ -2843,7 +2843,7 @@ export const cadApp: AppDef = {
       { label: 'Move', disabled: !drawing.photo, action: () => photoTool('photo-move') },
       { separator: true },
       { label: 'Show the photo', checked: !!drawing.photo?.on, disabled: !drawing.photo, action: () => setPhotoLook({ on: !drawing.photo?.on }, drawing.photo?.on ? 'The photo is hidden (it stays in the drawing).' : 'The photo is showing.') },
-      sub_('How strongly it shows', OPACITIES.map(o => ({ label: `${Math.round(o * 100)}%`, checked: drawing.photo?.opacity === o, disabled: !drawing.photo, action: () => setPhotoLook({ opacity: o, on: true }, `The photo shows at ${Math.round(o * 100)}%.`) }))),
+      submenu('How strongly it shows', OPACITIES.map(o => ({ label: `${Math.round(o * 100)}%`, checked: drawing.photo?.opacity === o, disabled: !drawing.photo, action: () => setPhotoLook({ opacity: o, on: true }, `The photo shows at ${Math.round(o * 100)}%.`) }))),
       { separator: true },
       { label: 'Remove the photo', disabled: !drawing.photo, danger: true, action: removePhoto },
     ];
@@ -2852,7 +2852,7 @@ export const cadApp: AppDef = {
       { label: 'Redo', hint: 'Ctrl+Y', disabled: !redoStack.length, action: redo },
       { separator: true },
       { label: 'Select all', hint: 'Ctrl+A', action: selectAll },
-      sub_('Select', [
+      submenu('Select', [
         item('chain'),
         ...(layersShown() ? [{ label: 'By layer...', action: () => void selectByLayer() }, { label: 'By colour...', action: () => void selectByColour() }] : []),
         { label: 'Invert the choice', action: invertSelection },
@@ -2860,7 +2860,7 @@ export const cadApp: AppDef = {
       ]),
       { separator: true },
       item('move'), item('copy'), item('rotate'), item('mirror'), item('scale'),
-      sub_('Arrays', [
+      submenu('Arrays', [
         { label: 'Rectangular (rows and columns)...', action: () => void arrayRect() },
         item('array-polar'),
         item('array-line'),
@@ -2872,7 +2872,7 @@ export const cadApp: AppDef = {
     ];
     const cadMenu = (): MenuItem[] => [
       item('trim'), item('extend'),
-      sub_('Break', [item('break-point'), item('break-two')]),
+      submenu('Break', [item('break-point'), item('break-two')]),
       { separator: true },
       item('fillet'), item('fillet-all'), item('chamfer'), item('chamfer-all'),
       { separator: true },
@@ -2883,7 +2883,7 @@ export const cadApp: AppDef = {
       item('close'), item('start'), item('reverse'),
       { label: 'Show direction', checked: settings.arrows, action: () => setArrows(!settings.arrows) },
       { separator: true },
-      sub_('Workpiece', workpieceMenu()),
+      submenu('Workpiece', workpieceMenu()),
     ];
     const viewMenu = (): MenuItem[] => [
       { label: 'Zoom fit', action: zoomFit },
@@ -2900,35 +2900,35 @@ export const cadApp: AppDef = {
       { separator: true },
       { label: 'White background', checked: settings.white, action: () => setWhite(!settings.white) },
       { label: 'Large icons', checked: app.root.classList.contains('cad-large'), action: () => setLarge(!app.root.classList.contains('cad-large')) },
-      sub_('Icon style', ICON_STYLES.map(s => ({ label: ICON_STYLE_NAMES[s], checked: settings.iconStyle === s, action: () => setIconStyle(s) }))),
+      submenu('Icon style', ICON_STYLES.map(s => ({ label: ICON_STYLE_NAMES[s], checked: settings.iconStyle === s, action: () => setIconStyle(s) }))),
       { label: 'Show direction', checked: settings.arrows, action: () => setArrows(!settings.arrows) },
-      sub_('Layout', [
+      submenu('Layout', [
         { label: 'Basic', checked: !layersShown(), action: () => setLayout('basic') },
         { label: 'Advanced', checked: layersShown(), action: () => setLayout('advanced') },
       ]),
       { separator: true },
-      sub_('Photo to trace', photoMenu()),
+      submenu('Photo to trace', photoMenu()),
     ];
     const geometryMenu = (): MenuItem[] => [
       item('line'), item('polyline'),
       { separator: true },
-      sub_('Rectangle', [item('rect'), item('rect-centre'), item('rect-round')]),
-      sub_('Circle', [item('circle-cr'), item('circle-cd'), item('circle-2p'), item('circle-3p'), item('circle-ttr'), item('circle-ttt')]),
-      sub_('Arc', [item('arc-3p'), item('arc-cse'), item('arc-ser'), item('arc-ttr')]),
+      submenu('Rectangle', [item('rect'), item('rect-centre'), item('rect-round')]),
+      submenu('Circle', [item('circle-cr'), item('circle-cd'), item('circle-2p'), item('circle-3p'), item('circle-ttr'), item('circle-ttt')]),
+      submenu('Arc', [item('arc-3p'), item('arc-cse'), item('arc-ser'), item('arc-ttr')]),
       item('ellipse'),
-      sub_('Polygon', [item('polygon-in'), item('polygon-out')]),
+      submenu('Polygon', [item('polygon-in'), item('polygon-out')]),
       item('slot'), item('spline'), item('point'),
       { separator: true },
-      sub_('Text', [
+      submenu('Text', [
         item('text'), item('text-edit'),
         { separator: true },
         { label: 'Edit the shape by hand', checked: bendId !== null, action: bendChosen },
       ]),
       { separator: true },
-      sub_('Construction lines', [item('xline-h'), item('xline-v'), item('xline-angle'), item('xline-2p'), item('xline-offset')]),
-      sub_('Tangent lines', [item('tan-point'), item('tan-two')]),
+      submenu('Construction lines', [item('xline-h'), item('xline-v'), item('xline-angle'), item('xline-2p'), item('xline-offset')]),
+      submenu('Tangent lines', [item('tan-point'), item('tan-two')]),
       { separator: true },
-      sub_('Parts', [
+      submenu('Parts', [
         { label: 'Insert a part...', action: () => void insertPart() },
         { label: 'Save the chosen items as a part...', action: saveChosenAsPart },
       ]),
@@ -2937,7 +2937,7 @@ export const cadApp: AppDef = {
       item('measure'), item('measure-angle'), item('area'), item('list'),
       { label: 'Information...', action: information },
       { separator: true },
-      sub_('Dimensions', [
+      submenu('Dimensions', [
         item('dim-linear'), item('dim-horizontal'), item('dim-vertical'), item('dim-aligned'),
         item('dim-radius'), item('dim-diameter'), item('dim-angle'), item('leader'),
         { separator: true },
@@ -2945,7 +2945,7 @@ export const cadApp: AppDef = {
         { label: 'Sizes for text and dimensions...', action: () => void noteStyleDialog() },
       ]),
       { separator: true },
-      sub_('Snaps', [
+      submenu('Snaps', [
         ...SNAP_ORDER.filter(m => m !== 'grid').map(m => ({ label: SNAP_NAMES[m], checked: settings.snaps.includes(m), action: () => toggleSnap(m) })),
         { separator: true },
         { label: snapsOff ? 'Turn snaps on' : 'All snaps off', hint: 'F3', action: toggleAllSnaps },
