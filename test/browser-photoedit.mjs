@@ -898,6 +898,48 @@ await step('Filters with settings: each window previews, applies as one undo ste
   await page.keyboard.press('Control+Shift+a');
 });
 
+await step('a filter on a big photo runs in its worker: the desktop keeps going, Apply waits for the result, Cancel stops it', async () => {
+  const warned = [];
+  const listen = m => m.type() === 'warning' && /runs filters in the page/.test(m.text()) && warned.push(m.text());
+  page.on('console', listen);
+  try {
+    await freshPicture(4000, 3000);
+    await tool('Brush');
+    await dragPic([20, 75], [180, 75]);
+    const undo0 = await W().getByRole('button', { name: 'Undo' }).getAttribute('title');
+    await menu('Filters', 'Gaussian blur...');
+    const d = page.locator('.dialog');
+    await d.waitFor();
+    await d.locator('input[aria-label="Radius"]').fill('100');
+    await d.getByText('Working...').waitFor({ timeout: 5000 });
+    ok(await d.getByRole('button', { name: 'Apply' }).isDisabled(), 'Apply waits for the result');
+    // The page answers while the filter is worked out: ten frames come within a second.
+    const frames = await page.evaluate(() => new Promise(done => {
+      let n = 0;
+      const t = performance.now();
+      const tick = () => (++n >= 10 || performance.now() - t > 1000 ? done(n) : requestAnimationFrame(tick));
+      requestAnimationFrame(tick);
+    }));
+    ok(frames >= 10, `the page kept drawing (${frames} frames in a second)`);
+    const t = Date.now();
+    await d.getByRole('button', { name: 'Cancel' }).click();
+    await d.waitFor({ state: 'detached', timeout: 2000 });
+    ok(Date.now() - t < 2000, 'Cancel closes at once');
+    eq(await W().getByRole('button', { name: 'Undo' }).getAttribute('title'), undo0, 'Cancel makes no step');
+    // A smaller one finishes: Apply then works.
+    await menu('Filters', 'Gaussian blur...');
+    await d.waitFor();
+    await d.locator('input[aria-label="Radius"]').fill('2');
+    await d.getByRole('button', { name: 'Apply' }).click({ timeout: 60000 });
+    await d.waitFor({ state: 'detached', timeout: 60000 });
+    await page.waitForFunction(() => document.querySelector('.pe [data-tool="undo"]')?.title.startsWith('Undo Gaussian blur'), null, { timeout: 10000 });
+    eq(warned, [], 'the worker started (the page allows it)');
+  } finally {
+    page.off('console', listen);
+  }
+  await freshPicture(200, 150);
+});
+
 await step('no errors in the page', async () => {
   eq(problems.filter(p => !/status of 404/.test(p)), [], 'problems');
 });

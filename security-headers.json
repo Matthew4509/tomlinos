@@ -49,7 +49,8 @@
     "trusted-types": [
       "tomlinos-inert",
       "tomlinos-regex-worker",
-      "tomlinos-pdf-worker"
+      "tomlinos-pdf-worker",
+      "tomlinos-filter-worker"
     ]
   },
   "why": {
@@ -60,7 +61,8 @@
     "'script'": "Trusted Types: the browser refuses any string put into the page as HTML or script (the usual way injected code gets in). The one exception is src/core/inert.ts, which reads an email's HTML, or HTML pasted into TOMLIN Write, into a document that is never shown.",
     "tomlinos-inert": "Trusted Types: the policy in src/core/inert.ts, the only one that makes HTML; no other code can create one.",
     "tomlinos-regex-worker": "Trusted Types: the policy in src/apps/notepadpro/regexguard.ts. It starts one worker, Light Code's search-pattern worker (regexworker.js beside it), and refuses every other address, so a search pattern that never finishes is stopped instead of freezing the page.",
-    "tomlinos-pdf-worker": "Trusted Types: the policy in src/apps/pdf/drawguard.ts. It starts one worker, the PDF Viewer's worker (drawworker.js beside it), which opens the file and draws its pages, and refuses every other address, so a PDF made to take long is stopped instead of freezing the page."
+    "tomlinos-pdf-worker": "Trusted Types: the policy in src/apps/pdf/drawguard.ts. It starts one worker, the PDF Viewer's worker (drawworker.js beside it), which opens the file and draws its pages, and refuses every other address, so a PDF made to take long is stopped instead of freezing the page.",
+    "tomlinos-filter-worker": "Trusted Types: the policy in src/apps/photoedit/filterguard.ts. It starts one worker, Photo Editor's filter worker (filterworker.js beside it), and refuses every other address, so a blur on a big photo runs without freezing the page and Cancel can stop it."
   },
   "headers": {
     "X-Content-Type-Options": "nosniff",

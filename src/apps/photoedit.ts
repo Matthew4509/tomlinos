@@ -2352,10 +2352,14 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     const mark = doc.history.pushes;
     const layer = doc.active;
     previewing = true;
+    // The filter is worked out in a worker while the desktop goes on: its result is used only for this same picture,
+    // unchanged since the window opened.
+    const gen = file.generation;
+    const editsAt = edits;
     try {
       await runFilterWindow(shell, doc, kind, () => {
         if (layer.text) editable(layer);
-      });
+      }, () => file.current(gen) && edits === editsAt && doc.active === layer);
     } finally {
       previewing = false;
     }
