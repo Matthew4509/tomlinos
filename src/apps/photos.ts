@@ -37,6 +37,20 @@ const PICTURE_TYPES: FileTypeChoice[] = [
   { label: 'Icon', ext: ['ico'] },
 ];
 
+/**
+ * What a key does in Pictures: E opens Photo Editor, F or 0 switches Fit / Full size, Left and Right step. Each only
+ * on its own: with Alt, Ctrl, Shift or Cmd held the key is someone else's (Alt+F opens the File menu, Ctrl+E is not
+ * Edit), so it is left alone.
+ */
+export function picturesKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'>): 'previous' | 'next' | 'edit' | 'size' | null {
+  if (event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return null;
+  if (event.key === 'ArrowLeft') return 'previous';
+  if (event.key === 'ArrowRight') return 'next';
+  if (event.key === 'e') return 'edit';
+  if (event.key === '0' || event.key === 'f') return 'size';
+  return null;
+}
+
 async function showPictures(app: AppHandle, arg: string | undefined): Promise<void> {
   const shell = app.shell;
   if (!arg) {
@@ -129,10 +143,11 @@ async function showPictures(app: AppHandle, arg: string | undefined): Promise<vo
     layout();
   }, app.signal);
   on(app.root, 'keydown', (event: KeyboardEvent) => {
-    if (event.key === 'ArrowLeft') step(-1);
-    else if (event.key === 'ArrowRight') step(1);
-    else if (event.key === 'e') editThis();
-    else if (event.key === '0' || event.key === 'f') {
+    const what = picturesKey(event);
+    if (what === 'previous') step(-1);
+    else if (what === 'next') step(1);
+    else if (what === 'edit') editThis();
+    else if (what === 'size') {
       fitted = !fitted;
       layout();
     } else return;
