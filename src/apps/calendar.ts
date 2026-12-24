@@ -24,7 +24,7 @@ import { formBusy } from '../shell/formbusy.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { helpMenu } from './classic-menus.ts';
-import { COLOURS, MAX_SUBSCRIPTIONS, REFRESH_CHOICES, SETTINGS_PATH, SUBSCRIPTIONS_FOLDER, colourValue, cutFeedNote, fetchedLabel, holidayNotes, isDue, linkSite, normaliseLink, publicEvents, readSettings, schoolEvents, settingsDamaged, writeSettings, yearsAround, type CalendarSettings, type Subscription } from './calendar-sources.ts';
+import { COLOURS, MAX_SUBSCRIPTIONS, REFRESH_CHOICES, SETTINGS_PATH, SUBSCRIPTIONS_FOLDER, applyRefreshes, colourValue, cutFeedNote, fetchedLabel, holidayNotes, isDue, linkSite, normaliseLink, publicEvents, readSettings, schoolEvents, settingsDamaged, writeSettings, yearsAround, type CalendarSettings, type RefreshOutcome, type Subscription } from './calendar-sources.ts';
 
 export { CALENDAR_PATH };
 
@@ -724,49 +724,51 @@ export const calendarApp: AppDef = {
       }
     }
 
-    /** Fetches one subscription now and keeps its copy; a failure keeps the last copy and is noted. */
-    async function refresh(id: string): Promise<boolean> {
+    /**
+     * Fetches one subscription and keeps its copy; says how it went without touching the settings (refresh and
+     * refreshAll write them). Null: not fetched now (already being fetched, or nothing to fetch with).
+     */
+    async function fetchOne(id: string): Promise<RefreshOutcome | null> {
       const sub = settings.subscriptions.find(s => s.id === id);
-      if (!sub || refreshing.has(id) || !api || locked) return false;
+      if (!sub || refreshing.has(id) || !api || locked) return null;
       refreshing.add(id);
       drawList();
-      const got = await fetchLink(sub.url, true);
-      let ok = false;
-      if ('text' in got) {
+      try {
+        const got = await fetchLink(sub.url, true);
+        if (!('text' in got)) return { id, ok: false, problem: got.problem };
         try {
           const list = parseIcs(got.text);
           await shell.fs.ensureFolder(SUBSCRIPTIONS_FOLDER, { hidden: true });
           await shell.fs.writeText(copyPath(id), got.text, { hidden: true });
           subEvents.set(id, list);
-          ok = true;
+          return { id, ok: true };
         } catch (error) {
-          refreshing.delete(id);
-          await changeSettings(s => {
-            const x = s.subscriptions.find(y => y.id === id);
-            if (x) x.problem = error instanceof Error ? error.message : 'Its copy could not be kept.';
-          });
-          return false;
+          return { id, ok: false, problem: error instanceof Error ? error.message : 'Its copy could not be kept.' };
         }
+      } finally {
+        refreshing.delete(id);
       }
-      refreshing.delete(id);
-      if (app.signal.aborted) return ok;
-      await changeSettings(s => {
-        const x = s.subscriptions.find(y => y.id === id);
-        if (!x) return;
-        if (ok) {
-          x.fetched = Date.now();
-          x.problem = '';
-        } else x.problem = 'problem' in got ? got.problem : 'It could not be fetched.';
-      });
-      return ok;
     }
 
-    /** Refreshes the subscriptions due (or all, when asked from the menu). */
+    /** Fetches one subscription now and keeps its copy; a failure keeps the last copy and is noted. */
+    async function refresh(id: string): Promise<boolean> {
+      const outcome = await fetchOne(id);
+      if (!outcome) return false;
+      if (!app.signal.aborted) await changeSettings(s => applyRefreshes(s, [outcome], Date.now()));
+      return outcome.ok;
+    }
+
+    /**
+     * Refreshes the subscriptions due (or all, when asked from the menu): all fetched at once, then the settings written
+     * once. One after another, a calendar server that did not answer held up every calendar after it until it timed out.
+     */
     async function refreshAll(all: boolean): Promise<void> {
       if (!api || locked) return;
       const now = Date.now();
       const due = settings.subscriptions.filter(s => all || isDue(s, now));
-      for (const s of due) await refresh(s.id);
+      const outcomes = (await Promise.all(due.map(s => fetchOne(s.id)))).filter((o): o is RefreshOutcome => o !== null);
+      if (app.signal.aborted) return;
+      if (outcomes.length) await changeSettings(s => applyRefreshes(s, outcomes, Date.now()));
       if (all && due.length) {
         const failed = settings.subscriptions.filter(s => s.problem).length;
         shell.toast(failed ? `Refreshed; ${failed} calendar${failed === 1 ? '' : 's'} could not be fetched (the last copy is shown).` : `Refreshed ${due.length} calendar${due.length === 1 ? '' : 's'}.`);

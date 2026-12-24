@@ -41,6 +41,25 @@ export interface Subscription {
   problem: string;
 }
 
+/** How one subscription's refresh went: fetched and kept (ok), or why not. */
+export interface RefreshOutcome {
+  id: string;
+  ok: boolean;
+  problem?: string;
+}
+
+/** Puts the outcomes of a refresh into the settings, all at once (one settings write for every calendar refreshed). */
+export function applyRefreshes(s: CalendarSettings, outcomes: RefreshOutcome[], now: number): void {
+  for (const o of outcomes) {
+    const x = s.subscriptions.find(y => y.id === o.id);
+    if (!x) continue;
+    if (o.ok) {
+      x.fetched = now;
+      x.problem = '';
+    } else x.problem = o.problem || 'It could not be fetched.';
+  }
+}
+
 export interface CalendarSettings {
   own: { colour: string; shown: boolean };
   subscriptions: Subscription[];
