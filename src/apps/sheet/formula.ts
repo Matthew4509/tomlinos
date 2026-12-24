@@ -2098,7 +2098,11 @@ export type Helpers = typeof helpers;
 
 function callFunction(ev: Ev, n: { name: string; args: Node[] }, depth: number): Value {
   const fn = FUNCTIONS[n.name];
-  return fn ? fn(ev, n.args, depth) : E.NAME;
+  if (!fn) return E.NAME;
+  // A function's answer past the largest number (SUM of 1E+308 twice) is #NUM!, as in Excel, never Infinity: ISERROR
+  // and IFERROR then see it, and a saved file never holds the word.
+  const v = fn(ev, n.args, depth);
+  return typeof v === 'number' && !Number.isFinite(v) ? E.NUM : v;
 }
 
 /** Runs `fn` with `ev` as the formula being worked out (put back after, as formulas work out others inside). */
@@ -2121,7 +2125,8 @@ export function evaluate(node: Node, ctx: Context): Value {
 
 /** A formula's answer, rounded to the 15 digits a cell keeps (the steps on the way were worked out in full). */
 function tidy(v: Value): Value {
-  return typeof v === 'number' ? clean(v) : v;
+  if (typeof v !== 'number') return v;
+  return Number.isFinite(v) ? clean(v) : E.NUM;
 }
 
 /** True when a formula's answer can be a list (it may fill the cells around it). `ctx` lets names be looked up. */

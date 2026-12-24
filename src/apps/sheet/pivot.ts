@@ -116,8 +116,13 @@ export const itemText = (label: Value): string => (label === null ? BLANK : labe
 /** A value field's heading: "Sum of Amount". */
 export const valueName = (v: PivotValue, fields: string[]): string => v.name || `${AGG_LABEL[v.agg]} of ${fields[v.field] ?? '?'}`;
 
-/** Sums up a list of values the way a value field asks. */
+/** Sums up a list of values the way a value field asks; a total past the largest number is #NUM!, never Infinity. */
 function aggregate(vals: Value[], agg: Agg): Value {
+  const v = aggregateRaw(vals, agg);
+  return typeof v === 'number' && !Number.isFinite(v) ? new CellError('#NUM!') : v;
+}
+
+function aggregateRaw(vals: Value[], agg: Agg): Value {
   const nums = vals.filter((v): v is number => typeof v === 'number');
   const err = vals.find(v => v instanceof CellError);
   if (err && agg !== 'count') return err;
