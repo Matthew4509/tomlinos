@@ -217,9 +217,9 @@ for (const name of ['Broken Book.epub', 'Not A Zip.epub']) {
 }
 
 for (const name of ['Lying Bomb.epub', 'Bomb Book.epub']) {
-  // A chapter that honestly unpacks to 60 MB is read whole on the page's one thread: the freeze is a known open fault
-  // (it is not the Trusted Types one this file proves), so it is reported, not failed.
-  await (name === 'Bomb Book.epub' ? note : step)(`MED4 zip bomb: ${name} (a 60 MB chapter) does not freeze the desktop for 3 s, fetches nothing and shows no technical text`, async () => {
+  // L1 (MED4-P0-3): a chapter that honestly unpacks to 60 MB is refused by its listed size before it is unpacked or
+  // parsed, so the desktop never stands still for it.
+  await step(`MED4 zip bomb: ${name} (a 60 MB chapter) does not freeze the desktop for 3 s, fetches nothing and shows no technical text`, async () => {
     const before = blocked.length;
     await resetGap();
     const t0 = Date.now();
@@ -230,6 +230,8 @@ for (const name of ['Lying Bomb.epub', 'Bomb Book.epub']) {
     ok(blocked.length === before, `asked for ${JSON.stringify(blocked.slice(before))}`);
     ok(!TECH.test(text.slice(0, 400)), `technical text shown: ${text.slice(0, 300)}`);
     ok(frozen < 3000, `the whole desktop stood still for ${frozen} ms while the Reader read the book`);
+    ok(/Could not open that book/.test(text), `no refusal shown: ${text.slice(0, 200)}`);
+    if (name === 'Bomb Book.epub') ok(/too big for the Reader/.test(text), `the refusal does not say the page is too big: ${text.slice(0, 300)}`);
   });
 }
 

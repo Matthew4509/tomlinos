@@ -8,6 +8,15 @@ import { parseInert } from '../core/inert.ts';
 export interface PlainBook { title: string; author: string; text: string }
 
 const MAX_BOOK_TEXT = 20 * 1024 * 1024;
+/**
+ * The most one file of the book may unpack to. A page is parsed in one go on the page's one thread (about a fifth of a
+ * second a megabyte of dense markup), so a bigger one would hold the whole desktop still. It is checked on the size
+ * the zip lists, before anything is unpacked; the unpacker holds the file to that size (a zip that lies is refused).
+ */
+export const MAX_PAGE_BYTES = 8 * 1024 * 1024;
+const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
+/** Lets the desktop answer clicks and keys between one page and the next. */
+const breathe = () => new Promise<void>(done => setTimeout(done, 0));
 
 /** A reason in plain words, shown to the person as it is. */
 class BookError extends Error {}
@@ -73,7 +82,11 @@ async function readBook(bytes: Uint8Array, fallbackTitle: string): Promise<Plain
   const entries = new Map(readZip(bytes).filter(e => !e.folder).map(e => [e.parts.join('/'), e]));
   const decode = async (path: string): Promise<string | null> => {
     const entry = entries.get(path);
-    return entry && !entry.locked ? new TextDecoder().decode(await entry.read()) : null;
+    if (!entry || entry.locked) return null;
+    if (entry.size > MAX_PAGE_BYTES) {
+      throw new BookError(`This book has a page too big for the Reader: “${path}” unpacks to ${megabytes(entry.size)}, and the most it reads in one page is ${megabytes(MAX_PAGE_BYTES)}.`);
+    }
+    return new TextDecoder().decode(await entry.read());
   };
   const container = await decode('META-INF/container.xml');
   if (!container) throw new BookError('This is not an EPUB book (it has no META-INF/container.xml).');
@@ -91,6 +104,11 @@ async function readBook(bytes: Uint8Array, fallbackTitle: string): Promise<Plain
   const pages: string[] = [];
   let size = 0;
   for (const ref of Array.from(opf.getElementsByTagNameNS('*', 'itemref'))) {
+    if (size > MAX_BOOK_TEXT) {
+      pages.push(`[The rest of this book is not shown: it is longer than the Reader holds (${megabytes(MAX_BOOK_TEXT)} of text).]`);
+      break;
+    }
+    await breathe();
     const path = manifest.get(ref.getAttribute('idref') ?? '');
     const page = path ? await decode(path) : null;
     if (!page) continue;
@@ -100,7 +118,6 @@ async function readBook(bytes: Uint8Array, fallbackTitle: string): Promise<Plain
     if (!text) continue;
     pages.push(text);
     size += text.length;
-    if (size > MAX_BOOK_TEXT) break;
   }
   if (!pages.length) throw new BookError('This EPUB book has no text the Reader can show (it may be locked or only pictures).');
   return { title: meta('title') || fallbackTitle, author: meta('creator'), text: pages.join('\n\n\n') };
