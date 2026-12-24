@@ -53,22 +53,33 @@ export function safeParts(raw: string): string[] {
     .map(cleanName);
 }
 
-async function unpack(data: Uint8Array, format: 'gzip' | 'deflate-raw', limit: number): Promise<Uint8Array> {
+const BOMB = 'A file inside unpacks to far more than it says. It was not opened (this is how "zip bombs" fill a disk).';
+const DAMAGED = 'Part of this archive is damaged and cannot be unpacked.';
+
+/** Thrown when the person stops the reading (or closes the window): nothing more is unpacked. */
+export class ArchiveStopped extends ArchiveError {
+  constructor() {
+    super('Reading was stopped.');
+  }
+}
+
+async function unpack(data: Uint8Array, format: 'gzip' | 'deflate-raw', limit: number, signal?: AbortSignal): Promise<Uint8Array> {
   const reader = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream(format)).getReader();
   const parts: Uint8Array[] = [];
   let total = 0;
   try {
     for (;;) {
+      if (signal?.aborted) throw new ArchiveStopped();
       const { done, value } = await reader.read();
       if (done) break;
       total += value.length;
-      if (total > limit) throw new ArchiveError('A file inside unpacks to far more than it says. It was not opened (this is how "zip bombs" fill a disk).');
+      if (total > limit) throw new ArchiveError(BOMB);
       parts.push(value);
     }
   } catch (error) {
     await reader.cancel().catch(() => undefined);
     if (error instanceof ArchiveError) throw error;
-    throw new ArchiveError('Part of this archive is damaged and cannot be unpacked.');
+    throw new ArchiveError(DAMAGED);
   }
   const out = new Uint8Array(total);
   let at = 0;
@@ -77,6 +88,198 @@ async function unpack(data: Uint8Array, format: 'gzip' | 'deflate-raw', limit: n
     at += p.length;
   }
   return out;
+}
+
+// ---- inflate -------------------------------------------------------------------------------------------------------
+// The browser's own unpacker cannot say where a packed stream ends, which a .gz of several members needs to know: the
+// next member starts right after the end of this one (and its 8-byte trailer). So those are unpacked here, in one pass.
+
+const LEN_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+const LEN_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+const DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+const DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+const ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+
+/** A Huffman code as a lookup on the next `bits` bits: each slot holds symbol << 4 | code length (0: no such code). */
+interface Code {
+  slots: Int32Array;
+  bits: number;
+}
+
+function huffman(lengths: ArrayLike<number>, from: number, n: number): Code {
+  const count = new Uint16Array(16);
+  let bits = 0;
+  for (let i = 0; i < n; i++) {
+    const len = lengths[from + i];
+    count[len]++;
+    if (len > bits) bits = len;
+  }
+  count[0] = 0;
+  let left = 1;
+  for (let len = 1; len < 16; len++) {
+    left = (left << 1) - count[len];
+    if (left < 0) throw new ArchiveError(DAMAGED);
+  }
+  const next = new Uint16Array(16);
+  for (let len = 1, code = 0; len < 16; len++) next[len] = code = (code + count[len - 1]) << 1;
+  const slots = new Int32Array(1 << bits);
+  for (let sym = 0; sym < n; sym++) {
+    const len = lengths[from + sym];
+    if (!len) continue;
+    const code = next[len]++;
+    let rev = 0;
+    for (let k = 0; k < len; k++) rev = (rev << 1) | ((code >> k) & 1);
+    for (let i = rev; i < slots.length; i += 1 << len) slots[i] = (sym << 4) | len;
+  }
+  return { slots, bits };
+}
+
+let fixed: [Code, Code] | null = null;
+function fixedCodes(): [Code, Code] {
+  if (!fixed) {
+    const l = new Uint8Array(288);
+    l.fill(8, 0, 144).fill(9, 144, 256).fill(7, 256, 280).fill(8, 280, 288);
+    fixed = [huffman(l, 0, 288), huffman(new Uint8Array(30).fill(5), 0, 30)];
+  }
+  return fixed;
+}
+
+const pause = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+
+/**
+ * Unpacks one raw "deflate" stream starting at b[start], and says where it ends (the byte after its last block).
+ * Stops past `limit` bytes out; gives the page a moment now and then, and stops when `signal` is aborted.
+ */
+export async function inflateRaw(b: Uint8Array, start: number, limit: number, signal?: AbortSignal): Promise<{ out: Uint8Array; end: number }> {
+  let pos = start;
+  let buf = 0;
+  let cnt = 0;
+  let out = new Uint8Array(Math.min(limit, 4096));
+  let len = 0;
+  const fill = (n: number) => {
+    while (cnt < n) {
+      // Past the end reads as zeros, so a short code at the very end can be looked up; a stream that truly runs
+      // past the end is caught below.
+      if (pos >= b.length + 4) throw new ArchiveError(DAMAGED);
+      buf |= (pos < b.length ? b[pos] : 0) << cnt;
+      pos++;
+      cnt += 8;
+    }
+  };
+  const take = (n: number): number => {
+    if (!n) return 0;
+    fill(n);
+    const v = buf & ((1 << n) - 1);
+    buf >>>= n;
+    cnt -= n;
+    return v;
+  };
+  const decode = (c: Code): number => {
+    fill(c.bits);
+    const slot = c.slots[buf & ((1 << c.bits) - 1)];
+    if (!slot) throw new ArchiveError(DAMAGED);
+    const l = slot & 15;
+    buf >>>= l;
+    cnt -= l;
+    return slot >> 4;
+  };
+  const room = (n: number) => {
+    if (len + n <= out.length) return;
+    if (len + n > limit) throw new ArchiveError(BOMB);
+    const bigger = new Uint8Array(Math.min(limit, Math.max(out.length * 2, len + n)));
+    bigger.set(out.subarray(0, len));
+    out = bigger;
+  };
+  let lastPause = performance.now();
+  let work = 0;
+  const breathe = async () => {
+    if (performance.now() - lastPause > 30) {
+      await pause();
+      lastPause = performance.now();
+    }
+    if (signal?.aborted) throw new ArchiveStopped();
+  };
+  for (let last = 0; !last; ) {
+    await breathe();
+    last = take(1);
+    const type = take(2);
+    if (type === 0) {
+      // Stored: from the next whole byte, a length, its complement, then that many bytes as they are.
+      buf >>>= cnt & 7;
+      cnt -= cnt & 7;
+      pos -= cnt >> 3;
+      buf = 0;
+      cnt = 0;
+      if (pos + 4 > b.length) throw new ArchiveError(DAMAGED);
+      const n = u16(b, pos);
+      if ((n ^ 0xffff) !== u16(b, pos + 2) || pos + 4 + n > b.length) throw new ArchiveError(DAMAGED);
+      room(n);
+      out.set(b.subarray(pos + 4, pos + 4 + n), len);
+      len += n;
+      pos += 4 + n;
+      continue;
+    }
+    let lit: Code;
+    let dist: Code;
+    if (type === 1) [lit, dist] = fixedCodes();
+    else if (type === 2) {
+      const nlit = take(5) + 257;
+      const ndist = take(5) + 1;
+      const nlen = take(4) + 4;
+      if (nlit > 286 || ndist > 30) throw new ArchiveError(DAMAGED);
+      const lens = new Uint8Array(19);
+      for (let i = 0; i < nlen; i++) lens[ORDER[i]] = take(3);
+      const lenCode = huffman(lens, 0, 19);
+      const all = new Uint8Array(nlit + ndist);
+      for (let i = 0; i < all.length; ) {
+        const sym = decode(lenCode);
+        if (sym < 16) all[i++] = sym;
+        else {
+          let value = 0;
+          let times: number;
+          if (sym === 16) {
+            if (!i) throw new ArchiveError(DAMAGED);
+            value = all[i - 1];
+            times = 3 + take(2);
+          } else times = sym === 17 ? 3 + take(3) : 11 + take(7);
+          if (i + times > all.length) throw new ArchiveError(DAMAGED);
+          all.fill(value, i, i + times);
+          i += times;
+        }
+      }
+      if (!all[256]) throw new ArchiveError(DAMAGED);
+      lit = huffman(all, 0, nlit);
+      dist = huffman(all, nlit, ndist);
+    } else throw new ArchiveError(DAMAGED);
+    for (;;) {
+      if (work > 1 << 20) {
+        work = 0;
+        await breathe();
+      }
+      const sym = decode(lit);
+      if (sym < 256) {
+        room(1);
+        out[len++] = sym;
+        work++;
+        continue;
+      }
+      if (sym === 256) break;
+      const s = sym - 257;
+      if (s >= 29) throw new ArchiveError(DAMAGED);
+      const n = LEN_BASE[s] + take(LEN_EXTRA[s]);
+      const d = decode(dist);
+      if (d >= 30) throw new ArchiveError(DAMAGED);
+      const back = DIST_BASE[d] + take(DIST_EXTRA[d]);
+      if (back > len) throw new ArchiveError(DAMAGED);
+      room(n);
+      for (let i = 0, from = len - back; i < n; i++) out[len++] = out[from + i];
+      work += n;
+    }
+  }
+  // The rest of the last byte is padding; whole bytes still held were read ahead and belong to what follows.
+  pos -= cnt >> 3;
+  if (pos > b.length) throw new ArchiveError(DAMAGED);
+  return { out: out.subarray(0, len), end: pos };
 }
 
 export function isZip(b: Uint8Array): boolean {
@@ -225,6 +428,7 @@ export function readTar(b: Uint8Array): ArchiveEntry[] {
   const entries: ArchiveEntry[] = [];
   let at = 0;
   let longName: string | null = null;
+  let paxTime: number | undefined;
   let total = 0;
   while (at + 512 <= b.length) {
     const head = b.subarray(at, at + 512);
@@ -242,8 +446,11 @@ export function readTar(b: Uint8Array): ArchiveEntry[] {
       continue;
     }
     if (type === 'x') {
-      const m = /\d+ path=([^\n]*)\n/.exec(new TextDecoder().decode(data));
+      const pax = new TextDecoder().decode(data);
+      const m = /\d+ path=([^\n]*)\n/.exec(pax);
       if (m) longName = m[1];
+      const t = /\d+ mtime=(\d+(?:\.\d+)?)\n/.exec(pax);
+      if (t) paxTime = Math.round(Number(t[1]) * 1000);
       continue;
     }
     if (type === 'g') continue;
@@ -253,14 +460,18 @@ export function readTar(b: Uint8Array): ArchiveEntry[] {
       if (prefix) raw = prefix + '/' + raw;
     }
     longName = null;
+    // When the file was last changed: seconds since 1970 in octal (a long-header "mtime" wins, as it is exact).
+    const seconds = parseInt(text(head.subarray(136, 148)).trim(), 8);
+    const modified = paxTime ?? (Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined);
+    paxTime = undefined;
     const parts = safeParts(raw);
     if (parts.length === 0) continue;
     // Old tar programs wrote a folder as an ordinary entry (type 0 or none) whose name ends in "/": a folder too.
-    if (type === '5' || ((type === '0' || type === '7') && /[\/\\]$/.test(raw))) entries.push({ parts, folder: true, size: 0, read: async () => new Uint8Array() });
+    if (type === '5' || ((type === '0' || type === '7') && /[\/\\]$/.test(raw))) entries.push({ parts, folder: true, size: 0, modified, read: async () => new Uint8Array() });
     else if (type === '0' || type === '7') {
       total += size;
       if (total > MAX_TOTAL) throw new ArchiveError('This archive unpacks to more than 500 MB, which is more than this opener will unpack.');
-      entries.push({ parts, folder: false, size, read: async () => data.slice() });
+      entries.push({ parts, folder: false, size, modified, read: async () => data.slice() });
     }
     // Links, devices and the like are skipped: they are not files, and a link could point outside the folder.
     if (entries.length > MAX_ENTRIES) throw new ArchiveError(`This archive holds more than ${MAX_ENTRIES} items, which is more than this opener will list.`);
@@ -281,34 +492,46 @@ export function gzipName(b: Uint8Array): string | null {
   return parts[parts.length - 1] ?? null;
 }
 
+/** Where the packed data of the gzip member at b[at] starts, after its header. */
+function gzipBody(b: Uint8Array, at: number): number {
+  if (at + 18 > b.length || b[at] !== 0x1f || b[at + 1] !== 0x8b || b[at + 2] !== 8) throw new ArchiveError(DAMAGED);
+  const flags = b[at + 3];
+  let p = at + 10;
+  if (flags & 4) p += 2 + u16(b, p);
+  for (const bit of [8, 16]) {
+    if (!(flags & bit)) continue;
+    const zero = b.indexOf(0, p);
+    if (zero < 0) throw new ArchiveError(DAMAGED);
+    p = zero + 1;
+  }
+  if (flags & 2) p += 2;
+  if (p >= b.length) throw new ArchiveError(DAMAGED);
+  return p;
+}
+
 /**
  * Unpacks a .gz whole, even one made of several members one after another (cat a.gz b.gz, pigz, bgzip), which a
- * single gzip unpacker stops after the first of. Each next member starts with 1F 8B 08; the first place a member
- * unpacks cleanly up to is where it ends.
+ * single gzip unpacker stops after the first of. Most are one member, which the browser's own unpacker reads fastest.
+ * Otherwise each member is read once, start to end: it ends where its packed stream ends, then its 8-byte trailer
+ * (checksum and size, both checked), and the next member must start right there. Nothing is searched for.
  */
-async function gunzipAll(b: Uint8Array): Promise<Uint8Array> {
+async function gunzipAll(b: Uint8Array, signal?: AbortSignal): Promise<Uint8Array> {
+  try {
+    return await unpack(b, 'gzip', MAX_TOTAL, signal);
+  } catch (error) {
+    if (error instanceof ArchiveStopped || (error instanceof ArchiveError && error.message === BOMB)) throw error;
+  }
   const pieces: Uint8Array[] = [];
   let total = 0;
   let start = 0;
   while (start < b.length) {
-    let piece: Uint8Array | null = null;
-    let next = b.length;
-    for (let p = b.indexOf(0x1f, start + 18); p >= 0 && p + 3 <= b.length; p = b.indexOf(0x1f, p + 1)) {
-      if (b[p + 1] !== 0x8b || b[p + 2] !== 8) continue;
-      try {
-        piece = await unpack(b.subarray(start, p), 'gzip', MAX_TOTAL - total);
-        next = p;
-        break;
-      } catch (error) {
-        if (error instanceof ArchiveError && /zip bombs/.test(error.message)) throw error;
-      }
-    }
-    piece ??= await unpack(b.subarray(start), 'gzip', MAX_TOTAL - total);
-    pieces.push(piece);
-    total += piece.length;
-    start = next;
     // Zero bytes padding the end (some tape tools) are not another member.
-    if (start < b.length && b.subarray(start).every(x => x === 0)) break;
+    if (pieces.length && b.subarray(start).every(x => x === 0)) break;
+    const { out, end } = await inflateRaw(b, gzipBody(b, start), MAX_TOTAL - total, signal);
+    if (end + 8 > b.length || u32(b, end) !== crc32(out) || u32(b, end + 4) !== out.length >>> 0) throw new ArchiveError(DAMAGED);
+    pieces.push(out);
+    total += out.length;
+    start = end + 8;
   }
   if (pieces.length === 1) return pieces[0];
   const out = new Uint8Array(total);
@@ -320,11 +543,14 @@ async function gunzipAll(b: Uint8Array): Promise<Uint8Array> {
   return out;
 }
 
-/** Any of the three; `name` is the archive's own file name (used to name what a plain .gz holds). */
-export async function readArchive(bytes: Uint8Array, name: string): Promise<ArchiveEntry[]> {
+/**
+ * Any of the three; `name` is the archive's own file name (used to name what a plain .gz holds). Aborting `signal`
+ * stops the unpacking of a .gz part-way (ArchiveStopped).
+ */
+export async function readArchive(bytes: Uint8Array, name: string, signal?: AbortSignal): Promise<ArchiveEntry[]> {
   if (isZip(bytes)) return readZip(bytes);
   if (isGzip(bytes)) {
-    const inner = await gunzipAll(bytes);
+    const inner = await gunzipAll(bytes, signal);
     if (isTar(inner)) return readTar(inner);
     const plain = gzipName(bytes) ?? (cleanName(name.replace(/\.(gz|tgz)$/i, '')) || 'file');
     return [{ parts: [plain], folder: false, size: inner.length, read: async () => inner }];

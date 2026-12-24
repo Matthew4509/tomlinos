@@ -9,6 +9,31 @@ export interface ZipEntry {
 }
 
 const encoder = new TextEncoder();
+
+/**
+ * A plain .zip (not the 64-bit "ZIP64" kind, which this writer does not make) holds at most 65,534 items, names up to
+ * 65,535 bytes and up to 4 GB in all. Past those it is refused in these words before anything is written; a RangeError,
+ * as it always was, so callers that catch that still do.
+ */
+export class ZipLimitError extends RangeError {}
+
+const MAX_ITEMS = 0xfffe;
+const MAX_NAME = 0xffff;
+
+/** Refuses a name a .zip cannot hold (its length is stored in 16 bits). */
+export function checkZipName(name: string): void {
+  if (encoder.encode(name).length <= MAX_NAME) return;
+  const start = name.length > 60 ? name.slice(0, 60) + '…' : name;
+  throw new ZipLimitError(`A name inside is too long for a .zip file (over 65,535 bytes): ${start}`);
+}
+
+function checkItems(entries: { name: string }[]): void {
+  if (entries.length > MAX_ITEMS) throw new ZipLimitError(`There are too many items for one .zip file (a .zip holds up to 65,534).`);
+  for (const e of entries) checkZipName(e.name);
+}
+
+const TOO_BIG = 'This is too big for one .zip file (a .zip holds up to 4 GB).';
+
 let table: Uint32Array | null = null;
 
 export function crc32(data: Uint8Array): number {
@@ -35,8 +60,9 @@ function dosTime(ms: number): { time: number; date: number } {
   };
 }
 
-/** Builds the zip. Throws if it would need the 64-bit zip format (4 GB, or 65,535 entries). */
+/** Builds the zip. Throws a ZipLimitError if it would need the 64-bit zip format (4 GB, 65,535 entries, a name over 64 KB). */
 export function zipStore(entries: ZipEntry[]): Uint8Array<ArrayBuffer> {
+  checkItems(entries);
   return build(entries.map(e => {
     const data = e.data ?? new Uint8Array(0);
     return { name: e.name, modified: e.modified, data, size: data.length, crc: crc32(data), method: 0 };
@@ -50,6 +76,7 @@ async function deflate(data: Uint8Array): Promise<Uint8Array> {
 
 /** As zipStore, but each file is packed ("deflate", as an .xlsx made by Excel is), so text-heavy files come out small. */
 export async function zipDeflate(entries: ZipEntry[]): Promise<Uint8Array<ArrayBuffer>> {
+  checkItems(entries);
   const packed: Packed[] = [];
   for (const e of entries) {
     const data = e.data ?? new Uint8Array(0);
@@ -74,14 +101,14 @@ interface Packed {
 }
 
 function build(entries: Packed[]): Uint8Array<ArrayBuffer> {
-  if (entries.length > 0xfffe) throw new RangeError('Too many items for one zip file.');
+  checkItems(entries);
   const parts: Uint8Array[] = [];
   const central: Uint8Array[] = [];
   let offset = 0;
   for (const entry of entries) {
     const name = encoder.encode(entry.name);
     const data = entry.data;
-    if (offset + data.length + name.length + 100 > 0xffffffff || entry.size > 0xfffffffe) throw new RangeError('Too big for one zip file.');
+    if (offset + data.length + name.length + 100 > 0xffffffff || entry.size > 0xfffffffe) throw new ZipLimitError(TOO_BIG);
     const { time, date } = dosTime(entry.modified);
     const crc = entry.crc;
     const local = new DataView(new ArrayBuffer(30));
@@ -115,6 +142,7 @@ function build(entries: Packed[]): Uint8Array<ArrayBuffer> {
     offset += head.length + name.length + data.length;
   }
   const centralSize = central.reduce((n, p) => n + p.length, 0);
+  if (offset + centralSize + 22 > 0xffffffff) throw new ZipLimitError(TOO_BIG);
   const end = new DataView(new ArrayBuffer(22));
   end.setUint32(0, 0x06054b50, true);
   end.setUint16(8, entries.length, true);

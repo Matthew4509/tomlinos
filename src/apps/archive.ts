@@ -7,7 +7,7 @@ import { fileTypeOf } from '../shell/filetypes.ts';
 import { icon } from '../shell/icons.ts';
 import { pickFolder, type FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
-import { ArchiveError, readArchive, type ArchiveEntry } from './archive/read.ts';
+import { ArchiveError, ArchiveStopped, readArchive, type ArchiveEntry } from './archive/read.ts';
 import { APPS } from './catalog.ts';
 import { openableViewer } from './viewer.ts';
 
@@ -72,15 +72,26 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
   }
   const archiveName = baseName(arg);
   app.setTitle(archiveName);
-  app.root.append(h('p', { class: 'app-message' }, 'Reading...'));
+  // A big or crafted .gz can take a while to unpack: Stop (or closing the window, or opening another file) ends it.
+  const reading = new AbortController();
+  app.signal.addEventListener('abort', () => reading.abort(), { once: true });
+  const stopReading = h('button', { type: 'button', class: 'btn', title: 'Stop reading this archive' }, 'Stop');
+  stopReading.addEventListener('click', () => reading.abort(), { signal: app.signal });
+  app.root.append(h('p', { class: 'app-message' }, 'Reading... ', stopReading));
 
   let entries: ArchiveEntry[];
   try {
     const entry = await shell.fs.stat(arg);
     if (!entry || entry.kind !== 'file') return message('That file is not there any more. It may have been moved or deleted.');
     if (entry.size > MAX_ARCHIVE_BYTES) return message(`This archive is ${formatSize(entry.size)}. The opener reads archives up to ${formatSize(MAX_ARCHIVE_BYTES)}. It is safe where it is.`);
-    entries = await readArchive(await shell.fs.readFile(arg), archiveName);
+    const bytes = await shell.fs.readFile(arg);
+    if (reading.signal.aborted) throw new ArchiveStopped();
+    entries = await readArchive(bytes, archiveName, reading.signal);
   } catch (error) {
+    if (error instanceof ArchiveStopped) {
+      if (app.signal.aborted) return;
+      return message('Stopped reading this archive. Nothing was unpacked. Use File > Open to open it again or choose another.');
+    }
     if (error instanceof ArchiveError) return message(error.message);
     await shell.report('Could not open the archive', error);
     return message('This archive could not be opened.');

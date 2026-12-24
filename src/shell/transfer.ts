@@ -4,7 +4,7 @@
 // size limit that says why, instead of the page running out of memory on a small device.
 import { h, on } from '../core/dom.ts';
 import { formatSize, plural } from '../core/format.ts';
-import { zipStore, type ZipEntry } from '../core/zip.ts';
+import { checkZipName, zipStore, ZipLimitError, type ZipEntry } from '../core/zip.ts';
 import { cleanName, joinPath, nameKey, splitPath, uniqueName } from '../fs/names.ts';
 import { destinationReason } from './actions.ts';
 import { describeError } from './dialogs.ts';
@@ -323,7 +323,9 @@ export class Transfers {
       let done = 0;
       const add = async (path: string, name: string, kind: 'file' | 'folder', modified: number, size: number): Promise<boolean> => {
         if (job.signal.aborted) return false;
-        if (zip.length >= 0xfff0) throw new Error('Too many items for one zip file.');
+        if (zip.length >= 0xfffe) throw new ZipLimitError('There are too many items for one .zip file (a .zip holds up to 65,534).');
+        // Refused here, before any more is read, rather than at the end after the whole tree.
+        checkZipName(kind === 'folder' ? `${name}/` : name);
         if (kind === 'folder') {
           zip.push({ name: `${name}/`, modified });
           for (const child of await fs.list(path, true)) {
@@ -349,7 +351,9 @@ export class Transfers {
       const only = entries.length === 1 ? entries[0] : null;
       this.save(only ? `${only.name}.zip` : 'TOMLIN OS download.zip', zipStore(zip));
     } catch (error) {
-      await this.shell.report('Could not download', error);
+      // A limit of the .zip format is told in its own plain words, not as an unexpected fault.
+      if (error instanceof ZipLimitError) await this.shell.dialogs.alert('Could not download', error.message);
+      else await this.shell.report('Could not download', error);
     } finally {
       job.end();
     }
