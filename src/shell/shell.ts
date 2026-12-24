@@ -22,7 +22,7 @@ import { bindDesktopKeys } from './keys.ts';
 import { NoticeCentre } from './notices.ts';
 import { startReminders } from './reminders.ts';
 import { MenuLayer } from './menu.ts';
-import { Session, THEMES, type Theme, type Wallpaper } from './session.ts';
+import { DEFAULT_COLOUR, Session, THEMES, type Theme, type Wallpaper } from './session.ts';
 import { StartMenu } from './startmenu.ts';
 import { buildTaskbar } from './taskbar.ts';
 import { Transfers } from './transfer.ts';
@@ -64,7 +64,8 @@ function catalogApp(id: AppId): AppDef {
   };
 }
 
-class DesktopShell implements Shell {
+/** Exported only so the tests can run its parts (the wallpaper, say) without a page; startDesktop is the way in. */
+export class DesktopShell implements Shell {
   readonly fs: FileSystem;
   readonly storeLabel: string;
   readonly windows: WindowManager;
@@ -408,8 +409,10 @@ class DesktopShell implements Shell {
       css(this.wallpaperEl, { 'background-color': wp.value });
       return;
     }
+    let gone = false;
     try {
       const entry = await this.fs.stat(wp.path);
+      gone = entry === null;
       const mime = entry ? PICTURE_MIME[wp.path.slice(wp.path.lastIndexOf('.') + 1).toLowerCase()] : undefined;
       if (!entry || entry.kind !== 'file' || !mime) throw new Error('missing');
       if (entry.size > MAX_WALLPAPER_BYTES) {
@@ -429,8 +432,11 @@ class DesktopShell implements Shell {
     } catch {
       if (mine !== this.wallpaperGeneration) return;
       release();
-      this.session.data.wallpaper = { kind: 'colour', value: this.session.data.wallpaper.kind === 'colour' ? this.session.data.wallpaper.value : '#3a6ea5' };
-      css(this.wallpaperEl, { 'background-color': '#3a6ea5' });
+      // The colour becomes the saved choice only when the picture is really not there any more, so later loads stop
+      // trying it. A read that failed (the server out of reach for a moment) shows the colour for now and keeps the
+      // person's picture: the next load shows it again.
+      if (gone && this.session.data.wallpaper === wp) this.session.data.wallpaper = { kind: 'colour', value: DEFAULT_COLOUR };
+      css(this.wallpaperEl, { 'background-color': DEFAULT_COLOUR });
       this.toast('The background picture could not be used, so the plain colour is showing.');
     }
   }
