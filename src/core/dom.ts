@@ -46,7 +46,13 @@ export function svg(tag: string, attrs: Attrs = {}, ...kids: Child[]): SVGElemen
   return el;
 }
 
-const UNITLESS = new Set(['z-index', 'opacity', 'flex', 'flex-grow', 'flex-shrink', 'order', 'line-height']);
+// Properties that take a plain number. Any other number gets "px"; a name missing here is written as "700px", which the
+// browser drops without a word, so a plain-number property used with a number must be listed.
+const UNITLESS = new Set([
+  'z-index', 'opacity', 'flex', 'flex-grow', 'flex-shrink', 'order', 'line-height', 'font-weight', 'zoom', 'scale',
+  'column-count', 'aspect-ratio', 'animation-iteration-count', 'tab-size', 'orphans', 'widows', '-webkit-line-clamp',
+  'fill-opacity', 'stroke-opacity', 'stop-opacity', 'flood-opacity', 'stroke-miterlimit',
+]);
 
 /** Sets style properties one by one (allowed under a strict Content-Security-Policy, unlike a style attribute). */
 export function css(el: HTMLElement | SVGElement, props: Record<string, string | number | null>): void {
