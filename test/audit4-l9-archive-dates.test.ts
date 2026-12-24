@@ -1,7 +1,7 @@
 // Archive Opener, L9 (MED4-P1-2): Extract gave every file today's date, not the one the archive stores for it, because
 // the batch write (fs.writeFiles) had no date field. Now writeFiles takes an optional `modified` per file and Extract
 // passes the archive's date; a file with no stored date (or a date no file can have) still gets the time of writing.
-// The extract itself needs a browser: the dated.zip step of browser-audit4-archive.mjs checks it end to end.
+// The extract itself needs a browser: the dated.zip step (MED4-P1-2) of browser-audit4-l9-media.mjs checks it end to end.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
