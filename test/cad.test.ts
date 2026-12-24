@@ -279,7 +279,7 @@ test('a .tcad file reads back exactly, and a bad one is refused with a reason', 
   assert.throws(() => readTcad(JSON.stringify({ tomlinCad: 1, layers: [], items: Array.from({ length: 30 }, () => ({ type: 'poly', pts: Array.from({ length: 100000 }, () => ({ x: 0, y: 0 })), bulges: [], closed: false })) })), /more points/);
   const odd = readTcad(JSON.stringify({ tomlinCad: 1, layers: [{ name: 'A', colour: 'red' }], items: [{ type: 'hatch' }, { type: 'point', p: { x: 1, y: 2 }, layer: 'nope' }] }));
   assert.equal(odd.skipped, 1, 'an unknown kind is left out and counted');
-  assert.equal(odd.drawing.ents[0].layer, 'A', 'an unknown layer falls back to the first');
+  assert.equal(odd.drawing.ents[0].layer, 'nope', 'a layer the file does not list is made for the item on it');
   assert.equal(odd.drawing.layers[0].colour, '#ffffff', 'a colour that is not #rrggbb is not used');
 });
 

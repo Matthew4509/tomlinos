@@ -130,11 +130,13 @@ test('CAD3-P2-2: a UTF-16 DXF is read, or refused with a message that says why (
   }
 });
 
-test('CAD3-P2-3: an item of a .tcad whose layer is not in its list of layers is counted, not moved to the first layer without a word', { todo: 'P2' }, () => {
+test('CAD3-P2-3: an item of a .tcad whose layer is not in its list of layers gets that layer made for it, and the note says so', () => {
   const text = JSON.stringify({ tomlinCad: 1, units: 'mm', current: 'Geometry', layers: [{ name: 'Geometry', colour: '#ffffff', on: true, locked: false, lineType: 'continuous' }],
     items: [{ type: 'line', a: { x: 0, y: 0 }, b: { x: 1, y: 1 }, layer: 'Lost layer' }] });
   const r = readTcad(text);
-  assert.ok(r.damaged + r.skipped > 0 || r.drawing.ents[0].layer === 'Lost layer', 'the item went to Geometry with nothing said');
+  assert.equal(r.drawing.ents[0].layer, 'Lost layer', 'the item went to Geometry');
+  assert.ok(r.drawing.layers.some(l => l.name === 'Lost layer'), 'no layer was made for it');
+  assert.match(r.renamed.join(' '), /Lost layer/, 'nothing was said');
 });
 
 // ---- Rule 1: every coordinate keeps its digits ---------------------------------------------------------------------

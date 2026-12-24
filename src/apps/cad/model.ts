@@ -539,7 +539,7 @@ const pt = (v: unknown): Pt => {
 /**
  * Reads a .tcad file: the drawing; how many items were of a kind this version does not know (left out); how many
  * were damaged (a number missing or impossible: left out, the rest opened), with the first reason; and a line for each
- * layer shown under another name (its name was another's apart from spaces).
+ * layer shown under another name (its name was another's apart from spaces) or made because the file did not list it.
  */
 export function readTcad(text: string): { drawing: Drawing; skipped: number; damaged: number; why: string | null; renamed: string[] } {
   let data: unknown;
@@ -583,6 +583,8 @@ export function readTcad(text: string): { drawing: Drawing; skipped: number; dam
   let id = 1;
   let damaged = 0;
   let why: string | null = null;
+  /** Layers the file does not list, made for the items on them. */
+  const made = new Set<string>();
   /** Too many points in all refuses the whole file (one damaged item does not). */
   let tooMany = false;
   const pts = (v: unknown, min: number): Pt[] => {
@@ -599,7 +601,13 @@ export function readTcad(text: string): { drawing: Drawing; skipped: number; dam
       const r = (raw ?? {}) as Record<string, unknown>;
       try {
         const wanted = typeof r.layer === 'string' ? (layerOf.get(r.layer) ?? r.layer.trim().slice(0, 64)) : '';
-        const layer = layers.some(l => l.name === wanted) ? wanted : layers[0].name;
+        let layer = layers.some(l => l.name === wanted) ? wanted : layers[0].name;
+        if (wanted && layer !== wanted && layers.length < MAX_LAYERS) {
+          // A layer the file does not list (a file edited by hand): it is made, with the default look, and said.
+          layers.push({ name: wanted, colour: '#ffffff', on: true, locked: false, lineType: 'continuous' });
+          made.add(wanted);
+          layer = wanted;
+        }
         let s: Shape | null = null;
         switch (r.type) {
           case 'line':
@@ -697,6 +705,10 @@ export function readTcad(text: string): { drawing: Drawing; skipped: number; dam
   } catch (error) {
     if (error instanceof CadProblem) throw new CadProblem(`This drawing cannot be opened: ${error.message}.`);
     throw error;
+  }
+  for (const name of made) {
+    const count = ents.filter(e => e.layer === name).length;
+    renamed.push(`The layer “${name}” was not in the drawing's list of layers: it was made, with the default look, for the ${count} item${count === 1 ? '' : 's'} on it.`);
   }
   const currentName = typeof o.current === 'string' ? (layerOf.get(o.current) ?? o.current) : '';
   const current = layers.some(l => l.name === currentName) ? currentName : layers[0].name;
