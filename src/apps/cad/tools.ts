@@ -810,9 +810,12 @@ function tangentTwoTool(ctx: ToolCtx): Tool {
 /** Wraps an edit tool: if nothing is selected yet, it first asks for items to be chosen. */
 function needsSelection(ctx: ToolCtx, title: string, inner: () => Tool): Tool {
   let tool: Tool | null = ctx.selection().length ? inner() : null;
-  const t: Tool = {
+  return {
     title,
-    done: false,
+    // The finished state is the wrapped tool's (read only here: nothing finishes the wrapper itself).
+    get done() {
+      return !!tool?.done;
+    },
     prompt: () => (tool ? tool.prompt() : `Choose the items to ${title.toLowerCase()} (click them, or drag a box), then press Enter`),
     want: () => (tool ? tool.want() : { select: true }),
     base: () => (tool ? tool.base() : null),
@@ -833,9 +836,6 @@ function needsSelection(ctx: ToolCtx, title: string, inner: () => Tool): Tool {
     },
     preview: c => (tool ? tool.preview(c) : []),
   };
-  // The finished state comes from the wrapped tool.
-  Object.defineProperty(t, 'done', { get: () => !!tool?.done, set: () => {} });
-  return t;
 }
 
 function shiftedSelection(ctx: ToolCtx, f: (s: Shape) => Shape): Shape[] {

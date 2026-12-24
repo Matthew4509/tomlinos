@@ -417,6 +417,20 @@ test('edit tools: move, mirror keeping the original, polar copies', async () => 
   for (const e of ctx.items.slice(2)) close(dist((e as Extract<Ent, { type: 'circle' }>).c, P(0, 20)), 60, 'on the same circle round the centre');
 });
 
+test('an edit tool started with nothing chosen is finished when the tool it wraps is, and its finished state cannot be set from outside', () => {
+  const ctx = fakeCtx();
+  ctx.add([{ type: 'circle', c: P(50, 0), r: 5 }]);
+  const m = TOOLS.move.make(ctx);
+  assert.equal(m.done, false, 'asking for items first');
+  assert.throws(() => { m.done = true; }, TypeError, 'not swallowed: the wrapper has no finished state of its own');
+  ctx.select([1]);
+  m.enter();
+  m.point!(P(0, 0));
+  assert.equal(m.done, false);
+  m.point!(P(10, 20));
+  assert.equal(m.done, true, 'the moved items finish it');
+});
+
 test('tangent tools and the touching-circle tool through the step machine', () => {
   const ctx = fakeCtx();
   ctx.add([{ type: 'circle', c: P(0, 0), r: 10 }, { type: 'circle', c: P(50, 0), r: 10 }]);
