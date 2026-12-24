@@ -11,6 +11,11 @@ export class RtfProblem extends Error {}
 
 /** A file bigger than this is not read as RTF (pictures in RTF are written out as hex, so files run large). */
 const MAX_RTF = 60 * 1024 * 1024;
+/** Control words that stand for one character (curly quotes, dashes, bullets, special spaces). */
+const SYMBOLS: Record<string, string> = {
+  lquote: '\u2018', rquote: '\u2019', ldblquote: '\u201c', rdblquote: '\u201d', emdash: '\u2014', endash: '\u2013', bullet: '\u2022',
+  emspace: '\u2003', enspace: '\u2002', qmspace: '\u2005', zwj: '\u200d', zwnj: '\u200c', zwbo: '\u200b', zwnbo: '\ufeff',
+};
 
 interface Chars {
   bold: boolean;
@@ -445,7 +450,13 @@ export function readRtf(bytes: Uint8Array): RtfRead {
       case 'pichgoal': pict.h = param ?? 0; break;
       case 'picscalex': pict.sx = param ?? 100; break;
       case 'picscaley': pict.sy = param ?? 100; break;
-      default: break;
+      default:
+        // Without this, "pages 3\endash 5" read as "pages 35", and Save wrote that into the new file.
+        if (Object.hasOwn(SYMBOLS, word)) {
+          flushBytes();
+          addText(SYMBOLS[word]);
+        }
+        break;
     }
   };
 
