@@ -58,6 +58,11 @@ function isStoreRecord(res: Response): boolean {
   return mediaType(res) === 'application/octet-stream' && !!res.headers.get('X-Store-Version');
 }
 
+/** The store's own "not there" when asked with absent=empty: octet-stream, X-Store-Absent: 1 and no version. */
+function isStoreAbsent(res: Response): boolean {
+  return mediaType(res) === 'application/octet-stream' && res.headers.get('X-Store-Absent') === '1' && !res.headers.get('X-Store-Version');
+}
+
 /** The JSON of a 200 answer, or the plain "not the store" error when it is not JSON (an HTML page, say). */
 async function storeJson(res: Response, message = NOT_THE_STORE): Promise<Record<string, unknown>> {
   if (mediaType(res) === 'application/json') {
@@ -118,9 +123,15 @@ export class ServerStore implements Store {
   }
 
   async get(key: string): Promise<StoreRecord | null> {
-    const res = await this.send(`${this.api}?key=${encodeURIComponent(key)}`, { method: 'GET' });
+    // absent=empty: "not there" comes back as a 200 the store marks, not a 404, which the browser would print as an
+    // error in the console (the top folder of a new account is read before it is made, at every first start).
+    const res = await this.send(`${this.api}?key=${encodeURIComponent(key)}&absent=empty`, { method: 'GET' });
     if (res.status === 404) return null;
     if (!res.ok) throw await this.failure(res);
+    if (isStoreAbsent(res)) {
+      await res.arrayBuffer().catch(() => undefined);
+      return null;
+    }
     if (!isStoreRecord(res)) throw new StoreError(NOT_THE_STORE);
     const version = res.headers.get('X-Store-Version') ?? '';
     return { version, data: new Uint8Array(await res.arrayBuffer()) };

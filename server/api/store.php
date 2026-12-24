@@ -1,6 +1,8 @@
 <?php
 // The desktop's file store API. Two operations, for the signed-in person's own files only:
 //   GET  store.php?key=<key>   one record: its blob as the body, its version in X-Store-Version; 404 if absent
+//        (&absent=empty: a record that is not there is a 200 with X-Store-Absent: 1 and no body instead, so the page's
+//        console does not print a 404 for an ordinary "not there yet", such as the top folder at a new account's start)
 //   POST store.php?op=commit   a batch of puts and deletes, applied all-or-nothing (see lib/store.php)
 //   GET  store.php?op=keys     every key (for rewriting each record when encryption is turned on or off)
 // Nobody signed in: 401. Screen locked: 423 (the lock is held by the server, so reloading the page does not open it).
@@ -30,6 +32,12 @@ try {
         }
         $record = store_reading($dataDir, static fn (): ?array => store_get($dataDir, $key));
         if ($record === null) {
+            if (($_GET['absent'] ?? '') === 'empty') {
+                header('Content-Type: application/octet-stream');
+                header('X-Store-Absent: 1');
+                header('Content-Length: 0');
+                exit;
+            }
             http_response_code(404);
             exit;
         }
