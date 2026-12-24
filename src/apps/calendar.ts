@@ -13,7 +13,6 @@ import { FsError } from '../fs/errors.ts';
 import { baseName, uniqueName } from '../fs/names.ts';
 import { COUNTRIES, regionOf, schoolNote, schoolYears } from '../core/holidays.ts';
 import { CALENDAR_PATH, REMIND_CHOICES, addDays, addMonths, calendarName, dateKey, dayOfArg, eventsShownOn, importEvents, icsWhole, importSummary, isDate, isTime, monthCells, occursOn, parseIcs, repeatLabel, timeLabel, weekdayNames, writeIcs, type CalEvent, type ImportReport, type Repeat } from '../core/ical.ts';
-import { AuthFailure } from '../net/fetchjson.ts';
 import { ServiceApi } from '../net/service.ts';
 import { writeChosen } from '../shell/docwindow.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
@@ -24,7 +23,7 @@ import { formBusy } from '../shell/formbusy.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { helpMenu } from './classic-menus.ts';
-import { COLOURS, MAX_SUBSCRIPTIONS, REFRESH_CHOICES, SETTINGS_PATH, SUBSCRIPTIONS_FOLDER, applyRefreshes, colourValue, cutFeedNote, fetchedLabel, holidayNotes, isDue, linkSite, normaliseLink, publicEvents, readSettings, schoolEvents, settingsDamaged, writeSettings, yearsAround, type CalendarSettings, type RefreshOutcome, type Subscription } from './calendar-sources.ts';
+import { COLOURS, MAX_SUBSCRIPTIONS, REFRESH_CHOICES, SETTINGS_PATH, SUBSCRIPTIONS_FOLDER, applyRefreshes, colourValue, fetchLink, fetchedLabel, keepFetched, holidayNotes, isDue, linkSite, normaliseLink, publicEvents, readSettings, schoolEvents, settingsDamaged, writeSettings, yearsAround, type CalendarSettings, type LinkFetched, type RefreshOutcome, type Subscription } from './calendar-sources.ts';
 
 export { CALENDAR_PATH };
 
@@ -707,21 +706,10 @@ export const calendarApp: AppDef = {
       });
     }
 
-    /**
-     * Fetches a calendar by its link through the server: its text, or the reason in words. A calendar that came cut off
-     * part way (the server says so, or the text is not whole) is never given as text, so it never replaces a last copy.
-     */
-    async function fetchLink(url: string, keptCopy: boolean): Promise<{ text: string } | { problem: string }> {
+    /** Fetches a calendar by its link through the server (calendar-sources.ts says what counts as fetched). */
+    async function fetchByLink(url: string, keptCopy: boolean): Promise<LinkFetched> {
       if (!api) return { problem: 'Subscribing needs the desktop’s server.' };
-      try {
-        const got = await api.call<{ text: string }>('fetch', { body: { url } });
-        if (typeof got.text !== 'string') return { problem: 'The server’s answer could not be read.' };
-        if (!icsWhole(got.text)) return { problem: cutFeedNote(url, keptCopy) };
-        return { text: got.text };
-      } catch (error) {
-        if (error instanceof AuthFailure && error.data.cut === true) return { problem: cutFeedNote(url, keptCopy) };
-        return { problem: error instanceof Error ? error.message : 'The calendar could not be fetched.' };
-      }
+      return fetchLink(() => api.call<{ text?: unknown }>('fetch', { body: { url } }), url, keptCopy);
     }
 
     /**
@@ -734,17 +722,12 @@ export const calendarApp: AppDef = {
       refreshing.add(id);
       drawList();
       try {
-        const got = await fetchLink(sub.url, true);
-        if (!('text' in got)) return { id, ok: false, problem: got.problem };
-        try {
-          const list = parseIcs(got.text);
+        const kept = await keepFetched(id, await fetchByLink(sub.url, true), async text => {
           await shell.fs.ensureFolder(SUBSCRIPTIONS_FOLDER, { hidden: true });
-          await shell.fs.writeText(copyPath(id), got.text, { hidden: true });
-          subEvents.set(id, list);
-          return { id, ok: true };
-        } catch (error) {
-          return { id, ok: false, problem: error instanceof Error ? error.message : 'Its copy could not be kept.' };
-        }
+          await shell.fs.writeText(copyPath(id), text, { hidden: true });
+        });
+        if (kept.events) subEvents.set(id, kept.events);
+        return kept.outcome;
       } finally {
         refreshing.delete(id);
       }
@@ -836,7 +819,7 @@ export const calendarApp: AppDef = {
         return;
       }
       shell.toast('Fetching the calendar...');
-      const got = await fetchLink(url, false);
+      const got = await fetchByLink(url, false);
       if ('problem' in got) {
         await shell.dialogs.alert('Could not add that calendar', got.problem);
         return addSubscription(values);

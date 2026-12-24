@@ -3,7 +3,8 @@
 // for a chosen place. What is chosen is kept in /System/calendar.json; each subscription's last copy in
 // /System/calendar-subscriptions/<id>.ics. No plain-text secret is shown anywhere but in its own settings: a Google
 // "secret address" is the key to that calendar.
-import type { CalEvent } from '../core/ical.ts';
+import { icsWhole, parseIcs, type CalEvent } from '../core/ical.ts';
+import { AuthFailure } from '../net/fetchjson.ts';
 import { publicHolidays, publicNotKnown, regionOf, schoolHolidays, hasSchoolData, type Holiday } from '../core/holidays.ts';
 
 export const SETTINGS_PATH = '/System/calendar.json';
@@ -46,6 +47,41 @@ export interface RefreshOutcome {
   id: string;
   ok: boolean;
   problem?: string;
+}
+
+/** What fetching a calendar by its link gives: its text, or the reason in words. */
+export type LinkFetched = { text: string } | { problem: string };
+
+/**
+ * The server's answer to fetching a calendar by its link (`ask` makes the request): its text, or the reason in words.
+ * A calendar that came cut off part way (the server says so, or the text is not whole) is never given as text, so it
+ * never replaces a last copy.
+ */
+export async function fetchLink(ask: () => Promise<{ text?: unknown }>, url: string, keptCopy: boolean): Promise<LinkFetched> {
+  try {
+    const got = await ask();
+    if (typeof got.text !== 'string') return { problem: 'The server’s answer could not be read.' };
+    if (!icsWhole(got.text)) return { problem: cutFeedNote(url, keptCopy) };
+    return { text: got.text };
+  } catch (error) {
+    if (error instanceof AuthFailure && error.data.cut === true) return { problem: cutFeedNote(url, keptCopy) };
+    return { problem: error instanceof Error ? error.message : 'The calendar could not be fetched.' };
+  }
+}
+
+/**
+ * Keeps what a refresh fetched as the subscription's last copy (`keep` writes it), only when it came whole and reads
+ * as a calendar: otherwise the last copy stays as it was and the outcome says why. The events come back when kept.
+ */
+export async function keepFetched(id: string, got: LinkFetched, keep: (text: string) => Promise<void>): Promise<{ outcome: RefreshOutcome; events?: CalEvent[] }> {
+  if (!('text' in got)) return { outcome: { id, ok: false, problem: got.problem } };
+  try {
+    const events = parseIcs(got.text);
+    await keep(got.text);
+    return { outcome: { id, ok: true }, events };
+  } catch (error) {
+    return { outcome: { id, ok: false, problem: error instanceof Error ? error.message : 'Its copy could not be kept.' } };
+  }
 }
 
 /** Puts the outcomes of a refresh into the settings, all at once (one settings write for every calendar refreshed). */
