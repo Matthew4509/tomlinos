@@ -72,6 +72,13 @@ interface Item {
   typeLabel: string;
 }
 
+/**
+ * An item's key: its name (names are unique in one folder), not its id, which every save changes. Selection, focus, the
+ * element kept for it and an open rename box all go by this, so a save from another window leaves them as they are.
+ * Shortcuts ("v-...") have keys of their own, which never start with "name:".
+ */
+const entryKey = (name: string) => `name:${nameKey(name)}`;
+
 const CELL_W = 96;
 const CELL_H = 100;
 const PAD = 8;
@@ -130,7 +137,7 @@ export function createFolderView(o: ViewOptions): FolderView {
       const path = o.path();
       const entries = await shell.fs.list(path);
       next = entries.map(entry => ({
-        key: entry.id,
+        key: entryKey(entry.name),
         name: entry.name,
         kind: entry.kind,
         path: joinPath(path, entry.name),
@@ -255,11 +262,11 @@ export function createFolderView(o: ViewOptions): FolderView {
   }
 
   /**
-   * Where an icon's place is kept: by its name (one folder, so names are unique), not by its id, which every save
-   * changes. A place kept under the id (before this) is moved across the first time the icon is drawn.
+   * Where an icon's place is kept: under its key, so by its name for a file or folder (see entryKey). A place kept under
+   * the id (before this) is moved across the first time the icon is drawn.
    */
   function cellKey(item: Item): string {
-    return item.entry ? `name:${nameKey(item.name)}` : item.key;
+    return item.key;
   }
 
   /** Desktop only: each icon gets its saved cell, or the next free one (which is then saved). */
@@ -270,9 +277,10 @@ export function createFolderView(o: ViewOptions): FolderView {
     const byItem: Record<string, [number, number]> = {};
     for (const item of items) {
       const k = cellKey(item);
-      if (!saved[k] && k !== item.key && saved[item.key]) {
-        saved[k] = saved[item.key];
-        delete saved[item.key];
+      const old = item.entry?.id;
+      if (!saved[k] && old && saved[old]) {
+        saved[k] = saved[old];
+        delete saved[old];
         dirty = true;
       }
       if (saved[k]) byItem[item.key] = saved[k];
@@ -485,13 +493,19 @@ export function createFolderView(o: ViewOptions): FolderView {
       if (renamingKey === key) renamingKey = null;
       built.delete(key);
       const renamed = await shell.actions.rename(item!.path, value);
-      if (renamed) focusKey = renamed.id;
+      if (renamed) {
+        // The key is the name, so the renamed item has a new one: the focus and the selection move to it.
+        const now = entryKey(renamed.name);
+        focusKey = now;
+        if (selected.delete(key)) selected.add(now);
+        if (anchor === key) anchor = now;
+      }
       // A renamed desktop icon keeps its place.
       const icons = shell.session.data.icons;
       const place = desktop && renamed ? icons[cellKey(item!)] : undefined;
       if (place && renamed) {
         delete icons[cellKey(item!)];
-        icons[`name:${nameKey(renamed.name)}`] = place;
+        icons[entryKey(renamed.name)] = place;
         shell.session.touch();
       }
       void refresh();
@@ -502,9 +516,9 @@ export function createFolderView(o: ViewOptions): FolderView {
     const entry = await shell.actions.create(kind, o.path());
     if (!entry) return;
     await refresh();
-    selectOnly(entry.id);
-    setFocus(entry.id);
-    startRename(entry.id);
+    selectOnly(entryKey(entry.name));
+    setFocus(entryKey(entry.name));
+    startRename(entryKey(entry.name));
   }
 
   /**
