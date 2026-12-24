@@ -75,8 +75,6 @@ $planOf = static function (string $id) use ($root, $dir): ?array {
 
     return $plan;
 };
-/** In words: "3 hours", "40 minutes". */
-$waitWords = static fn (int $s): string => $s >= 5400 ? ceil($s / 3600) . ' hours' : max(1, (int) ceil($s / 60)) . ' minutes';
 /** The saved program's checksum (kept in the index; worked out once for a model saved before it was kept). */
 $savedLibSha = static function (array $saved) use ($dir): string {
     $sha = (string) ($saved['libSha256'] ?? '');
@@ -170,7 +168,7 @@ switch ("$method $op") {
             $plan = $planOf($id);
             if ($plan === null) {
                 if (($wait = models_resave_wait($root, $id)) > 0) {
-                    api_fail(429, sprintf('%s was removed from this TOMLIN OS less than a day ago, so it can be saved again in %s. Until then, browsers fetch it from Hugging Face.', MODEL_CATALOG[$id]['name'], $waitWords($wait)), ['wait' => $wait]);
+                    api_fail(429, sprintf('%s was removed from this TOMLIN OS less than a day ago, so it can be saved again in %s. Until then, browsers fetch it from Hugging Face.', MODEL_CATALOG[$id]['name'], wait_words($wait)), ['wait' => $wait]);
                 }
                 // Filling the server's disk reaches beyond the owner's own account: the owner's own password (and code)
                 // first, so someone at the owner's unlocked, unattended desktop cannot start it. Asked once, here: a

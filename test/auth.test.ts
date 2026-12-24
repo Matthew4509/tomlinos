@@ -504,6 +504,14 @@ test('the brakes: the picture after a wrong try, a 1-hour hold after five, then 
   assert.equal((await guesser.call('login', { name: 'lockme', password: P })).status, 200, 'the tool lifts the hold (the picture may still be asked: this address made wrong tries)');
 });
 
+test('how long a brake has left reads in seconds, minutes or hours, never as thousands of minutes', () => {
+  const out = spawnSync(PHP, ['-r', `require 'server/lib/http.php'; require 'server/lib/auth.php'; echo json_encode(array_map('wait_words', [45, 89, 90, 3599, 5399, 5400, 230400]));`], { encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(out.stdout), ['45 seconds', '89 seconds', '2 minutes', '60 minutes', '90 minutes', '2 hours', '64 hours'], out.stderr);
+  // Every brake message uses it: only wait_words itself works out minutes.
+  const own = (file: string) => (readFileSync(file, 'utf8').match(/ceil\(\$\w+ \/ 60\)/g) ?? []).length;
+  assert.deepEqual([own('server/api/auth.php'), own('server/api/models.php'), own('server/lib/auth.php')], [0, 0, 1]);
+});
+
 test('the hold schedule: 1 hour after five wrong tries, then three tries between holds, doubling to 64 hours', () => {
   const out = spawnSync(PHP, ['-r', `require 'server/lib/http.php'; require 'server/lib/auth.php'; echo json_encode(array_map('auth_brake_hold', range(1, 29)));`], { encoding: 'utf8' });
   const hold = JSON.parse(out.stdout).map((s: number) => s / 3600);

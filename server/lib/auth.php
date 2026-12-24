@@ -1377,6 +1377,12 @@ function require_admin(array $user): void
  * refused after this check (a weak new password, a duplicate name) then keeps the code, and two requests sent with
  * one code cannot both make their change.
  */
+/** "12 seconds", "5 minutes", "3 hours": how long a brake has left. */
+function wait_words(int $wait): string
+{
+    return $wait >= 5400 ? ceil($wait / 3600) . ' hours' : ($wait >= 90 ? ceil($wait / 60) . ' minutes' : $wait . ' seconds');
+}
+
 const AUTH_CODE_USED = 'That two-step code is not right (or was already used), so nothing was changed. Type the code your authenticator shows now, or one of your recovery codes.';
 
 function confirm_identity(string $dataDir, array $user, array $body, bool $spend = true): array
@@ -1385,7 +1391,7 @@ function confirm_identity(string $dataDir, array $user, array $body, bool $spend
     $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
     $wait = auth_throttle_take($dataDir, $ip, $user['name']);
     if ($wait > 0) {
-        api_fail(429, sprintf('Too many wrong tries. Wait %s, then try again.', $wait >= 90 ? ceil($wait / 60) . ' minutes' : $wait . ' seconds'), ['wait' => $wait]);
+        api_fail(429, sprintf('Too many wrong tries. Wait %s, then try again.', wait_words($wait)), ['wait' => $wait]);
     }
     if (!password_verify(body_str($body, 'password'), $user['hash'])) {
         api_fail(403, 'That password is not right, so nothing was changed. Type your current password.');

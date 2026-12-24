@@ -27,12 +27,6 @@ if (in_array($op, $reads, true) ? $method !== 'GET' : $method !== 'POST') {
     api_fail(405, 'That is not how this address is used.');
 }
 
-/** "12 seconds", "5 minutes", "3 hours": how long a brake has left. */
-function wait_words(int $wait): string
-{
-    return $wait >= 5400 ? ceil($wait / 3600) . ' hours' : ($wait >= 90 ? ceil($wait / 60) . ' minutes' : $wait . ' seconds');
-}
-
 /** Uses one try of this name's unlock link (the token from the emailed link). False when it is not a live link for it. */
 function auth_link_use(string $dataDir, string $name, string $token): bool
 {
@@ -227,7 +221,7 @@ try {
             if (!auth_is_local()) {
                 $wait = auth_throttle_take($dataDir, $ip, 'setup');
                 if ($wait > 0) {
-                    api_fail(429, sprintf('Too many wrong set-up codes. Wait %d minutes, then try again.', (int) ceil($wait / 60)), ['wait' => $wait]);
+                    api_fail(429, sprintf('Too many wrong set-up codes. Wait %s, then try again.', wait_words($wait)), ['wait' => $wait]);
                 }
                 if (!auth_users($dataDir) && !hash_equals(auth_setup_code($dataDir), strtolower(trim(body_str($body, 'setupCode'))))) {
                     api_fail(403, 'That set-up code is not right. It is in the file tomlinos/data/accounts/SETUP-CODE.txt on your server (open it with cPanel File Manager), and looks like abcd-efgh-ijkl.');
@@ -729,7 +723,7 @@ try {
             // The same brake as signing in, taken first: guesses from a signed-in session cannot run at full speed.
             $wait = auth_throttle_take($dataDir, $ip, $user['name']);
             if ($wait > 0) {
-                api_fail(429, sprintf('Too many wrong tries. Wait %s, then try again.', $wait >= 90 ? ceil($wait / 60) . ' minutes' : $wait . ' seconds'), ['wait' => $wait]);
+                api_fail(429, sprintf('Too many wrong tries. Wait %s, then try again.', wait_words($wait)), ['wait' => $wait]);
             }
             $proof = body_str($body, 'rkAuth');
             if (empty($user['rkey']) || !preg_match('/^[0-9a-f]{64}$/', $proof) || !hash_equals($user['rkey'], auth_rkey_hash($dataDir, $proof))) {
@@ -808,7 +802,7 @@ try {
             $name = strtolower(trim(body_str($body, 'name')));
             $wait = auth_throttle_take($dataDir, $ip, $name);
             if ($wait > 0) {
-                api_fail(429, sprintf('Too many wrong tries. Wait %s, then try again.', $wait >= 90 ? ceil($wait / 60) . ' minutes' : $wait . ' seconds'), ['wait' => $wait]);
+                api_fail(429, sprintf('Too many wrong tries. Wait %s, then try again.', wait_words($wait)), ['wait' => $wait]);
             }
             $user = auth_find_user(auth_users($dataDir), $name);
             $proof = body_str($body, 'rkAuth');
