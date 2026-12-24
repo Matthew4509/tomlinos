@@ -16,6 +16,8 @@ export const TOOL_ICON_IDS = [
   'sort', 'filter', 'sum', 'chart', 'play', 'pause', 'stop', 'rename', 'settings', 'open-apps',
   // People (Contacts)
   'person-add', 'person-edit', 'star',
+  // Plans (My Projects): a calendar page for an appointment, a ticked box for what is finished
+  'calendar', 'done',
   // Picture editing (Photo Editor's tools, and any app that paints)
   'move', 'select-rect', 'select-ellipse', 'lasso', 'magic-wand', 'crop', 'brush', 'pencil', 'eraser', 'fill-bucket',
   'gradient', 'line', 'arrow-line', 'rectangle', 'ellipse', 'text', 'eyedropper', 'clone-stamp', 'heal', 'smudge',
@@ -151,6 +153,9 @@ const SHAPES: Record<ToolIconId, Part[]> = {
   'person-add': [c(6, 5, 3), p('M1 15v-1a5 5 0 0 1 10 0v1'), p('M13 5v6M10 8h6', { acc: true, w: 1.5 })],
   'person-edit': [c(6, 5, 3), p('M1 15v-1a5 5 0 0 1 8-4'), p('M9.5 15l.5-2 4-4 1.5 1.5-4 4z', AF), p('M9.5 15l.5-2 4-4 1.5 1.5-4 4z')],
   star: [p('M8 1.5l1.9 4.1 4.6.5-3.4 3.1 1 4.5L8 11.4l-4.1 2.3 1-4.5-3.4-3.1 4.6-.5z', AF), p('M8 1.5l1.9 4.1 4.6.5-3.4 3.1 1 4.5L8 11.4l-4.1 2.3 1-4.5-3.4-3.1 4.6-.5z')],
+  // Plans: a calendar page (its rings, a band across the top, a few days), and a box with a tick in it.
+  calendar: [r(1.5, 2.5, 13, 12, {}, 1), r(2, 3, 12, 3, AF), p('M5 1v3M11 1v3'), p('M4.5 9h1M7.5 9h1M10.5 9h1M4.5 12h1M7.5 12h1')],
+  done: [r(1.5, 1.5, 13, 13, {}, 1), p('M4.5 8.5l2.5 2.5 4.5-5.5', { acc: true, w: 2 })],
   // Two windows, one in front of the other: the back one stops where the front one covers it.
   'open-apps': [p('M5.5 9.5h-4v-8h9v5M1.5 3.5h9'), r(5.5, 6.5, 9, 2, AF), r(5.5, 6.5, 9, 8)],
   // Picture editing

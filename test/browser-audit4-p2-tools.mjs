@@ -104,7 +104,7 @@ await step('TLS4-P2-4: File > Close closes the Terminal', async () => {
 const proj = page.locator('.projects-app');
 await step('TLS4-P2-4: My Projects has a classic menu bar (File, View, Help) over its toolbar', async () => {
   await openApp('my projects');
-  await proj.locator('.toolbar').waitFor({ timeout: 15000 });
+  await proj.locator('.cbar-tools').waitFor({ timeout: 15000 });
   const bar = proj.locator('[role="menubar"]');
   ok(await bar.count(), 'My Projects has no menu bar');
   const titles = (await bar.innerText()).replace(/\s+/g, ' ');

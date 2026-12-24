@@ -8,7 +8,7 @@ import { CALENDAR_PATH, REMIND_CHOICES, addDays, dateKey, dayArg, dayLabel, isTi
 import { parseVcf } from '../core/vcard.ts';
 import { FsError } from '../fs/errors.ts';
 import { formBusy } from '../shell/formbusy.ts';
-import { classicBar } from '../shell/menubar.ts';
+import { classicBar, toolTip, type BarMenu, type ToolButton, type ToolEntry } from '../shell/menubar.ts';
 import { keepDamaged } from '../shell/jsonfile.ts';
 import { recordFile } from '../shell/recordfile.ts';
 import type { AppDef } from '../shell/types.ts';
@@ -22,7 +22,64 @@ import {
 } from './projects/data.ts';
 
 /** A project's page remembers which list it was opened from, so Back returns there (not to where it is now). */
-type View = { kind: 'list' } | { kind: 'finished' } | { kind: 'project'; uid: string; from: 'list' | 'finished' } | { kind: 'settings' };
+export type ProjectsView = { kind: 'list' } | { kind: 'finished' } | { kind: 'project'; uid: string; from: 'list' | 'finished' } | { kind: 'settings' };
+type View = ProjectsView;
+
+/** What the menu bar and the toolbar call: the app gives its own. */
+export interface ProjectsBarDeps {
+  view: () => View;
+  finishedCount: () => number;
+  addProject: () => void;
+  appointment: () => void;
+  go: (view: View) => void;
+  close: () => void;
+}
+
+/** The Finished button's name: how many are finished, or (on that list) that it goes back. */
+export function finishedToolLabel(view: View, count: number): string {
+  return view.kind === 'finished' ? 'Back to projects' : `Finished (${count})`;
+}
+
+/**
+ * My Projects' menus (the app adds Help) and its toolbar of small pictures from the shared set. Whatever a toolbar
+ * button does is also a menu item, so the keyboard reaches it through the menu bar (F10 or Alt).
+ */
+export function projectsBar(d: ProjectsBarDeps): { menus: BarMenu[]; tools: ToolEntry[] } {
+  const fromFinished = () => {
+    const v = d.view();
+    return v.kind === 'finished' || (v.kind === 'project' && v.from === 'finished');
+  };
+  const toggleSettings = () => d.go({ kind: d.view().kind === 'settings' ? 'list' : 'settings' });
+  const menus: BarMenu[] = [
+    { label: 'File', items: [
+      { label: 'Add project...', icon: 'new', action: d.addProject },
+      { label: 'Appointment...', icon: 'calendar', action: d.appointment },
+      { separator: true },
+      { label: 'Close', icon: 'close', action: d.close },
+    ] },
+    { label: 'View', items: () => [
+      { label: 'Projects', checked: () => !fromFinished() && d.view().kind !== 'settings', action: () => d.go({ kind: 'list' }) },
+      { label: `Finished projects (${d.finishedCount()})`, icon: 'done', checked: fromFinished, action: () => d.go({ kind: 'finished' }) },
+      { separator: true },
+      { label: 'Settings', icon: 'settings', checked: () => d.view().kind === 'settings', action: toggleSettings },
+    ] },
+  ];
+  const finished: ToolButton = {
+    id: 'finished',
+    label: finishedToolLabel(d.view(), d.finishedCount()),
+    icon: 'done',
+    pressed: () => d.view().kind === 'finished',
+    action: () => d.go({ kind: d.view().kind === 'finished' ? 'list' : 'finished' }),
+  };
+  const tools: ToolEntry[] = [
+    { id: 'add', label: 'Add project', icon: 'new', action: d.addProject },
+    { id: 'appointment', label: 'Appointment', icon: 'calendar', action: d.appointment },
+    '|',
+    finished,
+    { id: 'settings', label: 'Settings', icon: 'settings', pressed: () => d.view().kind === 'settings', action: toggleSettings },
+  ];
+  return { menus, tools };
+}
 
 /** "Today", "Tomorrow" or "Sat 17 Oct". */
 function dayWord(day: string, today: string): string {
@@ -136,31 +193,26 @@ export const projectsApp: AppDef = {
     let saveForm: (() => Promise<boolean>) | null = null;
     app.onSave?.(async () => !saveForm || (await saveForm()));
 
-    const addBtn = h('button', { type: 'button', class: 'tool wide' }, 'Add project');
-    const apptBtn = h('button', { type: 'button', class: 'tool wide' }, 'Appointment');
-    const finishedBtn = h('button', { type: 'button', class: 'tool wide', 'aria-pressed': 'false' }, 'Finished');
-    const gearBtn = h('button', { type: 'button', class: 'tool wide', 'aria-pressed': 'false' }, '⚙ Settings');
     const body = h('div', { class: 'proj-body' });
-    // A classic menu bar over the toolbar: each item does what its toolbar button does (the button is the one place
-    // that does it), so the two never differ.
-    const bar = classicBar({
-      menus: [
-        { label: 'File', items: [
-          { label: 'Add project...', icon: 'new', action: () => addBtn.click() },
-          { label: 'Appointment...', icon: 'new', action: () => apptBtn.click() },
-          { separator: true },
-          { label: 'Close', icon: 'close', action: () => app.close() },
-        ] },
-        { label: 'View', items: [
-          { label: 'Projects', checked: () => view.kind === 'list' || (view.kind === 'project' && view.from !== 'finished'), action: () => void go({ kind: 'list' }) },
-          { label: 'Finished projects', checked: () => view.kind === 'finished' || (view.kind === 'project' && view.from === 'finished'), action: () => void go({ kind: 'finished' }) },
-          { separator: true },
-          { label: 'Settings', icon: 'settings', checked: () => view.kind === 'settings', action: () => void go({ kind: view.kind === 'settings' ? 'list' : 'settings' }) },
-        ] },
-        helpMenu(shell),
-      ],
-    }, { layer: shell.menus, signal, scope: app.root, doc: () => body.querySelector<HTMLElement>('button, input, select, textarea') ?? addBtn, label: 'My Projects menu bar' });
-    app.root.append(bar.el, h('div', { class: 'toolbar' }, addBtn, apptBtn, h('span', { class: 'proj-spacer' }), finishedBtn, gearBtn), body);
+    // A classic menu bar over a toolbar of small pictures; both call the same actions (projectsBar), so they never differ.
+    const finishedCount = () => projects.filter(p => p.finished).length;
+    const parts = projectsBar({
+      view: () => view,
+      finishedCount,
+      addProject: () => void addProject(),
+      appointment: () => void appointment(),
+      go: next => void go(next),
+      close: () => app.close(),
+    });
+    const finishedTool = parts.tools.find((t): t is ToolButton => typeof t === 'object' && 'id' in t && t.id === 'finished')!;
+    const bar = classicBar({ menus: [...parts.menus, helpMenu(shell)], tools: parts.tools }, {
+      layer: shell.menus,
+      signal,
+      scope: app.root,
+      doc: () => body.querySelector<HTMLElement>('button, input, select, textarea') ?? bar.toolbar?.querySelector<HTMLElement>('.cbar-tool') ?? null,
+      label: 'My Projects menu bar',
+    });
+    app.root.append(bar.el, body);
 
     const today = () => dateKey(new Date());
     /** The day the open view was last drawn on. */
@@ -213,10 +265,12 @@ export const projectsApp: AppDef = {
       drawnDay = today();
       const had = document.activeElement instanceof HTMLElement && app.root.contains(document.activeElement);
       const active = had ? (document.activeElement as HTMLElement).dataset.key : undefined;
-      finishedBtn.setAttribute('aria-pressed', String(view.kind === 'finished'));
-      gearBtn.setAttribute('aria-pressed', String(view.kind === 'settings'));
-      const done = projects.filter(p => p.finished).length;
-      finishedBtn.textContent = view.kind === 'finished' ? 'Back to projects' : `Finished (${done})`;
+      // The Finished picture's name and tooltip carry the count (or Back to projects); the menu names it too.
+      finishedTool.label = finishedToolLabel(view, finishedCount());
+      const finishedEl = bar.toolbar?.querySelector<HTMLElement>('[data-tool="finished"]');
+      finishedEl?.setAttribute('aria-label', finishedTool.label);
+      if (finishedEl) finishedEl.title = toolTip(finishedTool.label, finishedTool.shortcut);
+      bar.refresh();
       busyForm = false;
       formChanged = null;
       app.setDirty(false);
@@ -653,7 +707,7 @@ export const projectsApp: AppDef = {
       if (entry) await saveEntry(entry);
     }
 
-    on(addBtn, 'click', async () => {
+    async function addProject(): Promise<void> {
       if (!(await leaveForm())) return;
       const name = h('input', { type: 'text', class: 'field', maxlength: 200, 'aria-label': 'Name', autocomplete: 'off' });
       const site = h('input', { type: 'text', class: 'field', maxlength: 500, 'aria-label': 'Site', placeholder: 'optional, such as example.com', autocomplete: 'off' });
@@ -673,10 +727,7 @@ export const projectsApp: AppDef = {
         draw();
         body.querySelector<HTMLElement>(`[data-key="open-${p.uid}"]`)?.focus();
       }
-    }, signal);
-    on(apptBtn, 'click', () => void appointment(), signal);
-    on(finishedBtn, 'click', () => go({ kind: view.kind === 'finished' ? 'list' : 'finished' }), signal);
-    on(gearBtn, 'click', () => go({ kind: view.kind === 'settings' ? 'list' : 'settings' }), signal);
+    }
 
     // Another window or device changed the projects or the calendar (both are in Documents).
     // A file that reads as what is shown already (this window's own save, the other file in Documents changing) is not

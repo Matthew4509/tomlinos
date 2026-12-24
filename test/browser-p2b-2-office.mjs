@@ -154,11 +154,11 @@ await step('My Projects: Open Calendar after booking opens on the booked day', a
   const P = page.locator('.win', { has: page.locator('.projects-app') });
   await P.locator('.proj-heading').waitFor();
   // Bookings go on the default day: set it to tomorrow, so the calendar opening on today would be wrong.
-  await P.getByRole('button', { name: '⚙ Settings' }).click();
+  await P.getByRole('button', { name: 'Settings', exact: true }).click();
   await P.getByLabel('Default day').selectOption('tomorrow');
   await P.getByRole('button', { name: 'Save' }).click();
   await page.locator('.toast', { hasText: 'My Projects settings saved.' }).waitFor();
-  if (await P.locator('.proj-heading', { hasText: 'Settings' }).count()) await P.getByRole('button', { name: '⚙ Settings' }).click();
+  if (await P.locator('.proj-heading', { hasText: 'Settings' }).count()) await P.getByRole('button', { name: 'Settings', exact: true }).click();
   await P.getByRole('button', { name: 'Add project' }).click();
   await D().getByLabel('Name').fill('Day project');
   await D().getByRole('button', { name: 'Add' }).click();

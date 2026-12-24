@@ -243,7 +243,7 @@ await step('the log: an entry booked for yesterday shows under Log with its two-
 });
 
 await step('Settings: default time 10:30 is used by the next window; a new button appears; the last button cannot be removed', async () => {
-  await P().getByRole('button', { name: '⚙ Settings' }).click();
+  await P().getByRole('button', { name: 'Settings', exact: true }).click();
   await P().getByLabel('Default time').fill('10:30');
   await P().getByLabel('New button name').fill('Write the blog post');
   await P().getByRole('button', { name: 'Add button' }).click();
@@ -260,7 +260,7 @@ await step('Settings: default time 10:30 is used by the next window; a new butto
   await page.keyboard.press('Escape');
   await D().waitFor({ state: 'detached' });
   // Remove all but one, then the last says why it stays (and stays). Cancel: nothing saved.
-  await P().getByRole('button', { name: '⚙ Settings' }).click();
+  await P().getByRole('button', { name: 'Settings', exact: true }).click();
   for (let i = 0; i < 3; i++) await P().locator('.proj-action-item').first().getByRole('button', { name: /^Remove/ }).click();
   eq(await P().locator('.proj-action-item').count(), 1, 'one left');
   await P().locator('.proj-action-item').first().getByRole('button', { name: /^Remove/ }).click();

@@ -338,9 +338,10 @@ await step('at its smallest size the list does not scroll sideways and the toolb
   await shot('small');
   const m = await w.evaluate(win => {
     const body = win.querySelector('.proj-body');
-    const tb = win.querySelector('.projects-app .toolbar');
+    // The toolbar is small pictures; what does not fit goes under » (More buttons), so none is cut off.
+    const tb = win.querySelector('.projects-app .cbar-tools');
     const r = tb.getBoundingClientRect();
-    const hidden = [...tb.querySelectorAll('button')].filter(b => { const q = b.getBoundingClientRect(); return q.right > r.right + 1 || q.bottom > r.bottom + 1; }).map(b => b.textContent);
+    const hidden = [...tb.querySelectorAll('button:not([hidden])')].filter(b => { const q = b.getBoundingClientRect(); return q.right > r.right + 1 || q.bottom > r.bottom + 1; }).map(b => b.getAttribute('aria-label'));
     return { w: win.getBoundingClientRect().width, sw: body.scrollWidth, cw: body.clientWidth, hidden };
   });
   console.log('       ' + JSON.stringify(m));
