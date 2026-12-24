@@ -46,3 +46,16 @@ test('PIM4-P2-5: the words say why in plain words, and Mail shows such links (HT
   assert.match(mail, /buttons: \[\{ label: 'Copy link', value: true \}, \{ label: 'Close', value: false, primary: true \}\]/);
   assert.match(mail, /if \(refuseLocal\(e\)\) return;/);
 });
+
+test('IPv6 unique-local (fc00::/7), IPv6 link-local (fe80::/10) and carrier-grade NAT (100.64.0.0/10) are local too', () => {
+  for (const href of ['http://[fe80::1]/', 'http://[FE80::1]:8080/', 'http://[febf:ffff::1]/', 'http://[fd12:3456::1]/', 'http://[fc00::]/', 'http://[fdff:ffff::ffff]/',
+    'http://100.64.0.1/', 'http://100.127.255.255/', 'http://[::ffff:100.64.1.1]/', 'http://[::ffff:100.100.0.1]/']) {
+    assert.equal(localLink(href), true, href);
+    assert.equal(isLocalAddress(new URL(href)), true, href);
+  }
+  // Just outside each range, and look-alikes that are ordinary web addresses.
+  for (const href of ['http://[fec0::1]/', 'http://[fe7f::1]/', 'http://[fbff::1]/', 'http://[fe00::1]/', 'http://[fc::1]/', 'http://[::fc00:1]/',
+    'http://100.63.255.255/', 'http://100.128.0.1/', 'http://[::ffff:100.128.0.1]/', 'https://fd12.example.com/', 'https://fe80.example/']) {
+    assert.equal(localLink(href), false, href);
+  }
+});
