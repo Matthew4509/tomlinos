@@ -244,7 +244,6 @@ function or_read_stream(Psr\Http\Message\StreamInterface $body, callable $onText
 {
     $r = ['in' => 0, 'out' => 0, 'cost' => null, 'stop' => '', 'error' => null, 'aborted' => false, 'done' => false];
     $buffer = '';
-    $pieces = 0;
     while (!$body->eof()) {
         $buffer .= $body->read(8192);
         while (($nl = strpos($buffer, "\n")) !== false) {
@@ -270,7 +269,8 @@ function or_read_stream(Psr\Http\Message\StreamInterface $body, callable $onText
             $text = $j['choices'][0]['delta']['content'] ?? null;
             if (is_string($text) && $text !== '') {
                 $onText($text);
-                if (++$pieces % 8 === 0 && $shouldStop()) {
+                // Asked after each piece, as each is sent on as it comes: a closed tab (Stop) shows at the next one.
+                if ($shouldStop()) {
                     $r['aborted'] = true;
 
                     return $r;

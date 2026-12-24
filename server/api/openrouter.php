@@ -212,12 +212,15 @@ try {
         api_fail($code, $words);
     }
     $taken = true;
-    $r = or_read_stream($res->getBody(), static function (string $t) use ($emit, &$said): void {
+    // Read as it arrives (AiStreamingBody), so the page sees each piece as it comes and Stop ends the request there.
+    $r = or_read_stream(new AiStreamingBody($res->getBody()), static function (string $t) use ($emit, &$said): void {
         $emit(['t' => $t]);
         $said .= $t;
     }, static fn (): bool => (bool) connection_aborted());
     if ($r['aborted']) {
         $note = 'stopped';
+        // Hung up on OpenRouter now, not at the end of the script: it stops writing (and charging for) the answer.
+        $res->getBody()->close();
     }
     if ($r['error'] !== null) {
         $note = 'broke off';

@@ -166,7 +166,6 @@ $out = 0;
 $cacheWrite = 0;
 $cacheRead = 0;
 $stop = '';
-$chunks = 0;
 $said = '';
 $counted = false;
 $estimated = false;
@@ -203,7 +202,9 @@ try {
         } elseif ($event instanceof Anthropic\Messages\RawContentBlockDeltaEvent && $event->delta instanceof Anthropic\Messages\TextDelta) {
             $emit(['t' => $event->delta->text]);
             $said .= $event->delta->text;
-            if (++$chunks % 8 === 0 && connection_aborted()) {
+            // Each piece is sent as it comes, so a closed tab (Stop) shows at the next one: the request to Anthropic
+            // then ends there, and only what came is paid for.
+            if (connection_aborted()) {
                 $note = 'stopped';
                 break;
             }
@@ -213,6 +214,10 @@ try {
             $in = ($event->usage->inputTokens ?? null) === null ? $in : (ai_tokens($event->usage->inputTokens) ?? -1);
             $stop = (string) ($event->delta->stopReason ?? '');
         }
+    }
+    if ($note === 'stopped') {
+        // Hung up on Anthropic now, not at the end of the script: it stops writing (and charging for) the answer.
+        $stream->close();
     }
 } catch (Throwable $e) {
     unset($key);

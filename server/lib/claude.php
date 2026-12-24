@@ -510,6 +510,48 @@ function ai_book(string $dataDir, string $userId, string $reserveId, array $entr
 }
 
 /**
+ * An answer's body as it arrives, for a streamed answer (Claude's and OpenRouter's). PHP's reader of a chunked answer
+ * waits until it has the whole length asked for (8 KB), so a streamed answer reached the page only at its end, and Stop
+ * could not end the request to the AI part-way (AI4-P1-5). Here a read waits only for the first byte, then takes what
+ * has already come.
+ */
+final class AiStreamingBody implements Psr\Http\Message\StreamInterface
+{
+    use GuzzleHttp\Psr7\StreamDecoratorTrait;
+
+    public function read($length): string
+    {
+        $length = (int) $length;
+        if ($length <= 0) {
+            return '';
+        }
+        $first = $this->stream->read(1);
+        if ($first === '' || $length === 1) {
+            return $first;
+        }
+        $waiting = $this->stream->getMetadata('unread_bytes');
+
+        return is_int($waiting) && $waiting > 0 ? $first . $this->stream->read(min($waiting, $length - 1)) : $first;
+    }
+}
+
+/** Sends a streamed request through the given Guzzle client, the answer's body read as it arrives (AiStreamingBody). */
+final class AiStreamingTransporter implements Psr\Http\Client\ClientInterface
+{
+    public function __construct(private GuzzleHttp\Client $http)
+    {
+    }
+
+    public function sendRequest(Psr\Http\Message\RequestInterface $request): Psr\Http\Message\ResponseInterface
+    {
+        // The same options as the library's own streamed send: error answers and redirects come back as answers.
+        $res = $this->http->send($request, ['stream' => true, 'http_errors' => false, 'allow_redirects' => false]);
+
+        return $res->withBody(new AiStreamingBody($res->getBody()));
+    }
+}
+
+/**
  * The official client for one person's key. The address is fixed (never read from the environment), no other
  * credentials are picked up, and the HTTP client has firm time limits and HTTPS only.
  */
@@ -539,7 +581,7 @@ function ai_client(string $key): Anthropic\Client
         authToken: '',
         webhookKey: '',
         baseUrl: $local ? $test : 'https://api.anthropic.com',
-        requestOptions: Anthropic\RequestOptions::with(maxRetries: 1, transporter: $http),
+        requestOptions: Anthropic\RequestOptions::with(maxRetries: 1, transporter: $http, streamingTransporter: new AiStreamingTransporter($http)),
     );
 }
 
