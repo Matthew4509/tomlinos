@@ -200,23 +200,71 @@ function ai_user_file(string $dataDir, string $userId, string $what): string
     return ai_dir($dataDir) . '/' . $userId . '-' . $what . '.json';
 }
 
-/** The server's own sealing key for API keys, made once (like the accounts pepper). */
+/** The AI sealing key is there but cannot be read just now: "try again", never "make a new one". */
+final class AiSealKeyUnreadable extends JsonFileUnreadable
+{
+}
+
+/** The AI sealing key is damaged: refused, never replaced (a backup puts it back). */
+final class AiSealKeyDamaged extends RuntimeException
+{
+}
+
+/** The status and words for a sealing key that could not be used (ai_seal_key's two refusals). */
+function ai_seal_key_answer(AiSealKeyUnreadable|AiSealKeyDamaged $e): array
+{
+    return $e instanceof AiSealKeyUnreadable
+        ? [503, 'This server could not read one of its own files just now. Try again in a minute.']
+        : [500, 'This server\'s key for saved AI keys is damaged, so no saved key can be opened. The owner puts back data/accounts/ai-seal.key from a backup; making a new one would lock every saved key for good.'];
+}
+
+/**
+ * The server's own sealing key for API keys, made once and never replaced, like the accounts pepper (auth_pepper): every
+ * person's saved Anthropic and OpenRouter key opens only with it. One that is there but cannot be read just now (held by
+ * a scanner or a backup) is "try again"; a damaged one is refused with words. Before, both were taken as "none yet" and a
+ * new key was written over it, so every saved key stopped opening.
+ */
 function ai_seal_key(string $dataDir): string
 {
     $path = auth_dir($dataDir) . '/ai-seal.key';
+    // The key as kept, or null when there is none yet.
     $read = static function () use ($path): ?string {
-        $hex = @file_get_contents($path);
+        clearstatcache(true, $path);
+        if (!file_exists($path)) {
+            return null;
+        }
+        $raw = @file_get_contents($path);
+        if ($raw === false) {
+            throw new AiSealKeyUnreadable('the AI sealing key (data/accounts/ai-seal.key) cannot be read just now: try again. It must never be replaced: every saved AI key depends on it');
+        }
+        // A line ending added by an editor is allowed.
+        $hex = trim($raw);
+        if (!preg_match('/^[0-9a-fA-F]{64}$/D', $hex)) {
+            throw new AiSealKeyDamaged('the AI sealing key (data/accounts/ai-seal.key) is damaged: put back the copy from a backup. It must never be replaced: every saved AI key depends on it');
+        }
 
-        return $hex !== false && strlen($hex) === 64 && ctype_xdigit($hex) ? (string) hex2bin($hex) : null;
+        return (string) hex2bin($hex);
     };
+    $key = $read();
+    if ($key !== null) {
+        return $key;
+    }
 
-    return $read() ?? auth_locked($dataDir, static function () use ($path, $read): string {
+    return auth_locked($dataDir, static function () use ($path, $read): string {
         $again = $read();
         if ($again !== null) {
             return $again;
         }
+        // Made only where there is none ('x' never opens a file that exists), whole or not at all.
         $fresh = random_bytes(32);
-        if (file_put_contents($path, bin2hex($fresh), LOCK_EX) !== 64) {
+        $fh = @fopen($path, 'x');
+        if ($fh === false) {
+            throw new RuntimeException('the AI sealing key cannot be written');
+        }
+        $ok = fwrite($fh, bin2hex($fresh)) === 64 && fflush($fh);
+        fclose($fh);
+        if (!$ok) {
+            @unlink($path);
             throw new RuntimeException('the AI sealing key cannot be written');
         }
         @chmod($path, 0600);

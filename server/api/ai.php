@@ -80,7 +80,11 @@ switch ("$method $op") {
                 [$status, $words] = ai_error_words($e);
                 api_fail($status === 401 ? 400 : $status, $words);
             }
-            $sealed = ai_seal($root, $uid, $key);
+            try {
+                $sealed = ai_seal($root, $uid, $key);
+            } catch (AiSealKeyUnreadable|AiSealKeyDamaged $e) {
+                api_fail(...ai_seal_key_answer($e));
+            }
             $hint = substr($key, -4);
             auth_history_add($root, $uid, 'Saved a Claude API key (ending ' . $hint . ')');
         }
@@ -142,7 +146,11 @@ if ($chars > AI_MAX_INPUT_CHARS) {
 }
 
 $s = ai_settings($root, $uid);
-$key = $s['key'] !== null ? ai_open($root, $uid, $s['key']) : null;
+try {
+    $key = $s['key'] !== null ? ai_open($root, $uid, $s['key']) : null;
+} catch (AiSealKeyUnreadable|AiSealKeyDamaged $e) {
+    api_fail(...ai_seal_key_answer($e));
+}
 if ($key === null) {
     api_fail(409, $s['key'] === null ? 'No Claude API key is saved. Add yours in Settings > AI.' : 'The saved key can no longer be read on this server (it was moved or restored from elsewhere). Save your key again.', ['setup' => true]);
 }
