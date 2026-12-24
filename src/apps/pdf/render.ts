@@ -11,7 +11,8 @@ import { Budget, BudgetSpent } from '../../core/budget.ts';
 export const MAX_ANNOTATIONS = 2000;
 
 const MAX_OPS = 2_500_000;
-const MAX_MS = 10_000;
+/** A page's time budget: past it, what is drawn so far is shown with a note. The worker's limit is set from it (drawguard.ts). */
+export const MAX_MS = 10_000;
 const MAX_FORM_DEPTH = 10;
 const MAX_IMAGE_PIXELS = 40_000_000;
 /** The most a page's joined contents may hold: the limit one unpacked stream has (objects.ts). */
@@ -85,11 +86,30 @@ function colourFrom(space: string, n: number[]): string {
   return 'rgb(0,0,0)';
 }
 
+/** A canvas to draw on: one on the page, or an OffscreenCanvas in the PDF worker (drawjob.ts), which has no document. */
+export interface Surface {
+  width: number;
+  height: number;
+  getContext(id: '2d'): unknown;
+}
+
+/**
+ * A canvas of `width` by `height` for work nobody sees (measuring letters, unpacking a picture): an OffscreenCanvas in
+ * the worker, where there is no document to make one from.
+ */
+function scratchCanvas(width: number, height: number): HTMLCanvasElement | OffscreenCanvas {
+  if (typeof document === 'undefined') return new OffscreenCanvas(width, height);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
 /** Draws `page` into `canvas` at `scale` (pixels per PDF point, already including the screen's pixel ratio). */
 export async function renderPage(
   doc: PdfDocument,
   page: Page,
-  canvas: HTMLCanvasElement,
+  canvas: Surface,
   scale: number,
   isCurrent: () => boolean,
 ): Promise<RenderResult> {
@@ -99,7 +119,9 @@ export async function renderPage(
   const h = (y1 - y0) * scale;
   canvas.width = Math.max(1, Math.round(rotated ? h : w));
   canvas.height = Math.max(1, Math.round(rotated ? w : h));
-  const ctx = canvas.getContext('2d');
+  // An OffscreenCanvas's drawing is the page canvas's, less the parts that need a document (focus rings and the like),
+  // none of which are used here.
+  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | null;
   if (!ctx) return { text: '', note: 'The browser would not give this viewer a drawing surface.', boxes: [] };
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -476,7 +498,7 @@ class Run {
     const key = `${font.style} ${font.weight} 100px ${font.family}\n${ch}`;
     const known = this.measured.get(key);
     if (known !== undefined) return known;
-    if (!this.measureCtx) this.measureCtx = document.createElement('canvas').getContext('2d');
+    if (!this.measureCtx) this.measureCtx = scratchCanvas(1, 1).getContext('2d') as CanvasRenderingContext2D | null;
     const m = this.measureCtx!;
     m.font = `${font.style} ${font.weight} 100px ${font.family}`;
     const width = (m.measureText(ch).width / 100) * 1000;
@@ -896,10 +918,8 @@ class Run {
         }
       }
     }
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    canvas.getContext('2d')!.putImageData(out, 0, 0);
+    const canvas = scratchCanvas(width, height);
+    (canvas.getContext('2d') as CanvasRenderingContext2D).putImageData(out, 0, 0);
     return canvas;
   }
 }
