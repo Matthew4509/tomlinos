@@ -324,6 +324,29 @@ function seriesAt(base: number, step: number, months: number, offset: number): n
   return clean(base + step * offset);
 }
 
+/** Excel's own fill lists: the days and months, short and long. */
+const FILL_LISTS = [
+  ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'],
+  ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'],
+  ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'],
+  ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'],
+];
+
+/**
+ * A day or month filled on (Jan, Feb, Mar; Fri, Sat, Sun), round the list and back when filled upward, in the letter
+ * case it was typed in (JAN, FEB). Null for text in no list.
+ */
+function listOn(text: string, steps: number): string | null {
+  if (!steps || text.length > 9) return null;
+  const low = text.toLowerCase();
+  const list = FILL_LISTS.find(l => l.includes(low));
+  if (!list) return null;
+  const next = list[(((list.indexOf(low) + steps) % list.length) + list.length) % list.length];
+  if (text === text.toUpperCase()) return next.toUpperCase();
+  if (text[0] === text[0].toUpperCase()) return next[0].toUpperCase() + next.slice(1);
+  return next;
+}
+
 /**
  * Text that ends in a number, filled on: the number goes up by one each time round (Item 9, Item 10, Item 11), with
  * its leading zeros kept (Week 01, Week 02), and down when filled upward (never below 0), as in Excel.
@@ -1831,7 +1854,7 @@ export class Workbook {
           if (after.f !== undefined) after.f = shiftFormula(after.f, 0, row - srcRow);
           // Filled upward the series runs back from its first number (1, 2 filled up gives 0, -1), downward on from its last.
           else if (series && typeof after.v === 'number') after.v = seriesAt(offset < 0 ? nums[0] : nums[nums.length - 1], step, months, offset);
-          else if (typeof after.v === 'string') after.v = numberedOn(after.v, (row - srcRow) / height);
+          else if (typeof after.v === 'string') after.v = listOn(after.v, row - srcRow) ?? numberedOn(after.v, (row - srcRow) / height);
           put(col, row, after);
         }
       }
@@ -1857,7 +1880,7 @@ export class Workbook {
           const after: Cell = { ...from };
           if (after.f !== undefined) after.f = shiftFormula(after.f, col - srcCol, 0);
           else if (series && typeof after.v === 'number') after.v = seriesAt(offset < 0 ? nums[0] : nums[nums.length - 1], step, months, offset);
-          else if (typeof after.v === 'string') after.v = numberedOn(after.v, (col - srcCol) / width);
+          else if (typeof after.v === 'string') after.v = listOn(after.v, col - srcCol) ?? numberedOn(after.v, (col - srcCol) / width);
           put(col, row, after);
         }
       }

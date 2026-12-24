@@ -1014,8 +1014,16 @@ function makeMatcher(criteria: Value): ((v: Value) => boolean) | CellError {
       return op === '<>' ? !hit : op === '=' ? hit : typeof v === 'string' && compare(op, v, operand as string);
     };
   }
-  return v => (typeof v === 'number' || typeof v === 'boolean' ? compare(op, v, operand) : op === '<>' && !(v instanceof CellError));
+  // Text that reads as the number (a '1 typed as text) is that number to = and <>, as in Excel; < and > compare numbers only.
+  const same = (v: Value) => typeof operand === 'number' && typeof v === 'string' && PLAIN_NUMBER.test(v) && Number(v) === operand;
+  return v => {
+    if (typeof v === 'number' || typeof v === 'boolean') return compare(op, v, operand);
+    if ((op === '=' || op === '<>') && same(v)) return op === '=';
+    return op === '<>' && !(v instanceof CellError);
+  };
 }
+/** Text that is a plain number and nothing else (spaces round it allowed): "1", " -2.5 ", "1E3", not "0x1" or "1 apple". */
+const PLAIN_NUMBER = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*$/i;
 
 function conditional(ev: Ev, args: Node[], depth: number, kind: 'sum' | 'count' | 'avg'): Value {
   const range = grid(ev, args[0]);
@@ -1043,6 +1051,31 @@ function conditional(ev: Ev, args: Node[], depth: number, kind: 'sum' | 'count' 
   if (failed) return failed;
   if (kind === 'avg') return count ? clean(total / count) : E.DIV0;
   return clean(total);
+}
+
+/**
+ * Capitals letter for letter, as Excel gives them: a letter whose capital is more than one letter (ß is SS, ŉ is ʼN)
+ * stays as it is, so the text keeps its length.
+ */
+function upperEach(s: string): string {
+  // Plain letters, as nearly all text is, at once.
+  if (/^[\x00-\x7f]*$/.test(s)) return s.toUpperCase();
+  let out = '';
+  for (const ch of s) {
+    const big = ch.toUpperCase();
+    out += [...big].length === 1 ? big : ch;
+  }
+  return out;
+}
+/** Small letters letter for letter: one whose small form is more than one letter (İ is i and a dot) gives its first. */
+function lowerEach(s: string): string {
+  if (/^[\x00-\x7f]*$/.test(s)) return s.toLowerCase();
+  let out = '';
+  for (const ch of s) {
+    const small = ch.toLowerCase();
+    out += [...small].length === 1 ? small : String.fromCodePoint(small.codePointAt(0)!);
+  }
+  return out;
 }
 
 function roundTo(x: number, d: number, mode: 'round' | 'up' | 'down'): number {
@@ -1149,9 +1182,9 @@ const FUNCTIONS: Record<string, Fn> = {
   CONCATENATE: (ev, a, d) => { const all = collect(ev, a, d); return all instanceof CellError ? all : all.some(x => x.v instanceof CellError) ? (all.find(x => x.v instanceof CellError)!.v as CellError) : capped(all.map(x => text(x.v)).join('')); },
   CONCAT: (ev, a, d) => FUNCTIONS.CONCATENATE(ev, a, d),
   LEN: (ev, a, d) => { const v = ev.scalar(a[0] ?? { t: 'str', v: '' }, d + 1); return v instanceof CellError ? v : text(v).length; },
-  UPPER: (ev, a, d) => { const v = ev.scalar(a[0] ?? { t: 'str', v: '' }, d + 1); return v instanceof CellError ? v : text(v).toUpperCase(); },
-  LOWER: (ev, a, d) => { const v = ev.scalar(a[0] ?? { t: 'str', v: '' }, d + 1); return v instanceof CellError ? v : text(v).toLowerCase(); },
-  PROPER: (ev, a, d) => { const v = ev.scalar(a[0] ?? { t: 'str', v: '' }, d + 1); return v instanceof CellError ? v : text(v).toLowerCase().replace(/(^|[^a-z])([a-z])/g, (_, p, c) => p + c.toUpperCase()); },
+  UPPER: (ev, a, d) => { const v = ev.scalar(a[0] ?? { t: 'str', v: '' }, d + 1); return v instanceof CellError ? v : upperEach(text(v)); },
+  LOWER: (ev, a, d) => { const v = ev.scalar(a[0] ?? { t: 'str', v: '' }, d + 1); return v instanceof CellError ? v : lowerEach(text(v)); },
+  PROPER: (ev, a, d) => { const v = ev.scalar(a[0] ?? { t: 'str', v: '' }, d + 1); return v instanceof CellError ? v : lowerEach(text(v)).replace(/(^|[^\p{L}])(\p{L})/gu, (_, p, c) => p + upperEach(c)); },
   // Spaces only, as Excel's TRIM: line breaks and tabs in the text stay (CLEAN takes those out).
   TRIM: (ev, a, d) => { const v = ev.scalar(a[0] ?? { t: 'str', v: '' }, d + 1); return v instanceof CellError ? v : text(v).replace(/^ +| +$/g, '').replace(/ {2,}/g, ' '); },
   LEFT: (ev, a, d) => { const v = ev.scalar(a[0] ?? { t: 'str', v: '' }, d + 1); const n = num1(ev, a, 1, d, 1); return v instanceof CellError ? v : n instanceof CellError ? n : n < 0 ? E.VALUE : text(v).slice(0, n); },
