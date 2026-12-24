@@ -39,7 +39,11 @@ function addressEnd(s: string, from: number): number {
 export function inlineMd(text: string, base: MarkJSON[] = []): NodeJSON[] {
   const out: NodeJSON[] = [];
   // A very long line is taken as it is: looking for the end of each * in it could take minutes.
-  if (text.length > 20000) return [base.length ? { type: 'text', text, marks: base } : { type: 'text', text }];
+  // Said, so Save asks first: written back, its marks would be escaped and lost.
+  if (text.length > 20000) {
+    changing?.add('bold, italic, links and other marks in very long lines (over 20,000 characters): they are shown, and saved, as plain text');
+    return [base.length ? { type: 'text', text, marks: base } : { type: 'text', text }];
+  }
   const push = (t: string, marks: MarkJSON[]) => {
     if (!t) return;
     const sorted = [...marks].sort((a, b) => a.type.localeCompare(b.type));
@@ -168,26 +172,52 @@ export function readMarkdown(source: string, changes?: Set<string>): NodeJSON {
   }
 }
 
+/**
+ * Where a file's front matter ends (the line after its closing ---), or 0 for none. Front matter is the settings block
+ * many site and notes tools put at the top: a --- line first, then "key: value" lines, closed by --- or "...". Read as
+ * Markdown it was a line across the page and the keys run together; it is kept word for word instead.
+ */
+function frontMatter(lines: string[]): number {
+  if (!/^---\s*$/.test(lines[0] ?? '')) return 0;
+  const end = lines.findIndex((l, k) => k > 0 && /^(---|\.\.\.)\s*$/.test(l));
+  if (end < 0) return 0;
+  // Its first line that says something is a key (title: ...), so a rule over an underlined heading stays as it was.
+  const first = lines.slice(1, end).find(l => l.trim() && !/^\s*#/.test(l));
+  return first === undefined || /^["']?[\w][\w .-]*["']?\s*:(\s|$)/.test(first) ? end + 1 : 0;
+}
+
 function readBlocks(source: string): NodeJSON {
   const lines = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
   const blocks: NodeJSON[] = [];
   let i = 0;
+  const front = frontMatter(lines);
+  if (front) {
+    blocks.push({ type: 'opaque_block', attrs: { xml: '', label: 'Front matter (kept as it is in the file)', md: lines.slice(0, front).join('\n') } });
+    i = front;
+  }
   while (i < lines.length) {
     const line = lines[i];
     if (!line.trim()) {
       i++;
       continue;
     }
-    const fence = /^\s*(`{3,}|~{3,})/.exec(line);
+    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
       i++;
+      // What follows the fence (its language, "ts" in ```ts) goes on the block's first line, for a save to write back.
+      const info = fence[2].trim();
       const code: string[] = [];
       // The block ends at a line of the same fence character at least as long as the one that opened it (so a longer
       // fence can hold a literal ``` line), and at nothing else.
       const closes = new RegExp(`^\\s*${fence[1][0] === '`' ? '`' : '~'}{${fence[1].length},}\\s*$`);
       while (i < lines.length && !closes.test(lines[i])) code.push(lines[i++]);
       i++;
-      for (const c of code) blocks.push(c ? { type: 'paragraph', attrs: { style: 'normal', after: 0 }, content: [{ type: 'text', text: c, marks: [{ type: 'font', attrs: { face: CODE_FACE } }] }] } : { type: 'paragraph', attrs: { style: 'normal', after: 0 } });
+      const first = code.findIndex(c => c);
+      code.forEach((c, k) => {
+        // Every fenced block's first line is marked ("" for no language), so two blocks one after the other stay two.
+        const attrs = k === first ? { style: 'normal', after: 0, lang: info } : { style: 'normal', after: 0 };
+        blocks.push(c ? { type: 'paragraph', attrs, content: [{ type: 'text', text: c, marks: [{ type: 'font', attrs: { face: CODE_FACE } }] }] } : { type: 'paragraph', attrs });
+      });
       continue;
     }
     const heading = /^(#{1,6})\s/.exec(line);
@@ -442,7 +472,7 @@ export function markdownLoses(doc: NodeJSON): string[] {
   const walk = (n: NodeJSON) => {
     if (n.type === 'image') lost.add('pictures');
     if (n.type === 'page_break') lost.add('page breaks');
-    if (n.type === 'opaque_inline' || n.type === 'opaque_block') lost.add('the parts of a Word file shown as grey labels');
+    if ((n.type === 'opaque_inline' || n.type === 'opaque_block') && typeof n.attrs?.md !== 'string') lost.add('the parts of a Word file shown as grey labels');
     if (n.type === 'footnote') lost.add('footnotes');
     if (n.type === 'field') lost.add('merge fields');
     if (n.type === 'toc') lost.add('the contents page');
@@ -479,13 +509,27 @@ export function writeMarkdown(doc: NodeJSON): string {
       otherSign = at > 0 && nodes[at - 1].type === b.type && (b.type === 'bullet_list' || b.type === 'ordered_list') ? !otherSign : false;
       // Lines of a code block (as a code block reads) go back as one, word for word.
       if (isCodeLine(b) && b.content?.length) {
+        // The block's language is on its first line; a line with another language starts a block of its own.
+        const lang = typeof b.attrs?.lang === 'string' ? b.attrs.lang : '';
         let last = at;
-        for (let k = at + 1; k < nodes.length && isCodeLine(nodes[k]); k++) if (nodes[k].content?.length) last = k;
+        for (let k = at + 1; k < nodes.length && isCodeLine(nodes[k]); k++) {
+          const other = nodes[k].attrs?.lang;
+          if (typeof other === 'string' && other !== lang) break;
+          if (nodes[k].content?.length) last = k;
+        }
         const code = nodes.slice(at, last + 1).map(p => (p.content ?? []).map(n => n.text ?? '').join(''));
-        const fence = '`'.repeat(Math.max(3, ...code.map(l => Math.max(0, ...(l.match(/`+/g) ?? []).map(r => r.length + 1)))));
+        // A language with a backtick in it cannot follow backticks: such a block is fenced with tildes.
+        const sign = lang.includes('`') ? '~' : '`';
+        const run = sign === '`' ? /`+/g : /~+/g;
+        const fence = sign.repeat(Math.max(3, ...code.map(l => Math.max(0, ...(l.match(run) ?? []).map(r => r.length + 1)))));
         // An empty line inside code is marked, so the tidy-up of blank lines below leaves it alone.
-        out.push(indent + fence, ...code.map(l => (l ? indent + l : EMPTY_CODE_LINE)), indent + fence, '');
+        out.push(indent + fence + lang, ...code.map(l => (l ? indent + l : EMPTY_CODE_LINE)), indent + fence, '');
         at = last;
+        continue;
+      }
+      // Front matter goes back word for word (its empty lines marked, as code's are, so the tidy-up keeps them).
+      if (b.type === 'opaque_block' && typeof b.attrs?.md === 'string') {
+        out.push(...b.attrs.md.split('\n').map(l => (l ? l : EMPTY_CODE_LINE)), '');
         continue;
       }
       if (b.type === 'paragraph') {

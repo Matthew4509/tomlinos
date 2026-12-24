@@ -19,23 +19,26 @@ export type PM = Record<string, any>;
 export const LINE_CSS = 1.15;
 
 /** The kept parts this page has shown, by a random token each (and the token of each, by its Word code and label). */
-const keptByToken = new Map<string, { xml: string; label: string }>();
+const keptByToken = new Map<string, { xml: string; label: string; md?: string }>();
 const tokenOfKept = new Map<string, string>();
 
-/** The token for a kept part, made the first time it is shown; the same part always gets the same one. */
-export function keptToken(xml: string, label: string): string {
-  const key = `${label}\u0000${xml}`;
+/**
+ * The token for a kept part, made the first time it is shown; the same part always gets the same one. `md`: a part of
+ * a Markdown file kept word for word (its front matter), which has no Word code.
+ */
+export function keptToken(xml: string, label: string, md: string | null = null): string {
+  const key = `${label}\u0000${xml}\u0000${md ?? ''}`;
   let token = tokenOfKept.get(key);
   if (!token) {
     token = crypto.randomUUID();
     tokenOfKept.set(key, token);
-    keptByToken.set(token, { xml, label });
+    keptByToken.set(token, md === null ? { xml, label } : { xml, label, md });
   }
   return token;
 }
 
 /** The kept part a token stands for, or undefined for one this page never made (from elsewhere, or made up). */
-export const keptPart = (token: string | null): { xml: string; label: string } | undefined => (token ? keptByToken.get(token) : undefined);
+export const keptPart = (token: string | null): { xml: string; label: string; md?: string } | undefined => (token ? keptByToken.get(token) : undefined);
 
 /**
  * True when a clipboard's HTML holds a picture at most, and no words or tables. A browser's "Copy image" gives a picture
@@ -354,7 +357,9 @@ function cellToDom(tag: 'td' | 'th', node: any): any {
 export function buildSchema(pm: PM): any {
   // `word`: the Word style a paragraph had in the file it came from (its look is in the other settings); kept when it
   // is saved back, until another style is chosen.
-  const pAttrs = { style: { default: 'normal' }, align: { default: null }, before: { default: null }, after: { default: null }, line: { default: null }, indent: { default: null }, first: { default: null }, word: { default: null } };
+  // `lang`: on the first line of a code block read from Markdown, what followed its opening fence (```ts), so a save
+  // writes it back.
+  const pAttrs = { style: { default: 'normal' }, align: { default: null }, before: { default: null }, after: { default: null }, line: { default: null }, indent: { default: null }, first: { default: null }, word: { default: null }, lang: { default: null } };
   const pRule = (tag: string, style: StyleId | null) => ({
     tag,
     getAttrs: (el: HTMLElement) => {
@@ -501,9 +506,11 @@ export function buildSchema(pm: PM): any {
       opaque_block: {
         group: 'block',
         atom: true,
-        attrs: { xml: { default: '' }, label: { default: '' } },
+        // `md`: a Markdown file's front matter, written back word for word by a Markdown save (its `xml` is empty, so a
+        // Word save writes nothing for it).
+        attrs: { xml: { default: '' }, label: { default: '' }, md: { default: null } },
         parseDOM: [{ tag: 'div.wp-opaque-block[data-wp-kept]', priority: 60, getAttrs: (el: HTMLElement) => keptPart(el.getAttribute('data-wp-kept')) ?? false }],
-        toDOM: (node: any) => ['div', { class: 'wp-opaque-block', contenteditable: 'false', 'data-wp-kept': keptToken(node.attrs.xml, node.attrs.label), title: 'Kept as it is in the Word file' }, node.attrs.label],
+        toDOM: (node: any) => ['div', { class: 'wp-opaque-block', contenteditable: 'false', 'data-wp-kept': keptToken(node.attrs.xml, node.attrs.label, node.attrs.md), title: node.attrs.md ? 'Kept as it is in the file' : 'Kept as it is in the Word file' }, node.attrs.label],
       },
       text: { group: 'inline' },
       hard_break: {
