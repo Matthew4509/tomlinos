@@ -13,12 +13,11 @@ import { formatSize } from '../../core/format.ts';
 import { ServiceApi } from '../../net/service.ts';
 import type { Shell } from '../../shell/types.ts';
 import { infoTip } from '../../shell/infotip.ts';
-import { BUILT_IN_MODELS, checkDevice, modelLabel } from './engine.ts';
+import { BUILT_IN_MODELS, checkDevice, modelLabel, OnDevice } from './engine.ts';
 import { claudeSection } from './claude.ts';
 import { openRouterSection } from './openrouter.ts';
 import { listModels, removeModel, saveModel, sourceWords, withMyModels, type ModelInfo } from './models.ts';
-import { IDLE_MINUTES, readPrefs, withFavourite, withHidden, changePrefs as changePrefsFile, type AiPrefs } from './prefs.ts';
-import { OnDevice } from './engine.ts';
+import { IDLE_MINUTES, orderModels, readPrefs, withFavourite, withHidden, changePrefs as changePrefsFile, type AiPrefs } from './prefs.ts';
 
 export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
   const modelsApi = shell.account ? new ServiceApi(shell.account.api.base, 'models') : null;
@@ -109,8 +108,8 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
   async function paintMyList(): Promise<void> {
     const prefs = await readPrefs(shell.fs);
     idleBox.checked = prefs.idleDisconnect;
-    // Favourites first, in the order starred; then the rest as listed above. Hidden ones stay here, so they can come back.
-    const ordered = [...prefs.favourites.map(id => models.find(m => m.id === id)).filter((m): m is ModelInfo => !!m), ...models.filter(m => !prefs.favourites.includes(m.id))];
+    // In Chat's order (favourites first, in the order starred); hidden ones stay here, so they can come back.
+    const ordered = orderModels(models, { ...prefs, hidden: [] });
     myList.replaceChildren(...ordered.map(m => {
       const fav = prefs.favourites.includes(m.id);
       const hidden = prefs.hidden.includes(m.id);

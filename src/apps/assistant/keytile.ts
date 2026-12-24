@@ -4,7 +4,9 @@ import { h, svg } from '../../core/dom.ts';
 import { errorWords } from '../../shell/dialogs.ts';
 import type { ServiceApi } from '../../net/service.ts';
 import type { DialogLayer } from '../../shell/dialogs.ts';
-import { money } from './claude.ts';
+
+/** Dollars as the cost log and limits show them: cents, or four places for less than a cent. */
+export const money = (d: number): string => (d > 0 && d < 0.01 ? `$${d.toFixed(4)}` : `$${d.toFixed(2)}`);
 
 interface LogRow {
   at: number;

@@ -7,7 +7,7 @@ import { h, on } from '../../core/dom.ts';
 import type { ServiceApi } from '../../net/service.ts';
 import type { DialogLayer } from '../../shell/dialogs.ts';
 import type { ChatTurn } from './engine.ts';
-import { confirmRemoveKey, keyTile, showCostLog } from './keytile.ts';
+import { confirmRemoveKey, keyTile, money, showCostLog } from './keytile.ts';
 
 export interface ClaudeModel {
   id: string;
@@ -39,7 +39,8 @@ export interface ClaudeDone {
 /** How much text one question may carry to Claude (letters); the server allows a little more for the conversation. */
 export const CLAUDE_MAX_INPUT = 300_000;
 
-export const money = (d: number): string => (d > 0 && d < 0.01 ? `$${d.toFixed(4)}` : `$${d.toFixed(2)}`);
+// The money format lives with the key tiles both services share; Chat takes it from here.
+export { money };
 
 /**
  * The turns in the order the server takes: empty ones left out, and two turns in a row from the same side made one (a

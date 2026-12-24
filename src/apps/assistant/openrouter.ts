@@ -6,8 +6,7 @@ import { errorWords } from '../../shell/dialogs.ts';
 import { h, on } from '../../core/dom.ts';
 import type { ServiceApi } from '../../net/service.ts';
 import type { DialogLayer } from '../../shell/dialogs.ts';
-import { money } from './claude.ts';
-import { confirmRemoveKey, keyTile, showCostLog } from './keytile.ts';
+import { confirmRemoveKey, keyTile, money, showCostLog } from './keytile.ts';
 
 export interface OpenRouterSettings {
   hasKey: boolean;
