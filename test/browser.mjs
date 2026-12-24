@@ -1542,6 +1542,9 @@ await step('Spreadsheet: a chart, conditional formatting, a drop-down list, prin
   const printed = await page.evaluate(() => window.__printed);
   eq(printed.pages, 1, 'one page goes to the printer');
   ok(/^print-sheet-page paper-(a4|letter)-portrait$/.test(printed.cls) && printed.body === 'printing-sheet', JSON.stringify(printed));
+  // The pages stay until the print is over (src/shell/print.ts), which a desktop browser says (afterprint) when its print
+  // box closes; this stand-in print() has no box, so the test says it.
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   await page.waitForFunction(() => !document.body.classList.contains('printing-sheet') && !document.querySelector('.sheet-print:not(.kept-for-test)'));
   // Chrome's own printing of that page: only it is printed (the desktop is hidden), on one sheet of paper.
   await page.evaluate(() => document.body.classList.add('printing-sheet'));
