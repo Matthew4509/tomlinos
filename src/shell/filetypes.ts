@@ -53,7 +53,7 @@ const GROUPS: Array<[FileType, string[]]> = [
   [TEXT, ['txt', 'md', 'log', 'ini']],
   [CODE, ['json', 'xml', 'html', 'htm', 'js', 'css', 'ts', 'php', 'py', 'yml', 'yaml']],
   [ARCHIVE, ['zip', '7z', 'rar', 'tar', 'gz', 'tgz']],
-  [IMAGE, ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'svg', 'ico']],
+  [IMAGE, ['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'avif', 'bmp', 'svg', 'ico']],
   [LAYERED, ['ora']],
   [VIDEO, ['mp4', 'webm', 'm4v', 'mov', 'ogv', 'mkv']],
   [AUDIO, ['mp3', 'wav', 'ogg', 'oga', 'm4a', 'flac', 'aac', 'opus', 'weba', 'mka']],

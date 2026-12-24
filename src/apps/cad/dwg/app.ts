@@ -2,6 +2,7 @@
 // File > Output > CAD > DWG 2004 (its dialog, choosing where, and saving).
 import { h } from '../../../core/dom.ts';
 import { baseName, uniqueName } from '../../../fs/names.ts';
+import { writeChosen, type DocTarget } from '../../../shell/docwindow.ts';
 import { pickSave } from '../../../shell/filepicker.ts';
 import type { Shell } from '../../../shell/types.ts';
 import { CadProblem, type Drawing } from '../model.ts';
@@ -25,7 +26,7 @@ export interface DwgOutput {
   say: (text: string) => void;
   problem: (text: string) => void;
   /** Save as chose the file already: only the options are asked, and the toast says the drawing itself is not saved. */
-  to?: { path: string; replace: boolean };
+  to?: DocTarget;
   /** False in the Basic layout: nothing about layers is asked. */
   layers?: boolean;
 }
@@ -78,10 +79,12 @@ export async function outputDwgFile(o: DwgOutput): Promise<boolean> {
   if (!/\.dwg$/i.test(target)) target += '.dwg';
   try {
     let replacing = chosen.replace;
+    let id = chosen.id;
     if (target !== chosen.path) {
       const existing = await shell.fs.stat(target).catch(() => null);
       if (existing && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return false;
       replacing = !!existing;
+      id = existing?.id;
     }
     if (o.source && target.toLowerCase() === o.source.toLowerCase() && !(await shell.dialogs.confirm({
       title: 'Write over the file this came from?',
@@ -90,7 +93,9 @@ export async function outputDwgFile(o: DwgOutput): Promise<boolean> {
       danger: true,
       cancel: 'Cancel',
     }))) return false;
-    const entry = await shell.fs.writeFile(target, out.bytes, replacing ? {} : { mustBeNew: true });
+    // Replacing a file that changed since it was chosen asks again (writeChosen); declined, nothing is written.
+    const entry = await writeChosen(shell, { path: target, replace: replacing, id }, out.bytes);
+    if (!entry) return false;
     for (const n of out.notes) o.say(n);
     shell.toast(o.to ? `Saved a DWG copy, “${entry.name}”; the drawing itself is not saved as .tcad.` : `Saved “${entry.name}”.`);
     return true;

@@ -17,6 +17,7 @@ import { h, on } from '../../core/dom.ts';
 import { formatSize } from '../../core/format.ts';
 import { ServiceApi } from '../../net/service.ts';
 import { joinPath } from '../../fs/names.ts';
+import { writeChosen } from '../../shell/docwindow.ts';
 import { pickSave } from '../../shell/filepicker.ts';
 import type { DialogButton } from '../../shell/dialogs.ts';
 import type { AppHandle } from '../../shell/types.ts';
@@ -811,7 +812,8 @@ ${text}`;
     const target = await pickSave(shell, { title: 'Save a copy of this thread', folder: '/Documents', name: file, types: [{ label: 'Markdown', ext: ['md'] }, { label: 'Plain text', ext: ['txt'] }] });
     if (!target) return;
     try {
-      await shell.fs.writeFile(target.path, new TextEncoder().encode(threadToText(live.thread)), target.replace ? {} : { mustBeNew: true });
+      // Replace replaces only the copy that was there when the person agreed; a save made to it since is asked about.
+      if (!(await writeChosen(shell, target, new TextEncoder().encode(threadToText(live.thread))))) return;
       shell.toast('Copy saved.');
     } catch (error) {
       await shell.report('Could not save the copy', error);

@@ -26,9 +26,9 @@ export const photosApp: AppDef = {
 };
 
 const PICTURE_TYPES: FileTypeChoice[] = [
-  { label: 'All pictures', ext: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'svg', 'ico'] },
+  { label: 'All pictures', ext: ['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'avif', 'bmp', 'svg', 'ico'] },
   { label: 'PNG picture', ext: ['png'] },
-  { label: 'JPEG picture', ext: ['jpg', 'jpeg'] },
+  { label: 'JPEG picture', ext: ['jpg', 'jpeg', 'jfif'] },
   { label: 'GIF picture', ext: ['gif'] },
   { label: 'WebP picture', ext: ['webp'] },
   { label: 'AVIF picture', ext: ['avif'] },

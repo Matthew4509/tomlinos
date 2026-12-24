@@ -11,6 +11,7 @@ import { AuthFailure } from '../auth/api.ts';
 import { h, on } from '../core/dom.ts';
 import { infoTip } from '../shell/infotip.ts';
 import { formatSize, plural } from '../core/format.ts';
+import { writeChosen } from '../shell/docwindow.ts';
 import { pickSave } from '../shell/filepicker.ts';
 import { extensionOf, fileTypeOf } from '../shell/filetypes.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
@@ -468,7 +469,9 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     const target = await pickSave(shell, { title: 'Save attachment', folder: '/Documents', name, types });
     if (!target) return;
     try {
-      const entry = await shell.fs.writeFile(target.path, data, target.replace ? {} : { mustBeNew: true });
+      // Replace replaces only the copy that was there when the person agreed; a save made to it since is asked about.
+      const entry = await writeChosen(shell, target, data);
+      if (!entry) return;
       shell.toast(`Saved “${entry.name}”.`, { label: 'Open', run: () => void shell.openPath(target.path) });
     } catch (error) {
       await shell.report('Could not save the attachment', error);

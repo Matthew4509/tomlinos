@@ -21,6 +21,7 @@ import { mediaTypeOf } from './media.ts';
 import { MAX_PICTURE_PIXELS, pictureTooBig } from '../core/imagesize.ts';
 import { APPS } from './catalog.ts';
 import { saveOver } from '../shell/savefile.ts';
+import { writeChosen } from '../shell/docwindow.ts';
 import { createRecovery } from '../shell/recovery.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
 import { factsOf, openedFile, overOpened, type OpenedFile } from './photoedit/fileinfo.ts';
@@ -44,7 +45,7 @@ const MAX_PIXELS = MAX_PICTURE_PIXELS;
 /** The most letters a text layer holds. */
 const MAX_TEXT = 10000;
 const SAVE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', ora: 'image/openraster' };
-const OPEN_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'svg', 'ico', 'ora'];
+const OPEN_EXTS = ['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'avif', 'bmp', 'svg', 'ico', 'ora'];
 /** The kinds Save as offers, in the window's list. */
 const SAVE_CHOICES: FileTypeChoice[] = [
   { label: 'PNG picture', ext: ['png'] },
@@ -56,7 +57,7 @@ const SAVE_CHOICES: FileTypeChoice[] = [
 const OPEN_CHOICES: FileTypeChoice[] = [
   { label: 'All pictures', ext: OPEN_EXTS },
   { label: 'PNG picture', ext: ['png'] },
-  { label: 'JPEG picture', ext: ['jpg', 'jpeg'] },
+  { label: 'JPEG picture', ext: ['jpg', 'jpeg', 'jfif'] },
   { label: 'GIF picture', ext: ['gif'] },
   { label: 'WebP picture', ext: ['webp'] },
   { label: 'AVIF picture', ext: ['avif'] },
@@ -777,15 +778,20 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     if (!target) return false;
     let dest = target.path;
     let replace = target.replace;
+    // The copy the person agreed to replace: a save made to that file after the question is asked about before it is
+    // written over (the questions below can stay open a while).
+    let id = target.id;
     if (!SAVE_TYPES[extensionOf(dest)]) {
       dest += layered ? '.ora' : '.png';
-      replace = !!(await shell.fs.stat(dest).catch(() => null));
+      const existing = await shell.fs.stat(dest).catch(() => null);
+      replace = !!existing;
+      id = existing?.id;
       if (replace && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(dest)}” already exists. Replace it?`, ok: 'Replace', danger: true }))) return false;
     }
     const flat = await flatOk(dest);
     if (flat === 'ora') return saveAs(true, copy);
     if (!flat) return false;
-    return write(dest, replace ? 'any' : 'new');
+    return write(dest, replace ? { replacing: id } : 'new');
   }
 
   /**
@@ -811,11 +817,12 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     return true;
   }
 
-  /** `how`: 'new' = the name must be free; 'any' = replace whatever is there; 'opened' = replace only the copy opened.
+  /** `how`: 'new' = the name must be free; 'opened' = replace only the copy opened; `replacing` = Save as with Replace:
+   *  replace only the copy the person agreed to replace (a newer one is asked about first).
    *  `asked`: the opened-file question was asked already (Save asks it before the flat-file question). */
   /** True while a save is on its way (a second Ctrl+S then does nothing, rather than racing the first). */
   let saving = false;
-  async function write(dest: string, how: 'new' | 'any' | 'opened', asked = false): Promise<boolean> {
+  async function write(dest: string, how: 'new' | 'opened' | { replacing?: string }, asked = false): Promise<boolean> {
     if (saving) return false;
     // However the name was reached (Save, or Save As with the opened file's own name and Replace), the opened file's
     // checks run before it is written over.
@@ -839,7 +846,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       }
       const entry = how === 'opened'
         ? await saveOver(shell, dest, data, loadedId)
-        : await shell.fs.writeFile(dest, data, how === 'new' ? { mustBeNew: true } : {});
+        : await writeChosen(shell, how === 'new' ? { path: dest, replace: false } : { path: dest, replace: true, id: how.replacing }, data);
       if (!entry) return false;
       // New or Open replaced the picture while it was being saved: the file holds the picture saved, and the one in the
       // window keeps its own name (its Save never goes into this file without asking).

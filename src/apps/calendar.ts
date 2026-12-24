@@ -14,6 +14,7 @@ import { baseName, uniqueName } from '../fs/names.ts';
 import { COUNTRIES, regionOf, schoolNote, schoolYears } from '../core/holidays.ts';
 import { CALENDAR_PATH, REMIND_CHOICES, addDays, addMonths, calendarName, dateKey, dayOfArg, eventsShownOn, importEvents, importSummary, isDate, isTime, monthCells, occursOn, parseIcs, repeatLabel, timeLabel, weekdayNames, writeIcs, type CalEvent, type ImportReport, type Repeat } from '../core/ical.ts';
 import { ServiceApi } from '../net/service.ts';
+import { writeChosen } from '../shell/docwindow.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import { changeFile } from '../shell/jsonfile.ts';
 import { classicBar, type BarItem } from '../shell/menubar.ts';
@@ -617,8 +618,11 @@ export const calendarApp: AppDef = {
         // The file as it is, line for line (everything another program wrote into it comes too).
         const entry = await shell.fs.stat(file.path);
         const bytes = entry ? await shell.fs.readFile(file.path) : new TextEncoder().encode(writeIcs([]));
-        const replace = target === chosenPath.path ? chosenPath.replace : !!(await shell.fs.stat(target).catch(() => null));
-        const saved = await shell.fs.writeFile(target, bytes, replace ? {} : { mustBeNew: true });
+        const there = target === chosenPath.path ? null : await shell.fs.stat(target).catch(() => null);
+        const replace = target === chosenPath.path ? chosenPath.replace : !!there;
+        // Replace replaces only the copy that was there when the person agreed; a save made to it since is asked about.
+        const saved = await writeChosen(shell, { path: target, replace, id: target === chosenPath.path ? chosenPath.id : there?.id }, bytes);
+        if (!saved) return;
         shell.toast(`Exported ${events.length} event${events.length === 1 ? '' : 's'} to “${saved.name}”.`);
       } catch (error) {
         await shell.report('Could not export the calendar', error);
