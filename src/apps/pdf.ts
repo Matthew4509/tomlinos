@@ -8,6 +8,7 @@ import { formatSize } from '../core/format.ts';
 import { baseName } from '../fs/names.ts';
 import { PdfDocument, PdfError, type Page } from './pdf/objects.ts';
 import { renderPage } from './pdf/render.ts';
+import { printPages } from '../shell/print.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { openableViewer } from './viewer.ts';
@@ -318,7 +319,10 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
   on(findClose, 'click', closeFind, app.signal);
 
   // ---- Print ----
+  /** True while pages are being got ready to print (a second Print meanwhile is ignored). */
   let printing = false;
+  /** Counts prints, so an earlier print ending (its afterprint, or this one replacing it) leaves the newer one's status alone. */
+  let printSeq = 0;
   /** Set while pages are being got ready to print; Cancel printing (or Escape) aborts it. */
   let preparing: AbortController | null = null;
   on(cancelPrint, 'click', () => preparing?.abort(), app.signal);
@@ -357,7 +361,8 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
       scales = printScales(paper.slice(from, to))!;
     }
     const urls: string[] = [];
-    const holder = h('div', { class: 'sheet-print', 'aria-hidden': 'true' });
+    const pages: HTMLElement[] = [];
+    const mine = ++printSeq;
     const sizes = new Map<string, number>();
     const rules: string[] = [];
     const pictures: HTMLImageElement[] = [];
@@ -376,18 +381,21 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
     /** Cancel printing was pressed: everything made so far is let go, and the status bar says so. */
     const cancelled = () => {
       cleanup();
+      printing = false;
       if (!app.signal.aborted) status.textContent = pageStatus('Printing was cancelled');
     };
+    /**
+     * Lets go of what this print made: the page pictures and the paper sizes. Run when the print is over (the shared
+     * printPages says when: afterprint, or the next print), never on a timer, as a browser whose print() returns at
+     * once is still reading the pictures then.
+     */
     const cleanup = () => {
       endPreparing();
       if (cleaned) return;
       cleaned = true;
-      holder.remove();
-      document.body.classList.remove('printing-sheet');
       if (style) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== style);
       for (const u of urls) URL.revokeObjectURL(u);
-      printing = false;
-      if (!app.signal.aborted) status.textContent = pageStatus();
+      if (!app.signal.aborted && mine === printSeq) status.textContent = pageStatus();
     };
     try {
       for (let i = from; i < to; i++) {
@@ -414,7 +422,7 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
         const picture = h('img', { src: url, alt: '' });
         css(picture, { display: 'block', width: `${w.toFixed(2)}pt`, height: `${ph.toFixed(2)}pt` });
         pictures.push(picture);
-        holder.append(h('div', { class: `print-sheet-page pdf-print-size-${k}`, 'data-pdf-print-page': String(i + 1) }, picture));
+        pages.push(h('div', { class: `print-sheet-page pdf-print-size-${k}`, 'data-pdf-print-page': String(i + 1) }, picture));
       }
       await Promise.all(pictures.map(p => p.decode().catch(() => {})));
       if (!going()) return cancelled();
@@ -422,20 +430,21 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
       style = new CSSStyleSheet();
       style.replaceSync(rules.join('\n'));
       document.adoptedStyleSheets = [...document.adoptedStyleSheets, style];
-      document.body.append(holder);
-      document.body.classList.add('printing-sheet');
       status.textContent = 'Printing at actual size...';
-      window.addEventListener('afterprint', cleanup, { once: true });
     } catch (error) {
       cleanup();
+      printing = false;
       await shell.report('Could not print the PDF', error);
       return;
     }
     try {
-      window.print();
+      await printPages(pages, { onDone: cleanup });
+    } catch (error) {
+      cleanup();
+      await shell.report('Could not print the PDF', error);
     } finally {
-      // print() waits until the print box is closed in most browsers; the clean-up runs either way.
-      setTimeout(cleanup, 1000);
+      // Another Print may start now; this one's pictures stay until its print is over.
+      printing = false;
     }
   }
 

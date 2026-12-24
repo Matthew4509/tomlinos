@@ -1,10 +1,14 @@
 // Printing in a real Chrome, as a browser whose print() returns at once (phones do; desktop Chrome waits): CAD Draft,
-// Spreadsheet and Write keep their pages until the print is over (afterprint), not one second; the next print, or a
-// print of the whole page, ends the last one; one print at a time.
-// T-cad-3 and T-cad-4 in the code review; the unit half is test/debate-print.test.ts.
+// Spreadsheet, Write and PDF Viewer keep their pages (and PDF Viewer its page pictures) until the print is over
+// (afterprint), not one second; the next print, or a print of the whole page, ends the last one; one print at a time.
+// T-cad-3, T-cad-4 and T-pdf-reader-3 in the code review; the unit half is test/debate-print.test.ts.
 // Needs the dev server on a FRESH, EMPTY data folder (the first step sets up the owner), and `npm run build` done.
 //   node test/browser-print.mjs [http://127.0.0.1:3043]     (or SUITES=print bash tools/run-browser-tests.sh <folder>)
 import { chromium } from 'playwright-core';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { deflateSync } from 'node:zlib';
+import { tempDir } from './tmp.ts';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:3043';
 const CHROME = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -32,6 +36,26 @@ const ok = (v, what) => {
   if (!v) throw new Error(what);
 };
 
+// A three-page PDF, made here.
+function threePages() {
+  const objs = { 1: '<< /Type /Catalog /Pages 2 0 R >>', 3: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>' };
+  const kids = [];
+  for (let i = 0; i < 3; i++) {
+    const id = 10 + i * 2;
+    kids.push(`${id} 0 R`);
+    objs[id] = `<< /Type /Page /Parent 2 0 R /Contents ${id + 1} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`;
+    objs[id + 1] = ['<< /Length LEN /Filter /FlateDecode >>', deflateSync(Buffer.from(`BT /F1 36 Tf 72 700 Td (Page ${i + 1}) Tj ET`))];
+  }
+  objs[2] = `<< /Type /Pages /Kids [${kids.join(' ')}] /Count 3 /MediaBox [0 0 612 792] >>`;
+  const parts = [Buffer.from('%PDF-1.4\n')];
+  for (const [id, body] of Object.entries(objs)) {
+    if (typeof body === 'string') parts.push(Buffer.from(`${id} 0 obj\n${body}\nendobj\n`));
+    else parts.push(Buffer.from(`${id} 0 obj\n${body[0].replace('LEN', String(body[1].length))}\nstream\n`), body[1], Buffer.from('\nendstream\nendobj\n'));
+  }
+  parts.push(Buffer.from('trailer\n<< /Root 1 0 R >>\n%%EOF\n'));
+  return Buffer.concat(parts);
+}
+
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 // print() that returns at once and never says the print is over: what is printed is looked at when it is called.
@@ -43,6 +67,7 @@ await context.addInitScript(() => {
   };
 });
 const page = await context.newPage();
+const front = () => page.locator('.win.active');
 const D = () => page.locator('.dialog').last();
 
 async function closeAll() {
@@ -74,6 +99,14 @@ const printState = () => page.evaluate(() => {
 const prints = () => page.evaluate(() => window.__prints);
 const afterprint = () => page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 const endPrint = afterprint;
+/** Whether a blob address still gives its picture (it is let go once the print is over). */
+const readable = src => page.evaluate(s => new Promise(done => {
+  const img = new Image();
+  img.onload = () => done(true);
+  img.onerror = () => done(false);
+  img.src = s;
+}), src);
+
 /** After a print that did not wait: the pages stay past the old one-second clean-up, then go on afterprint. */
 async function keptUntilOver(pagesWanted) {
   await page.waitForFunction(() => window.__prints.length > 0, null, { timeout: 15000 });
@@ -165,6 +198,30 @@ await step('T-cad-4: CAD Draft: the same', async () => {
   const p = await keptUntilOver(1);
   ok(p.pages === 1, 'one page');
   await goneAfterPrint();
+});
+
+const dir = tempDir('tomlinos-print-');
+await step('T-pdf-reader-3: PDF Viewer keeps its page pictures until the print is over, then lets them go', async () => {
+  writeFileSync(join(dir, 'three.pdf'), threePages());
+  await page.keyboard.press('Control+Alt+e');
+  const w = front();
+  await w.locator('.item', { hasText: 'Documents' }).first().dblclick();
+  const chooser = page.waitForEvent('filechooser');
+  await w.getByRole('button', { name: 'Upload' }).click();
+  (await chooser).setFiles([join(dir, 'three.pdf')]);
+  await w.locator('.item', { hasText: 'three' }).first().waitFor({ timeout: 15000 });
+  await w.locator('.item', { hasText: 'three' }).first().dblclick();
+  const v = page.locator('.win', { has: page.locator('.pdf-stage') }).last();
+  await v.locator('.statusbar', { hasText: /Page 1 of 3/ }).waitFor({ timeout: 20000 });
+  await v.locator('canvas').click();
+  await page.keyboard.press('Control+p');
+  const kept = await keptUntilOver(3);
+  ok(kept.sheets === 1, 'the paper sizes are kept while it prints');
+  for (const src of kept.srcs) ok(await readable(src), `a page picture was let go while the print may still read it: ${src}`);
+  eq(await v.locator('.statusbar').innerText(), 'Printing at actual size...', 'the status while it prints');
+  await goneAfterPrint();
+  for (const src of kept.srcs) ok(!(await readable(src)), 'the page pictures are let go once the print is over');
+  eq(await v.locator('.statusbar').innerText(), 'Page 1 of 3', 'the status is back');
 });
 
 await step('T-cad-3: one print at a time: printing in Write while a spreadsheet print is not over prints only Write\'s pages', async () => {

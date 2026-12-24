@@ -405,7 +405,9 @@ await step('FAULT (P1, fixed): the viewer has a way to print the PDF (CAD tells 
   }
   ok(/@page pdf-size-0\s*\{[^}]*size:\s*612pt 792pt[^}]*margin:\s*0/.test(p.rules), `paper size from the PDF, no margin: ${p.rules}`);
   ok(/pdf-print-size-0[^{]*\{\s*page:\s*pdf-size-0/.test(p.rules), `pages use that paper: ${p.rules}`);
-  // Afterwards everything printing added is gone.
+  // Afterwards everything printing added is gone. The stand-in print() returns at once, as a phone's does: the clean-up
+  // waits for the print to be over (afterprint), which a desktop browser says when its print box closes.
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   await page.waitForFunction(() => !document.querySelector('body > .sheet-print') && !document.body.classList.contains('printing-sheet') && document.adoptedStyleSheets.length === 0, null, { timeout: 5000 });
   eq(await status(v), 'Page 1 of 3', 'status back after printing');
 });
@@ -420,6 +422,7 @@ await step('Ctrl+P prints a turned page on turned paper', async () => {
   eq(p.pages.length, 1, 'one page');
   eq([p.pages[0].w, p.pages[0].h], ['792pt', '612pt'], 'turned page size');
   ok(/size:\s*792pt 612pt/.test(p.rules), `turned paper: ${p.rules}`);
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 });
 
 await browser.close();
