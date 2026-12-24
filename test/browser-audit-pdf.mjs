@@ -470,6 +470,37 @@ await step('FAULT (P2, fixed): a page made to take long to draw does not freeze 
   await v.getByLabel('Find in the PDF').waitFor({ timeout: 5000 });
 });
 
+await step('a page past the worker\'s time limit stops the worker in Chrome, and the next page still draws in a new one', async () => {
+  // The viewer's own worker module, with a limit of half a second a page instead of fifteen, on the slow page.
+  const r = await page.evaluate(async ([slow, three]) => {
+    const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    const { PdfPages } = await import('/app/apps/pdf/drawguard.js');
+    const pages = await PdfPages.open(bytes(slow), undefined, { ready: 10000, open: 60000, draw: 500 });
+    const canvas = document.createElement('canvas');
+    const t0 = performance.now();
+    let error = '';
+    try {
+      await pages.draw(pages.pages[0], canvas, 1, () => true);
+    } catch (e) {
+      error = e.message;
+    }
+    const stoppedAfter = Math.round(performance.now() - t0);
+    // The same file's page again, in the worker started after the stop (it opens the file again first).
+    const again = await pages.draw(pages.pages[0], null, 0.01, () => true).then(() => 'drawn', e => e.message);
+    pages.close();
+    const other = await PdfPages.open(bytes(three));
+    const drawn = await other.draw(other.pages[1], canvas, 1, () => true);
+    other.close();
+    return { inPage: pages.inPage, error, stoppedAfter, again, text: drawn.text, width: canvas.width };
+  }, [files['slow.pdf'].toString('base64'), files['three.pdf'].toString('base64')]);
+  console.log('       ' + JSON.stringify(r));
+  eq(r.inPage, false, 'drawn in the worker, not on the page');
+  ok(/took too long to draw/.test(r.error), `the slow page ends with the time limit's words: "${r.error}"`);
+  ok(r.stoppedAfter < 2000, `stopped at the limit (${r.stoppedAfter} ms)`);
+  ok(/took too long|drawn/.test(r.again), `the page asked again is answered: ${r.again}`);
+  ok(r.text.includes('Page 2') && r.width === 612, `the next file's page is drawn: ${JSON.stringify(r)}`);
+});
+
 await browser.close();
 console.log(`\n${passed} passed, ${failures.length} failed`);
 for (const f of failures) console.log('  - ' + f);
