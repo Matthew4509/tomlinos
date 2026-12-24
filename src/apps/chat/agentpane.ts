@@ -74,14 +74,23 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   let openrouter: OpenRouterSettings | null = null;
   /** The agent that answers: "device:<model id>", "claude" or "openrouter"; null until connected. */
   let connected: string | null = null;
+  /**
+   * What this pane is doing: nothing, asking the "earlier messages" question (nothing else is sent meanwhile), starting
+   * a model, or waiting for its own answer (`stop` ends a Claude or OpenRouter answer; `stopAsked` once Stop was
+   * pressed). The built-in AI is shared by every view, so it can be answering in another one while this pane is idle:
+   * `elsewhere()`.
+   */
+  type PaneState =
+    | { k: 'idle' }
+    | { k: 'asking' }
+    | { k: 'starting' }
+    | { k: 'answering'; stop: AbortController | null; stopAsked: boolean };
+  let state: PaneState = { k: 'idle' };
   /** This tab is starting a model, or waiting for its own answer. */
-  let busy = false;
-  let claudeStop: AbortController | null = null;
-  /** Stop was pressed during the answer being written. */
-  let stopAsked = false;
+  const busy = () => state.k === 'starting' || state.k === 'answering';
+  /** The shared AI is answering in another view. */
+  const elsewhere = () => live.busy && !busy();
   let trouble: Trouble | null = null;
-  /** The "earlier messages" question is open: nothing else is sent meanwhile. */
-  let asking = false;
 
   const pick = h('select', { class: 'agent-pick', 'aria-label': 'Agent' });
   const starBtn = h('button', { type: 'button', class: 'chat-code agent-star', 'aria-label': 'Favourite', 'aria-pressed': 'false' }, '☆');
@@ -147,7 +156,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     const turns = live.thread.turns;
     const i = turns.indexOf(t);
     if (i < 0) return null;
-    const idle = !busy && !live.busy;
+    const idle = !busy() && !live.busy;
     const acts: HTMLElement[] = [];
     if (t.role === 'assistant') {
       const copy = h('button', { type: 'button', class: 'chat-act', title: 'Copy this answer' }, 'Copy');
@@ -215,7 +224,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     return !connected && !OnDevice.running() && OnDevice.lastStop() === 'idle' && !!last
       && [...pick.options].some(o => o.value === `device:${last.id}` && !o.disabled);
   }
-  const canSend = (): boolean => !busy && !live.busy && (!!connected || resumable());
+  const canSend = (): boolean => !busy() && !live.busy && (!!connected || resumable());
 
   function paintStar(): void {
     const id = pick.value.startsWith('device:') ? pick.value.slice(7) : null;
@@ -229,14 +238,14 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   function renderControls(): void {
     const chosen = pick.value;
     const isConnected = !!chosen && chosen === connected;
-    const waiting = live.busy && !busy;
+    const waiting = elsewhere();
     const again = resumable();
     connectBtn.textContent = isConnected ? 'Connected' : 'Connect';
-    connectBtn.disabled = busy || isConnected || !chosen || (chosen === 'claude' && !claude?.hasKey) || (chosen === 'openrouter' && !(openrouter?.hasKey && openrouter.model));
+    connectBtn.disabled = busy() || isConnected || !chosen || (chosen === 'claude' && !claude?.hasKey) || (chosen === 'openrouter' && !(openrouter?.hasKey && openrouter.model));
     disconnectBtn.hidden = !connected;
-    disconnectBtn.disabled = busy || live.busy;
+    disconnectBtn.disabled = busy() || live.busy;
     keyBtn.hidden = !api;
-    starBtn.disabled = busy;
+    starBtn.disabled = busy();
     idleLabel.hidden = !models.length;
     sendBtn.disabled = !canSend();
     box.disabled = !connected && !again;
@@ -244,11 +253,11 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       : !connected ? 'Connect an agent, then ask.'
         : waiting ? 'The AI is answering in another window; ask when it has finished.'
           : `Ask ${agentName(connected)}. Enter sends; Shift+Enter starts a new line.`;
-    stopBtn.hidden = !busy;
+    stopBtn.hidden = !busy();
     sumBtn.disabled = rewriteBtn.disabled = askFileBtn.disabled = !canSend();
-    saveBtn.disabled = deleteBtn.disabled = busy || live.busy || !live.file;
-    newBtn.disabled = openBtn.disabled = busy || live.busy;
-    recent.disabled = busy || live.busy;
+    saveBtn.disabled = deleteBtn.disabled = busy() || live.busy || !live.file;
+    newBtn.disabled = openBtn.disabled = busy() || live.busy;
+    recent.disabled = busy() || live.busy;
     paintStar();
   }
 
@@ -343,7 +352,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
         setNote(stoppedWords(why), why === 'lost');
       }
     }
-    if (!running || busy || connected) return;
+    if (!running || busy() || connected) return;
     const value = `device:${running.id}`;
     if (![...pick.options].some(o => o.value === value && !o.disabled)) return;
     connected = value;
@@ -353,7 +362,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
 
   async function connect(): Promise<void> {
     const chosen = pick.value;
-    if (!chosen || busy) return;
+    if (!chosen || busy()) return;
     if (chosen === 'claude' || chosen === 'openrouter') {
       if (chosen === 'claude' ? !claude?.hasKey : !(openrouter?.hasKey && openrouter.model)) return;
       connected = chosen;
@@ -372,7 +381,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
         setNote(device.advice);
         return;
       }
-      busy = true;
+      state = { k: 'starting' };
       renderControls();
       progress.hidden = false;
       setNote(`Starting ${modelName(model.id)}...`);
@@ -389,7 +398,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
         trouble = { kind: 'start', words: startProblem(words, 'Connect', fromServer, detail), question: null, agent: chosen };
         setNote(`${modelName(model.id)} could not start.`, true);
       } finally {
-        busy = false;
+        state = { k: 'idle' };
         progress.hidden = true;
       }
     }
@@ -483,7 +492,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
    * graphics chip stopped).
    */
   async function send(text: string, shown = text, mode: SendMode = 'new'): Promise<void> {
-    if (busy || live.busy || asking || !text.trim()) return;
+    if (state.k !== 'idle' || live.busy || !text.trim()) return;
     if (!connected && !(await resume())) return;
     const agent = connected!;
     const device = agent.startsWith('device:');
@@ -492,17 +501,17 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     // Answers written on this device go to Claude or OpenRouter only when the person says so (asked once a thread).
     let leaveOut = false;
     if ((agent === 'claude' || agent === 'openrouter') && mode !== 'short') {
-      asking = true;
+      state = { k: 'asking' };
       const choice = await earlierChoice(thread, agent).finally(() => {
-        asking = false;
+        if (state.k === 'asking') state = { k: 'idle' };
       });
-      if (!choice || busy || live.busy || connected !== agent || live.thread !== thread) return;
+      if (!choice || busy() || live.busy || connected !== agent || live.thread !== thread) return;
       leaveOut = choice === 'only';
     }
-    busy = true;
+    const answering: Extract<PaneState, { k: 'answering' }> = { k: 'answering', stop: null, stopAsked: false };
+    state = answering;
     live.busy = true;
     trouble = null;
-    stopAsked = false;
     if (!thread.turns.length) thread.title = titleFrom(text);
     const last = thread.turns[thread.turns.length - 1];
     const earlier = mode === 'again' && last?.role === 'assistant' && thread.turns[thread.turns.length - 2]?.role === 'user' ? last : null;
@@ -544,8 +553,8 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     const job = shell.jobs.start(`AI answer from ${by}`, {
       detail: 'Waiting for the first words',
       stop: () => {
-        stopAsked = true;
-        if (agent === 'claude' || agent === 'openrouter') claudeStop?.abort();
+        answering.stopAsked = true;
+        if (agent === 'claude' || agent === 'openrouter') answering.stop?.abort();
         else ai.stop();
       },
     });
@@ -556,9 +565,9 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     let stopped = false;
     try {
       if (agent === 'claude' || agent === 'openrouter') {
-        claudeStop = new AbortController();
+        answering.stop = new AbortController();
         // OpenRouter's server half streams the same way as Claude's (server/api/openrouter.php).
-        const r = await askClaude(agent === 'claude' ? api! : orApi!, turns, show, claudeStop.signal).catch(error => {
+        const r = await askClaude(agent === 'claude' ? api! : orApi!, turns, show, answering.stop.signal).catch(error => {
           if ((error as Error).name === 'AbortError') {
             stopped = true;
             return { text: live.pending?.text ?? '', done: null, error: null };
@@ -601,12 +610,11 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     } finally {
       clearInterval(ticker);
       job.end();
-      claudeStop = null;
-      busy = false;
+      state = { k: 'idle' };
       live.busy = false;
       live.pending = null;
     }
-    if (stopAsked) stopped = true;
+    if (answering.stopAsked) stopped = true;
     if (earlier && (failed || stopped || !answer.trim())) {
       // A Regenerate that did not finish: the thread and its file stay as they were, the earlier answer included.
       if (!failed && !stopped) failed = 'No answer came back.';
@@ -647,7 +655,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     const thread = live.thread;
     const last = thread.turns[thread.turns.length - 1];
     const question = thread.turns[thread.turns.length - 2];
-    if (busy || live.busy || last?.role !== 'assistant' || question?.role !== 'user') return;
+    if (busy() || live.busy || last?.role !== 'assistant' || question?.role !== 'user') return;
     await send(question.text, live.labels.get(question) ?? question.text, 'again');
   }
 
@@ -655,7 +663,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   async function editLast(): Promise<void> {
     const thread = live.thread;
     const i = lastIndex('user');
-    if (busy || live.busy || i < 0) return;
+    if (busy() || live.busy || i < 0) return;
     const question = thread.turns[i];
     thread.turns.splice(i);
     live.tell('thread');
@@ -754,7 +762,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   }, signal);
   on(connectBtn, 'click', () => void connect(), signal);
   on(disconnectBtn, 'click', async () => {
-    if (!connected || busy || live.busy) return;
+    if (!connected || busy() || live.busy) return;
     if (connected === 'claude' || connected === 'openrouter') {
       const was = agentName(connected);
       connected = null;
@@ -808,13 +816,13 @@ ${text}`;
     await send(jobPrompt('ask', fit.text, q), `About “${chosen.name}”: ${q}`);
   }, signal);
   on(newBtn, 'click', () => {
-    if (busy || live.busy) return;
+    if (busy() || live.busy) return;
     live.open({ title: '', turns: [] });
     box.focus();
   }, signal);
   on(recent, 'change', async () => {
     const name = recent.value;
-    if (!name || busy || live.busy) return;
+    if (!name || busy() || live.busy) return;
     try {
       live.open(await openThread(shell.fs, name), name);
     } catch (error) {
@@ -823,7 +831,7 @@ ${text}`;
   }, signal);
   on(deleteBtn, 'click', async () => {
     const file = live.file;
-    if (!file || busy || live.busy) return;
+    if (!file || busy() || live.busy) return;
     const ok = await shell.dialogs.confirm({ title: 'Delete this thread?', text: `“${threadLabel(file)}” moves to the Recycle Bin. You can restore it from there.`, ok: 'Delete', danger: true });
     if (!ok) return;
     await shell.actions.deleteToBin([joinPath(AGENT_FOLDER, file)]);
@@ -846,7 +854,7 @@ ${text}`;
   // A thread saved with Save as... (Markdown or plain text, the same words) comes back as a new thread, kept in
   // AI chats under its own name; the file chosen is only read.
   on(openBtn, 'click', async () => {
-    if (busy || live.busy) return;
+    if (busy() || live.busy) return;
     const path = await pickFile(shell, { title: 'Open a saved thread', folder: '/Documents', types: [{ label: 'Saved threads', ext: ['md', 'txt'] }, { label: 'All files', ext: [] }] });
     if (!path) return;
     let thread: AgentThread;
@@ -861,7 +869,7 @@ ${text}`;
       await shell.dialogs.alert('Not a saved thread', `“${baseName(path)}” has no messages in the form Save as... writes (each one starts with a “### You” or “### AI” line), so nothing was opened.`);
       return;
     }
-    if (busy || live.busy) return;
+    if (busy() || live.busy) return;
     live.open(thread);
     try {
       await live.keep(shell.fs, thread);
@@ -873,9 +881,10 @@ ${text}`;
     renderControls();
   }, signal);
   on(stopBtn, 'click', () => {
-    if (busy) stopAsked = true;
-    if (connected === 'claude' || connected === 'openrouter') claudeStop?.abort();
-    else ai.stop();
+    if (state.k === 'answering') state.stopAsked = true;
+    if (connected === 'claude' || connected === 'openrouter') {
+      if (state.k === 'answering') state.stop?.abort();
+    } else ai.stop();
   }, signal);
   on(box, 'keydown', (e: KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -905,7 +914,7 @@ ${text}`;
   // A paid answer nobody can see any more is stopped when the window closes. Added after live.watch, so this pane
   // has already left the watchers when it runs; another view still watching shows the answer, so it carries on.
   signal.addEventListener('abort', () => {
-    if (!live.watched) claudeStop?.abort();
+    if (!live.watched && state.k === 'answering') state.stop?.abort();
   }, { once: true });
 
   /**
@@ -917,7 +926,7 @@ ${text}`;
     await Promise.all([fillAgents(), fillRecent()]);
     // The newest kept thread opens again (once per desktop), so closing the Panel or reloading carries on.
     await live.start(shell.fs);
-    if (want && !busy && !live.busy && connected !== want && [...pick.options].some(o => o.value === want && !o.disabled)) {
+    if (want && !busy() && !live.busy && connected !== want && [...pick.options].some(o => o.value === want && !o.disabled)) {
       pick.value = want;
       await connect();
     }
