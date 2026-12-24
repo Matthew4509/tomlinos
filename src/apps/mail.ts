@@ -517,15 +517,20 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     if (open?.uid === uid && selected === uid && open.folder === folders.find(f => f.use === 'drafts')?.raw) compose('draft');
   }
 
+  /** Counts message opens, so a slow answer for an earlier click (success or failure) does not replace what is shown now. */
+  let reading = 0;
   async function readMessage(uid: number) {
     if (!folder || !(await leaveCompose())) return;
+    const mine = ++reading;
+    const f = folder.raw;
+    // UIDs are per folder: the same number chosen in another folder is another message.
+    const moved = () => mine !== reading || selected !== uid || folder?.raw !== f;
     selected = uid;
     paintList();
     reader.replaceChildren(h('p', { class: 'mail-empty' }, 'Opening...'));
     try {
-      const f = folder.raw;
       const res = await client.message(f, uid);
-      if (selected !== uid) return;
+      if (moved()) return;
       open = { uid, msg: parseMessage(fromBase64(res.raw)), folder: f };
       const row = rows.find(r => r.uid === uid);
       if (row && !row.seen) {
@@ -539,6 +544,11 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
       // Reply and Forward follow the open message; a message already read changes no row, so nothing else asks.
       refreshTools();
     } catch (error) {
+      // The person has moved on: the message now shown stays. Only a lost sign-in still needs saying.
+      if (moved()) {
+        if (error instanceof AuthFailure && (error.signedOut || error.locked)) await fail(error, 'The message could not be opened');
+        return;
+      }
       await fail(error, 'The message could not be opened');
       reader.replaceChildren(h('p', { class: 'mail-empty' }, 'This message could not be opened.'));
     }
