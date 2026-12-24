@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  addFacts, DEFAULT_MEMORY, DEFAULT_PROFILE, DEFAULT_STORY, inHerOwnWords, jobAsked, memoryLines, MEMORY_PATH, nameFrom, personaSystem, personaTurns,
+  addFacts, DEFAULT_MEMORY, MEMORY_MAX, DEFAULT_PROFILE, DEFAULT_STORY, inHerOwnWords, jobAsked, memoryLines, MEMORY_PATH, nameFrom, personaSystem, personaTurns,
   PROFILE_MAX, PROFILE_PATH, rememberFrom, STORY_PATH, storyFor, storyParts, stripNotes, withAges,
 } from '../src/apps/assistant/persona.ts';
 import { jobPrompt, systemPrompt } from '../src/apps/assistant/engine.ts';
@@ -35,6 +35,14 @@ test('her instructions: character, who she talks to, what she knows, and the dat
   assert.match(s, /- Drives a forklift, 4 years/);
   assert.match(s, /\(For reference, mention it only if asked: today is Wednesday,? 30 September 2026\.\)$/);
   assert.ok(!personaSystem(DEFAULT_PROFILE, DEFAULT_MEMORY, '', NOW).includes('What you know about them'), 'no memory, no heading');
+});
+
+test('her memory file says how much of it she reads, and she reads the newest lines up to that', () => {
+  assert.match(DEFAULT_MEMORY, new RegExp(`newest lines, up to ${MEMORY_MAX.toLocaleString('en-GB')} letters`));
+  const facts = Array.from({ length: 40 }, (_, i) => `Fact number ${i} about them, long enough to count for something`);
+  const s = personaSystem(DEFAULT_PROFILE, addFacts(DEFAULT_MEMORY, facts), 'Matt', NOW);
+  assert.ok(s.includes('Fact number 39 about'), 'the newest is read');
+  assert.ok(!s.includes('Fact number 0 about'), 'the oldest, past the limit, is not');
 });
 
 test('"remember ..." becomes a fact about them', () => {

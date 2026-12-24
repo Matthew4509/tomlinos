@@ -126,7 +126,7 @@ Asked about: birthday, born, age, old, older, zodiac, pisces, lantern, christmas
 
 export const DEFAULT_MEMORY = `# What ${DEFAULT_NAME} knows about you
 
-<!-- One fact a line, starting with "- ". Read before every answer. A line is added when you tell her "remember ...". -->
+<!-- One fact a line, starting with "- ". A line is added when you tell her "remember ...". Before every answer she reads the newest lines, up to ${MEMORY_MAX.toLocaleString('en-GB')} letters in all; older lines stay here but are not read, so delete ones she no longer needs. -->
 `;
 
 /** The text without notes (HTML comments), trimmed. */
