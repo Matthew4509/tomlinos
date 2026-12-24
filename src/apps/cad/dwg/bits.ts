@@ -34,21 +34,8 @@ export function crc16(data: Uint8Array, seed: number, start = 0, end = data.leng
   return crc;
 }
 
-const CRC32 = (() => {
-  const t = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1;
-    t[i] = c >>> 0;
-  }
-  return t;
-})();
-
-export function crc32(data: Uint8Array, seed = 0, start = 0, end = data.length): number {
-  let crc = ~seed >>> 0;
-  for (let i = start; i < end; i++) crc = (crc >>> 8) ^ CRC32[(crc ^ data[i]) & 0xff];
-  return ~crc >>> 0;
-}
+// The 32-bit CRC is the zip one, with a seed and a range: core's.
+export { crc32 } from '../../../core/zip.ts';
 
 /** The checksum of a 2004-format page (an Adler-style sum). */
 export function pageChecksum(seed: number, data: Uint8Array, start = 0, length = data.length - start): number {
