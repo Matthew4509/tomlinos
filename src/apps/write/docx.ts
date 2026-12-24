@@ -1233,6 +1233,7 @@ const near = (a: number | undefined, b: number) => a === undefined || Math.abs(a
 
 const LINKS = 'links to places inside the document, or of a kind Write does not open (the words stay; where they lead is not kept)';
 const FIELDS = 'fields that update themselves (dates, page numbers, cross-references, figure numbers, form boxes): they show and are saved as the words they last showed';
+const TRACKED = 'tracked changes (shown with the changes accepted)';
 const CONTROLS = 'content controls (fill-in boxes, tick boxes, drop-down lists): they show and are saved as plain words';
 
 /** The editor's marks for a run that looks like `look` in a paragraph of `style`: only what differs from the style. */
@@ -1591,7 +1592,7 @@ export async function readDocx(bytes: Uint8Array): Promise<DocxRead> {
           break;
         }
         case 'hyperlink': case 'smartTag': case 'customXml': case 'ins': case 'moveTo': case 'sdtContent': case 'dir': case 'bdo':
-          if (el.name === 'ins' || el.name === 'moveTo') rd.dropped.add('tracked changes (shown with the changes accepted)');
+          if (el.name === 'ins' || el.name === 'moveTo') rd.dropped.add(TRACKED);
           if (el.name === 'hyperlink') {
             const rid = el.attrs['r:id'] ?? el.attrs.id;
             const rel = rid ? relTargets.get(rid) : undefined;
@@ -1607,7 +1608,7 @@ export async function readDocx(bytes: Uint8Array): Promise<DocxRead> {
           stack.push({ el: child(el, 'sdtContent') ?? { name: 'x', attrs: {}, kids: [], text: '' }, i: 0 });
           break;
         case 'del': case 'moveFrom':
-          rd.dropped.add('tracked changes (shown with the changes accepted)');
+          rd.dropped.add(TRACKED);
           break;
         case 'oMath': case 'oMathPara':
           cur().push(keepWhole(el, `Equation${words(el) ? `: ${words(el).slice(0, 30)}` : ''}`, 'equations'));
@@ -1661,9 +1662,23 @@ export async function readDocx(bytes: Uint8Array): Promise<DocxRead> {
       } else if (el.name === 'customXml' || el.name === 'ins') queue.unshift(...el.kids);
       else items.push(el);
     }
+    // A paragraph whose mark was deleted as a tracked change, waiting to be joined to the next paragraph (shown with the
+    // change accepted): the paragraph made of both has the next one's look, since its mark is the one left.
+    let joining: NodeJSON | null = null;
+    const putJoining = () => {
+      if (!joining) return;
+      closeLists();
+      // Nothing comes after it to join (a table, the end): kept as it is, unless the deletion took all of it.
+      if (joining.content?.length) out.push(joining);
+      joining = null;
+    };
     for (const el of items) {
+      if (el.name !== 'p' && el.name !== 'bookmarkStart' && el.name !== 'bookmarkEnd' && el.name !== 'proofErr' && el.name !== 'permStart' && el.name !== 'permEnd') putJoining();
       if (el.name === 'p') {
         const ppr = child(el, 'pPr');
+        const markRpr = child(ppr, 'rPr');
+        const markGone = !!(child(markRpr, 'del') ?? child(markRpr, 'moveFrom'));
+        if (markGone || child(markRpr, 'ins') || child(markRpr, 'moveTo')) rd.dropped.add(TRACKED);
         const styleId = at(child(ppr, 'pStyle'), 'val') ?? rd.defaultParaStyle;
         const styleDef = rd.resolved(styleId);
         const style = rd.ourStyle(styleId);
@@ -1681,6 +1696,11 @@ export async function readDocx(bytes: Uint8Array): Promise<DocxRead> {
         if (lvl && !lvl.same) rd.dropped.add('list numbering Write has no format for (such as "Step 1", 001 or none): it shows and is saved as 1., a., i.');
         const runBase = { ...rd.defaults.run, ...(styleDef?.run ?? {}) };
         const parts = await paragraphs(el, styleId, runBase);
+        // Joined to the paragraph before, whose mark was deleted; a page break between them keeps that one as it is.
+        if (joining && parts[0] !== 'break') {
+          parts[0] = [...(joining.content ?? []), ...parts[0]];
+          joining = null;
+        } else putJoining();
         if (look.pageBreakBefore && out.length) {
           closeLists();
           out.push({ type: 'page_break' });
@@ -1698,6 +1718,10 @@ export async function readDocx(bytes: Uint8Array): Promise<DocxRead> {
           // A paragraph that only held a page break is not kept as an empty paragraph as well.
           if (!part.length && parts.length > 1 && (allEmpty || i > 0)) continue;
           const para: NodeJSON = part.length ? { type: 'paragraph', attrs, content: part } : { type: 'paragraph', attrs };
+          if (markGone && i === parts.length - 1) {
+            joining = para;
+            continue;
+          }
           // A paragraph with no number, indented as far as an open list's text, is a further paragraph of its last item.
           const host = !lvl ? [...open].reverse().find(o => (look.indent ?? 0) >= 36 * (o.level + 1) - 1) : undefined;
           if (lvl && numId && i === 0) {
@@ -1742,6 +1766,7 @@ export async function readDocx(bytes: Uint8Array): Promise<DocxRead> {
         out.push({ type: 'opaque_block', attrs: { xml: raw(el), label: 'Part brought in from another file' } });
       }
     }
+    putJoining();
     return out;
   };
 
