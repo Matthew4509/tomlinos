@@ -1,14 +1,14 @@
 // PIM4-P0-2 in a real Chrome: a subscribed calendar whose feed comes back cut off part way keeps the events already
 // shown, with the note that the last copy is kept; a whole but empty feed is still taken. The stand-in calendar site is
-// on this computer, port 3721 (the server's DESKTOP_ICAL_ALLOW_HOSTS). Needs the dev server on a FRESH, EMPTY data
-// folder, and a build.
+// on this computer, port 3894 (the server's DESKTOP_ICAL_ALLOW_HOSTS, as tools/run-browser-tests.sh sets it). Needs the
+// dev server on a FRESH, EMPTY data folder, and a build.
 //   node test/browser-audit4-calendar-feed.mjs [http://127.0.0.1:3720] [screenshot folder]
 import { chromium } from 'playwright-core';
 import { createServer } from 'node:http';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:3720';
 const SHOTS = process.argv[3] ?? null;
-const SITE = Number(process.env.CAL_SITE_PORT ?? 3721);
+const SITE = Number(process.env.CAL_SITE_PORT ?? 3894);
 const CHROME = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const PASS = 'harbour-quill-lantern-64';
 let passed = 0;
