@@ -3,6 +3,7 @@
 // the saved game in your own files (/System/office-printer.json, never the browser's storage), your files to print
 // through the desktop's own picker, and the file Ctrl+P was pressed on.
 import { h } from '../core/dom.ts';
+import { errorWords } from '../shell/dialogs.ts';
 import { readLocalText } from '../core/local.ts';
 import { baseName } from '../fs/names.ts';
 import { describeError, isLockRefusal, isSignedOutRefusal } from '../shell/dialogs.ts';
@@ -101,7 +102,7 @@ export const printerApp: AppDef = {
         const path = await pickFile(shell, { title: 'Print which file?', ok: 'Print this', types: [{ label: 'All files', ext: [] }, { label: 'Documents', ext: ['pdf', 'docx', 'rtf', 'odt', 'txt', 'md'] }, { label: 'Pictures', ext: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'] }] });
         return path ? fileAt(shell, path) : null;
       },
-      onError: (error: unknown) => shell.toast(`Office Printer: ${error instanceof Error ? error.message : String(error)}`),
+      onError: (error: unknown) => shell.toast(`Office Printer: ${errorWords(error, String(error))}`),
     });
     // Opened by Ctrl+P: the printers answer straight away; by Retry on the printer's alert: the last document again.
     // From the desktop icon or the Start menu: the print dialog.

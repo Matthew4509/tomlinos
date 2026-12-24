@@ -38,6 +38,17 @@ export function describeError(error: unknown, { oneFileCall = false } = {}): str
   return `Something unexpected went wrong inside the desktop.${oneFileCall ? ' Your files were not changed by it.' : ''} Reload the page and try again.`;
 }
 
+/** JavaScript's own kinds of fault: a slip in the desktop's code (or a file it could not make sense of), whose message
+ *  means nothing to a person. A lost connection never arrives as one: the server's requests turn it into words first. */
+const CODE_FAULTS = [TypeError, RangeError, ReferenceError, SyntaxError, EvalError, URIError];
+
+/** The words to show for an error: its own message when it was thrown with words for people, describeError's general
+ *  words (and the console) for a fault in the code, `fallback` for something thrown that is not an Error. */
+export function errorWords(error: unknown, fallback: string): string {
+  if (CODE_FAULTS.some(kind => error instanceof kind)) return describeError(error);
+  return error instanceof Error ? error.message : fallback;
+}
+
 /** The server turned the request down because the screen is locked (423). The lock screen already says so, and after
  *  unlocking the message is out of date, so no error box is shown for it. */
 export function isLockRefusal(error: unknown): boolean {

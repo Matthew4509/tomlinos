@@ -2,6 +2,7 @@
 // pictures in the same folder with the arrow keys. A picture is shown as an image only, so scripts inside an SVG
 // never run.
 import { css, h, on } from '../core/dom.ts';
+import { errorWords } from '../shell/dialogs.ts';
 import { formatSize } from '../core/format.ts';
 import { baseName, joinPath, nameKey, parentPath } from '../fs/names.ts';
 import { fileTypeOf } from '../shell/filetypes.ts';
@@ -169,7 +170,7 @@ async function showPictures(app: AppHandle, arg: string | undefined, setDelete: 
     } catch (error) {
       if (mine !== generation) return;
       css(img, { display: 'none' });
-      status.textContent = error instanceof Error ? error.message : 'This picture could not be opened.';
+      status.textContent = errorWords(error, 'This picture could not be opened.');
     }
   }
   const step = (d: number) => {

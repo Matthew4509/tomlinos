@@ -14,6 +14,7 @@
 // says how it is going; Copy, Regenerate and Edit sit under the messages. When the built-in AI stops part-way or cannot
 // start, a short line says so, and "What happened?" opens a small box with the likely reason and the ways out.
 import { h, on } from '../../core/dom.ts';
+import { errorWords } from '../../shell/dialogs.ts';
 import { formatSize } from '../../core/format.ts';
 import { ServiceApi } from '../../net/service.ts';
 import { joinPath } from '../../fs/names.ts';
@@ -419,7 +420,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       await live.keep(shell.fs, thread);
       await fillRecent();
     } catch (error) {
-      setNote(`This thread could not be kept in ${AGENT_FOLDER}: ${error instanceof Error ? error.message : 'unknown error'}. Save as... still works.`);
+      setNote(`This thread could not be kept in ${AGENT_FOLDER}: ${errorWords(error, 'unknown error')}. Save as... still works.`);
     }
     renderControls();
   }
@@ -666,7 +667,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       try {
         await live.keep(shell.fs, thread);
       } catch (error) {
-        setNote(`This thread could not be kept in ${AGENT_FOLDER}: ${error instanceof Error ? error.message : 'unknown error'}.`);
+        setNote(`This thread could not be kept in ${AGENT_FOLDER}: ${errorWords(error, 'unknown error')}.`);
       }
     }
   }
@@ -867,7 +868,7 @@ ${text}`;
       await fillRecent();
       setNote(`“${baseName(path)}” opened as a new thread.`);
     } catch (error) {
-      setNote(`This thread could not be kept in ${AGENT_FOLDER}: ${error instanceof Error ? error.message : 'unknown error'}. Save as... still works.`);
+      setNote(`This thread could not be kept in ${AGENT_FOLDER}: ${errorWords(error, 'unknown error')}. Save as... still works.`);
     }
     renderControls();
   }, signal);

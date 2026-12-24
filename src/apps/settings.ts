@@ -2,6 +2,7 @@
 // screensaver, the AI (the built-in model and keys for AI services: assistant/aisettings.ts), the Recycle Bin, and where
 // the desktop keeps its files. Opened with "ai" it starts at the AI section. Nothing here can erase files.
 import { askIdentity } from '../auth/identity.ts';
+import { errorWords } from '../shell/dialogs.ts';
 import { h, on, type Child } from '../core/dom.ts';
 import { icon, type IconName } from '../shell/icons.ts';
 import { infoTip, setInfoTip } from '../shell/infotip.ts';
@@ -29,7 +30,7 @@ export async function saveAiHistory(session: { data: { aiHistoryDays: number }; 
     const n = await clear();
     return days ? `Saved. ${n ? `${n} old AI chat${n === 1 ? ' was' : 's were'} deleted.` : 'None were old enough to delete yet.'}` : 'Saved: AI chats are kept until you delete them.';
   } catch (error) {
-    return error instanceof Error ? error.message : 'Old AI chats could not be deleted just now; they will be at the next start.';
+    return errorWords(error, 'Old AI chats could not be deleted just now; they will be at the next start.');
   }
 }
 
@@ -250,7 +251,7 @@ export const settingsApp: AppDef = {
           storage.vanish = days;
           vanishNote.textContent = days ? `Saved: messages vanish after ${days} days.` : 'Saved: messages are kept until someone deletes them.';
         } catch (error) {
-          vanishNote.textContent = error instanceof Error ? error.message : 'It could not be saved.';
+          vanishNote.textContent = errorWords(error, 'It could not be saved.');
           putBack();
         }
       }, app.signal);
@@ -289,7 +290,7 @@ export const settingsApp: AppDef = {
           await account.api.setFront(frontPick.value as 'reader' | 'signin');
           frontNote.textContent = frontPick.value === 'reader' ? 'Saved: visitors see the Reader.' : 'Saved: visitors see the sign-in.';
         } catch (error) {
-          frontNote.textContent = error instanceof Error ? error.message : 'It could not be saved.';
+          frontNote.textContent = errorWords(error, 'It could not be saved.');
         }
       }, app.signal);
     }

@@ -2,6 +2,7 @@
 // 160 x 90 screen, what the program prints, its registers). File > Open and Save work on the desktop's own files
 // (.s and .asm); the Examples menu loads the example RISC-V games. F5 runs, F6 pauses, F8 steps, F9 checks.
 import { h, on } from '../core/dom.ts';
+import { errorWords } from '../shell/dialogs.ts';
 import { baseName, parentPath } from '../fs/names.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import { createDocWindow, type DocWindow } from '../shell/docwindow.ts';
@@ -115,7 +116,7 @@ class Studio {
         buttons: [{ label: 'Replace It', value: true }, { label: 'Cancel', value: false, primary: true }],
       }),
       done: (entry, asNew) => app.shell.toast(asNew ? `Saved ${entry.name} in ${this.folder}.` : `Saved ${entry.name}.`),
-      failed: (error, asNew) => dosAlert(this.app.root, 'Could not save', [error instanceof Error ? error.message : String(error), asNew ? 'Nothing was changed.' : 'Nothing was changed. Try again, or use Save As to keep it somewhere else.']),
+      failed: (error, asNew) => dosAlert(this.app.root, 'Could not save', [errorWords(error, String(error)), asNew ? 'Nothing was changed.' : 'Nothing was changed. Try again, or use Save As to keep it somewhere else.']),
     });
     this.app = app;
     const signal = app.signal;
@@ -576,7 +577,7 @@ class Studio {
       this.folder = parentPath(path);
       return true;
     } catch (error) {
-      await dosAlert(this.app.root, 'Could not open', [error instanceof Error ? error.message : String(error), 'Try File > Open Program to choose another.']);
+      await dosAlert(this.app.root, 'Could not open', [errorWords(error, String(error)), 'Try File > Open Program to choose another.']);
       return false;
     }
   }

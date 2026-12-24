@@ -5,6 +5,7 @@
 // New versions of TOMLIN OS itself arrive as a System update, signed by TOMLIN OS and fetched by this TOMLIN OS's own server
 // (server/lib/updater.php); only the owner installs one. Opened with "updates" it starts there.
 import { askIdentity } from '../auth/identity.ts';
+import { errorWords } from '../shell/dialogs.ts';
 import { h, on } from '../core/dom.ts';
 import { infoTip } from '../shell/infotip.ts';
 import { formatSize } from '../core/format.ts';
@@ -95,7 +96,7 @@ export const appManagerApp: AppDef = {
         storeNote = store.error ?? '';
       } catch (error) {
         if ((error as Error).name === 'AbortError') return;
-        storeNote = error instanceof Error ? error.message : 'The app store could not be read.';
+        storeNote = errorWords(error, 'The app store could not be read.');
       }
       if (!signal.aborted) paint();
     }
@@ -206,7 +207,7 @@ export const appManagerApp: AppDef = {
       try {
         c = await api.call<Check>('check', { signal });
       } catch (error) {
-        status.textContent = error instanceof Error ? error.message : 'The update check failed.';
+        status.textContent = errorWords(error, 'The update check failed.');
         panel.append(again);
         return;
       }
@@ -256,7 +257,7 @@ export const appManagerApp: AppDef = {
         note.textContent = `TOMLIN OS ${r.version} is installed. Restarting the desktop to use it...`;
         setTimeout(() => location.reload(), 1500);
       } catch (error) {
-        note.textContent = error instanceof Error ? error.message : 'It did not work. Nothing was changed.';
+        note.textContent = errorWords(error, 'It did not work. Nothing was changed.');
         button.disabled = false;
       }
     }

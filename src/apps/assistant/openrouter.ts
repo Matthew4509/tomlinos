@@ -2,6 +2,7 @@
 // As with Claude, the key goes to the server once and never comes back (only its last four characters), and the server
 // keeps the monthly limit and the cost log. The chat itself uses the same streamed answers as Claude (askClaude).
 import { infoTip } from '../../shell/infotip.ts';
+import { errorWords } from '../../shell/dialogs.ts';
 import { h, on } from '../../core/dom.ts';
 import type { ServiceApi } from '../../net/service.ts';
 import type { DialogLayer } from '../../shell/dialogs.ts';
@@ -108,7 +109,7 @@ export function openRouterSection(api: ServiceApi | null, dialogs: DialogLayer, 
       current = await api.call<OpenRouterSettings>('settings');
       paint();
     } catch (error) {
-      tile.show(null, error instanceof Error ? error.message : 'The OpenRouter settings could not be read.');
+      tile.show(null, errorWords(error, 'The OpenRouter settings could not be read.'));
     }
   }
 
@@ -127,7 +128,7 @@ export function openRouterSection(api: ServiceApi | null, dialogs: DialogLayer, 
       await refresh();
       return true;
     } catch (error) {
-      formMsg.textContent = error instanceof Error ? error.message : 'It could not be saved.';
+      formMsg.textContent = errorWords(error, 'It could not be saved.');
       paintTile();
       return false;
     }
@@ -141,7 +142,7 @@ export function openRouterSection(api: ServiceApi | null, dialogs: DialogLayer, 
       models = (await api.call<{ models: OpenRouterModel[] }>('models')).models;
       formMsg.textContent = '';
     } catch (error) {
-      formMsg.textContent = error instanceof Error ? error.message : 'The list of models could not be read.';
+      formMsg.textContent = errorWords(error, 'The list of models could not be read.');
     }
     fillSelect();
   }
@@ -204,7 +205,7 @@ export function openRouterSection(api: ServiceApi | null, dialogs: DialogLayer, 
         await refresh();
         formMsg.textContent = 'Your key was removed from this TOMLIN OS.';
       } catch (error) {
-        formMsg.textContent = error instanceof Error ? error.message : 'It could not be removed.';
+        formMsg.textContent = errorWords(error, 'It could not be removed.');
       }
     }, signal);
     on(logBtn, 'click', () => showCostLog(dialogs, api, 'OpenRouter cost log'), signal);

@@ -24,7 +24,7 @@ import { APPS } from './catalog.ts';
 import { createDocWindow, type DocWindow } from '../shell/docwindow.ts';
 import { classicBar } from '../shell/menubar.ts';
 import { helpMenu } from './classic-menus.ts';
-import { describeError } from '../shell/dialogs.ts';
+import { describeError, errorWords } from '../shell/dialogs.ts';
 
 /** The bytes do not read as text. */
 class NotText extends Error {}
@@ -906,7 +906,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       ].filter(Boolean).join(' ');
     } catch (error) {
       if (ctl.signal.aborted || error instanceof SupersededError) return;
-      fNote.textContent = error instanceof Error ? error.message : 'The search stopped.';
+      fNote.textContent = errorWords(error, 'The search stopped.');
     } finally {
       fGo.disabled = false;
     }

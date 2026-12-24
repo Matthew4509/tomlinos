@@ -2,6 +2,7 @@
 // not poll twice. It keeps this person's key pair, the General key, each conversation's messages (opened), and asks
 // the server what is new every few seconds while something is showing chat and the screen is not locked.
 import { AuthFailure } from '../../auth/api.ts';
+import { errorWords } from '../../shell/dialogs.ts';
 import { Bus } from '../../core/bus.ts';
 import { ServiceApi } from '../../net/service.ts';
 import type { Shell } from '../../shell/types.ts';
@@ -230,7 +231,7 @@ export class ChatSession {
     } catch (error) {
       // Signed out or locked: the desktop's own screens say so; chat just waits.
       if (error instanceof AuthFailure && (error.status === 401 || error.status === 423)) return;
-      if (!this.problem) this.problem = error instanceof Error ? error.message : 'Chat could not reach the server.';
+      if (!this.problem) this.problem = errorWords(error, 'Chat could not reach the server.');
     }
     this.changed.emit();
   }

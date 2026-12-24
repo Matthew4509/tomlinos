@@ -7,6 +7,7 @@
 //   Claude: the person's own Anthropic key, model and monthly limit (claude.ts).
 //   OpenRouter: the person's own OpenRouter key, for hundreds of models from many makers (openrouter.ts).
 import { askIdentity } from '../../auth/identity.ts';
+import { errorWords } from '../../shell/dialogs.ts';
 import { h, on } from '../../core/dom.ts';
 import { formatSize } from '../../core/format.ts';
 import { ServiceApi } from '../../net/service.ts';
@@ -85,7 +86,7 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
           await removeModel(modelsApi, r.id, who);
           saveText.textContent = `${r.name} was removed from this TOMLIN OS.`;
         } catch (error) {
-          saveText.textContent = error instanceof Error ? error.message : 'It could not be removed.';
+          saveText.textContent = errorWords(error, 'It could not be removed.');
         }
         await fill();
       }, signal);
@@ -141,7 +142,7 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
       }, () => savingId !== m.id || signal.aborted, who);
       saveText.textContent = done ? `${m.name} is saved on this TOMLIN OS. Browsers now get it from here.` : 'Saving paused. "Carry on saving" picks it up where it stopped.';
     } catch (error) {
-      saveText.textContent = error instanceof Error ? error.message : 'The save stopped.';
+      saveText.textContent = errorWords(error, 'The save stopped.');
     } finally {
       savingId = null;
       saveBar.hidden = true;
@@ -161,7 +162,7 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
       await removeModel(modelsApi, m.id, who);
       saveText.textContent = `${m.name} was removed from this TOMLIN OS.`;
     } catch (error) {
-      saveText.textContent = error instanceof Error ? error.message : 'It could not be removed.';
+      saveText.textContent = errorWords(error, 'It could not be removed.');
     }
     await fill();
   }, signal);
@@ -197,7 +198,7 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
       await fill();
       deviceLine.textContent = (await checkDevice()).advice;
     } catch (error) {
-      deviceLine.textContent = `The models could not be listed: ${error instanceof Error ? error.message : 'unknown error'}.`;
+      deviceLine.textContent = `The models could not be listed: ${errorWords(error, 'unknown error')}.`;
     }
     void cloud.refresh();
     void router.refresh();

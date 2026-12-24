@@ -5,6 +5,7 @@
 // Agents (chat/agentpane.ts) is the third tab: an AI to talk to, the built-in one or Claude with the person's own key,
 // its threads kept in Documents › AI chats. (Only a conversation with Claude leaves the TOMLIN OS: it goes to Anthropic.)
 import { h, on } from '../core/dom.ts';
+import { errorWords } from '../shell/dialogs.ts';
 import { icon } from '../shell/icons.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
@@ -131,7 +132,7 @@ export const chatApp: AppDef = {
         const n = await chat.remove(conv(), what);
         if (!('id' in what)) shell.toast(n ? `Deleted ${n} message${n === 1 ? '' : 's'}.` : 'There was nothing to delete.');
       } catch (error) {
-        await shell.dialogs.alert('Not deleted', error instanceof Error ? error.message : 'Chat could not delete that. Try again.');
+        await shell.dialogs.alert('Not deleted', errorWords(error, 'Chat could not delete that. Try again.'));
       }
     }
 
@@ -322,7 +323,7 @@ export const chatApp: AppDef = {
       try {
         await composer.submit(c, text => chat.send(c, text), conv);
       } catch (error) {
-        await shell.dialogs.alert('Not sent', error instanceof Error ? error.message : 'Chat could not send that. Try again.');
+        await shell.dialogs.alert('Not sent', errorWords(error, 'Chat could not send that. Try again.'));
       } finally {
         render();
         box.focus();

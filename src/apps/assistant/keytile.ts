@@ -1,6 +1,7 @@
 // The parts the "your own key" AIs share in Settings › AI (claude.ts, openrouter.ts): a tile that says whether the key
 // is set and opens that AI's settings in a pop-up, and the cost log in its own pop-up.
 import { h, svg } from '../../core/dom.ts';
+import { errorWords } from '../../shell/dialogs.ts';
 import type { ServiceApi } from '../../net/service.ts';
 import type { DialogLayer } from '../../shell/dialogs.ts';
 import { money } from './claude.ts';
@@ -96,7 +97,7 @@ export function showCostLog(dialogs: DialogLayer, api: ServiceApi, title: string
         h('td', {}, row.out.toLocaleString()), h('td', {}, money(row.cost)), h('td', {}, row.note))));
       if (!r.rows.length) logBody.append(h('tr', {}, h('td', { colspan: '6' }, 'Nothing yet this month.')));
     } catch (error) {
-      logHead.textContent = error instanceof Error ? error.message : 'The cost log could not be read.';
+      logHead.textContent = errorWords(error, 'The cost log could not be read.');
     }
   })();
 }

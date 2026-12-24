@@ -4,6 +4,7 @@
 // reads without colour too. The game is saved in your files after every turn (/System/planetziods.json).
 // Two rule sets: Classic, and Trade & Trust (resources, trade routes, trust, alliances; see planetziods/engine.ts).
 import { h, on } from '../core/dom.ts';
+import { errorWords } from '../shell/dialogs.ts';
 import { plural } from '../core/format.ts';
 import { serialQueue } from '../core/serial.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
@@ -44,7 +45,7 @@ interface Store {
   saving: ReturnType<typeof serialQueue>;
 }
 
-const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const reason = (error: unknown) => errorWords(error, String(error));
 
 /** A controller that ends when `parent` does (or sooner, when aborted itself). */
 function chained(parent: AbortSignal): AbortController {
@@ -204,7 +205,7 @@ function showSetup(app: AppHandle, store: Store, saved: Game | null, note = ''):
       });
       void play(app, store, g);
     } catch (error) {
-      problem.textContent = error instanceof Error ? error.message : 'The game could not start.';
+      problem.textContent = errorWords(error, 'The game could not start.');
     }
   }, signal);
   if (cont && saved) on(cont, 'click', () => void play(app, store, saved), signal);

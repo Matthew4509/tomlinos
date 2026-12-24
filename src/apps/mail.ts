@@ -8,6 +8,7 @@
 // to write to them) and what you sent last. It is your real mailbox: nothing of a help desk's make-believe comes across
 // (no invented priorities, nothing answers on your behalf).
 import { AuthFailure } from '../auth/api.ts';
+import { errorWords } from '../shell/dialogs.ts';
 import { h, on } from '../core/dom.ts';
 import { infoTip } from '../shell/infotip.ts';
 import { formatSize, plural } from '../core/format.ts';
@@ -191,7 +192,7 @@ function setup(app: AppHandle, existing: MailAccount | null): void {
         await run(app, acct);
       }
     } catch (error) {
-      result.textContent = error instanceof Error ? error.message : 'The test did not finish.';
+      result.textContent = errorWords(error, 'The test did not finish.');
     } finally {
       testBtn.disabled = false;
     }
@@ -256,7 +257,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
 
   const fail = async (error: unknown, what: string) => {
     if (error instanceof AuthFailure && (error.signedOut || error.locked)) return void shell.account?.signOut(error.message);
-    const text = error instanceof Error ? error.message : 'Something went wrong.';
+    const text = errorWords(error, 'Something went wrong.');
     status.textContent = `${what}: ${text}`;
     if (error instanceof AuthFailure && /refused the name or password/.test(text)) {
       if (await shell.dialogs.confirm({ title: 'Mailbox password', text: `${text}\n\nOpen the mail settings to fix it?`, ok: 'Mail settings' })) setup(app, acct);

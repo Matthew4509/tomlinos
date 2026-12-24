@@ -1,6 +1,7 @@
 // Mail's compose window: To, Cc, Bcc, subject, text, and files attached from your desktop. Sending waits for the
 // sending server to accept the message before it says "Sent" (a message only handed over is not sent).
 import { h, on } from '../../core/dom.ts';
+import { errorWords } from '../../shell/dialogs.ts';
 import { formatSize, plural } from '../../core/format.ts';
 import { baseName } from '../../fs/names.ts';
 import { pickFile } from '../../shell/filepicker.ts';
@@ -223,7 +224,7 @@ export const composeApp: AppDef = {
         status.textContent = `Saved in Drafts at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`;
         savedNote = !changed();
       } catch (error) {
-        status.textContent = `Not saved: ${error instanceof Error ? error.message : 'something went wrong.'}`;
+        status.textContent = `Not saved: ${errorWords(error, 'something went wrong.')}`;
       } finally {
         sending = false;
         draftBtn.disabled = false;
@@ -264,7 +265,7 @@ export const composeApp: AppDef = {
         // The answer was lost on the way back (or the server could not tell): it may have gone. Send again unchanged is
         // safe, as the same id is answered with what the first send got and never sent twice; changed, it goes anew.
         const maybe = error instanceof AuthFailure && (error.status === 0 || error.data.maybeSent === true);
-        const words = error instanceof Error ? error.message : 'something went wrong.';
+        const words = errorWords(error, 'something went wrong.');
         status.textContent = maybe
           ? `It may have been sent: ${words} Check Sent before sending again. Your message is still here.`
           : `Not sent: ${words} Your message is still here.`;

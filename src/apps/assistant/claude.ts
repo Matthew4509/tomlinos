@@ -2,6 +2,7 @@
 // server once and never comes back: the page only ever learns its last four characters. The server keeps the monthly
 // limit and the cost log; this file shows them, and sends a conversation and reads the answer as it arrives.
 import { infoTip } from '../../shell/infotip.ts';
+import { errorWords } from '../../shell/dialogs.ts';
 import { h, on } from '../../core/dom.ts';
 import type { ServiceApi } from '../../net/service.ts';
 import type { DialogLayer } from '../../shell/dialogs.ts';
@@ -158,7 +159,7 @@ export function claudeSection(api: ServiceApi | null, dialogs: DialogLayer, sign
       current = await api.call<ClaudeSettings>('settings');
       paint();
     } catch (error) {
-      tile.show(null, error instanceof Error ? error.message : 'The Claude settings could not be read.');
+      tile.show(null, errorWords(error, 'The Claude settings could not be read.'));
     }
   }
 
@@ -176,7 +177,7 @@ export function claudeSection(api: ServiceApi | null, dialogs: DialogLayer, sign
       await refresh();
       return true;
     } catch (error) {
-      formMsg.textContent = error instanceof Error ? error.message : 'It could not be saved.';
+      formMsg.textContent = errorWords(error, 'It could not be saved.');
       paintTile();
       return false;
     }
@@ -224,7 +225,7 @@ export function claudeSection(api: ServiceApi | null, dialogs: DialogLayer, sign
         await refresh();
         formMsg.textContent = 'Your key was removed from this TOMLIN OS.';
       } catch (error) {
-        formMsg.textContent = error instanceof Error ? error.message : 'It could not be removed.';
+        formMsg.textContent = errorWords(error, 'It could not be removed.');
       }
     }, signal);
     on(logBtn, 'click', () => showCostLog(dialogs, api, 'Claude cost log'), signal);

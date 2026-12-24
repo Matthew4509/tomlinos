@@ -4,6 +4,7 @@
 // (and the two-step code when that is on), so an unlocked desktop left alone cannot be taken over. The recovery key and
 // encryption are made in the browser (src/auth/files.ts); the server only ever sees wraps and proofs.
 import { h, on, svg } from '../core/dom.ts';
+import { errorWords } from '../shell/dialogs.ts';
 import { qrMatrix, qrSvgPath } from '../core/qr.ts';
 import { AuthFailure, type PublicUser } from '../auth/api.ts';
 import { passwordField } from '../auth/gate.ts';
@@ -175,7 +176,7 @@ class AccountView {
             void this.account?.signOut(error.message);
             return;
           }
-          problem.textContent = error instanceof Error ? error.message : String(error);
+          problem.textContent = errorWords(error, String(error));
         })
         .finally(() => (go.disabled = false));
     }, this.app.signal);
@@ -479,7 +480,7 @@ class AccountView {
           return fill();
         })));
       } catch (error) {
-        list.replaceChildren(h('p', { class: 'dialog-problem' }, error instanceof Error ? error.message : String(error)));
+        list.replaceChildren(h('p', { class: 'dialog-problem' }, errorWords(error, String(error))));
       }
     };
     void fill();
@@ -491,7 +492,7 @@ class AccountView {
     const box = this.tipSection('Sign-in history', 'The last 50 sign-ins and account changes.', h('p', { class: 'hint' }, 'Anything you do not recognise: change your password and sign out the other devices.'), list);
     this.account!.api.history().then(({ history }) => {
       list.replaceChildren(...(history.length ? history.map(e => h('div', { class: 'acct-row' }, h('div', {}, h('div', {}, (e.times ?? 1) > 1 ? `${e.event} (${e.times} times; the latest below)` : e.event), h('div', { class: 'hint' }, `${when(e.at)} · ${deviceName(e.agent)} · ${e.ip || 'unknown address'}`)))) : [h('p', { class: 'hint' }, 'Nothing yet.')]));
-    }, error => list.replaceChildren(h('p', { class: 'dialog-problem' }, error instanceof Error ? error.message : String(error))));
+    }, error => list.replaceChildren(h('p', { class: 'dialog-problem' }, errorWords(error, String(error)))));
     return box;
   }
 
@@ -538,7 +539,7 @@ class AccountView {
         return row;
       }));
     };
-    void fill().catch(error => list.replaceChildren(h('p', { class: 'dialog-problem' }, error instanceof Error ? error.message : String(error))));
+    void fill().catch(error => list.replaceChildren(h('p', { class: 'dialog-problem' }, errorWords(error, String(error)))));
     box.append(this.button('Add a person...', () => {
       const display = h('input', { type: 'text', class: 'field', maxlength: 60 });
       const name = h('input', { type: 'text', class: 'field', maxlength: 32, autocapitalize: 'off', spellcheck: 'false' });

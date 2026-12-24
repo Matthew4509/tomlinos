@@ -109,3 +109,20 @@ test('T-shell-22: what the search reads inside and how the picker words a type c
   assert.equal(typeLabel('docx'), 'Word document (*.docx)');
   assert.equal(typeLabel('ics'), 'Calendar (*.ics)');
 });
+
+test('T-cross-app-3: errorWords shows words thrown for people, and the general words for a fault in the code', async () => {
+  const { errorWords } = await import('../src/shell/dialogs.ts');
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    assert.equal(errorWords(new Error('The browser could not read this picture.'), 'x'), 'The browser could not read this picture.');
+    assert.equal(errorWords('not an error', 'It could not be saved.'), 'It could not be saved.');
+    for (const fault of [new TypeError("Cannot read properties of undefined (reading 'x')"), new RangeError('Invalid array length'), new SyntaxError('Unexpected token < in JSON')]) {
+      const words = errorWords(fault, 'x');
+      assert.match(words, /^Something unexpected went wrong inside the desktop\./);
+      assert.doesNotMatch(words, /undefined|Invalid array|JSON/);
+    }
+  } finally {
+    console.error = quiet;
+  }
+});
