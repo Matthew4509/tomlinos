@@ -597,15 +597,26 @@ export const panelApp: AppDef = {
       }
     }, signal);
 
-    // The clock, the "Open for" line and the calendar strip move on the minute.
-    const tick = setInterval(() => {
+    // The clock, the "Open for" line and the calendar strip move on the minute. While the page is hidden they rest,
+    // and are brought up to date as soon as it shows again.
+    let tick: ReturnType<typeof setTimeout> | undefined;
+    const nextMinute = () => {
+      clearTimeout(tick);
+      tick = setTimeout(step, 60_000 - (Date.now() % 60_000) + 20);
+    };
+    const step = () => {
+      clearTimeout(tick);
+      if (signal.aborted || document.hidden) return;
       const [t, z] = clockParts(new Date());
       clockTime.textContent = t;
       clockZone.textContent = z;
       upValue.textContent = since(Date.now() - opened);
       renderToday();
-    }, 15000);
-    signal.addEventListener('abort', () => clearInterval(tick), { once: true });
+      nextMinute();
+    };
+    nextMinute();
+    on(document, 'visibilitychange', () => { if (!document.hidden) step(); }, signal);
+    signal.addEventListener('abort', () => clearTimeout(tick), { once: true });
 
     try {
       const v = await readLocalJson<{ version?: string }>('version.json');

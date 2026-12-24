@@ -53,6 +53,8 @@ class AccountView {
   constructor(app: AppHandle, page: AccountPage) {
     this.app = app;
     this.page = page;
+    // Once for the window's life, not once a drawing: the last drawing's listeners end with the window.
+    app.signal.addEventListener('abort', () => this.drawn?.abort(), { once: true });
   }
 
   /** Opens the form that turns encryption on, when the files are not encrypted and it is not open already. */
@@ -74,7 +76,6 @@ class AccountView {
   draw(): void {
     this.drawn?.abort();
     this.drawn = new AbortController();
-    this.app.signal.addEventListener('abort', () => this.drawn?.abort(), { once: true });
     const root = this.app.root;
     root.replaceChildren();
     const account = this.account;

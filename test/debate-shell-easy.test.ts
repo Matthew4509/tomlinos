@@ -1,5 +1,6 @@
-// Small desktop faults found in the code review (T-shell-3, 5 and 11): Show desktop twice, Left arrow out of a
-// submenu, and the file picker's thumbnails. The windows and menus are built on a stand-in page (test/dom-stand-in.ts).
+// Small desktop faults found in the code review (T-shell-3, 5, 6 and 11, T-system-apps-2 and 6): Show desktop twice,
+// Left arrow out of a submenu, a submenu flipped to the left, the file picker's thumbnails, Account's listeners and the
+// Panel's clock. The windows and menus are built on a stand-in page (test/dom-stand-in.ts).
 // Run: node --test test/debate-shell-easy.test.ts
 import { standInDocument } from './dom-stand-in.ts';
 import { test } from 'node:test';
@@ -124,4 +125,23 @@ test('T-shell-11 (holds): an ordinary picture still gets its thumbnail', () => {
   const thumb = thumbOf(pngHeader(640, 480), 'image/png');
   assert.ok('url' in thumb && thumb.url.startsWith('blob:'));
   URL.revokeObjectURL((thumb as { url: string }).url);
+});
+
+// ---- T-system-apps-2 and 6: Account's redraws and the Panel's clock --------------------------------------------------
+const { readFileSync } = await import('node:fs');
+const source = (name: string) => readFileSync(new URL(`../src/apps/${name}`, import.meta.url), 'utf8');
+
+test('T-system-apps-2: Account ties its drawings to the window once, not once for every redraw', () => {
+  const src = source('account.ts');
+  const draw = src.slice(src.indexOf('  draw(): void {'), src.indexOf('const root = this.app.root;', src.indexOf('  draw(): void {')));
+  assert.doesNotMatch(draw, /addEventListener\('abort'/, 'each redraw added another listener to the window\'s signal');
+  assert.match(src.slice(src.indexOf('constructor(app: AppHandle'), src.indexOf('startEncrypting(): void')), /app\.signal\.addEventListener\('abort', \(\) => this\.drawn\?\.abort\(\), \{ once: true \}\)/);
+});
+
+test('T-system-apps-6: the Panel\'s clock moves on the minute and rests while the page is hidden', () => {
+  const src = source('panel.ts');
+  assert.doesNotMatch(src, /setInterval\(/, 'no tick every 15 seconds for ever');
+  assert.match(src, /60_000 - \(Date\.now\(\) % 60_000\)/, 'the next tick is at the next minute');
+  assert.match(src, /document\.hidden\) return;/);
+  assert.match(src, /'visibilitychange', \(\) => \{ if \(!document\.hidden\) step\(\); \}/);
 });
