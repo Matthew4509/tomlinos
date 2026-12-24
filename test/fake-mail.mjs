@@ -50,10 +50,15 @@ function uidSet(text, box) {
   return out;
 }
 
-/** `caps`: what the IMAP server says it can do (a test leaves out MOVE and UIDPLUS to try the older way). */
-export async function startFakeMail({ imap = 3143, smtp = 3587, caps = 'MOVE UIDPLUS' } = {}) {
+/**
+ * `caps`: what the IMAP server says it can do (a test leaves out MOVE and UIDPLUS to try the older way); with UIDPLUS an
+ * APPEND is answered with the number it gave (APPENDUID). `searchHeader: false` makes UID SEARCH ignore HEADER, as a
+ * careless server might. `hooks.afterAppend(folder, box)` runs after each APPEND (another mail program adding meanwhile).
+ */
+export async function startFakeMail({ imap = 3143, smtp = 3587, caps = 'MOVE UIDPLUS', searchHeader = true } = {}) {
   const boxes = seed();
   const delivered = [];
+  const hooks = { afterAppend: null };
 
   const imapServer = createServer(sock => {
     let buf = Buffer.alloc(0);
@@ -97,8 +102,10 @@ export async function startFakeMail({ imap = 3143, smtp = 3587, caps = 'MOVE UID
       if (m) {
         const b = boxes[m[1]];
         if (!b) return send(`${tag} NO [TRYCREATE] no such folder\r\n`);
-        b.msgs.push({ uid: b.next++, raw: lit[0] ?? '', flags: new Set(m[2].split(' ').filter(Boolean)), date: new Date() });
-        return send(`${tag} OK appended\r\n`);
+        const uid = b.next++;
+        b.msgs.push({ uid, raw: lit[0] ?? '', flags: new Set(m[2].split(' ').filter(Boolean)), date: new Date() });
+        hooks.afterAppend?.(m[1], b);
+        return send(/\bUIDPLUS\b/i.test(caps) ? `${tag} OK [APPENDUID ${b.validity} ${uid}] appended\r\n` : `${tag} OK appended\r\n`);
       }
       if (!selected) return send(`${tag} BAD select a folder first\r\n`);
       m = /^UID SEARCH (.*)$/i.exec(cmd);
@@ -106,6 +113,11 @@ export async function startFakeMail({ imap = 3143, smtp = 3587, caps = 'MOVE UID
         let hits = selected.msgs;
         const text = /TEXT "((?:[^"\\]|\\.)*)"/i.exec(m[1])?.[1] ?? (lit[0] ?? null);
         if (text !== null && /TEXT/i.test(m[1])) hits = hits.filter(x => x.raw.toLowerCase().includes(text.toLowerCase()));
+        const hd = /HEADER (\S+) "((?:[^"\\]|\\.)*)"/i.exec(m[1]);
+        if (hd && searchHeader) {
+          const want = hd[2].replace(/\\(.)/g, '$1').toLowerCase();
+          hits = hits.filter(x => x.raw.split(/\r\n\r\n/)[0].split('\r\n').some(l => l.toLowerCase().startsWith(hd[1].toLowerCase() + ':') && l.slice(hd[1].length + 1).toLowerCase().includes(want)));
+        }
         if (/\bUNDELETED\b/i.test(m[1])) hits = hits.filter(x => !x.flags.has('\\Deleted'));
         else if (/\bDELETED\b/i.test(m[1])) hits = hits.filter(x => x.flags.has('\\Deleted'));
         return send(`* SEARCH ${hits.map(x => x.uid).join(' ')}\r\n${tag} OK done\r\n`);
@@ -247,6 +259,7 @@ export async function startFakeMail({ imap = 3143, smtp = 3587, caps = 'MOVE UID
   return {
     boxes,
     delivered,
+    hooks,
     close: () => Promise.all([new Promise(r => imapServer.close(r)), new Promise(r => smtpServer.close(r))]),
   };
 }

@@ -23,6 +23,18 @@ require __DIR__ . '/../lib/mailnet.php';
 const MAIL_SEND_PENDING = 1200;
 
 api_headers();
+// Anything not answered on its way is answered in words (as the other request scripts do), never an empty 500.
+set_exception_handler(static function (Throwable $error): void {
+    error_log('mail.php: ' . $error->getMessage());
+    if (headers_sent()) {
+        return;
+    }
+    if ($error instanceof AuthFileUnreadable) {
+        header('Retry-After: 5');
+        api_fail(503, 'The server could not read its files just now. Try again in a moment.');
+    }
+    api_fail(500, 'Mail could not finish (the reason is in the server error log). Try again.');
+});
 api_guard();
 
 $config = api_config();
@@ -302,11 +314,15 @@ function mail_draft(array $body, callable $open): never
     [$message] = mail_compose($body, true);
     $old = (int) ($body['replace'] ?? 0);
     $imap = $open();
-    $imap->append($folder, $message, '\\Seen \\Draft');
-    $imap->select($folder);
+    $given = $imap->append($folder, $message, '\\Seen \\Draft');
+    [, $validity] = $imap->select($folder);
     $uids = $imap->uids();
-    $new = $uids ? (int) max($uids) : 0;
-    if ($old > 0 && $old !== $new && in_array($old, $uids, true)) {
+    // The new copy's number: the one the server gave it (APPENDUID), or else the message here carrying its own
+    // Message-ID. Never simply the highest number: another mail program may have added to Drafts meanwhile, and that
+    // message would be deleted for good at the next save. A copy that cannot be found is answered as 0, and then the
+    // old copy is kept (a duplicate, not a loss).
+    $new = $given !== null && $given[0] === $validity && in_array($given[1], $uids, true) ? $given[1] : mail_find_own($imap, $message, $uids);
+    if ($old > 0 && $new > 0 && $old !== $new && in_array($old, $uids, true)) {
         try {
             $imap->destroy([$old]);
         } catch (MailError) {
@@ -314,6 +330,33 @@ function mail_draft(array $body, callable $open): never
         }
     }
     api_json(['saved' => true, 'uid' => $new]);
+}
+
+/**
+ * The number of $message in the folder open now, found by its own Message-ID (for servers that do not say what number
+ * they gave it). The search narrows it down; the header itself is then read back, so a server that answers the search
+ * loosely still cannot make another message count as this one. 0 when it cannot be proved.
+ */
+function mail_find_own(Imap $imap, string $message, array $uids): int
+{
+    $head = explode("\r\n\r\n", $message, 2)[0];
+    if (!preg_match('/^Message-ID:[ \t]*(<[^<>\s]{1,250}>)\s*$/mi', $head, $m)) {
+        return 0;
+    }
+    $id = $m[1];
+    try {
+        $hits = array_values(array_intersect($imap->uids('HEADER Message-ID ' . Imap::q($id)), $uids));
+        $found = 0;
+        foreach ($imap->summaries(array_slice($hits, -20)) as $row) {
+            if (preg_match('/^Message-ID:[ \t]*(\S+)/mi', (string) $row['head'], $h) && $h[1] === $id) {
+                $found = max($found, (int) $row['uid']);
+            }
+        }
+
+        return $found;
+    } catch (MailError) {
+        return 0;
+    }
 }
 
 
@@ -334,6 +377,16 @@ function mail_sent_ids(string $root, string $uid, callable $fn): mixed
         }
         $path = $dir . '/' . $uid . '-sent-ids.json';
         $all = auth_read_mendable($path, []);
+        $all = is_array($all) ? $all : [];
+        // Answers noted on their own because this file could not be written just then (see mail_send): taken in here,
+        // and their files removed once this file holds them.
+        $once = glob($dir . '/' . $uid . '-sent-once-*.json') ?: [];
+        foreach ($once as $file) {
+            $e = is_file($file) ? json_decode((string) @file_get_contents($file), true) : null;
+            if (is_array($e) && is_int($e['t'] ?? null) && is_array($e['r'] ?? null)) {
+                $all[substr(basename($file, '.json'), strlen($uid . '-sent-once-'))] = $e;
+            }
+        }
         $now = time();
         $ids = [];
         foreach (is_array($all) ? $all : [] as $id => $e) {
@@ -345,9 +398,18 @@ function mail_sent_ids(string $root, string $uid, callable $fn): mixed
         }
         $out = $fn($ids);
         auth_write_json($path, $ids ?: new stdClass());
+        foreach ($once as $file) {
+            @unlink($file);
+        }
 
         return $out;
     });
+}
+
+/** Where one send's answer is noted on its own when the send-ids file cannot be written just then. */
+function mail_sent_once_path(string $root, string $uid, string $sendId): string
+{
+    return auth_dir($root) . '/mail/' . $uid . '-sent-once-' . $sendId . '.json';
 }
 
 function mail_send(string $root, string $uid, array $acct, array $body, callable $open): never
@@ -360,26 +422,51 @@ function mail_send(string $root, string $uid, array $acct, array $body, callable
     if ($sendId !== '' && !preg_match('/^[A-Za-z0-9-]{8,64}$/D', $sendId)) {
         api_fail(400, 'The desktop sent a request the server could not read. Reload the page and try again.');
     }
-    $mark = static function (?array $result, bool $forget = false) use ($root, $uid, $sendId): mixed {
-        return $sendId === '' ? null : mail_sent_ids($root, $uid, static function (array &$ids) use ($sendId, $result, $forget): mixed {
-            if ($forget) {
-                unset($ids[$sendId]);
-            } else {
-                $ids[$sendId] = ['t' => time(), 'r' => $result];
-            }
+    // Notes this send's answer under its id (null with $forget: takes the id back, so a new try may send). The file may
+    // be held for a moment by another program (a virus scanner, a sync client), so it is tried for about two seconds.
+    // True when noted.
+    $mark = static function (?array $result, bool $forget = false) use ($root, $uid, $sendId): bool {
+        if ($sendId === '') {
+            return true;
+        }
+        for ($try = 1; ; $try++) {
+            try {
+                mail_sent_ids($root, $uid, static function (array &$ids) use ($sendId, $result, $forget): mixed {
+                    if ($forget) {
+                        unset($ids[$sendId]);
+                    } else {
+                        $ids[$sendId] = ['t' => time(), 'r' => $result];
+                    }
 
-            return null;
-        });
+                    return null;
+                });
+
+                return true;
+            } catch (Throwable $e) {
+                if ($try >= 6) {
+                    error_log('mail.php: the send ids could not be noted: ' . $e->getMessage());
+
+                    return false;
+                }
+                usleep(400000);
+            }
+        }
     };
     if ($sendId !== '') {
-        $earlier = mail_sent_ids($root, $uid, static function (array &$ids) use ($sendId): mixed {
-            if (isset($ids[$sendId])) {
-                return $ids[$sendId]['r'] ?? 'pending';
-            }
-            $ids[$sendId] = ['t' => time(), 'r' => null];
+        try {
+            $earlier = mail_sent_ids($root, $uid, static function (array &$ids) use ($sendId): mixed {
+                if (isset($ids[$sendId])) {
+                    return $ids[$sendId]['r'] ?? 'pending';
+                }
+                $ids[$sendId] = ['t' => time(), 'r' => null];
 
-            return null;
-        });
+                return null;
+            });
+        } catch (AuthFileUnreadable $busy) {
+            error_log('mail.php: ' . $busy->getMessage());
+            header('Retry-After: 5');
+            api_fail(503, 'The server could not read its files just now, so the message was not sent. Try again in a moment.');
+        }
         if (is_array($earlier)) {
             api_json([...$earlier, 'again' => true]);
         }
@@ -389,7 +476,7 @@ function mail_send(string $root, string $uid, array $acct, array $body, callable
     }
     $wait = rate_take($root, $uid, 'mail-send', 100, 86400);
     if ($wait > 0) {
-        $mark(null, true);
+        $mark(null, true); // when it cannot be taken back, Send again says "may have been sent" for a while
         api_fail(429, 'That is 100 messages sent today, the most each person can send from this desktop. Try again tomorrow.', ['wait' => $wait]);
     }
     $failed = null;
@@ -408,18 +495,39 @@ function mail_send(string $root, string $uid, array $acct, array $body, callable
         $mark(null, true);
         api_fail(502, $failed->getMessage(), $failed->getCode() === MAIL_MAYBE_SENT ? ['maybeSent' => true] : []);
     }
+    // Sent: from here on the answer says so, whatever the bookkeeping below does.
     $result = ['sent' => true, 'recipients' => count($all), 'copy' => 'skipped'];
-    $mark($result);
+    // The send-ids file still held: the answer is noted in a file of its own, which the next check reads.
+    $once = static function (array $result) use ($root, $uid, $sendId): bool {
+        try {
+            json_write_atomic(mail_sent_once_path($root, $uid, $sendId), ['t' => time(), 'r' => $result]);
+
+            return true;
+        } catch (Throwable $e) {
+            error_log('mail.php: the send could not be noted on its own either: ' . $e->getMessage());
+
+            return false;
+        }
+    };
+    $noted = $mark($result) ? 'ids' : ($once($result) ? 'once' : '');
     // Sent. Now the copy in Sent: a failure here is reported, but the message has gone.
     $sent = body_str($body, 'sentFolder');
     if ($sent !== '' && empty($body['providerSavesSent'])) {
         try {
             $open()->append($sent, $message);
             $result['copy'] = 'saved';
-        } catch (MailError $e) {
-            $result['copy'] = 'failed: ' . $e->getMessage();
+        } catch (Throwable $e) {
+            $result['copy'] = 'failed: ' . ($e instanceof MailError ? $e->getMessage() : 'the server could not finish it.');
         }
-        $mark($result);
+        if ($noted === 'ids') {
+            $mark($result);
+        } elseif ($noted === 'once') {
+            $once($result);
+        }
+    }
+    if ($noted === '') {
+        // Send again within the next 20 minutes is still refused ("may have been sent"); after that it would go again.
+        $result['note'] = 'The desktop could not note that it was sent, so do not send it again: look in Sent instead.';
     }
     api_json($result);
 }

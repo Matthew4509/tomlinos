@@ -257,7 +257,7 @@ export const composeApp: AppDef = {
         if (res?.sent !== true) throw new Error("the server did not say the message was sent.");
         // Sent: its copy in Drafts has done its job. (If that fails, the draft stays; the message has gone either way.)
         if (draft.draftUid && draftsFolder) await client.remove(draftsFolder, [draft.draftUid], '').catch(() => undefined);
-        shell.toast(`Sent to ${plural(res.recipients, 'address', 'addresses')}.${res.copy.startsWith('failed') ? ' (A copy could not be put in Sent.)' : ''}`);
+        shell.toast(`Sent to ${plural(res.recipients, 'address', 'addresses')}.${res.copy.startsWith('failed') ? ' (A copy could not be put in Sent.)' : ''}${typeof res.note === 'string' && res.note ? ` ${res.note}` : ''}`);
         app.setDirty(false);
         app.close();
       } catch (error) {

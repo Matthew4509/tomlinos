@@ -157,7 +157,7 @@ export class MailClient {
   flag = (folder: string, uids: number[], flag: 'seen' | 'flagged', on: boolean) => this.call('flag', { folder, uids, flag, on });
   move = (folder: string, uids: number[], to: string) => this.call('move', { folder, uids, to });
   remove = (folder: string, uids: number[], trash: string) => this.call<{ forGood: boolean }>('delete', { folder, uids, trash });
-  send = (m: Record<string, unknown>) => this.call<{ sent: boolean; recipients: number; copy: string }>('send', { from: this.acct.email, fromName: this.acct.name, providerSavesSent: this.acct.providerSavesSent, ...m });
+  send = (m: Record<string, unknown>) => this.call<{ sent: boolean; recipients: number; copy: string; note?: string }>('send', { from: this.acct.email, fromName: this.acct.name, providerSavesSent: this.acct.providerSavesSent, ...m });
   /** Keeps a message being written in `folder` (Drafts), in place of the copy numbered `replace`; answers the new copy's number. */
   draft = (m: Record<string, unknown>) => this.call<{ saved: boolean; uid: number }>('draft', { from: this.acct.email, fromName: this.acct.name, ...m });
 }

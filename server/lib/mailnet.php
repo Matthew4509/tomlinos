@@ -207,6 +207,8 @@ final class Imap
     private int $n = 0;
     /** @var string[] */
     public array $caps = [];
+    /** The server's words on the last command's OK line (where it says, for one, the number it gave a message added). */
+    public string $done = '';
 
     public function __construct(string $host, int $port, string $security, string $user, string $password)
     {
@@ -318,6 +320,7 @@ final class Imap
                 if (!preg_match('/^OK\b/i', $rest)) {
                     throw new MailError(trim((string) preg_replace('/^(NO|BAD)\s*(\[[^\]]*\]\s*)?/i', '', $rest)) ?: 'The mail server said no.');
                 }
+                $this->done = $rest;
 
                 return $out;
             }
@@ -556,10 +559,15 @@ final class Imap
         return true;
     }
 
-    /** Adds a message to a folder (a copy of sent mail in Sent). */
-    public function append(string $raw, string $message, string $flags = '\\Seen'): void
+    /**
+     * Adds a message to a folder (a copy of sent mail in Sent, a draft in Drafts). Returns [uidvalidity, number] the
+     * server gave it, when it says so (APPENDUID, from servers with UIDPLUS); null when it does not.
+     */
+    public function append(string $raw, string $message, string $flags = '\\Seen'): ?array
     {
         $this->c->patiently(MAIL_FINAL_WAIT, fn () => $this->cmd('APPEND ' . self::q($raw) . " ($flags) {" . strlen($message) . '}', [$message]));
+
+        return preg_match('/\[APPENDUID (\d+) (\d+)\]/i', $this->done, $m) ? [(int) $m[1], (int) $m[2]] : null;
     }
 
     public function logout(): void
