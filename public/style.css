@@ -1046,7 +1046,9 @@ body.is-dragging .win-body { pointer-events: none; }
 .search-inside { display: flex; align-items: center; gap: 3px; font-size: 12px; white-space: nowrap; }
 .search-results { flex: 1; min-height: 0; overflow: auto; padding: 4px; background: var(--paper); }
 .search-hit { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid transparent; border-radius: 3px; background: none; text-align: left; cursor: pointer; }
-.search-hit:hover, .search-hit:focus-visible { background: var(--sel-soft); border-color: var(--sel); }
+.search-hit:hover { border-color: var(--sel); }
+.search-hit[aria-selected="true"] { background: var(--sel-soft); border-color: var(--sel); }
+.search-hit:focus-visible { outline: 1px dotted var(--ink); outline-offset: -3px; }
 .hit-text { display: flex; flex-direction: column; min-width: 0; }
 .hit-name { font-weight: 700; overflow-wrap: anywhere; }
 .hit-where { font-size: 12px; color: var(--ink-soft); overflow-wrap: anywhere; }

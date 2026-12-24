@@ -5,7 +5,7 @@
 // ticked, inside text files.
 import { css, h, on } from '../core/dom.ts';
 import { formatDate } from '../core/format.ts';
-import { joinPath, nameKey, parentPath, splitPath } from '../fs/names.ts';
+import { joinPath, nameKey, nameProblem, parentPath, splitPath } from '../fs/names.ts';
 import { fileTypeOf } from '../shell/filetypes.ts';
 import { createFolderView } from '../shell/foldview.ts';
 import { icon } from '../shell/icons.ts';
@@ -15,6 +15,7 @@ import { destinationReason } from '../shell/actions.ts';
 import { classicBar } from '../shell/menubar.ts';
 import { APPS } from './catalog.ts';
 import { fromMenuItems, helpMenu } from './classic-menus.ts';
+import { Picks } from './explorer/picks.ts';
 
 export const explorerApp: AppDef = {
   ...APPS.explorer,
@@ -33,7 +34,7 @@ export const explorerApp: AppDef = {
     const inside = h('input', { type: 'checkbox', checked: true });
     const insideLabel = h('label', { class: 'search-inside', title: 'Also look inside text, code and spreadsheet files (up to 1 MB each)' }, inside, 'Inside files');
     const body = h('div', { class: 'explorer-view' });
-    const results = h('div', { class: 'search-results', role: 'list', 'aria-label': 'Search results', hidden: true });
+    const results = h('div', { class: 'search-results', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Search results', hidden: true });
     const statusEl = h('div', { class: 'statusbar', role: 'status' });
     app.root.classList.add('explorer');
     const addressRow = h('div', { class: 'toolbar' }, crumbs, address, search, insideLabel, uploadBtn, downloadBtn);
@@ -50,10 +51,29 @@ export const explorerApp: AppDef = {
       onStatus: text => (statusEl.textContent = text),
     });
 
+    // ---- Search results: rows chosen as in a folder (explorer/picks.ts) ----
+    type Hit = { path: string; name: string; kind: 'file' | 'folder'; folder: string; el: HTMLElement };
+    let hits: Hit[] = [];
+    const picks = new Picks();
+    const searchShown = () => !results.hidden;
+
     // ---- Menu bar and toolbar ----
+    // While search results show, the menus and the toolbar act on the results chosen, never on the folder hidden
+    // behind them; making something new or pasting goes back to the folder first, so the result can be seen.
     const cmd = view.commands;
-    const chosen = () => view.selectedPaths();
+    const chosen = () => (searchShown() ? picks.list().map(i => hits[i].path) : view.selectedPaths());
+    const count = () => (searchShown() ? picks.list().length : cmd.chosen());
     const some = () => chosen().length > 0;
+    const inFolder = (then: () => unknown) => {
+      if (searchShown()) {
+        search.value = '';
+        endSearch();
+      }
+      void then();
+    };
+    const openChosen = () => (searchShown() ? openHits() : cmd.open());
+    const renameChosen = () => (searchShown() ? void renameHit() : cmd.rename());
+    const selectAll = () => (searchShown() ? (picks.all(hits.length), paintPicks()) : cmd.selectAll());
     const atTop = () => splitPath(path).length === 0;
     const properties = () => {
       const one = chosen();
@@ -61,7 +81,12 @@ export const explorerApp: AppDef = {
     };
     const recycle = () => {
       const paths = chosen();
-      if (paths.length) void shell.actions.deleteToBin(paths);
+      if (!paths.length) return;
+      const fromResults = searchShown();
+      // The results are looked for again afterwards: what went to the Recycle Bin is no longer there.
+      void shell.actions.deleteToBin(paths).then(() => {
+        if (fromResults && searchShown()) void runSearch();
+      });
     };
     const download = () => {
       const paths = chosen();
@@ -75,13 +100,13 @@ export const explorerApp: AppDef = {
     const bar = classicBar({
       menus: [
         { label: 'File', items: [
-          { label: 'Open', shortcut: 'Enter', enabled: () => cmd.chosen() > 0, action: () => cmd.open() },
+          { label: 'Open', shortcut: 'Enter', enabled: () => count() > 0, action: openChosen },
           { separator: true },
-          { label: 'New folder', icon: 'new-folder', action: () => void cmd.create('folder') },
+          { label: 'New folder', icon: 'new-folder', action: () => inFolder(() => cmd.create('folder')) },
           { label: 'New', submenu: [
-            { label: 'Text document', action: () => void cmd.create('text') },
-            { label: 'Spreadsheet', action: () => void cmd.create('sheet') },
-            { label: 'Web link...', action: () => void cmd.create('link') },
+            { label: 'Text document', action: () => inFolder(() => cmd.create('text')) },
+            { label: 'Spreadsheet', action: () => inFolder(() => cmd.create('sheet')) },
+            { label: 'Web link...', action: () => inFolder(() => cmd.create('link')) },
           ] },
           { separator: true },
           { label: 'Upload files...', action: () => shell.transfers.choose('files', path) },
@@ -96,12 +121,12 @@ export const explorerApp: AppDef = {
         { label: 'Edit', items: [
           { label: 'Cut', icon: 'cut', shortcut: 'Ctrl+X', enabled: some, action: () => shell.actions.setClipboard('cut', chosen()) },
           { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', enabled: some, action: () => shell.actions.setClipboard('copy', chosen()) },
-          { label: 'Paste', icon: 'paste', shortcut: 'Ctrl+V', enabled: () => !!shell.clipboard, action: () => void cmd.paste() },
+          { label: 'Paste', icon: 'paste', shortcut: 'Ctrl+V', enabled: () => !!shell.clipboard, action: () => inFolder(() => cmd.paste()) },
           { separator: true },
           { label: 'Delete', icon: 'recycle', shortcut: 'Delete', enabled: some, action: recycle },
-          { label: 'Rename', icon: 'rename', shortcut: 'F2', enabled: () => cmd.chosen() === 1 && some(), action: () => cmd.rename() },
+          { label: 'Rename', icon: 'rename', shortcut: 'F2', enabled: () => count() === 1 && some(), action: renameChosen },
           { separator: true },
-          { label: 'Select all', icon: 'select-all', shortcut: 'Ctrl+A', action: () => cmd.selectAll() },
+          { label: 'Select all', icon: 'select-all', shortcut: 'Ctrl+A', action: selectAll },
           { separator: true },
           { label: 'Search...', icon: 'find', shortcut: 'Ctrl+F', action: findBox },
         ] },
@@ -132,13 +157,13 @@ export const explorerApp: AppDef = {
         { label: 'Forward', icon: 'forward', shortcut: 'Alt+Right', enabled: () => forward.length > 0, action: goForward },
         { id: 'up', label: 'Up one folder', icon: 'up-folder', shortcut: 'Alt+Up', enabled: () => !atTop(), action: up },
         '|',
-        { label: 'New folder', icon: 'new-folder', action: () => void cmd.create('folder') },
+        { label: 'New folder', icon: 'new-folder', action: () => inFolder(() => cmd.create('folder')) },
         '|',
         { label: 'Cut', icon: 'cut', shortcut: 'Ctrl+X', enabled: some, action: () => shell.actions.setClipboard('cut', chosen()) },
         { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', enabled: some, action: () => shell.actions.setClipboard('copy', chosen()) },
-        { label: 'Paste', icon: 'paste', shortcut: 'Ctrl+V', enabled: () => !!shell.clipboard, action: () => void cmd.paste() },
+        { label: 'Paste', icon: 'paste', shortcut: 'Ctrl+V', enabled: () => !!shell.clipboard, action: () => inFolder(() => cmd.paste()) },
         '|',
-        { label: 'Rename', icon: 'rename', shortcut: 'F2', enabled: () => cmd.chosen() === 1 && some(), action: () => cmd.rename() },
+        { label: 'Rename', icon: 'rename', shortcut: 'F2', enabled: () => count() === 1 && some(), action: renameChosen },
         { label: 'Delete (to the Recycle Bin)', icon: 'recycle', shortcut: 'Delete', enabled: some, action: recycle },
         { label: 'Properties', icon: 'properties', shortcut: 'Alt+Enter', action: properties },
         '|',
@@ -245,6 +270,8 @@ export const explorerApp: AppDef = {
       searching = null;
       results.hidden = true;
       results.replaceChildren();
+      hits = [];
+      picks.clear();
       body.hidden = false;
       // The status bar goes back to the folder's own count, not the last "found" line.
       if (was) void view.refresh();
@@ -258,33 +285,55 @@ export const explorerApp: AppDef = {
       body.hidden = true;
       results.hidden = false;
       results.replaceChildren();
+      hits = [];
+      picks.clear();
+      bar.refresh();
       const where = path === '/' ? 'This desktop' : path;
       statusEl.textContent = `Searching ${where}…`;
-      let count = 0;
+      let found = 0;
       const outcome = await searchFiles(shell.fs, path, query, {
         contents: inside.checked,
         signal: abort.signal,
         onProgress: n => {
-          if (!abort.signal.aborted) statusEl.textContent = `Searching ${where}… ${n} folder${n === 1 ? '' : 's'} looked at, ${count} found`;
+          if (!abort.signal.aborted) statusEl.textContent = `Searching ${where}… ${n} folder${n === 1 ? '' : 's'} looked at, ${found} found`;
         },
         onHit: hit => {
-          count++;
+          found++;
           const folder = hit.path.slice(0, hit.path.length - hit.name.length - 1) || '/';
-          const row = h('button', { type: 'button', class: 'search-hit', role: 'listitem', title: `Open ${hit.name}` },
+          const row = h('button', { type: 'button', class: 'search-hit', role: 'option', 'aria-selected': 'false', tabindex: '-1', title: `${hit.name}: double-click to open` },
             icon(hit.kind === 'folder' ? 'folder' : fileTypeOf(hit.name).icon, 32),
             h('span', { class: 'hit-text' },
               h('span', { class: 'hit-name' }, hit.name),
               h('span', { class: 'hit-where' }, `${folder === '/' ? 'This desktop' : folder} · ${formatDate(hit.modified)}`),
               hit.snippet ? h('span', { class: 'hit-snippet' }, hit.snippet) : null),
           );
-          // A folder opens here, in this window, as a folder clicked in the list does; a file opens in its app.
-          const open = () => (hit.kind === 'folder' ? go(hit.path) : void shell.openPath(hit.path));
-          row.addEventListener('click', open, { signal: app.signal });
+          const i = hits.length;
+          hits.push({ path: hit.path, name: hit.name, kind: hit.kind === 'folder' ? 'folder' : 'file', folder, el: row });
+          // A click chooses, as in a folder; a double-click (or a tap on a touch screen) opens.
+          row.addEventListener('click', (event: MouseEvent) => {
+            if ((event as PointerEvent).pointerType === 'touch' && !event.ctrlKey && !event.shiftKey) return openHit(hits[i]);
+            picks.click(i, { ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey });
+            paintPicks();
+          }, { signal: app.signal });
+          row.addEventListener('dblclick', event => {
+            if ((event as PointerEvent).pointerType !== 'touch') openHit(hits[i]);
+          }, { signal: app.signal });
           row.addEventListener('contextmenu', event => {
             event.preventDefault();
+            picks.menuOn(i);
+            paintPicks();
+            const one = picks.list().length === 1;
             shell.menus.show([
-              { label: 'Open', action: open },
-              { label: 'Open folder location', action: () => { search.value = ''; endSearch(); go(folder); } },
+              { label: 'Open', action: openHits },
+              { label: 'Open folder location', disabled: !one, action: () => { search.value = ''; endSearch(); go(folder); } },
+              { separator: true },
+              { label: 'Cut', hint: 'Ctrl+X', action: () => shell.actions.setClipboard('cut', chosen()) },
+              { label: 'Copy', hint: 'Ctrl+C', action: () => shell.actions.setClipboard('copy', chosen()) },
+              { separator: true },
+              { label: 'Delete', hint: 'Delete', action: recycle },
+              { label: 'Rename', hint: 'F2', disabled: !one, action: () => void renameHit() },
+              { separator: true },
+              { label: 'Properties', hint: 'Alt+Enter', action: properties },
             ], event.clientX, event.clientY, { returnFocus: row });
           }, { signal: app.signal });
           results.append(row);
@@ -292,8 +341,45 @@ export const explorerApp: AppDef = {
       });
       if (abort.signal.aborted) return;
       searching = null;
-      if (!count) results.append(h('p', { class: 'hint search-none' }, `Nothing called “${query}”${inside.checked ? ' or containing it' : ''} in ${where}. To search everywhere, start from This desktop.`));
-      statusEl.textContent = outcome.capped ? `The first ${MAX_HITS} results. Add a word to narrow it down.` : `${count} found in ${where}.`;
+      if (!found) results.append(h('p', { class: 'hint search-none' }, `Nothing called “${query}”${inside.checked ? ' or containing it' : ''} in ${where}. To search everywhere, start from This desktop.`));
+      statusEl.textContent = outcome.capped ? `The first ${MAX_HITS} results. Add a word to narrow it down.` : `${found} found in ${where}.`;
+    }
+    /** Shows which results are chosen, and puts the keyboard on the row it is at. */
+    function paintPicks(focus = true): void {
+      hits.forEach((hit, i) => hit.el.setAttribute('aria-selected', String(picks.has(i))));
+      const at = hits[picks.at]?.el;
+      for (const hit of hits) hit.el.tabIndex = hit.el === at ? 0 : -1;
+      if (focus) at?.focus();
+      bar.refresh();
+    }
+    /** A folder opens here, in this window, as a folder opened in the list does; a file opens in its app. */
+    function openHit(hit: Hit): void {
+      if (hit.kind === 'folder') go(hit.path);
+      else void shell.openPath(hit.path);
+    }
+    /** Open on the chosen results: one opens as above; of several, the files open (a window shows one folder). */
+    function openHits(): void {
+      const list = picks.list().map(i => hits[i]);
+      if (list.length === 1) return openHit(list[0]);
+      for (const hit of list) if (hit.kind === 'file') void shell.openPath(hit.path);
+    }
+    async function renameHit(): Promise<void> {
+      const [i] = picks.list();
+      const hit = hits[i];
+      if (!hit || picks.list().length !== 1) return;
+      for (;;) {
+        const name = await shell.dialogs.prompt({ title: 'Rename', label: 'New name', value: hit.name, ok: 'Rename', check: v => nameProblem(v.trim()), selectStem: hit.kind === 'file' });
+        if (name === null || name.trim() === hit.name) return;
+        const taken = await shell.actions.nameCheck(hit.folder, hit.name, name.trim());
+        if (taken) {
+          await shell.dialogs.alert('Could not rename', taken);
+          continue;
+        }
+        const done = await shell.actions.rename(hit.path, name.trim());
+        // The results are looked for again: the new name may no longer match what was searched for.
+        if (done && searchShown()) await runSearch();
+        return;
+      }
     }
     let typing = 0;
     on(search, 'input', () => {
@@ -311,25 +397,33 @@ export const explorerApp: AppDef = {
         endSearch();
         void view.refresh();
         view.focus();
-      } else if (event.key === 'ArrowDown') {
-        const first = results.querySelector<HTMLElement>('.search-hit');
-        if (first) {
-          event.preventDefault();
-          first.focus();
-        }
+      } else if (event.key === 'ArrowDown' && hits.length) {
+        event.preventDefault();
+        picks.move(1, hits.length);
+        paintPicks();
       }
     }, app.signal);
+    // The results' own keys, as a folder's: arrows choose (with Shift, a run), Enter opens, and the Edit keys act on
+    // what is chosen.
     on(results, 'keydown', (event: KeyboardEvent) => {
-      const rows = [...results.querySelectorAll<HTMLElement>('.search-hit')];
-      const at = rows.indexOf(document.activeElement as HTMLElement);
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const ctrl = event.ctrlKey || event.metaKey;
+      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+      const act = (fn: () => void) => {
         event.preventDefault();
-        const next = at + (event.key === 'ArrowDown' ? 1 : -1);
-        if (next < 0) search.focus();
-        else rows[Math.min(next, rows.length - 1)]?.focus();
-      } else if (event.key === 'Escape') {
-        search.focus();
-      }
+        fn();
+      };
+      if (key === 'ArrowDown' || key === 'ArrowUp') {
+        event.preventDefault();
+        if (key === 'ArrowUp' && picks.at <= 0) return search.focus();
+        picks.move(key === 'ArrowDown' ? 1 : -1, hits.length, event.shiftKey);
+        paintPicks();
+      } else if (key === 'Escape') search.focus();
+      else if (key === 'Enter' && event.altKey) act(properties);
+      else if (key === 'Enter' && some()) act(openHits);
+      else if (key === 'Delete' && some()) act(recycle);
+      else if (key === 'F2' && picks.list().length === 1) act(() => void renameHit());
+      else if (ctrl && key === 'a') act(selectAll);
+      else if (ctrl && (key === 'c' || key === 'x') && some()) act(() => shell.actions.setClipboard(key === 'x' ? 'cut' : 'copy', chosen()));
     }, app.signal);
     on(inside, 'change', () => search.value.trim() && void runSearch(), app.signal);
     app.signal.addEventListener('abort', () => searching?.abort(), { once: true });

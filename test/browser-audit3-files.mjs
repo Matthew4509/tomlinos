@@ -285,6 +285,8 @@ await p1('FIL3-P1-13: while search results are shown, Edit > Select all then Del
   await ew().locator('input.search').fill('keep');
   await ew().locator('input.search').press('Enter');
   await ew().locator('.search-hit').first().waitFor({ timeout: 10000 });
+  // Select all chooses the results shown (they are rows that can be chosen); what is binned must be among them.
+  const shown = await ew().locator('.search-hit .hit-name').allInnerTexts();
   await ew().locator('[role=menubar], .menubar').first().getByText('Edit', { exact: true }).click();
   await page.locator('.menu-item').filter({ hasText: /^Select all/ }).first().click();
   const del = ew().getByRole('button', { name: /Delete/ }).first();
@@ -296,6 +298,7 @@ await p1('FIL3-P1-13: while search results are shown, Edit > Select all then Del
   await settle(500);
   const left = await ew().locator('.item-name').allInnerTexts();
   const gone = ['hidden-a.txt', 'hidden-b.txt', 'keep.txt', 'second.txt'].filter(n => !left.includes(n));
+  const unseen = gone.filter(n => !shown.includes(n));
   // Put back what went, for the steps after.
   if (gone.length) {
     await openBin();
@@ -310,7 +313,7 @@ await p1('FIL3-P1-13: while search results are shown, Edit > Select all then Del
     await page.keyboard.press('F5');
     await item('keep.txt').waitFor({ timeout: 10000 }).catch(() => {});
   }
-  return gone.length ? `with only search results on show, Select all + Delete sent ${JSON.stringify(gone)} (never shown) to the Recycle Bin` : null;
+  return unseen.length ? `with only search results on show, Select all + Delete sent ${JSON.stringify(unseen)} (never shown) to the Recycle Bin` : null;
 });
 
 await p1('FIL3-P2-3: pressing Delete twice quickly on one file does not end with "could not be deleted"', async () => {

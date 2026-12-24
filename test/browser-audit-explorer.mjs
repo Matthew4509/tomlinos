@@ -329,7 +329,8 @@ await step('E-P1-4: a folder found by search opens in this Explorer window, not 
   await search.press('Enter');
   const hit = ew().locator('.search-hit', { hasText: 'Project v1.5' }).first();
   await hit.waitFor({ timeout: 8000 });
-  await hit.click();
+  // A click chooses a result, as in a folder; a double-click opens it.
+  await hit.dblclick();
   await settle(800);
   const after = await page.locator('.win').count();
   if (after > before) await page.locator('.win.active').getByRole('button', { name: 'Close' }).click();
