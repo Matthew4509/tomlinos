@@ -19,7 +19,7 @@ import { decodeText as decodeRecordText, MAX_RECORD_FILE } from '../shell/record
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { FONT_FACES, FONT_SIZES } from './sheet/fonts.ts';
-import { DocxProblem, headingsOf, keptLeftOut, readDocx, writeDocx, type DocxSource } from './write/docx.ts';
+import { DocxProblem, headerChangeLoses, headingsOf, keptLeftOut, readDocx, writeDocx, type DocxSource } from './write/docx.ts';
 import { CONTACT_COLUMNS, contactsList, fieldsIn, mergeAll, rowsList, tableList, TEMPLATES, type MergeList } from './write/merge.ts';
 import { pageAt } from './write/layout.ts';
 import { findAll, findPlugin, replaceAll, type FindOptions, type Hit } from './write/find.ts';
@@ -1338,7 +1338,10 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     if (as === 'docx') {
       // A chart or text box pasted in from another Word file needs parts of that file: a new file holds its name only.
       const kinds = keptLeftOut(view.state.doc.toJSON(), source);
-      if (kinds.length) return shell.dialogs.confirm({ title: 'Save without them?', text: `${kinds.slice(0, 3).join(', ')}${kinds.length > 3 ? ' and more' : ''} came from another Word file and cannot go into “${name}”: each is saved as its name in brackets. To keep them, copy them in from the original in Word.`, ok: 'Save anyway', cancel: 'Cancel' });
+      if (kinds.length && !(await shell.dialogs.confirm({ title: 'Save without them?', text: `${kinds.slice(0, 3).join(', ')}${kinds.length > 3 ? ' and more' : ''} came from another Word file and cannot go into “${name}”: each is saved as its name in brackets. To keep them, copy them in from the original in Word.`, ok: 'Save anyway', cancel: 'Cancel' }))) return false;
+      // A header or footer line changed here goes in place of the one shown: a date or other field in it goes too.
+      const header = headerChangeLoses(source, page);
+      if (header.length) return shell.dialogs.confirm({ title: 'Save the changed header?', text: `Write could not show ${header.join(' and ')}. Saving your change to it takes ${header.length > 1 ? 'them' : 'it'} out of “${name}”. The rest of the header and footer stays as it was.`, ok: 'Save anyway', cancel: 'Cancel' });
     }
     return true;
   };
@@ -2682,7 +2685,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   if (lost.length || keptParts.length) {
     const parts: Node[] = [];
     if (keptParts.length) {
-      parts.push(h('p', { class: 'dialog-text' }, 'Write keeps these as they are, shown as grey labels in the text; saving puts them back unchanged:'), h('ul', { class: 'xlsx-list' }, ...keptParts.map(d => h('li', {}, d))));
+      parts.push(h('p', { class: 'dialog-text' }, 'Write keeps these as they are (in the text they show as grey labels); saving puts them back unchanged:'), h('ul', { class: 'xlsx-list' }, ...keptParts.map(d => h('li', {}, d))));
     }
     if (lost.length) {
       parts.push(h('p', { class: 'dialog-text' }, kind !== 'docx' ? 'These show differently from the file:' : 'These are left out (Write cannot show them yet):'), h('ul', { class: 'xlsx-list' }, ...lost.map(d => h('li', {}, d))));

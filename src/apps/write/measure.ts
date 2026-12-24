@@ -74,6 +74,53 @@ function childDescs(desc: any, node: any): any[] {
 
 const domOfDesc = (desc: any): HTMLElement | null => (desc ? ((desc.nodeDOM ?? desc.dom) as HTMLElement | null) : null);
 
+/**
+ * Where the line below `boundary` (on the strip) starts: the first of the paragraph's letters whose middle is below it,
+ * found by halves (a few dozen measurements, however long the paragraph). Null when none is, or it cannot be told.
+ */
+function lineStart(view: any, texts: Text[], f: Frame, boundary: number): number | null {
+  const starts: number[] = [];
+  let total = 0;
+  for (const t of texts) {
+    starts.push(total);
+    total += t.data.length;
+  }
+  if (!total) return null;
+  const range = document.createRange();
+  const at = (i: number): [Text, number] => {
+    let lo = 0;
+    let hi = texts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= i) lo = mid;
+      else hi = mid - 1;
+    }
+    return [texts[lo], i - starts[lo]];
+  };
+  const below = (i: number): boolean => {
+    const [node, off] = at(i);
+    range.setStart(node, off);
+    range.setEnd(node, off + 1);
+    const rs = range.getClientRects();
+    const r = rs[rs.length - 1] ?? range.getBoundingClientRect();
+    return r.height > 0 && yOf(f, (r.top + r.bottom) / 2) >= boundary;
+  };
+  let lo = 0;
+  let hi = total;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (below(mid)) hi = mid;
+    else lo = mid + 1;
+  }
+  if (lo >= total) return null;
+  try {
+    const [node, off] = at(lo);
+    return view.posAtDOM(node, off);
+  } catch {
+    return null;
+  }
+}
+
 /** The lines of a paragraph, each with its own box (half way between one line's letters and the next's). */
 function paragraphUnits(view: any, node: any, pos: number, f: Frame, desc?: any): Measured[] {
   const dom = (domOfDesc(desc) ?? view.nodeDOM(pos)) as HTMLElement | null;
@@ -101,19 +148,22 @@ function paragraphUnits(view: any, node: any, pos: number, f: Frame, desc?: any)
     return { top: yOf(f, r.top), bottom: yOf(f, r.bottom) };
   });
   // Every piece of text and every picture, as boxes on the strip.
-  const rects: Array<{ top: number; bottom: number; left: number; x: number; y: number }> = [];
+  const rects: Array<{ top: number; bottom: number; left: number; x: number; y: number; img?: boolean }> = [];
   const range = document.createRange();
+  // The paragraph's own letters (not those inside a footnote number or a field), to find where each line starts.
+  const texts: Text[] = [];
   const walker = document.createTreeWalker(dom, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
     acceptNode: n => ((n as Element).classList?.contains('wp-spacer') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   });
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     if (n.nodeType === Node.TEXT_NODE) {
       if (!(n as Text).data) continue;
+      if (!n.parentElement?.closest('[contenteditable="false"]')) texts.push(n as Text);
       range.selectNodeContents(n);
       for (const r of range.getClientRects()) if (r.height > 0) rects.push({ top: yOf(f, r.top), bottom: yOf(f, r.bottom), left: r.left, x: r.left, y: (r.top + r.bottom) / 2 });
     } else if ((n as Element).nodeName === 'IMG') {
       const r = (n as Element).getBoundingClientRect();
-      if (r.height > 0) rects.push({ top: yOf(f, r.top), bottom: yOf(f, r.bottom), left: r.left, x: r.left + 1, y: (r.top + r.bottom) / 2 });
+      if (r.height > 0) rects.push({ top: yOf(f, r.top), bottom: yOf(f, r.bottom), left: r.left, x: r.left + 1, y: (r.top + r.bottom) / 2, img: true });
     }
   }
   if (!rects.length) {
@@ -122,7 +172,7 @@ function paragraphUnits(view: any, node: any, pos: number, f: Frame, desc?: any)
     return [{ unit: { top: pTop, height: Math.max(1, pBottom - pTop - spacer), spacer }, place: () => ({ kind: 'at', pos: pos + 1 }) }];
   }
   rects.sort((a, b) => a.top - b.top || a.left - b.left);
-  const lines: Array<{ top: number; bottom: number; x: number; y: number }> = [];
+  const lines: Array<{ top: number; bottom: number; x: number; y: number; img?: boolean }> = [];
   for (const r of rects) {
     const line = lines[lines.length - 1];
     if (line && r.top < line.bottom - 2) {
@@ -131,8 +181,9 @@ function paragraphUnits(view: any, node: any, pos: number, f: Frame, desc?: any)
       if (r.x < line.x) {
         line.x = r.x;
         line.y = r.y;
+        line.img = r.img;
       }
-    } else lines.push({ top: r.top, bottom: r.bottom, x: r.x, y: r.y });
+    } else lines.push({ top: r.top, bottom: r.bottom, x: r.x, y: r.y, img: r.img });
   }
   const out: Measured[] = [];
   const first = pos + 1;
@@ -149,6 +200,10 @@ function paragraphUnits(view: any, node: any, pos: number, f: Frame, desc?: any)
       unit: { top: own ? own.top : boxTop, height: Math.max(1, boxBottom - boxTop), spacer: own ? own.bottom - own.top : 0 },
       place: () => {
         if (k === 0) return { kind: 'at', pos: first };
+        // A line that starts with letters: found among them by halves. The editor's own way (posAtCoords) tries every
+        // letter of a paragraph off screen, so one paragraph of many pages took seconds a page (WRI4-P0-2).
+        const found = line.img ? null : lineStart(view, texts, f, (lines[k - 1].bottom + line.top) / 2);
+        if (found !== null) return { kind: 'at', pos: Math.max(first, Math.min(last, found)) };
         const hit = view.posAtCoords({ left: line.x + 1, top: line.y });
         if (!hit) return null;
         return { kind: 'at', pos: Math.max(first, Math.min(last, hit.pos)) };

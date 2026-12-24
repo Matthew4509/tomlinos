@@ -711,9 +711,52 @@ export interface DocxSource {
   /** The header and footer as Write read them: changed in Write, they are written anew; otherwise the file's own stay. */
   header: HeaderLine;
   footer: HeaderLine;
+  /** The file's own header and footer parts (null when none): a line changed in Write goes in place of the one shown,
+   *  and the rest of the part (other lines, a logo, a table) goes into the new part unchanged. */
+  headerPart?: HeaderPart | null;
+  footerPart?: HeaderPart | null;
   /** The file's footnotes part and the words of each note (by its number there). */
   footnotes: string | null;
   notes: Map<number, string>;
+}
+
+/** A header or footer part as read: its text, where the paragraph shown as Write's line is, and what that holds. */
+export interface HeaderPart {
+  path: string;
+  xml: string;
+  /** The shown paragraph's place in `xml` (both -1 when no paragraph has words). */
+  from: number;
+  to: number;
+  /** The shown paragraph's runs with a picture, shape or text box, as they were. */
+  carry: string;
+  /** What changing the line here takes out of the shown paragraph (a date or other field). */
+  loses: string[];
+  /** Whether the part holds more than its one line (other lines, a logo, a table, a field elsewhere). */
+  rest: boolean;
+}
+
+/** What saving loses because the header or footer was changed in Write, in words (empty when nothing is lost). */
+export function headerChangeLoses(source: DocxSource | undefined, page: PageSetup): string[] {
+  const out: string[] = [];
+  for (const key of ['header', 'footer'] as const) {
+    const part = source?.[`${key}Part`];
+    if (!part?.loses.length || JSON.stringify(page[key]) === JSON.stringify(source![key])) continue;
+    out.push(`${part.loses.join(' and ')} in the ${key}`);
+  }
+  return out;
+}
+
+/** A changed header or footer line put into the file's own part in place of the line shown, the rest kept as it was. */
+function headerInPart(kind: 'hdr' | 'ftr', part: HeaderPart, line: HeaderLine, bodyTwips: number): string {
+  const fresh = headerXml(kind, line, bodyTwips);
+  let para = /<w:p>[\s\S]*<\/w:p>/.exec(fresh)![0];
+  if (part.carry) para = para.replace(/<\/w:p>$/, `${part.carry}</w:p>`);
+  if (part.from >= 0) return part.xml.slice(0, part.from) + para + part.xml.slice(part.to);
+  // No line with words in the part (only a logo, say): the new line goes first.
+  const open = new RegExp(`<w:${kind}\\b[^>]*>`).exec(part.xml);
+  if (!open || !lineHas(line)) return part.xml;
+  const at = open.index + open[0].length;
+  return part.xml.slice(0, at) + para + part.xml.slice(at);
 }
 
 const partText = (source: DocxSource, path: string): string | null => {
@@ -751,10 +794,18 @@ function writeKept(source: DocxSource, ctx: WriteCtx, body: string, pageXml: str
   for (const [key, tag, kind] of [['header', 'headerReference', 'hdr'], ['footer', 'footerReference', 'ftr']] as const) {
     if (JSON.stringify(page[key]) === JSON.stringify(source[key])) continue;
     sect = sect.replace(new RegExp(`<w:${tag}\\b[^>]*/>`, 'g'), '');
-    if (!lineHas(page[key])) continue;
+    // The file's own part holds more than its one line (other lines, a logo, a table): the changed line goes in place
+    // of the one shown and the rest is kept, with the pictures it names. Emptied, the rest still stays.
+    const own = source[`${key}Part`];
+    const ownXml = own && own.path.startsWith(dir) && !own.path.slice(dir.length).includes('/') ? headerInPart(kind, own, page[key], bodyTwips) : null;
+    const keepsMore = !!ownXml && own!.rest;
+    if (!lineHas(page[key]) && !keepsMore) continue;
     const name = freeName(ctx.partNames, n => `${dir}tw-${key}${n}.xml`).slice(dir.length);
     const rid = freeName(ctx.relIds, n => `rIdTw${key}${n === 1 ? '' : n}`);
-    out.set(dir + name, enc.encode(headerXml(kind, page[key], bodyTwips)));
+    out.set(dir + name, enc.encode(ownXml ?? headerXml(kind, page[key], bodyTwips)));
+    // The pictures and links the part names: its own relationships, copied for the new part.
+    const ownRels = own && [...source.parts.keys()].find(k => k.toLowerCase() === `${dir}_rels/${own.path.slice(dir.length)}.rels`.toLowerCase());
+    if (ownXml && ownRels) out.set(`${dir}_rels/${name}.rels`, source.parts.get(ownRels)!);
     newRels.push(`<Relationship Id="${rid}" Type="${REL}/${key}" Target="${name}"/>`);
     newTypes.push(`<Override PartName="/${dir}${name}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${key}+xml"/>`);
     refs.push(`<w:${tag} w:type="default" r:id="${rid}"/>`);
@@ -845,6 +896,7 @@ function writeKept(source: DocxSource, ctx: WriteCtx, body: string, pageXml: str
     const sharedFile = !id.startsWith('rIdTw') && otherRels.some(t => t.includes(fileName));
     if (target && !sharedFile && !/\bTargetMode="External"/.test(rel) && !target.includes('..') && !target.startsWith('/')) {
       out.delete(dir + target);
+      if (/^rIdTw(header|footer)/.test(id)) out.delete(`${dir}_rels/${target}.rels`);
       typesText = typesText.replace(new RegExp(`<Override\\b[^>]*PartName="/${(dir + target).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*/>`, 'g'), '');
     }
     return '';
@@ -1337,6 +1389,7 @@ export async function readDocx(bytes: Uint8Array): Promise<DocxRead> {
   // The last section's page settings are the document's (one page setup for the whole document here).
   const sections = findAll(body, 'sectPr');
   const lastSect = sections[sections.length - 1];
+  const hfParts: { header: HeaderPart | null; footer: HeaderPart | null } = { header: null, footer: null };
   const page = defaultPage();
   if (lastSect) {
     const sz = child(lastSect, 'pgSz');
@@ -1381,8 +1434,19 @@ export async function readDocx(bytes: Uint8Array): Promise<DocxRead> {
       const rid = ref ? ref.attrs['r:id'] ?? ref.attrs.id : undefined;
       const rel = rid ? relTargets.get(rid) : undefined;
       if (rel && !rel.external) {
-        const part = await readXml(resolve(rel.target));
-        if (part) page[key] = headerLineOf(part);
+        const path = resolve(rel.target);
+        const part = await readXml(path);
+        if (part) {
+          const got = headerLineOf(part);
+          page[key] = got.line;
+          const xml = texts.get(path) ?? '';
+          const span = (el: XmlEl) => xml.slice(el.start, el.end);
+          hfParts[key] = { path, xml, from: got.shown?.start ?? -1, to: got.shown?.end ?? -1, carry: got.carry.map(span).join(''), loses: got.loses, rest: got.more.length > (got.loses.length ? 1 : 0) || got.carry.length > 0 };
+          // What Write does not show is said on opening: it stays in the file, also when the line is changed here.
+          if (got.more.length) {
+            kept.add(`the ${key}’s ${got.more.join(', ').replace(/, ([^,]*)$/, ' and $1')} (Write shows its first line only; saving keeps the rest${got.loses.length ? `, but changing the ${key} here takes out ${got.loses.join(' and ')}` : ''})`);
+          }
+        }
       }
     }
   }
@@ -1771,6 +1835,8 @@ export async function readDocx(bytes: Uint8Array): Promise<DocxRead> {
     sectPr: bodySect ? raw(bodySect) : '',
     header: { ...page.header },
     footer: { ...page.footer },
+    headerPart: hfParts.header && { ...hfParts.header, path: realPath(hfParts.header.path) },
+    footerPart: hfParts.footer && { ...hfParts.footer, path: realPath(hfParts.footer.path) },
     footnotes: footnotesPart ? realPath(resolve(footnotesPart.target)) : null,
     notes: footnoteTexts,
   };
@@ -1830,8 +1896,51 @@ function fillTable(table: NodeJSON): NodeJSON {
   return table;
 }
 
+/** What a header or footer part holds that Write shows (its first line with words) and what it does not show. */
+interface HeaderRead {
+  line: HeaderLine;
+  /** The paragraph shown as Write's line, or null when no paragraph has words. */
+  shown: XmlEl | null;
+  /** What else the part holds, in words, not shown here (other lines, pictures, tables, fields). */
+  more: string[];
+  /** What the shown paragraph holds that a header changed in Write cannot carry over (fields other than page numbers). */
+  loses: string[];
+  /** Runs of the shown paragraph that hold a picture, a shape or a text box: carried over when the line is changed. */
+  carry: XmlEl[];
+}
+
+const PAGE_FIELD = /^\s*(PAGE|NUMPAGES)\b/i;
+
 /** A header or footer part as left / centre / right text (split at its tabs; &P and &N for the page fields). */
-function headerLineOf(part: XmlEl): HeaderLine {
+function headerLineOf(part: XmlEl): HeaderRead {
+  const read = headerFirstLine(part);
+  const { shown } = read;
+  const more = new Set<string>();
+  const words = (el: XmlEl) => findAll(el, 't').some(t => t.text.trim());
+  if (findAll(part, 'p').some(p => p !== shown && words(p))) more.add('other lines');
+  if (['drawing', 'pict', 'object'].some(name => findAll(part, name).length)) more.add('picture or logo');
+  if (findAll(part, 'tbl').length) more.add('table');
+  const otherField = (el: XmlEl) => findAll(el, 'fldSimple').some(f => !PAGE_FIELD.test(f.attrs['w:instr'] ?? f.attrs.instr ?? ''))
+    || findAll(el, 'instrText').some(t => t.text.trim() && !PAGE_FIELD.test(t.text));
+  if (otherField(part)) more.add('date or other field');
+  // The shown paragraph's runs that hold a picture, shape or text box (inside links and the like too), kept whole.
+  const carry: XmlEl[] = [];
+  if (shown) {
+    const walk = [...shown.kids];
+    while (walk.length) {
+      const el = walk.shift()!;
+      if (el.name === 'pPr') continue;
+      const drawn = ['drawing', 'pict', 'object'].some(name => el.name === name || findAll(el, name).length);
+      if (el.name === 'r' || el.name === 'AlternateContent') {
+        if (drawn) carry.push(el);
+      } else walk.unshift(...el.kids);
+    }
+  }
+  return { ...read, more: [...more], loses: shown && otherField(shown) ? ['a date or other field'] : [], carry };
+}
+
+/** The first paragraph with words, as left / centre / right text. */
+function headerFirstLine(part: XmlEl): { line: HeaderLine; shown: XmlEl | null } {
   const paras = findAll(part, 'p');
   for (const p of paras) {
     const segments: string[] = [''];
@@ -1873,16 +1982,17 @@ function headerLineOf(part: XmlEl): HeaderLine {
     }
     if (!segments.join('').trim()) continue;
     const jc = at(child(child(p, 'pPr'), 'jc'), 'val');
+    const shown = (line: HeaderLine) => ({ line, shown: p });
     if (segments.length === 1) {
-      if (jc === 'center') return { l: '', c: segments[0], r: '' };
-      if (jc === 'right' || jc === 'end') return { l: '', c: '', r: segments[0] };
-      return { l: segments[0], c: '', r: '' };
+      if (jc === 'center') return shown({ l: '', c: segments[0], r: '' });
+      if (jc === 'right' || jc === 'end') return shown({ l: '', c: '', r: segments[0] });
+      return shown({ l: segments[0], c: '', r: '' });
     }
     if (segments.length === 2) {
       const tabs = children(child(child(p, 'pPr'), 'tabs'), 'tab').map(t => at(t, 'val'));
-      return tabs.includes('right') && !tabs.includes('center') ? { l: segments[0], c: '', r: segments[1] } : { l: segments[0], c: segments[1], r: '' };
+      return shown(tabs.includes('right') && !tabs.includes('center') ? { l: segments[0], c: '', r: segments[1] } : { l: segments[0], c: segments[1], r: '' });
     }
-    return { l: segments[0], c: segments[1], r: segments.slice(2).join(' ') };
+    return shown({ l: segments[0], c: segments[1], r: segments.slice(2).join(' ') });
   }
-  return { l: '', c: '', r: '' };
+  return { line: { l: '', c: '', r: '' }, shown: null };
 }

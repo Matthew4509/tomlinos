@@ -572,8 +572,8 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
     };
     page.margins = { ...page.margins, t: inch('fo:margin-top', page.margins.t), b: inch('fo:margin-bottom', page.margins.b), l: inch('fo:margin-left', page.margins.l), r: inch('fo:margin-right', page.margins.r) };
   }
-  const line = (el: XmlEl | undefined): HeaderLine => {
-    const words: string[] = [];
+  const line = (el: XmlEl | undefined, which: 'header' | 'footer'): HeaderLine => {
+    let words: string[] = [];
     const walk = (e: XmlEl) => {
       for (const part of mixedOf(e)) {
         if (typeof part === 'string') words.push(part.replace(/&/g, '&&')); // A typed & stays one (&P would be the page number).
@@ -583,8 +583,36 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
         else walk(part);
       }
     };
-    const p = el ? (children(el, 'p')[0] ?? children(el, 'h')[0]) : undefined;
+    // The first paragraph with words is the line; anything more is said on opening, as Write shows and saves one line.
+    const paras = el ? el.kids.filter(k => k.name === 'p' || k.name === 'h') : [];
+    let p: XmlEl | undefined;
+    let others = false;
+    for (const q of paras) {
+      if (p) {
+        words = [];
+        walk(q);
+        if (words.join('').trim()) others = true;
+        continue;
+      }
+      walk(q);
+      if (words.join('').trim()) p = q;
+      else words = [];
+    }
+    const more: string[] = [];
+    if (others) more.push('other lines');
+    if (el && el.kids.some(k => k.name !== 'p' && k.name !== 'h')) more.push('table or list');
+    const stack = el ? [...el.kids] : [];
+    while (stack.length) {
+      const e = stack.pop()!;
+      if (e.name === 'frame') {
+        more.push('picture or logo');
+        break;
+      }
+      stack.push(...e.kids);
+    }
+    if (more.length) dropped.add(`the ${which}’s ${more.join(', ').replace(/, ([^,]*)$/, ' and $1')} (Write shows and saves its first line only)`);
     if (!p) return { l: '', c: '', r: '' };
+    words = [];
     walk(p);
     const segs = words.join('').split('\t').map(t => t.trim());
     return segs.length === 1 ? { l: '', c: segs[0], r: '' } : { l: segs[0], c: segs[1] ?? '', r: segs.slice(2).join(' ') };
@@ -603,7 +631,7 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
     if (close > at) out.push(unescapeXml(stylesSrc.slice(at, close)));
     return out;
   };
-  page.header = line(child(master, 'header'));
-  page.footer = line(child(master, 'footer'));
+  page.header = line(child(master, 'header'), 'header');
+  page.footer = line(child(master, 'footer'), 'footer');
   return { doc: { type: 'doc', content: blocks.length ? blocks : [{ type: 'paragraph' }] }, page: cleanPage(page), dropped: [...dropped] };
 }
