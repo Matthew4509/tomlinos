@@ -282,3 +282,19 @@ test('moving a chart with the arrow keys: a whole run of nudges is one Undo, so 
   wb.undo();
   assert.equal(place(), 201, 'the nudge after the typing is a step of its own');
 });
+
+test('a first column of numbers shown red when negative is data, not dates: the "d" of [Red] is not a day', () => {
+  for (const code of ['0.00;[Red]-0.00', '#,##0;[Red]-#,##0', '"$"#,##0.00;[Red]-"$"#,##0.00', '0;[Magenta]-0']) {
+    const wb = book({ A1: '10', B1: '1', A2: '-20', B2: '2', A3: '30', B3: '3' });
+    wb.setStyle(0, R('A1:A3'), s => ({ ...s, fmt: 'custom', code }));
+    const ch = chartFromRange(wb, 0, R('A1:B3'), 'column');
+    assert.equal(ch.series.length, 2, `${code}: both columns are series`);
+    assert.deepEqual(ch.series.map(s => s.cat), ['', ''], `${code}: no category column`);
+  }
+  // Real dates in the first column are still the categories.
+  const dated = book({ A1: '1', B1: '5', A2: '2', B2: '6', A3: '3', B3: '7' });
+  dated.setStyle(0, R('A1:A3'), s => ({ ...s, fmt: 'custom', code: 'dd/mm/yyyy' }));
+  const dc = chartFromRange(dated, 0, R('A1:B3'), 'column');
+  assert.equal(dc.series.length, 1);
+  assert.equal(dc.series[0].cat, 'Sheet1!$A$1:$A$3');
+});

@@ -6,6 +6,7 @@
 // thing that tells the series apart.
 import { fitText, textWidth, type Painter } from './paint.ts';
 import { addressOf, colName, MAX_COLS, MAX_ROWS, parseCellRef, quoteSheet, sheetNameOf, SyntaxProblem, tokenize } from './refs.ts';
+import { isDateCode } from './numfmt.ts';
 import { CellError, formatValue, type CellStyle, type Value } from './values.ts';
 import type { Range, Workbook } from './workbook.ts';
 
@@ -169,9 +170,11 @@ export function chartFromRange(wb: Workbook, s: number, picked: Range, type: Cha
   range = { ...range, c1: Math.min(range.c1, Math.max(range.c0, used.cols - 1)), r1: Math.min(range.r1, Math.max(range.r0, used.rows - 1)) };
   const { c0, r0, c1, r1 } = range;
   const v = (c: number, r: number) => wb.value(s, c, r);
+  // Asked of the format reader, as isDateStyle in workbook.ts does (which imports this file): a letter test took the
+  // "d" of [Red] for a day.
   const isDate = (c: number, r: number) => {
-    const code = wb.styleOf(wb.sheets[s].cells.get(r * MAX_COLS + c))?.code;
-    return !!code && /[dmy]/i.test(code.replace(/"[^"]*"/g, '')) && !/^[#0.,%?\s]*$/.test(code);
+    const st = wb.styleOf(wb.sheets[s].cells.get(r * MAX_COLS + c));
+    return st?.fmt === 'custom' && !!st.code && isDateCode(st.code);
   };
   const isNumber = (c: number, r: number) => typeof v(c, r) === 'number';
   let numbers = 0;
