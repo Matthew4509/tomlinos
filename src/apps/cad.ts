@@ -433,7 +433,7 @@ export const cadApp: AppDef = {
 
     // A new drawing starts on the workpiece last set (in this drawing's units).
     if (!arg && settings.workpiece) {
-      const k = settings.workpiece.units === drawing.units ? 1 : drawing.units === 'mm' ? 25.4 : 1 / 25.4;
+      const k = unitFactor(settings.workpiece.units, drawing.units);
       drawing.workpiece = { w: settings.workpiece.w * k, h: settings.workpiece.h * k };
     }
 
@@ -1937,7 +1937,7 @@ export const cadApp: AppDef = {
       const ok = await shell.dialogs.ask<boolean>({ title: 'Units', body, buttons: [{ label: 'OK', value: true, primary: true }, { label: 'Cancel', value: false }], cancel: false });
       const units: Units = inch.checked ? 'inch' : 'mm';
       if (!ok || units === drawing.units) return;
-      const k = units === 'inch' ? 1 / 25.4 : 25.4;
+      const k = unitFactor(drawing.units, units);
       commit(() => {
         // Dimensions keep their fineness: one decimal place more in inches, one fewer in millimetres (cad/edit.ts).
         if (convert.checked) drawing.ents = drawing.ents.map(e => ({ ...toUnits(e, k), id: e.id, layer: e.layer }) as Ent);
@@ -1954,7 +1954,7 @@ export const cadApp: AppDef = {
     // ---- The workpiece (CAD > Workpiece): New..., the presets (a pencil changes one), No workpiece ----------------
     /** A preset's size in this drawing's units. */
     const presetHere = (q: WorkpiecePreset): Workpiece => {
-      const k = q.units === drawing.units ? 1 : drawing.units === 'mm' ? 25.4 : 1 / 25.4;
+      const k = unitFactor(q.units, drawing.units);
       return { w: q.w * k, h: q.h * k };
     };
     const sameSize = (a: Workpiece | null, b: Workpiece | null) => !!a && !!b && Math.abs(a.w - b.w) < 1e-6 && Math.abs(a.h - b.h) < 1e-6;
