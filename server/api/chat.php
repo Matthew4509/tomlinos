@@ -1,7 +1,9 @@
 <?php
 // Chat for the Chat app: General (everyone with an account on this TOMLIN OS) and Direct (two people). The browser
 // encrypts every message before sending it (src/apps/chat/crypto.ts); this file keeps scrambled text, each person's
-// public key, and the General key wrapped separately for each person. It cannot read a message.
+// public key, and the General key wrapped separately for each person. It cannot read a message itself. But the browsers
+// hand the General key to every account this file lists, unasked, so a server changed to list a made-up account would
+// be handed General's key and could read General from then on; Direct conversations have safety codes for that.
 //   GET  op=state                    people (name, public key, online, whether their files are encrypted), the General
 //                                    key wrapped for me, and per conversation its newest message and my unread count
 //   POST op=key                      my public key {pub}; replacing one needs {replace:true} (my old messages then

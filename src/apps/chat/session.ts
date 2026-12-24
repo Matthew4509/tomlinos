@@ -273,6 +273,8 @@ export class ChatSession {
     if (!this.generalKey) return;
     this.generalDigits ||= await generalCode(this.generalKey);
     // Hand the key on to everyone with a chat key who has not got it (new people, or someone who replaced their key).
+    // General is everyone with an account here, so nobody is asked first: the server's list of people decides who gets
+    // the key, and a server that added a made-up person to it would be handed the key too.
     for (const p of state.people) {
       if (p.me || !p.pub || p.hasGeneral || p.disabled) continue;
       let wrap: Wrap;

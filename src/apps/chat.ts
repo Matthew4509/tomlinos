@@ -223,7 +223,7 @@ export const chatApp: AppDef = {
       lock.title = plain.length
         ? `Messages are encrypted on the way and on the server, but not end to end: ${names.join(' and ')} files are not encrypted, so that chat key is kept readable on this server. Turn on file encryption in My account to close this gap.`
         : c === 'general'
-          ? 'Only people given the General key can open its messages; the server keeps them scrambled. Someone added later gets the key too, and can read the messages still kept.'
+          ? 'Only people given the General key can open its messages; the server keeps them scrambled. The key is handed to every account the server lists: someone added later gets it too, and can read the messages still kept.'
           : 'Only the people in this conversation can open its messages. The server keeps them scrambled.';
     }
 
