@@ -59,13 +59,18 @@ const EOL_SHORT: Record<Eol, string> = { '\r\n': 'CRLF', '\n': 'LF', '\r': 'CR' 
 
 /** The size last worked out for a text (texts never change: a change makes a new one), and how it was to be saved. */
 const sizes = new WeakMap<object, { how: string; size: number }>();
+/** The size already worked out for this text, saved this way, if it has been. */
+function knownSize(doc: any, d: { eol: Eol; bom: boolean; encoding: Encoding }): number | undefined {
+  const known = sizes.get(doc);
+  return known?.how === `${d.eol}|${d.bom}|${d.encoding}` ? known.size : undefined;
+}
 /** The file's size once saved: the bytes Save writes in the tab's own encoding, each line ending as written, and the BOM if it has one. */
 function savedSize(doc: any, d: { eol: Eol; bom: boolean; encoding: Encoding }): number {
   // Going over every line costs about a quarter of a second in a file of millions of lines, so a caret moved with
   // the text unchanged uses the size worked out before.
   const how = `${d.eol}|${d.bom}|${d.encoding}`;
-  const known = sizes.get(doc);
-  if (known?.how === how) return known.size;
+  const known = knownSize(doc, d);
+  if (known !== undefined) return known;
   function* pieces() {
     for (const iter = doc.iter(); !iter.next().done;) yield iter.lineBreak ? '\n' : (iter.value as string);
   }
@@ -439,7 +444,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   const shownSize = new WeakMap<Doc, number>();
   let sizeTimer = 0;
   app.signal.addEventListener('abort', () => clearTimeout(sizeTimer), { once: true });
-  function refresh(changed = false) {
+  function refresh(changed = false, exact = false) {
     const d = active;
     app.setDirty(docs.some(isDirty));
     for (const doc of docs) doc.tab.classList.toggle('dirty', isDirty(doc));
@@ -456,14 +461,16 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     const col = [...line.text.slice(0, sel.head - line.from)].length + 1;
     const chosen = state.selection.ranges.reduce((n: number, r: any) => n + (r.to - r.from), 0);
     const count = markers(state).length;
-    // In a text of many lines the size follows once typing pauses (its sum goes over every line): a key shows the
-    // size from before it until then.
-    let size = shownSize.get(d);
-    if (!changed || size === undefined || (state.doc.lines < 100_000 && state.doc.length < 1_000_000)) size = savedSize(state.doc, d);
-    else {
+    // In a text of many lines the size follows once typing pauses (its sum goes over every line): a key, or a caret
+    // moved straight after it, shows the size from before until then.
+    let size = knownSize(state.doc, d);
+    const before = shownSize.get(d);
+    if (size === undefined && !exact && before !== undefined && (state.doc.lines >= 100_000 || state.doc.length >= 1_000_000)) {
+      size = before;
       clearTimeout(sizeTimer);
-      sizeTimer = window.setTimeout(() => active === d && refresh(), 150);
+      sizeTimer = window.setTimeout(() => active === d && refresh(false, true), 150);
     }
+    size ??= savedSize(state.doc, d);
     shownSize.set(d, size);
     status.textContent = [
       `Ln ${line.number}, Col ${col}${chosen ? `, ${chosen} chosen` : ''}`,
