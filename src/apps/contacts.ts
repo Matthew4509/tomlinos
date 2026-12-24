@@ -9,7 +9,7 @@ import { FsError } from '../fs/errors.ts';
 import { formBusy } from '../shell/formbusy.ts';
 import { baseName } from '../fs/names.ts';
 import { isDate } from '../core/ical.ts';
-import { cleanGroups, emptyContact, MAX_GROUP_NAME, MAX_GROUPS, parseVcf, STANDARD_GROUPS, writeVcf, type Contact } from '../core/vcard.ts';
+import { cleanGroups, emptyContact, MAX_GROUP_NAME, MAX_GROUPS, nameParts, parseVcf, STANDARD_GROUPS, writeVcf, type Contact } from '../core/vcard.ts';
 import { recordFile } from '../shell/recordfile.ts';
 import { classicBar, type BarItem } from '../shell/menubar.ts';
 import { toolIcon } from '../shell/toolicons.ts';
@@ -130,8 +130,8 @@ export function matches(p: Contact, query: string): boolean {
   return inPhone(query.trim()) || words.every(w => text.includes(w) || inPhone(w));
 }
 
-/** A family name to sort by: the card's own, or else the last word of the name. */
-const familyOf = (p: Contact) => (p.family?.trim() || p.name.trim().split(/\s+/).pop() || '');
+/** A family name to sort by: the card's own (as the name now shows it, after a rename), or else the last word of the name. */
+const familyOf = (p: Contact) => (nameParts(p)?.family || p.family?.trim() || p.name.trim().split(/\s+/).pop() || '');
 
 export function sorter(by: SortBy): (a: Contact, b: Contact) => number {
   if (by === 'last') return (a, b) => collate(familyOf(a), familyOf(b)) || byName(a, b);

@@ -341,6 +341,30 @@ function readVcf(text: string): { contacts: Contact[]; unread: string[][]; group
 }
 
 /**
+ * The first, middle and family names of a card whose file said which is which (its N line), for its name now: after a
+ * rename, the family name is kept when the name still ends with it, or the first name when it still starts with it,
+ * and the rest is split by words. Null when the card never said, or the new name shows neither (no guess is made).
+ */
+export function nameParts(c: Pick<Contact, 'name' | 'given' | 'family'>): { given: string; middle: string; family: string } | null {
+  const given = c.given?.trim() ?? '';
+  const family = c.family?.trim() ?? '';
+  const words = c.name.trim().split(/\s+/).filter(Boolean);
+  if (!given || words.length < 2) return null;
+  const g = given.split(/\s+/);
+  const f = family ? family.split(/\s+/) : [];
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((w, i) => w.toLowerCase() === b[i].toLowerCase());
+  if (f.length && words.length > f.length && same(words.slice(-f.length), f)) {
+    const rest = words.slice(0, -f.length);
+    return { given: rest[0], middle: rest.slice(1).join(' '), family: words.slice(-f.length).join(' ') };
+  }
+  if (words.length > g.length && same(words.slice(0, g.length), g)) {
+    const rest = words.slice(g.length);
+    return { given: words.slice(0, g.length).join(' '), middle: rest.slice(0, -1).join(' '), family: rest[rest.length - 1] };
+  }
+  return null;
+}
+
+/**
  * The contacts file for these contacts. Given the file's text as it was read before the change (previous), a card in it
  * that never ended (so was not read) is written back as it was, not lost.
  */
@@ -357,8 +381,10 @@ export function writeVcf(contacts: Contact[], previous?: string | null): string 
     // A card whose file gave no name (a company's card, or one with only a note) is shown under a name worked out
     // here; while that is not changed, the card is written without one, as the file had it.
     const unnamed = !!k && !k.raw.name?.length && k.was.name === valueOf(c, 'name');
-    // N is required by the format; the whole name goes in the family-name part rather than guessing where it splits.
-    out.push(...(kept('name') ?? (unnamed ? [] : [fresh('FN', [c.name]), fresh('N', [c.name, '', '', '', ''])])));
+    // N is required by the format. A renamed card keeps its first and family names where the new name still shows
+    // them; otherwise the whole name goes in the family-name part rather than guessing where it splits.
+    const n = nameParts(c);
+    out.push(...(kept('name') ?? (unnamed ? [] : [fresh('FN', [c.name]), fresh('N', n ? [n.family, n.given, n.middle, '', ''] : [c.name, '', '', '', ''])])));
     out.push(...(kept('org') ?? (c.org ? [fresh('ORG', [c.org])] : [])));
     out.push(...(kept('title') ?? (c.title ? [fresh('TITLE', [c.title])] : [])));
     out.push(...(kept('description') ?? (c.description ? [fresh(DESCRIPTION, [c.description])] : [])));
