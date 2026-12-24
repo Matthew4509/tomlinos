@@ -3,6 +3,7 @@
 // "/etc/x" or "C:\x" can only ever land inside the folder being extracted to. Unpacking stops at a size cap, so a
 // small file that claims to hold gigabytes ("zip bomb") is refused part-way instead of filling the store.
 import { crc32 } from '../../core/zip.ts';
+import { formatSize } from '../../core/format.ts';
 import { cleanName } from '../../fs/names.ts';
 
 export class ArchiveError extends Error {}
@@ -400,7 +401,10 @@ export function readZip(b: Uint8Array): ArchiveEntry[] {
         return checked(data.slice());
       }
       if (method === 8) {
-        const out = await unpack(data, 'deflate-raw', Math.min(MAX_ENTRY, size));
+        // Too big to unpack in a browser tab is said as itself, by name: the file is not a zip bomb for being big. The
+        // claimed size stays the unpack limit, so a file that unpacks to more than it says is still the bomb.
+        if (size > MAX_ENTRY) throw new ArchiveError(`“${parts.join('/')}” unpacks to ${formatSize(size)}, more than the ${formatSize(MAX_ENTRY)} the desktop unpacks for one file. It was not opened.`);
+        const out = await unpack(data, 'deflate-raw', size);
         if (out.length !== size) throw new ArchiveError(`“${parts.join('/')}” did not unpack to the size the .zip says. It may be damaged.`);
         return checked(out);
       }

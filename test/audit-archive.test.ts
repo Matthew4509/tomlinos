@@ -189,3 +189,19 @@ test('a damaged or unread entry is an ArchiveError (not a crash)', async () => {
   const [bad] = await readArchive(makeZip([{ name: 'a.txt', data: 'x', method: 8, cdSize: 1, cdPacked: 0 }]), 'x.zip');
   await assert.rejects(bad.read(), ArchiveError);
 });
+
+test('an honest file over the 200 MB one-file limit is refused by name and size, not called a zip bomb', async () => {
+  const [big] = await readArchive(makeZip([{ name: 'holiday.mp4', data: '\0'.repeat(250 * 1024 * 1024), method: 8 }]), 'x.zip');
+  assert.equal(big.size, 250 * 1024 * 1024);
+  await assert.rejects(big.read(), (e: Error) => {
+    assert.ok(e instanceof ArchiveError);
+    assert.doesNotMatch(e.message, /zip bomb/);
+    assert.equal(e.message, '“holiday.mp4” unpacks to 250 MB, more than the 200 MB the desktop unpacks for one file. It was not opened.');
+    return true;
+  });
+});
+
+test('a file that unpacks to more than its zip says is still refused as a zip bomb', async () => {
+  const [liar] = await readArchive(makeZip([{ name: 'small.txt', data: 'x'.repeat(1024 * 1024), method: 8, cdSize: 1000 }]), 'x.zip');
+  await assert.rejects(liar.read(), (e: Error) => e instanceof ArchiveError && /zip bombs/.test(e.message));
+});
