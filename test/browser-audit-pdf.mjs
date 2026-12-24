@@ -501,6 +501,43 @@ await step('a page past the worker\'s time limit stops the worker in Chrome, and
   ok(r.text.includes('Page 2') && r.width === 612, `the next file's page is drawn: ${JSON.stringify(r)}`);
 });
 
+await step('a JPEG picture and text are drawn in the worker (createImageBitmap and letters on an OffscreenCanvas)', async () => {
+  const r = await page.evaluate(async () => {
+    // A red JPEG made by the browser, in a one-page PDF that fills the page with it.
+    const c = document.createElement('canvas');
+    c.width = c.height = 40;
+    const x = c.getContext('2d');
+    x.fillStyle = 'rgb(220,30,30)';
+    x.fillRect(0, 0, 40, 40);
+    const jpg = new Uint8Array(await (await new Promise(done => c.toBlob(done, 'image/jpeg', 0.95))).arrayBuffer());
+    const enc = s => new TextEncoder().encode(s);
+    const parts = [enc('%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 100 100] >>\nendobj\n'),
+      enc('3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Resources << /XObject << /Im 4 0 R >> /Font << /F1 6 0 R >> >> >>\nendobj\n'),
+      enc(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width 40 /Height 40 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`), jpg, enc('\nendstream\nendobj\n'),
+      enc('5 0 obj\n<< /Length 62 >>\nstream\nq 100 0 0 50 0 50 cm /Im Do Q BT /F1 30 Tf 5 10 Td (WWW) Tj ET\nendstream\nendobj\n'),
+      enc('6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n')];
+    const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) { bytes.set(p, at); at += p.length; }
+    const { PdfPages } = await import('/app/apps/pdf/drawguard.js');
+    const pages = await PdfPages.open(bytes);
+    const canvas = document.createElement('canvas');
+    const drawn = await pages.draw(pages.pages[0], canvas, 2, () => true);
+    pages.close();
+    const ctx = canvas.getContext('2d');
+    const top = [...ctx.getImageData(100, 50, 1, 1).data];
+    const low = ctx.getImageData(0, 100, 200, 100).data;
+    let dark = 0;
+    for (let i = 0; i < low.length; i += 4) if (low[i] < 100 && low[i + 1] < 100 && low[i + 2] < 100) dark++;
+    return { inPage: pages.inPage, top, dark, text: drawn.text, note: drawn.note };
+  });
+  console.log('       ' + JSON.stringify(r));
+  eq(r.inPage, false, 'drawn in the worker');
+  ok(r.top[0] > 180 && r.top[1] < 80 && r.top[2] < 80, `the JPEG's red is on the page: ${r.top}`);
+  ok(r.dark > 200, `the letters are drawn (${r.dark} dark pixels)`);
+  ok(r.text.includes('WWW'), `the words are read: ${r.text}`);
+});
+
 await browser.close();
 console.log(`\n${passed} passed, ${failures.length} failed`);
 for (const f of failures) console.log('  - ' + f);
