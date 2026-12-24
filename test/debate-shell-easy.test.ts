@@ -86,3 +86,29 @@ test('T-shell-5: the same when the submenu was opened by the mouse and the point
   assert.equal(focused(), 'Refresh');
   menus.close(false);
 });
+
+// ---- T-shell-11: the file picker's thumbnails and preview ------------------------------------------------------------
+const { thumbOf } = await import('../src/shell/filepicker.ts');
+const { pictureTooBig } = await import('../src/core/imagesize.ts');
+
+/** The first bytes of a PNG that says it is width x height pixels: all the size check reads. */
+function pngHeader(width: number, height: number): Uint8Array {
+  const b = new Uint8Array(33);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(b.buffer).setUint32(16, width);
+  new DataView(b.buffer).setUint32(20, height);
+  return b;
+}
+
+test('T-shell-11: a small file that declares a huge picture is not handed to the browser to decode for a thumbnail', () => {
+  const huge = pngHeader(60_000, 60_000);
+  const thumb = thumbOf(huge, 'image/png');
+  assert.ok(!('url' in thumb), 'no address is made for the picture, so no <img> decodes it');
+  assert.equal('tooBig' in thumb && thumb.tooBig, pictureTooBig(huge), 'the usual words say why');
+});
+
+test('T-shell-11 (holds): an ordinary picture still gets its thumbnail', () => {
+  const thumb = thumbOf(pngHeader(640, 480), 'image/png');
+  assert.ok('url' in thumb && thumb.url.startsWith('blob:'));
+  URL.revokeObjectURL((thumb as { url: string }).url);
+});

@@ -6,6 +6,7 @@
 import { blobUrl, mediaTypeOf } from '../apps/media.ts';
 import { css, h, on, svg } from '../core/dom.ts';
 import { formatDate, formatSize, plural } from '../core/format.ts';
+import { pictureTooBig } from '../core/imagesize.ts';
 import { FsError } from '../fs/errors.ts';
 import type { Entry } from '../fs/fs.ts';
 import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath, uniqueName } from '../fs/names.ts';
@@ -91,6 +92,18 @@ function canThumb(e: Entry): boolean {
   return e.kind === 'file' && e.size <= THUMB_MAX && (mediaTypeOf(e.name) ?? '').startsWith('image/');
 }
 
+/** What the picker draws for a picture: its address, or the words saying why it is not drawn. */
+export type Thumb = { url: string } | { tooBig: string };
+
+/**
+ * A picture read for a thumbnail or the preview, checked first with the rule every picture reader uses: a small file
+ * can declare a picture too big to decode, and the browser decodes all of it however small it is drawn.
+ */
+export function thumbOf(bytes: Uint8Array, type: string): Thumb {
+  const tooBig = pictureTooBig(bytes);
+  return tooBig ? { tooBig } : { url: blobUrl(bytes, type) };
+}
+
 function isTextKind(e: Entry): boolean {
   const ext = extensionOf(e.name);
   return e.kind === 'file' && (TEXT_ICONS.has(fileTypeOf(e.name).icon) || ext === 'csv' || ext === 'tsv');
@@ -149,7 +162,7 @@ function picker(shell: Shell, options: PickOptions, save: SaveOptions | null, fo
   const forward: string[] = [];
   let kids = new Map<string, string[]>();
   let expanded = new Set<string>(['/']);
-  const thumbs = new Map<string, Promise<string | null>>();
+  const thumbs = new Map<string, Promise<Thumb | null>>();
   const urls: string[] = [];
   let observer: IntersectionObserver | null = null;
   const rowByName = new Map<string, HTMLElement>();
@@ -439,7 +452,8 @@ function picker(shell: Shell, options: PickOptions, save: SaveOptions | null, fo
           observer?.unobserve(s.target);
           const pic = s.target as HTMLElement;
           const e = shown.find(x => x.name === pic.dataset.name);
-          if (e) void thumbFor(e).then(url => { if (url && pic.isConnected) setPicture(pic, url); });
+          // A picture too big to decode keeps its icon here; the preview says why.
+          if (e) void thumbFor(e).then(t => { if (t && 'url' in t && pic.isConnected) setPicture(pic, t.url); });
         }
       }, { root: list, rootMargin: '64px' });
     }
@@ -490,7 +504,7 @@ function picker(shell: Shell, options: PickOptions, save: SaveOptions | null, fo
     pic.replaceChildren(img);
   }
 
-  function thumbFor(e: Entry): Promise<string | null> {
+  function thumbFor(e: Entry): Promise<Thumb | null> {
     const path = joinPath(folder, e.name);
     const key = `${path}\n${e.modified}\n${e.size}`;
     let p = thumbs.get(key);
@@ -498,9 +512,9 @@ function picker(shell: Shell, options: PickOptions, save: SaveOptions | null, fo
       const type = mediaTypeOf(e.name)!;
       p = shell.fs.readFile(path).then(bytes => {
         if (signal.aborted) return null;
-        const url = blobUrl(bytes, type);
-        urls.push(url);
-        return url;
+        const thumb = thumbOf(bytes, type);
+        if ('url' in thumb) urls.push(thumb.url);
+        return thumb;
       }).catch(() => null);
       thumbs.set(key, p);
     }
@@ -525,11 +539,15 @@ function picker(shell: Shell, options: PickOptions, save: SaveOptions | null, fo
     if (e.kind === 'file') preview.append(line(formatSize(e.size)));
     if (e.modified) preview.append(line(`Modified ${formatDate(e.modified)}`));
     if (canThumb(e)) {
-      const url = await thumbFor(e);
-      if (url && seq === previewSeq) {
-        const img = h('img', { class: 'pick-pv-img', src: url, alt: `Preview of ${e.name}`, decoding: 'async' });
-        on(img, 'error', () => img.remove(), signal);
-        pic.replaceChildren(img);
+      const thumb = await thumbFor(e);
+      if (thumb && seq === previewSeq) {
+        if ('url' in thumb) {
+          const img = h('img', { class: 'pick-pv-img', src: thumb.url, alt: `Preview of ${e.name}`, decoding: 'async' });
+          on(img, 'error', () => img.remove(), signal);
+          pic.replaceChildren(img);
+        } else {
+          preview.append(line(thumb.tooBig));
+        }
       }
     } else if (isTextKind(e) && e.size <= TEXT_MAX) {
       try {
