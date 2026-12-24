@@ -9,8 +9,8 @@ import { compress18 } from './lz77.ts';
 import { writeHeader, type HeaderValue } from './header.ts';
 import { CLASS_END, CLASS_START } from './objects.ts';
 import { DXF_LINE_TYPES, type DxfOptions } from '../dxf.ts';
-import { textStrokes } from '../font.ts';
-import { P, TAU, curveThrough, isFull, normAngle, rotatePt, type Box, type Pt } from '../geom.ts';
+import { textRows, textStrokes } from '../font.ts';
+import { TAU, curveThrough, isFull, normAngle, type Box, type Pt } from '../geom.ts';
 import { shapeBox, type Drawing, type LineType } from '../model.ts';
 import { arcGoesAsLines, arcLetters, dimParts, textShapeStrokes, type NoteText } from '../notes.ts';
 import { boxAsText, boxGoesAsLines } from '../textbox.ts';
@@ -356,12 +356,11 @@ export function writeDwg(d: Drawing, o: DwgWriteOptions): DwgWritten {
       }
       return;
     }
-    const rows = t.text.split('\n');
+    const rows = textRows(t.text, t.p, t.h, t.angle);
     // A DWG from here has no paragraph text (MTEXT) yet: each line goes as a TEXT of its own, and is said in the notes.
-    if (rows.filter(r => r.trim()).length > 1) splitTexts++;
-    rows.forEach((row, i) => {
+    if (rows.filter(r => r.row.trim()).length > 1) splitTexts++;
+    rows.forEach(({ row, foot }) => {
       if (!row.trim()) return;
-      const foot = rotatePt(P(t.p.x, t.p.y - i * 1.6 * t.h), t.p, t.angle);
       const rot = Math.abs(t.angle) > 1e-12 ? normAngle(t.angle) : 0;
       const aligned = t.align !== 'left';
       put(T.TEXT, layer, (d2, h2) => {

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { P, TAU, dist, nearestOn, type Pt } from '../src/apps/cad/geom.ts';
 import { boxOfShapes, distToShape, mirrorShape, moveShape, rotateShape, scaleShape } from '../src/apps/cad/edit.ts';
-import { lineWidth, textStrokes } from '../src/apps/cad/font.ts';
+import { LINE_SPACING, lineWidth, textRows, textStrokes } from '../src/apps/cad/font.ts';
 import { newDrawing, outlineOf, piecesOf, readTcad, rectangle, writeTcad, type Ent, type Shape } from '../src/apps/cad/model.ts';
 import { areaOf } from '../src/apps/cad/modify.ts';
 import { angleArms, dimLabel, dimNumber, dimParts, dimValue, type DimShape, type TextShape } from '../src/apps/cad/notes.ts';
@@ -43,6 +43,14 @@ test('text: capitals are the height asked for; widths, lining up and turning', (
   close(two.y0, -9.6, 'second line foot');
   // Every letter the font has is drawn; one it has not is a box (never dropped).
   assert.ok(textStrokes('Ω', P(0, 0), 6, 0, 'left').length > 0, 'a letter the font lacks is still drawn');
+});
+
+test('text rows: the one rule every exporter puts each line\'s foot by, the line spacing the screen uses', () => {
+  const rows = textRows('A\n\nC', P(10, 20), 5, 0);
+  assert.deepEqual(rows.map(r => r.row), ['A', '', 'C']);
+  near(rows[0].foot, P(10, 20), 'first line at the text\'s point');
+  near(rows[2].foot, P(10, 20 - 2 * LINE_SPACING * 5), 'a blank line still takes its place');
+  near(textRows('A\nB', P(0, 0), 5, Math.PI / 2)[1].foot, P(LINE_SPACING * 5, 0), 'turned with the text');
 });
 
 test('text: picked anywhere over its letters, not only on a stroke', () => {

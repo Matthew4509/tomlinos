@@ -6,8 +6,8 @@
 // text in the viewer's sans-serif letters (CAD Draft's own single-stroke letters only when written as lines), sized
 // so its capitals stand as tall as in the drawing. Hidden layers are left out. The file holds no scripts and points
 // at nothing outside itself.
-import { textStrokes, type Align } from './font.ts';
-import { P, TAU, add, at, curveThrough, dist, isFull, mul, normAngle, rotatePt, sub, trimZeros, type Box, type Pt } from './geom.ts';
+import { textRows, textStrokes, type Align } from './font.ts';
+import { P, TAU, add, at, curveThrough, dist, isFull, mul, normAngle, sub, trimZeros, type Box, type Pt } from './geom.ts';
 import { CadProblem, STRAIGHT_BULGE, TYPE_NAMES, shapeBox, type Drawing, type Ent, type Shape } from './model.ts';
 import { arcGoesAsLines, arcLetters, dimParts, textShapeStrokes, type NoteText, type TextShape } from './notes.ts';
 import { boxAsText, boxGoesAsLines } from './textbox.ts';
@@ -240,9 +240,8 @@ export function writeSvg(d: Drawing, o: SvgOptions): SvgWritten {
     let c = 0;
     const anchor = t.align === 'left' ? 'start' : t.align === 'centre' ? 'middle' : 'end';
     const turn = n((-normAngle(t.angle) * 180) / Math.PI);
-    t.text.split('\n').forEach((row, i) => {
+    textRows(t.text, t.p, t.h, t.angle).forEach(({ row, foot }) => {
       if (!row.trim()) return;
-      const foot = rotatePt(P(t.p.x, t.p.y - i * 1.6 * t.h), t.p, t.angle);
       const spin = Math.abs(normAngle(t.angle)) > 1e-12 && Math.abs(normAngle(t.angle) - TAU) > 1e-12 ? ` transform="rotate(${turn} ${X(foot)} ${Y(foot)})"` : '';
       out.push(`<text x="${X(foot)}" y="${Y(foot)}" font-family="Arial, Helvetica, sans-serif" font-size="${n(t.h / CAP_SHARE)}" text-anchor="${anchor}" fill="${ink}" stroke="none" xml:space="preserve"${spin}>${xmlEscape(row)}</text>`);
       c++;

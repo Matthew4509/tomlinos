@@ -10,6 +10,13 @@ const CAP = 6;
 const GAP = 1.4;
 /** The distance from one line's foot to the next one's, in text heights. */
 export const LINE_SPACING = 1.6;
+/** How far below the foot a line's letters reach (the tails of g, p, y), in heights of the capitals. */
+export const DESCENT = 0.33;
+
+/** Each line of a text with its foot: the first at `p`, each next one LINE_SPACING heights lower, turned with the text. */
+export function textRows(text: string, p: Pt, h: number, angle: number): { row: string; foot: Pt }[] {
+  return text.split('\n').map((row, i) => ({ row, foot: rotatePt(P(p.x, p.y - i * LINE_SPACING * h), p, angle) }));
+}
 
 const SOURCE: Record<string, [number, string]> = {
   ' ': [2.4, ''],

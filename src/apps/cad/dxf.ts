@@ -9,7 +9,7 @@
 // points, others as arcs), points, text and paragraph text, construction lines, and blocks and dimensions taken apart
 // into their pieces; anything else is counted in a "left out" list, never dropped silently.
 import { moveShape, mirrorShape, rotateShape, scaleShape } from './edit.ts';
-import { textStrokes, type Align } from './font.ts';
+import { LINE_SPACING, textRows, textStrokes, type Align } from './font.ts';
 import {
   P, TAU, add, angleOf, at, circumcircle, cross, curveThrough, dirOf, dist, domain, isFull, mul, normAngle, perp, rotatePt, sub, unit,
   type Box, type Piece, type Pt,
@@ -716,12 +716,11 @@ function buildDxf(d: Drawing, o: DxfOptions, version: DxfVersion, ascii: boolean
   };
   const text = (layer: string, t: NoteText) => {
     if (o.textAsLines) return strokes(layer, textStrokes(t.text, t.p, t.h, t.angle, t.align));
-    const rows = t.text.split('\n');
+    const rows = textRows(t.text, t.p, t.h, t.angle);
     if (H && rows.length > 1) return mtext(layer, t);
-    rows.forEach((row, i) => {
+    rows.forEach(({ row, foot }) => {
       if (!row.trim()) return;
-      if (H && row.length > 250) return mtext(layer, { ...t, text: row, p: rotatePt(P(t.p.x, t.p.y - i * 1.6 * t.h), t.p, t.angle) });
-      const foot = rotatePt(P(t.p.x, t.p.y - i * 1.6 * t.h), t.p, t.angle);
+      if (H && row.length > 250) return mtext(layer, { ...t, text: row, p: foot });
       head('TEXT', layer, 'AcDbText');
       tag(10, foot.x);
       tag(20, foot.y);
@@ -1773,7 +1772,7 @@ export function readDxf(bytes: Uint8Array): DxfRead {
     const row = Math.ceil(attach / 3);
     const col = (attach - 1) % 3;
     const count = words.split('\n').length;
-    const height = h + (count - 1) * 1.6 * h;
+    const height = h + (count - 1) * LINE_SPACING * h;
     // The first line's foot, measured up from the insertion point: below it for text hung from the top.
     const rise = row === 1 ? -h : row === 2 ? height / 2 - h : height - h;
     const foot = add(ptOf(r, 10), mul(perp(dirOf(angle)), rise));

@@ -1,7 +1,7 @@
 // Text and dimensions in CAD Draft: what each is made of when drawn (the letters' strokes, a dimension's lines,
 // arrowheads and number), the number a dimension shows, and the box round a text for picking it. They are notes on
 // the drawing, not part of the shape: snaps, trim, extend and offset leave them alone.
-import { lineWidth, letterAdvances, letterStrokes, textStrokes, LINE_SPACING, type Align } from './font.ts';
+import { DESCENT, lineWidth, letterAdvances, letterStrokes, textStrokes, LINE_SPACING, type Align } from './font.ts';
 import { P, TAU, add, angleOf, dirOf, dist, dot, mid, mul, normAngle, perp, polar, rotatePt, sub, trimZeros, unit, type Piece, type Pt } from './geom.ts';
 import { boxStrokes, distToBoxText, envelopeAt, isFlat, naturalBox, subdivide, type TextBox, type Warp } from './textbox.ts';
 
@@ -166,13 +166,13 @@ export function distToText(t: TextShape, q: Pt): number {
   if (t.box && !t.arc) return distToBoxText(t, q);
   if (t.arc) {
     let best = Infinity;
-    for (const l of arcLetters(t)) best = Math.min(best, distToBox(rotatePt(q, l.at, -l.angle), l.at, 0, lineWidth(l.ch, t.h), -0.33 * t.h, t.h));
+    for (const l of arcLetters(t)) best = Math.min(best, distToBox(rotatePt(q, l.at, -l.angle), l.at, 0, lineWidth(l.ch, t.h), -DESCENT * t.h, t.h));
     return best;
   }
   const lines = t.text.split('\n');
   const w = Math.max(...lines.map(l => lineWidth(l, t.h)));
   const x0 = t.align === 'left' ? 0 : t.align === 'centre' ? -w / 2 : -w;
-  return distToBox(rotatePt(q, t.p, -t.angle), t.p, x0, x0 + w, -(lines.length - 1) * LINE_SPACING * t.h - 0.33 * t.h, t.h);
+  return distToBox(rotatePt(q, t.p, -t.angle), t.p, x0, x0 + w, -(lines.length - 1) * LINE_SPACING * t.h - DESCENT * t.h, t.h);
 }
 
 function distToBox(q: Pt, o: Pt, x0: number, x1: number, y0: number, y1: number): number {

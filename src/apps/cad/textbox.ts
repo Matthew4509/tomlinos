@@ -2,7 +2,7 @@
 // and a bottom curve, each a cubic Bezier with four control points kept as fractions of the box, so resizing the box
 // keeps the bend). Each letter stroke is cut into short steps, then every point is carried through the envelope.
 // Also the frame and handles a chosen box shows, and what dragging each handle does.
-import { LINE_SPACING, lineWidth, textStrokes, type Align } from './font.ts';
+import { DESCENT, LINE_SPACING, lineWidth, textStrokes, type Align } from './font.ts';
 import { P, add, angleOf, dist, normAngle, rotatePt, sub, type Pt } from './geom.ts';
 import type { NoteText, TextShape } from './notes.ts';
 
@@ -34,8 +34,6 @@ export interface TextBox {
   warp?: Warp;
 }
 
-/** How far below the foot the box reaches (the tails of g, p, y), in heights of the capitals. */
-const DESCENT = 0.33;
 
 /** The box the words take at a capital height of 1, from the first line's foot (lined up as `align` says). */
 export function naturalBox(text: string, align: Align): { x0: number; x1: number; y0: number; y1: number } {
