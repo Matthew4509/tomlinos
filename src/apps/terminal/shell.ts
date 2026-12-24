@@ -760,16 +760,27 @@ export class TerminalShell {
 
   private async find(args: string[]): Promise<Line[]> {
     const start = args[0] && !args[0].startsWith('-') ? args[0] : '.';
-    const nameAt = args.indexOf('-name') >= 0 ? args.indexOf('-name') : args.indexOf('-iname');
-    const typeAt = args.indexOf('-type');
-    const re = nameAt >= 0 ? globToRegex(args[nameAt + 1] ?? '*') : null;
-    const type = typeAt >= 0 ? args[typeAt + 1] : null;
+    // The tests this find knows (-name and -iname, both blind to case, and -type f or d), all of which must hold. Any
+    // other is refused, as Debian's find refuses it: -maxdepth or -mtime passed over would print everything as if it had
+    // been applied, and -delete would seem to have run.
+    const names: RegExp[] = [];
+    const types: string[] = [];
+    for (let i = start === args[0] ? 1 : 0; i < args.length; i += 2) {
+      const a = args[i];
+      if (!a.startsWith('-')) throw new Fail(i === 1 && start === args[0] ? `find: one starting folder at a time here: leave out '${a}'` : `find: paths must precede expression: '${a}'`);
+      if (a !== '-name' && a !== '-iname' && a !== '-type') throw new Fail(`find: unknown predicate '${a}'\nThis find knows -name, -iname and -type f or d.`);
+      const value = args[i + 1];
+      if (value === undefined) throw new Fail(`find: missing argument to '${a}'`);
+      if (a !== '-type') names.push(globToRegex(value));
+      else if (value === 'f' || value === 'd') types.push(value);
+      else throw new Fail(`find: unknown argument to -type: ${value}\nThis find knows -type f (files) and -type d (folders).`);
+    }
     const root = this.resolve(start);
     await this.mustStat(root, `find: '${start}'`);
     const { items, cut } = await this.walk(root);
     const out: Line[] = [];
     for (const { path, entry } of items) {
-      if ((!re || re.test(entry.name)) && (!type || (type === 'd') === (entry.kind === 'folder'))) out.push({ text: this.shown(path, start, root), kind: entry.kind === 'folder' ? 'dir' : undefined });
+      if (names.every(re => re.test(entry.name)) && types.every(t => (t === 'd') === (entry.kind === 'folder'))) out.push({ text: this.shown(path, start, root), kind: entry.kind === 'folder' ? 'dir' : undefined });
     }
     if (cut) out.push(this.stoppedNote('find'));
     return out;

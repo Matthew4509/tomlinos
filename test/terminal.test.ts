@@ -117,3 +117,25 @@ test('training ssh: host key question, password, a pretend Debian, exit resets i
   await run('scp training:notes/tips.txt ~/Documents');
   assert.match(await fs.readText('/Documents/tips.txt'), /Debian tips/);
 });
+
+test('find refuses a test it does not know, rather than printing everything as if it had applied it', async () => {
+  const { fs, run } = await desktop();
+  await fs.writeText('/Documents/notes.txt', 'one\n');
+  await fs.writeText('/Documents/old.txt', 'two\n');
+  for (const line of ['find . -maxdepth 1', 'find ~ -mtime -1', 'find ~ -name "*.txt" -delete', 'find . -size +1k', 'find -newer notes.txt']) {
+    const out = await run(line);
+    assert.match(out[0], /^find: unknown predicate '-[a-z]+'/, line);
+    assert.ok(!out.some(l => /^(\.|~)\//.test(l)), `${line} printed no paths: ${out.join(' | ')}`);
+  }
+  // -delete deleted nothing.
+  assert.ok(await fs.stat('/Documents/notes.txt'));
+  // A test with nothing after it, a -type this shell cannot tell, and a second word where a test should be.
+  assert.match((await run('find ~ -name'))[0], /^find: missing argument to '-name'/);
+  assert.match((await run('find ~ -type l'))[0], /^find: unknown argument to -type: l/);
+  assert.match((await run('find ~ -name "*.txt" Documents'))[0], /^find: paths must precede expression: 'Documents'/);
+  // What it knows still works.
+  assert.deepEqual(await run('find ~ -iname "*.TXT" -type f'), ['~/Documents/notes.txt', '~/Documents/old.txt']);
+  const folders = await run('find ~ -type d');
+  assert.ok(folders.includes('~/Documents') && !folders.some(l => l.endsWith('.txt')), folders.join(' | '));
+  assert.deepEqual(await run('find ~ -name "*.txt" -name "old*"'), ['~/Documents/old.txt'], 'two tests: both hold');
+});
