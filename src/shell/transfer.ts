@@ -261,7 +261,7 @@ export class Transfers {
           await fs.mkdir(joinPath(destFolder, ...dir));
         } catch (error) {
           broken.add(key(dir));
-          failures.push({ name: dir.join('/'), reason: describeError(error) });
+          failures.push({ name: dir.join('/'), reason: describeError(error, { oneFileCall: true }) });
         }
       }
       let n = 0;
@@ -288,7 +288,7 @@ export class Transfers {
           await fs.writeFile(joinPath(destFolder, ...target.parts), bytes, { mustBeNew: true });
           saved++;
         } catch (error) {
-          failures.push({ name: label, reason: describeError(error) });
+          failures.push({ name: label, reason: describeError(error, { oneFileCall: true }) });
         }
       }
       if (job.signal.aborted) {

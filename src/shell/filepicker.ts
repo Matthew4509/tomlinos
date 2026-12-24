@@ -230,7 +230,7 @@ function picker(shell: Shell, options: PickOptions, save: SaveOptions | null, fo
   let okButton: HTMLButtonElement | null = null;
   const okBtn = () => okButton;
   const changed = () => list.dispatchEvent(new Event('change', { bubbles: true }));
-  const showProblem = (error: unknown) => { problem.textContent = error instanceof Error ? describeError(error) : String(error); };
+  const showProblem = (error: unknown) => { problem.textContent = error instanceof Error ? describeError(error, { oneFileCall: true }) : String(error); };
   const okLabel = options.ok ?? (save ? 'Save' : folderOnly ? 'Choose this folder' : 'Open');
   /** The folder the person chose in the list, if one is chosen now. */
   const pickedFolder = (): string | null => {

@@ -351,7 +351,7 @@ export class FileActions {
         if (moved) placed.push(joinPath(destFolder, moved.name));
         if (moved && moved.name !== name) renamed.push(`“${name}” is now “${moved.name}”`);
       } catch (error) {
-        failures.push({ name, reason: describeError(error) });
+        failures.push({ name, reason: describeError(error, { oneFileCall: true }) });
         left.push(path);
       }
     }

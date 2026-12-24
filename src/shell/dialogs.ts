@@ -29,11 +29,13 @@ export interface AskOptions<T> {
 }
 
 /** Turns anything thrown into words for the person: the fault and its reason, never a stack trace. A refusal from the
- *  server (a wrong password, a check that failed, a switched-off feature) is shown in the server's own words. */
-export function describeError(error: unknown): string {
+ *  server (a wrong password, a check that failed, a switched-off feature) is shown in the server's own words.
+ *  `oneFileCall`: the error came from a single file system call (a read, or one change, which is all or nothing), so
+ *  an unexpected fault can be said to have left the files as they were; elsewhere that cannot be known. */
+export function describeError(error: unknown, { oneFileCall = false } = {}): string {
   if (error instanceof FsError || error instanceof StoreError || error instanceof StoreConflict || error instanceof AuthFailure) return error.message;
   console.error(error);
-  return 'Something unexpected went wrong inside the desktop. Your files were not changed by it. Reload the page and try again.';
+  return `Something unexpected went wrong inside the desktop.${oneFileCall ? ' Your files were not changed by it.' : ''} Reload the page and try again.`;
 }
 
 /** The server turned the request down because the screen is locked (423). The lock screen already says so, and after

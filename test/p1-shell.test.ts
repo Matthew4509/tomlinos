@@ -28,6 +28,9 @@ test('AS-P1-5: a fault in the desktop itself still gets the general words (no st
   console.error = () => {};
   try {
     assert.match(describeError(new TypeError('x is undefined')), /Something unexpected went wrong/);
+    // T-shell-12: only a single file system call (all or nothing) may say the files were left as they were.
+    assert.doesNotMatch(describeError(new TypeError('x is undefined')), /files were not changed/);
+    assert.match(describeError(new TypeError('x is undefined'), { oneFileCall: true }), /Your files were not changed by it/);
   } finally {
     console.error = quiet;
   }

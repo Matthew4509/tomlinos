@@ -147,7 +147,7 @@ export function createFolderView(o: ViewOptions): FolderView {
         typeLabel: fileTypeOf(entry.name, entry.kind).label,
       }));
     } catch (error) {
-      problem = describeError(error);
+      problem = describeError(error, { oneFileCall: true });
     }
     if (mine !== generation) return;
     next.push(...(o.virtual ?? []).map(v => ({ key: v.key, name: v.name, kind: 'virtual' as const, path: '', virtual: v, typeLabel: 'Shortcut' })));
