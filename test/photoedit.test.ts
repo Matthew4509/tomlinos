@@ -2,7 +2,8 @@
 // Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BLUR, brightnessContrast, convolve3, crop, flip, floodFill, greyscale, hexToRgba, invert, keepShape, rgbToHex, rotate90, saturation, sepia, type Pixels } from '../src/apps/photoedit/pixels.ts';
+import { BLUR, convolve3, crop, flip, floodFill, hexToRgba, keepShape, rgbToHex, rotate90, type Pixels } from '../src/apps/photoedit/pixels.ts';
+import { brightnessContrast, desaturate, invert, saturation, sepia } from '../src/apps/photoedit/colour.ts';
 
 /** A picture from rows of [r,g,b,a] pixels. */
 function pic(rows: number[][][]): Pixels {
@@ -20,9 +21,9 @@ test('brightness and contrast at 0 change nothing; brightness lifts', () => {
   assert.deepEqual(px(p, 0, 0), [61, 151, 251, 255]);
 });
 
-test('greyscale, sepia, invert, saturation keep transparency', () => {
+test('greyscale (desaturate), sepia, invert, saturation keep transparency', () => {
   const p = pic([[[255, 0, 0, 128]]]);
-  greyscale(p);
+  desaturate(p, 'luminance');
   assert.equal(p.data[0], p.data[1]);
   assert.equal(p.data[3], 128);
   const q = pic([[[100, 150, 200, 255]]]);

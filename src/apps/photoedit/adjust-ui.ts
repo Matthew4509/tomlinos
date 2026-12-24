@@ -6,10 +6,10 @@ import type { Shell } from '../../shell/types.ts';
 import type { Doc, Layer } from './doc.ts';
 import { changesInside } from './filter-ui.ts';
 import { clipRect, type Rect } from './history.ts';
-import { brightnessContrast, saturation, type Pixels } from './pixels.ts';
+import type { Pixels } from './pixels.ts';
 import { maskMix, selectedOnly } from './selection.ts';
 import {
-  applyTable, autoLevels, colourBalance, curveTable, desaturate, histogram, hueSaturation, levelsTable, LEVELS_NONE, posterise, threshold,
+  applyTable, autoLevels, brightnessContrast, colourBalance, curveTable, desaturate, histogram, hueSaturation, levelsTable, LEVELS_NONE, posterise, saturation, threshold,
   type Balance, type Channel, type GreyMode, type Histogram, type Levels,
 } from './colour.ts';
 

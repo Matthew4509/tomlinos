@@ -1,9 +1,54 @@
-// Photo Editor's colour tools: levels, curves, hue / saturation / lightness, colour balance, threshold, posterise,
-// desaturate, and the histogram the Levels window draws. Plain functions on RGBA arrays (no browser), tested in Node.
+// Photo Editor's colour tools: brightness and contrast, saturation, levels, curves, hue / saturation / lightness,
+// colour balance, threshold, posterise, desaturate (the one greyscale), sepia, invert, and the histogram the Levels
+// window draws. Plain functions on RGBA arrays (no browser), tested in Node.
 // Transparency is never changed.
 import type { Pixels } from './pixels.ts';
 
 const clamp = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : v);
+
+/** brightness and contrast from -100 to 100; 0 leaves the picture alone. */
+export function brightnessContrast(p: Pixels, brightness: number, contrast: number): void {
+  const b = (brightness / 100) * 255;
+  const c = Math.max(-99.9, Math.min(100, contrast));
+  const f = (259 * (c * 2.55 + 255)) / (255 * (259 - c * 2.55));
+  const d = p.data;
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = clamp(f * (d[i] + b - 128) + 128);
+    d[i + 1] = clamp(f * (d[i + 1] + b - 128) + 128);
+    d[i + 2] = clamp(f * (d[i + 2] + b - 128) + 128);
+  }
+}
+
+/** amount from -100 (grey) to 100 (twice as colourful). */
+export function saturation(p: Pixels, amount: number): void {
+  const s = 1 + amount / 100;
+  const d = p.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const grey = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    d[i] = clamp(grey + (d[i] - grey) * s);
+    d[i + 1] = clamp(grey + (d[i + 1] - grey) * s);
+    d[i + 2] = clamp(grey + (d[i + 2] - grey) * s);
+  }
+}
+
+export function sepia(p: Pixels): void {
+  const d = p.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    d[i] = clamp(0.393 * r + 0.769 * g + 0.189 * b);
+    d[i + 1] = clamp(0.349 * r + 0.686 * g + 0.168 * b);
+    d[i + 2] = clamp(0.272 * r + 0.534 * g + 0.131 * b);
+  }
+}
+
+export function invert(p: Pixels): void {
+  const d = p.data;
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = 255 - d[i];
+    d[i + 1] = 255 - d[i + 1];
+    d[i + 2] = 255 - d[i + 2];
+  }
+}
 
 /** Which channels a table applies to: all three, or one of them. */
 export type Channel = 'rgb' | 'r' | 'g' | 'b';

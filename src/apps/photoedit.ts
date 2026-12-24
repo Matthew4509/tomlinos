@@ -24,7 +24,8 @@ import { createDocWindow, type DocSnapshot, type DocTarget } from '../shell/docw
 import { createRecovery } from '../shell/recovery.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
 import { factsOf, openedFile, overOpened, type OpenedFile } from './photoedit/fileinfo.ts';
-import { BLUR, convolve3, floodFill, greyscale, hexToRgba, invert, keepShape, mixPixel, rgbToHex, sepia, SHARPEN } from './photoedit/pixels.ts';
+import { BLUR, convolve3, floodFill, hexToRgba, keepShape, mixPixel, rgbToHex, SHARPEN } from './photoedit/pixels.ts';
+import { desaturate, invert, sepia } from './photoedit/colour.ts';
 import { Doc, makeCanvas, makeLayer, makeMask, maskToAlpha, paintText, surfaceOf, textBounds, type Layer } from './photoedit/doc.ts';
 import { clipRect, group, PixelPatch, TILE, unionRect, type HistoryMark, type Rect } from './photoedit/history.ts';
 import { combine, cropMask, ellipseMask, feather, flipMaskIn, invertMask, polygonMask, rectMask, rectSize, wandMask, type Combine, type Mask, type Point } from './photoedit/selection.ts';
@@ -2462,7 +2463,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     { label: 'Invert colours', action: () => applyFilter('Invert colours', invert) },
   ];
   const filterMenu = (): MenuItem[] => [
-    { label: 'Greyscale', action: () => applyFilter('Greyscale', greyscale) },
+    { label: 'Greyscale', action: () => applyFilter('Greyscale', p => desaturate(p, 'luminance')) },
     { label: 'Sepia', action: () => applyFilter('Sepia', sepia) },
     { separator: true },
     { label: 'Blur a little', action: () => applyFilter('Blur a little', p => convolve3(p, BLUR), 1) },

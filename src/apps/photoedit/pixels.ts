@@ -1,5 +1,6 @@
 // Photo Editor's pixel sums, on plain RGBA arrays (the same layout as a canvas ImageData), so they can be tested with
-// no browser. Every function changes `data` in place, or returns a new array when the size changes.
+// no browser: shape, turning, filling and the 3 x 3 filters (the colour tools are in colour.ts). Every function changes
+// `data` in place, or returns a new array when the size changes.
 
 export interface Pixels {
   data: Uint8ClampedArray;
@@ -8,54 +9,6 @@ export interface Pixels {
 }
 
 const clamp = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : v);
-
-/** brightness and contrast from -100 to 100; 0 leaves the picture alone. */
-export function brightnessContrast(p: Pixels, brightness: number, contrast: number): void {
-  const b = (brightness / 100) * 255;
-  const c = Math.max(-99.9, Math.min(100, contrast));
-  const f = (259 * (c * 2.55 + 255)) / (255 * (259 - c * 2.55));
-  const d = p.data;
-  for (let i = 0; i < d.length; i += 4) {
-    d[i] = clamp(f * (d[i] + b - 128) + 128);
-    d[i + 1] = clamp(f * (d[i + 1] + b - 128) + 128);
-    d[i + 2] = clamp(f * (d[i + 2] + b - 128) + 128);
-  }
-}
-
-/** amount from -100 (grey) to 100 (twice as colourful). */
-export function saturation(p: Pixels, amount: number): void {
-  const s = 1 + amount / 100;
-  const d = p.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const grey = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
-    d[i] = clamp(grey + (d[i] - grey) * s);
-    d[i + 1] = clamp(grey + (d[i + 1] - grey) * s);
-    d[i + 2] = clamp(grey + (d[i + 2] - grey) * s);
-  }
-}
-
-export function greyscale(p: Pixels): void {
-  saturation(p, -100);
-}
-
-export function sepia(p: Pixels): void {
-  const d = p.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const r = d[i], g = d[i + 1], b = d[i + 2];
-    d[i] = clamp(0.393 * r + 0.769 * g + 0.189 * b);
-    d[i + 1] = clamp(0.349 * r + 0.686 * g + 0.168 * b);
-    d[i + 2] = clamp(0.272 * r + 0.534 * g + 0.131 * b);
-  }
-}
-
-export function invert(p: Pixels): void {
-  const d = p.data;
-  for (let i = 0; i < d.length; i += 4) {
-    d[i] = 255 - d[i];
-    d[i + 1] = 255 - d[i + 1];
-    d[i + 2] = 255 - d[i + 2];
-  }
-}
 
 /** A 3 x 3 filter (blur, sharpen). Edge pixels use their nearest neighbour. Colours are weighted by how solid each
  *  pixel is, so a see-through neighbour does not count as black (no dark fringe); the see-through amount is filtered
