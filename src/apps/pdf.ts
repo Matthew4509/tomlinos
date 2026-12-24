@@ -3,11 +3,13 @@
 // beside the picture, so a screen reader and the tests can read them.
 // Edit > Find (Ctrl+F) searches the words of every page and marks each match on the page; File > Print (Ctrl+P) draws
 // every page as a picture at its own paper size and prints them at actual size, nothing scaled.
+// The file is opened and its pages drawn in a worker (pdf/drawguard.ts) that is stopped when a page takes too long, so
+// a PDF made to take long never freezes the desktop.
 import { css, h, on } from '../core/dom.ts';
 import { formatSize } from '../core/format.ts';
 import { baseName } from '../fs/names.ts';
-import { PdfDocument, PdfError, type Page } from './pdf/objects.ts';
-import { renderPage } from './pdf/render.ts';
+import { PdfError } from './pdf/objects.ts';
+import { PdfPages, type PageInfo } from './pdf/drawguard.ts';
 import { printPages } from '../shell/print.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
@@ -75,8 +77,16 @@ export const pdfApp: AppDef = {
   },
 };
 
+/**
+ * Draws `page` of `doc` onto `canvas` (null: only its words are wanted), in the worker. It takes the renderer's own
+ * arguments, so the calls below read as they did when the page was drawn here.
+ */
+function renderPage(doc: PdfPages, page: PageInfo, canvas: HTMLCanvasElement | null, scale: number, alive: () => boolean) {
+  return doc.draw(page, canvas, scale, alive);
+}
+
 /** The page's size on paper in points, turned as it is shown. */
-function paperSize(page: Page): { w: number; h: number } {
+function paperSize(page: PageInfo): { w: number; h: number } {
   const [x0, y0, x1, y1] = page.box;
   const sideways = page.rotate === 90 || page.rotate === 270;
   return { w: sideways ? y1 - y0 : x1 - x0, h: sideways ? x1 - x0 : y1 - y0 };
@@ -127,18 +137,20 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
   const message = (text: string, detail?: string) =>
     app.root.replaceChildren(h('div', { class: 'app-message', role: 'alert' }, h('p', {}, text), detail ? h('p', { class: 'dialog-detail' }, detail) : null));
 
-  let doc: PdfDocument;
+  let doc: PdfPages;
   try {
     const entry = await shell.fs.stat(arg);
     if (!entry || entry.kind !== 'file') return message('That file is not there any more.', 'It may have been moved or deleted.');
     if (entry.size > MAX_PDF_BYTES) return message(`This PDF is ${formatSize(entry.size)}.`, `This viewer opens PDFs up to ${formatSize(MAX_PDF_BYTES)}. You can still download it from File Explorer.`);
-    doc = await PdfDocument.open(await shell.fs.readFile(arg));
+    doc = await PdfPages.open(await shell.fs.readFile(arg));
   } catch (error) {
     if (error instanceof PdfError) return message(error.message, 'The file was not changed. You can download it from File Explorer and open it another way.');
     await shell.report('Could not open the PDF', error);
     return message('This PDF could not be opened.');
   }
-  if (app.signal.aborted) return;
+  if (app.signal.aborted) return doc.close();
+  // The worker (and its copy of the file) goes with the window.
+  app.signal.addEventListener('abort', () => doc.close(), { once: true });
 
   let index = 0;
   let zoom = 0; // 0 = fit to width
@@ -174,7 +186,7 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
   app.root.replaceChildren(h('div', { class: 'toolbar' }, prev, next, pageBox, of, out, inn, fit, cancelPrint), findBar, stage, textEl, status);
 
   /** How big to draw: `css` is the size on screen (pixels per point); `scale` is the bitmap's, sharper on dense screens. */
-  const scaleFor = (page: Page): { scale: number; css: number; width: number } => {
+  const scaleFor = (page: PageInfo): { scale: number; css: number; width: number } => {
     const { w: pw, h: ph } = paperSize(page);
     const cssScale = zoom || Math.max(0.2, Math.min(4, (stage.clientWidth - 24) / pw));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -230,18 +242,16 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
     if (scroll && currentEl) (currentEl as HTMLElement).scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
-  /** The words of page `i`, read by drawing it small on a canvas nobody sees. */
+  /** The words of page `i`, read by drawing it small, with no picture made. */
   async function textOf(i: number, alive: () => boolean): Promise<string> {
     const known = texts[i];
     if (known !== undefined) return known;
-    const scratch = document.createElement('canvas');
     let text = '';
     try {
-      text = (await renderPage(doc, doc.pages[i], scratch, 0.1, alive)).text;
+      text = (await renderPage(doc, doc.pages[i], null, 0.1, alive)).text;
     } catch {
       text = '';
     }
-    scratch.width = scratch.height = 0;
     if (alive()) texts[i] = text;
     return text;
   }
@@ -471,6 +481,9 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
       if (mine !== generation) return;
       shownBoxes = [];
       marks.replaceChildren();
+      // The page before is not left showing under this page's number (the worker draws a page whole or not at all).
+      canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+      textEl.textContent = '';
       status.textContent = 'This page could not be drawn.';
       if (error instanceof PdfError) status.textContent = error.message;
       else console.error(error);
