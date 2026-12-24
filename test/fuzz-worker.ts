@@ -90,7 +90,7 @@ export const ALLOWED: Record<string, string[]> = {
   parseIcs: [],
   parseVcf: [],
   // JSON that does not parse at all throws JSON's own SyntaxError, by design (so the file is never saved over).
-  parseProjects: ['FsError', 'SyntaxError'],
+  parseProjects: ['FsError', 'ProjectsDamaged', 'SyntaxError'],
   parseMessage: [],
   parseAddresses: [],
   mailSummary: [],
