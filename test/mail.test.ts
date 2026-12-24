@@ -135,6 +135,31 @@ test('the HTML cleaner also takes out a handler written after a slash, which bro
   assert.equal(preStrip(link), link, 'an address or plain words with the same letters stay');
 });
 
+test('a hostile mail of many unclosed <style openings is cleaned in a moment, not frozen on (it was 10 to 30 s for 400 KB)', () => {
+  const shapes = ['<style>', '<style', '<STYLE type="x">', '<style>x</style', '<p style="', "<a/onx='"];
+  const started = performance.now();
+  for (const shape of shapes) preStrip(shape.repeat(Math.ceil(400_000 / shape.length)));
+  const took = performance.now() - started;
+  assert.ok(took < 1500, `cleaning ${shapes.length} hostile mails of 400 KB took ${Math.round(took)} ms`);
+});
+
+test('style blocks are taken out exactly as before: the first closing tag ends a block, and an unclosed one is left to the parser', () => {
+  // The rule it had as one regular expression, kept here only to compare with.
+  const before = (html: string) => html.replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, '');
+  const cases = ['<style>a</style>b', '<STYLE type="x">a</STYLE >b', '<styles>a</style>b', '<style>a</style><style>b</style>c', '<style>a', '<style>a</styl>b',
+    '<style>a</style\n>b', '<style><style></style>x', '<style\n>a</style>b', '<style/>a</style>b', 'x<style', '<style>a</style', 'İ<style>a</style>İb'];
+  for (const c of cases) assert.equal(preStrip(c), before(c).replace(/\s(?:style|on[a-z]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, ''), c);
+  // And on many small random mails made of the pieces that matter.
+  const bits = ['<style', '<STYLE ', '<Style\t', '>', '</style', '</STYLE', ' ', '\n', 'x', '<styles>', '<', '/', 'e', '_', '1'];
+  let seed = 7;
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let i = 0; i < 3000; i++) {
+    let html = '';
+    for (let j = Math.floor(next() * 14); j >= 0; j--) html += bits[Math.floor(next() * bits.length)];
+    assert.equal(preStrip(html), before(html), JSON.stringify(html));
+  }
+});
+
 test('reply subjects never pile up', () => {
   assert.equal(replySubject('Re: RE: Fwd: Hello'), 'Re: Hello');
   assert.equal(replySubject('Hello', true), 'Fwd: Hello');

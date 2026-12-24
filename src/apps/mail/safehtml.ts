@@ -73,13 +73,38 @@ export function dataPicture(src: string): { type: string; data: Uint8Array } | n
 }
 
 /**
+ * The HTML without its <style>...</style> blocks: each block ends at the first closing tag after it, and an opening
+ * with no closing tag after it is left for the parser (which drops it, as safeHtml drops every style). One pass from
+ * start to end: a regular expression with a lazy match scanned to the end of the mail again for every unclosed
+ * opening, so a small hostile mail of many "<style" froze the desktop.
+ */
+function stripStyleBlocks(html: string): string {
+  const open = /<style\b/gi;
+  const close = /<\/style\s*>/gi;
+  let out = '';
+  let kept = 0;
+  for (;;) {
+    open.lastIndex = kept;
+    const start = open.exec(html);
+    if (!start) break;
+    const gt = html.indexOf('>', start.index + 6);
+    if (gt < 0) break;
+    close.lastIndex = gt + 1;
+    const end = close.exec(html);
+    if (!end) break;
+    out += html.slice(kept, start.index);
+    kept = end.index + end[0].length;
+  }
+  return kept ? out + html.slice(kept) : html;
+}
+
+/**
  * The HTML as it is handed to the parser: styles and on...= handlers (onclick, onerror) taken out first. The page's
  * policy would block them anyway, but the browser reports each one as a security error while parsing, which hides
  * real errors. (The allow-list in safeHtml is what makes the result safe, not this.)
  */
 export function preStrip(html: string): string {
-  return html
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, '')
+  return stripStyleBlocks(html)
     .replace(/\s(?:style|on[a-z]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     // A slash counts as a space inside a tag (<img/onerror=...), but only right after the tag's name or a closing quote:
     // anywhere else it is part of an address (href="https://example.com/online=1").
@@ -176,9 +201,16 @@ export function htmlToText(html: string): string {
   let out = '';
   let count = 0;
   const atLineStart = () => out === '' || out.endsWith('\n');
-  const trimEnd = () => (out = out.replace(/ +$/, ''));
+  // Both look back from the end only as far as the spaces or line breaks go: a regular expression ending in $ read the
+  // whole text so far again at every paragraph.
+  const trimEnd = () => {
+    let end = out.length;
+    while (end > 0 && out.charCodeAt(end - 1) === 32) end--;
+    if (end < out.length) out = out.slice(0, end);
+  };
   const brk = (n: number) => {
-    const have = /\n*$/.exec(out)?.[0].length ?? 0;
+    let have = 0;
+    while (have < out.length && out.charCodeAt(out.length - 1 - have) === 10) have++;
     if (out.length && have < n) out += '\n'.repeat(n - have);
   };
   const walk = (node: Node, depth: number, pre: boolean) => {
