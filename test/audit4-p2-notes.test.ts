@@ -42,3 +42,17 @@ test('NOT4-P2-2: Find in files adds no listener to the window per search; one st
   assert.ok(!/addEventListener\(/.test(findAll), 'findAll adds a listener on every search');
   assert.match(src, /app\.signal\.addEventListener\('abort', \(\) => searching\?\.abort\(\), \{ once: true \}\)/);
 });
+
+test('NOTES-NEW-1: no app puts its own unsaved star in its title: the taskbar adds the one mark (Light Code showed two)', async () => {
+  const { readdirSync } = await import('node:fs');
+  const dir = new URL('../src/apps/', import.meta.url);
+  const files = (readdirSync(dir, { recursive: true }) as string[]).filter(f => f.endsWith('.ts'));
+  const starred: string[] = [];
+  for (const f of files) {
+    const src = readFileSync(new URL(f.replace(/\\/g, '/'), dir), 'utf8');
+    for (const line of src.split('\n')) if (/setTitle\(.*\*/.test(line) && !/^\s*(\/\/|\*)/.test(line)) starred.push(`${f}: ${line.trim()}`);
+  }
+  assert.deepEqual(starred, [], 'titles that carry their own star');
+  // The taskbar's own mark, the one there should be.
+  assert.match(readFileSync(new URL('../src/shell/taskbar.ts', import.meta.url), 'utf8'), /win\.dirty \? `\$\{win\.title\} \*` : win\.title/);
+});

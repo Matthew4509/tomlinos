@@ -466,7 +466,8 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       app.setTitle('Light Code');
       return;
     }
-    app.setTitle(`${d.name}${isDirty(d) ? ' *' : ''} - Light Code`);
+    // No star here: the taskbar marks a window with unsaved text itself (one star, not two), and the tab has its dot.
+    app.setTitle(`${d.name} - Light Code`);
     const state = view.state;
     const sel = state.selection.main;
     const line = state.doc.lineAt(sel.head);

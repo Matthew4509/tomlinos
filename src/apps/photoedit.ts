@@ -351,7 +351,8 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     // A move not yet applied is a change too (closing the window asks first).
     const unsaved = dirty || !!xf;
     if (!unsaved) recovery.drop();
-    app.setTitle(`${name}${unsaved ? ' *' : ''} - Photo Editor`);
+    // No star here: the taskbar marks a window with unsaved changes itself (one star, not two).
+    app.setTitle(`${name} - Photo Editor`);
     app.setDirty(unsaved);
     const on = doc.onMask ? `on the mask of “${doc.active.name}”` : `on “${doc.active.name}”`;
     const layers = doc.layers.length > 1 ? `  ·  ${doc.layers.length} layers, ${on}` : doc.onMask ? `  ·  ${on}` : '';
