@@ -2,7 +2,7 @@
 // ever, like (a+)+$, would freeze the page if run on it, and a running pattern cannot be interrupted; a worker can be
 // stopped. On the time limit the worker is stopped (a new one starts for the next job) and the job ends with TooSlowError.
 import { SupersededError, TimedWorker, type Spawn, type WorkerLike } from '../../core/timedworker.ts';
-import { answer, type RegexJob } from './regexjob.ts';
+import { answer, type JobAnswer, type RegexJob } from './regexjob.ts';
 
 export { SupersededError, type Spawn, type WorkerLike };
 
@@ -13,6 +13,8 @@ export class TooSlowError extends Error {
     super(TOO_SLOW);
   }
 }
+
+export const NO_WORKER = 'Search by pattern cannot be used here: this page does not allow the helper that runs patterns safely, and a pattern run on the page itself could freeze the desktop. Untick the pattern box (regex or regexp) to search for the words as typed.';
 /** The Trusted Types policy name the page's security policy must list for the worker to start (security-headers.json). */
 export const WORKER_POLICY = 'tomlinos-regex-worker';
 type ScriptUrlPolicy = { createScriptURL(url: string): unknown };
@@ -45,8 +47,17 @@ function workerUrl(): unknown {
   return policy ? policy.createScriptURL(url) : null;
 }
 
-/** No worker could be started: the job runs in the page as before (it can freeze on a pattern that backtracks for ever). */
+/** No worker could be started: a pattern job is refused (inPage below), as it could freeze the page. */
 class NoWorkerError extends Error {}
+
+/**
+ * The work done in the page when no worker can be started: words searched as typed (they cannot backtrack), never a
+ * pattern, which is refused with NO_WORKER rather than run where it could freeze the desktop.
+ */
+function inPage(job: RegexJob): JobAnswer {
+  const pattern = job.kind === 'probe' || job.options.regex;
+  return pattern ? { ok: false, error: NO_WORKER } : answer(job);
+}
 
 const browserWorker: Spawn = () => {
   const url = workerUrl();
@@ -59,12 +70,12 @@ export class RegexRunner extends TimedWorker<RegexJob> {
   constructor(spawn: Spawn = browserWorker) {
     super({
       spawn,
-      inPage: answer,
+      inPage,
       tooSlow: () => new TooSlowError(),
       failed: () => new Error('The search could not be run.'),
-      // No worker (the page's security policy does not list WORKER_POLICY): the work is done in the page, as it was
-      // before the worker, rather than not at all.
-      noWorker: 'Light Code runs search patterns in the page: no worker could be started.',
+      // No worker (the page's security policy does not list WORKER_POLICY): patterns are refused, words as typed still
+      // run in the page.
+      noWorker: 'Light Code refuses search patterns: no worker could be started, and a pattern run in the page could freeze it.',
     });
   }
 }

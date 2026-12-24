@@ -13,7 +13,7 @@ import { cannotHold, ENCODING_NAMES, EOL_NAMES, type Encoding, type Eol } from '
 import { findInFolder, makePattern, type FileHits, type FindOptions, type Hit } from './notepadpro/findfiles.ts';
 import { codeFileBytes, codeFileSize, encodingLabel, readCodeFile, savedEndings, writtenEncoding, type CodeFile, type Mixed } from './notepadpro/filetext.ts';
 import type { FoundMatch } from './notepadpro/regexjob.ts';
-import { RegexRunner, SupersededError, TOO_SLOW, TooSlowError } from './notepadpro/regexguard.ts';
+import { NO_WORKER, RegexRunner, SupersededError, TOO_SLOW, TooSlowError } from './notepadpro/regexguard.ts';
 import { probeOf, searchGuard } from './notepadpro/searchguard.ts';
 import { codeTabKey } from './notepadpro/tabkey.ts';
 import { CODE_COPIES } from './notepad/recovery.ts';
@@ -388,8 +388,9 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     panelNote('');
     probeTimer = window.setTimeout(async () => {
       if (!panelRunner.hasWorker()) {
-        // No worker allowed (see regexguard.ts): the panel works as it did before the check rather than not at all.
-        if (seq === probeSeq && view.state.doc === doc && guard.wanted(view.state) === q) guard.approve(spec => view.dispatch(spec), q, doc);
+        // No worker allowed (see regexguard.ts): the pattern stays held, as the editor would run it on the page, where
+        // one that backtracks for ever freezes the desktop. Words searched as typed are not held, so they still work.
+        if (seq === probeSeq && guard.wanted(view.state) === q) panelNote(NO_WORKER);
         return;
       }
       try {
