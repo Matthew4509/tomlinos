@@ -40,7 +40,7 @@ export const MAX_STYLES = 70_000;
 const MAX_UNDO = 100;
 const MAX_TEXT = 32_000;
 const MAX_SHEETS = 50;
-/** How many formulas deep one look may go before the sheet is worked out top-down instead (well inside a browser's stack). */
+/** How many formulas deep one look may go before the cell it stopped at is worked out first (well inside a browser's stack). */
 const MAX_CHAIN = 400;
 
 /** How many tries one look at a cell may take down a long chain (each try goes up to MAX_CHAIN further). */
