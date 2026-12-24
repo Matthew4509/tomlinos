@@ -5,6 +5,8 @@
 // The home PC makes the very same bytes with the same WebCrypto calls; test/tomlin-crypto.test.ts holds the two
 // together. Plain functions with no page in them, so they run in the tests as they are.
 
+import { fromBase64, toBase64 } from '../../core/base64.ts';
+
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -12,17 +14,13 @@ export const LINK_VERSION = 1;
 /** The most letters a request's box may have (the server refuses a larger one). */
 export const REQUEST_BOX_MOST = 262_144;
 
-export function b64url(bytes: Uint8Array): string {
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-}
+export const b64url = (bytes: Uint8Array): string => toBase64(bytes, true);
 
 /** The bytes, or none when the text is not base64 with - and _. */
 export function unb64url(s: unknown): Uint8Array<ArrayBuffer> {
   if (typeof s !== 'string' || !/^[\w-]*$/.test(s) || s.length % 4 === 1) return new Uint8Array();
   try {
-    return Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+    return fromBase64(s, true);
   } catch {
     return new Uint8Array();
   }

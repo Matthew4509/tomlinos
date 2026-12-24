@@ -5,6 +5,7 @@
 // status bar with the layer and the pointer's X and Y. The toolbars are the desktop's own (shell/toolbars.ts): each can
 // be hidden, moved to another row or docked left or right by its grip, or from View > Toolbars, and is kept per person. No ribbon. Shapes are kept as exact lines, arcs, circles, ellipses
 // and curves in millimetres or inches; the drawing is saved as a .tcad file (JSON).
+import { fromBase64, toBase64 } from '../core/base64.ts';
 import { css, h, on } from '../core/dom.ts';
 import { baseName, joinPath, parentPath, uniqueName } from '../fs/names.ts';
 import type { MenuItem } from '../shell/menu.ts';
@@ -109,17 +110,6 @@ interface PaperPhoto {
   url: string;
 }
 
-function toBase64(bytes: Uint8Array): string {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
-function fromBase64(b64: string): Uint8Array<ArrayBuffer> {
-  const s = atob(b64);
-  const out = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
-  return out;
-}
 /** The print settings kept between windows, checked (anything odd goes back to the usual). */
 export function readPrintSettings(v: unknown): Omit<PrintSetup, 'title'> {
   const { title: _t, ...out } = DEFAULT_SETUP;

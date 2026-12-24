@@ -13,15 +13,13 @@
 // Every scrambled message is bound to its conversation, sender and General epoch (AES-GCM additional data), so the
 // server cannot move a message into another conversation or put it in someone else's name without it failing to open.
 
+import { fromBase64, toBase64 } from '../../core/base64.ts';
+
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-export const b64 = (bytes: Uint8Array): string => {
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
-};
-export const unb64 = (s: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+export const b64 = (bytes: Uint8Array): string => toBase64(bytes);
+export const unb64 = (s: string): Uint8Array<ArrayBuffer> => fromBase64(s);
 
 const CURVE = { name: 'ECDH', namedCurve: 'P-256' } as const;
 

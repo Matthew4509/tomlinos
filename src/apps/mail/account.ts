@@ -178,19 +178,8 @@ export class MailClient {
   draft = (m: Record<string, unknown>) => this.call<{ saved: boolean; uid: number }>('draft', { from: this.acct.email, fromName: this.acct.name, ...m });
 }
 
-/** base64 of bytes, in pieces (a big attachment would overflow a single String.fromCharCode call). */
-export function toBase64(bytes: Uint8Array): string {
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
-}
-
-export function fromBase64(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
+/** base64 of bytes, and back (shared with every app). */
+export { fromBase64, toBase64 } from '../../core/base64.ts';
 
 /** Signing out forgets every mailbox password that was kept in memory only. */
 export function forgetMemoryPasswords(): void {
