@@ -8,10 +8,10 @@ import { ArchiveError, readZip } from '../../core/unzip.ts';
 import { child, children, parseXml, unescapeXml, XmlProblem, type XmlEl } from '../../core/xml.ts';
 import { addPicture } from './images.ts';
 import { fontPt, spacePt } from './docx.ts';
-import { cleanPage, defaultPage, linkHref, PAPERS, STYLES, type HeaderLine, type MarkJSON, type NodeJSON, type PageSetup, type Paper, type StyleId } from './model.ts';
+import { cleanPage, defaultPage, DocumentProblem, linkHref, PAPERS, STYLES, type HeaderLine, type MarkJSON, type NodeJSON, type PageSetup, type Paper, type StyleId } from './model.ts';
 import { lengthPt, readColour } from './schema.ts';
 
-export class OdtProblem extends Error {}
+export class OdtProblem extends DocumentProblem {}
 
 const MAX_UNPACKED = 200 * 1024 * 1024;
 

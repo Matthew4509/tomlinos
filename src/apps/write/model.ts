@@ -54,6 +54,13 @@ export const STYLES: Record<StyleId, StyleLook> = {
   h6: { label: 'Heading 6', wordId: 'Heading6', wordName: 'heading 6', face: 'Calibri Light', size: 11, colour: '#1f3763', before: 2, after: 0, line: 1.08 },
 };
 
+/**
+ * A document Write cannot read, with the reason in plain words. Every reader's own refusal (DocxProblem, RtfProblem,
+ * OdtProblem) is one, so the window shows the reason for any of them, and for a reader added later, with no list to
+ * keep up.
+ */
+export class DocumentProblem extends Error {}
+
 /** How a numbered list counts: 1 2 3, a b c, A B C, i ii iii or I II III. */
 export type NumberKind = 'decimal' | 'lowerLetter' | 'upperLetter' | 'lowerRoman' | 'upperRoman';
 export const NUMBER_KINDS: NumberKind[] = ['decimal', 'lowerLetter', 'upperLetter', 'lowerRoman', 'upperRoman'];

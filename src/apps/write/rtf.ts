@@ -5,9 +5,9 @@
 // to keep the pictures (images.ts). An .rtf is read character by character, never with patterns that could run long.
 import { addPicture } from './images.ts';
 import { fontPt, spacePt } from './docx.ts';
-import { linkHref, readListMark, STYLES, type MarkJSON, type NodeJSON } from './model.ts';
+import { DocumentProblem, linkHref, readListMark, STYLES, type MarkJSON, type NodeJSON } from './model.ts';
 
-export class RtfProblem extends Error {}
+export class RtfProblem extends DocumentProblem {}
 
 /** A file bigger than this is not read as RTF (pictures in RTF are written out as hex, so files run large). */
 const MAX_RTF = 60 * 1024 * 1024;

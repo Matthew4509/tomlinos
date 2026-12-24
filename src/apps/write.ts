@@ -19,19 +19,19 @@ import { decodeText as decodeRecordText, MAX_RECORD_FILE } from '../shell/record
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { FONT_FACES, FONT_SIZES } from '../core/fonts.ts';
-import { DocxProblem, headerChangeLoses, headingsOf, keptLeftOut, readDocx, RELATION_ATTRS, writeDocx, type DocxSource } from './write/docx.ts';
+import { headerChangeLoses, headingsOf, keptLeftOut, readDocx, RELATION_ATTRS, writeDocx, type DocxSource } from './write/docx.ts';
 import { CONTACT_COLUMNS, contactsList, fieldsIn, mergeAll, rowsList, tableList, TEMPLATES, type MergeList } from './write/merge.ts';
 import { pageAt } from './write/layout.ts';
 import { findAll, findPlugin, replaceAll, type FindOptions, type Hit } from './write/find.ts';
 import { pdfCannotShow } from '../core/pdf.ts';
 import { markdownLoses, readMarkdown, writeMarkdown } from './write/markdown.ts';
-import { OdtProblem, readOdt } from './write/odt.ts';
-import { readRtf, RtfProblem } from './write/rtf.ts';
+import { readOdt } from './write/odt.ts';
+import { readRtf } from './write/rtf.ts';
 import { headerFooterDialog, marginsDialog, paragraphDialog, pictureSizeDialog, tableDialog } from './write/dialogs.ts';
 import { addPicture, picture } from './write/images.ts';
 import { drawFurniture, frameOf, GAP, measure, pageOfCursor, sameSpacers, spacerDecorations } from './write/measure.ts';
 import {
-  countWords, decodeText, defaultPage, docFromText, EMPTY_DOC, LINE_CHOICES, linkHref, MARGIN_PRESETS, pageBox, PAPERS, plainText, STYLE_IDS, STYLES, textLoses,
+  countWords, decodeText, defaultPage, docFromText, DocumentProblem, EMPTY_DOC, LINE_CHOICES, linkHref, MARGIN_PRESETS, pageBox, PAPERS, plainText, STYLE_IDS, STYLES, textLoses,
   type NodeJSON, type NumberKind, type NumberShape, type PageSetup, type Paper, type StyleId,
 } from './write/model.ts';
 import { openInNewTab } from './link.ts';
@@ -151,7 +151,7 @@ function loadProseMirror(): Promise<PM> {
   return loading;
 }
 
-class Problem extends Error {}
+class Problem extends DocumentProblem {}
 
 /** A document file as read: what the editor starts from, and what the window needs to know about it. */
 interface ReadFile {
@@ -202,8 +202,7 @@ async function readDocumentFile(bytes: Uint8Array, name: string): Promise<ReadFi
 }
 
 /** A reason Write gives in words for a file it cannot open (the readers' own, or its own), else null. */
-const knownProblem = (error: unknown): string | null =>
-  error instanceof Problem || error instanceof DocxProblem || error instanceof RtfProblem || error instanceof OdtProblem ? (error as Error).message : null;
+const knownProblem = (error: unknown): string | null => (error instanceof DocumentProblem ? error.message : null);
 
 /** Four short lines, aligned like the paragraph alignment buttons draw them. */
 function alignIcon(kind: 'left' | 'center' | 'right' | 'justify'): SVGElement {

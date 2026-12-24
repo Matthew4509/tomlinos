@@ -14,7 +14,7 @@ import { mixedChildren } from '../src/apps/write/odt.ts';
 import { addPicture, picture } from '../src/apps/write/images.ts';
 import { findAll, replaceAll } from '../src/apps/write/find.ts';
 import { markdownLoses, readMarkdown, writeMarkdown } from '../src/apps/write/markdown.ts';
-import { decodeText, defaultPage, plainText, type NodeJSON } from '../src/apps/write/model.ts';
+import { decodeText, defaultPage, DocumentProblem, plainText, type NodeJSON } from '../src/apps/write/model.ts';
 import { readOdt } from '../src/apps/write/odt.ts';
 import { readRtf, RtfProblem } from '../src/apps/write/rtf.ts';
 import { buildSchema } from '../src/apps/write/schema.ts';
@@ -430,4 +430,23 @@ test('ODT: an element\'s text and children come back in their order, the text un
   const parts = mixedChildren(src, p).map(x => (typeof x === 'string' ? x : `<${x.name}>`));
   assert.deepEqual(parts, ['One ', '<span>', ' & ', '<s>', 'three']);
   assert.deepEqual(mixedChildren(src, { name: 'p', attrs: {}, kids: [], text: '' }), [], 'no place in the source: its children');
+});
+
+test('every reader\'s refusal is a DocumentProblem, so Write gives its reason in words for any of them', async () => {
+  const refused = async (read: () => unknown) => {
+    try {
+      await read();
+    } catch (error) {
+      return error;
+    }
+    return null;
+  };
+  for (const [what, error] of [
+    ['docx', await refused(() => readDocx(new TextEncoder().encode('hello')))],
+    ['rtf', await refused(() => readRtf(new TextEncoder().encode('hello')))],
+    ['odt', await refused(() => readOdt(new TextEncoder().encode('hello')))],
+  ] as const) {
+    assert.ok(error instanceof DocumentProblem, `${what}: ${String(error)}`);
+    assert.ok((error as Error).message.length > 10, `${what} says why`);
+  }
 });

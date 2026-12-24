@@ -12,10 +12,10 @@ import { child, children, escapeAttr, escapeXml, parseXml, XML_HEAD, XmlProblem,
 import { zipDeflate, type ZipEntry } from '../../core/zip.ts';
 import { addPicture, EXTENSION, picture, type Picture } from './images.ts';
 import {
-  cleanPage, defaultPage, depthKind, linkHref, NUMBER_KINDS, PAPERS, PX_PER_IN, STYLES, type HeaderLine, type NumberKind, type NumberShape, type MarkJSON, type NodeJSON, type PageSetup, type Paper, type StyleId,
+  cleanPage, defaultPage, depthKind, DocumentProblem, linkHref, NUMBER_KINDS, PAPERS, PX_PER_IN, STYLES, type HeaderLine, type NumberKind, type NumberShape, type MarkJSON, type NodeJSON, type PageSetup, type Paper, type StyleId,
 } from './model.ts';
 
-export class DocxProblem extends Error {}
+export class DocxProblem extends DocumentProblem {}
 
 const MAX_TABLE_COLUMNS = 63;
 /** The largest letter (points) and the most space before or after a paragraph (points) the editor offers; a file's
