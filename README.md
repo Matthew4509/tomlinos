@@ -162,6 +162,11 @@ Terminal: it says whether each person's files hang together. With `--repair` it 
 off and corrects the totals; it never deletes a file. Encrypted files open again only with the password or recovery
 key that opened them before.
 
+The list of accounts, `tomlinos/data/accounts/users.json`, has a copy beside it (`users.last-good.json`) made at
+every change. If the list is found cut short or damaged, the copy is put back by itself and the damaged one is kept
+as `users.damaged-<number>.json`. If both are damaged, nobody can sign in, and the desktop says so when it starts:
+put back `users.json` from a backup.
+
 System update keeps the version from before the last update: Application manager > Updates > Go back, or, if the
 desktop will not open, `php tomlinos/tools/rollback-update.php` in cPanel > Terminal.
 
