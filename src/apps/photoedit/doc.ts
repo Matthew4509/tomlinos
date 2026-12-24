@@ -10,6 +10,8 @@ import { fontOf, layoutText, outlineWidth, sizedText } from './text.ts';
 
 /** Undo keeps steps until they add up to this. */
 export const HISTORY_BYTES = 256 * 1024 * 1024;
+/** The side of the tiles a mask's alpha is kept in during a stroke (Doc.tiledAlpha). */
+const ALPHA_TILE = 256;
 
 export interface Layer {
   id: number;
@@ -216,8 +218,16 @@ export class Doc {
     return this.layers.flatMap(l => (l.mask ? [l, l.mask] : [l]));
   }
 
+  /**
+   * Masks turned into alpha, in tiles, while a stroke is drawn on something else: the masks cannot change then, so
+   * each tile is read back from its mask once per stroke, not on every dab. Let go when the stroke ends, and never
+   * used across an undo step (one pushed, undone or redone).
+   */
+  private alphaTiles: { pending: Pending; pushes: number; top: unknown; tiles: Map<HTMLCanvasElement, Map<number, HTMLCanvasElement>> } | null = null;
+
   /** A mask's part `r` as a canvas whose alpha is how much the layer shows there (a stroke being drawn on it too). */
   private maskAlpha(mask: Layer, r: Rect, into: [HTMLCanvasElement, CanvasRenderingContext2D]): HTMLCanvasElement {
+    if (this.pending && this.pending.layer !== mask) return this.tiledAlpha(mask, r, into);
     let img: ImageData;
     if (this.pending && this.pending.layer === mask && this.pending.bounds) {
       const [, tx] = this.sized(into, r.w, r.h);
@@ -230,6 +240,34 @@ export class Doc {
     maskToAlpha(img.data);
     const [c, x] = this.sized(into, r.w, r.h);
     x.putImageData(img, 0, 0);
+    return c;
+  }
+
+  private tiledAlpha(mask: Layer, r: Rect, into: [HTMLCanvasElement, CanvasRenderingContext2D]): HTMLCanvasElement {
+    const pending = this.pending!;
+    const { top } = this.history.mark();
+    let kept = this.alphaTiles;
+    if (!kept || kept.pending !== pending || kept.pushes !== this.history.pushes || kept.top !== top) {
+      kept = this.alphaTiles = { pending, pushes: this.history.pushes, top, tiles: new Map() };
+    }
+    let tiles = kept.tiles.get(mask.canvas);
+    if (!tiles) kept.tiles.set(mask.canvas, (tiles = new Map()));
+    const [c, x] = this.sized(into, r.w, r.h);
+    for (let ty = Math.floor(r.y / ALPHA_TILE); ty * ALPHA_TILE < r.y + r.h; ty++) {
+      for (let tx = Math.floor(r.x / ALPHA_TILE); tx * ALPHA_TILE < r.x + r.w; tx++) {
+        const key = ty * 0x10000 + tx;
+        let tile = tiles.get(key);
+        if (!tile) {
+          const w = Math.min(ALPHA_TILE, this.width - tx * ALPHA_TILE), hgt = Math.min(ALPHA_TILE, this.height - ty * ALPHA_TILE);
+          const img = mask.ctx.getImageData(tx * ALPHA_TILE, ty * ALPHA_TILE, w, hgt);
+          maskToAlpha(img.data);
+          const [tc, tcx] = makeCanvas(w, hgt);
+          tcx.putImageData(img, 0, 0);
+          tiles.set(key, (tile = tc));
+        }
+        x.drawImage(tile, tx * ALPHA_TILE - r.x, ty * ALPHA_TILE - r.y);
+      }
+    }
     return c;
   }
 
@@ -251,6 +289,7 @@ export class Doc {
 
   /** Draws the layers together into the screen canvas, for one rectangle or the whole picture. */
   render(rect?: Rect | null): void {
+    if (!this.pending) this.alphaTiles = null;
     const r = clipRect(rect ?? this.full, this.width, this.height);
     if (!r) return;
     const d = this.dctx;
