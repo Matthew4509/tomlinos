@@ -175,7 +175,7 @@ $said = '';
 $counted = false;
 $estimated = false;
 $started = false;
-$emit = static function (array $line) use (&$started): void {
+$begin = static function () use (&$started): void {
     if (!$started) {
         $started = true;
         while (ob_get_level() > 0) {
@@ -184,12 +184,29 @@ $emit = static function (array $line) use (&$started): void {
         header('Content-Type: application/x-ndjson; charset=utf-8');
         header('X-Accel-Buffering: no');
     }
+};
+$emit = static function (array $line) use ($begin): void {
+    $begin();
     echo json_encode($line, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), "\n";
     flush();
 };
 $note = '';
+// Every second of a quiet stretch (a slow first word, Anthropic's pings): an empty line, which the page passes over, so
+// a closed tab (Stop) shows here too, not only at the next words; the request to Anthropic then ends (AiStreamingBody).
+$pulse = static function () use ($begin, &$note): bool {
+    $begin();
+    echo "\n";
+    flush();
+    if (connection_aborted()) {
+        $note = 'stopped';
+
+        return true;
+    }
+
+    return false;
+};
 try {
-    $stream = ai_client($key)->messages->createStream(
+    $stream = ai_client($key, $pulse)->messages->createStream(
         model: $model,
         maxTokens: AI_MAX_OUTPUT,
         system: 'You are the AI inside TOMLIN OS, a person\'s own web desktop. Answer plainly and helpfully. Keep answers short unless asked for more. When asked to summarise or rewrite, reply with only the result.',
@@ -228,10 +245,15 @@ try {
     unset($key);
     [$status, $words] = ai_error_words($e);
     error_log('TOMLIN OS AI: ' . get_class($e) . ' status ' . $status);
-    if (!$started && $in === 0) {
-        // Refused before any work: Anthropic charges nothing for that.
+    if ($in === 0 && $said === '') {
+        // Refused before any work: Anthropic charges nothing for that. Said as an answer line once empty lines were sent
+        // during a quiet stretch (the answer has begun, so it can no longer be a refusal).
         ai_book($root, $uid, $reserve, ['model' => $model, 'in' => 0, 'out' => 0, 'cost' => 0, 'note' => 'refused (' . $status . ')']);
-        api_fail($status, $words);
+        if (!$started) {
+            api_fail($status, $words);
+        }
+        $emit(['error' => $words]);
+        exit;
     }
     $note = 'broke off';
     $emit(['error' => $words]);

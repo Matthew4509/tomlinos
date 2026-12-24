@@ -179,7 +179,7 @@ ignore_user_abort(true);
 $started = false;
 $said = '';
 $estimated = false;
-$emit = static function (array $line) use (&$started): void {
+$begin = static function () use (&$started): void {
     if (!$started) {
         $started = true;
         while (ob_get_level() > 0) {
@@ -188,8 +188,20 @@ $emit = static function (array $line) use (&$started): void {
         header('Content-Type: application/x-ndjson; charset=utf-8');
         header('X-Accel-Buffering: no');
     }
+};
+$emit = static function (array $line) use ($begin): void {
+    $begin();
     echo json_encode($line, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), "\n";
     flush();
+};
+// Every second of a quiet stretch (a model thinking, OpenRouter's "processing" comments): an empty line, which the page
+// passes over, so a closed tab (Stop) shows here too, not only at the next words (AiStreamingBody).
+$pulse = static function () use ($begin): bool {
+    $begin();
+    echo "\n";
+    flush();
+
+    return (bool) connection_aborted();
 };
 $note = '';
 $r = ['in' => 0, 'out' => 0, 'cost' => null, 'stop' => '', 'error' => null, 'aborted' => false, 'done' => false];
@@ -207,6 +219,7 @@ try {
             'messages' => array_merge([['role' => 'system', 'content' => 'You are the AI inside TOMLIN OS, a person\'s own web desktop. Answer plainly and helpfully, like a person would. Keep answers short unless asked for more. When asked to summarise or rewrite, reply with only the result.']], $messages),
         ],
         'stream' => true,
+        'read_timeout' => AI_PULSE,
     ]);
     unset($key);
     $status = $res->getStatusCode();
@@ -218,10 +231,13 @@ try {
     }
     $taken = true;
     // Read as it arrives (AiStreamingBody), so the page sees each piece as it comes and Stop ends the request there.
-    $r = or_read_stream(new AiStreamingBody($res->getBody()), static function (string $t) use ($emit, &$said): void {
+    $body = new AiStreamingBody($res->getBody(), $pulse);
+    $r = or_read_stream($body, static function (string $t) use ($emit, &$said): void {
         $emit(['t' => $t]);
         $said .= $t;
     }, static fn (): bool => (bool) connection_aborted());
+    // Stopped during a quiet stretch: the body then read as ended.
+    $r['aborted'] = $r['aborted'] || $body->stopped;
     if ($r['aborted']) {
         $note = 'stopped';
         // Hung up on OpenRouter now, not at the end of the script: it stops writing (and charging for) the answer.
