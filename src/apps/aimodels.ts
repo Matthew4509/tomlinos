@@ -7,6 +7,7 @@
 import { h, on } from '../core/dom.ts';
 import { infoTip } from '../shell/infotip.ts';
 import { formatSize } from '../core/format.ts';
+import { hasHalfPrecision } from '../core/gpu.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { pickBuild, SUGGESTED } from './assistant/suggest.ts';
@@ -67,13 +68,13 @@ export const aiModelsApp: AppDef = {
     const mineBox = h('div', { class: 'aim-mine' });
     const startBox = h('div', { class: 'aim-start' });
     // Half precision (newer graphics chips) takes the smaller, quicker builds; older chips the ones that run everywhere.
+    // The window shows at once with the builds that run everywhere, and changes them if the chip says it can.
     let halfPrecision = false;
-    try {
-      const adapter = await (navigator as Navigator & { gpu?: { requestAdapter(): Promise<{ features: Set<string> } | null> } }).gpu?.requestAdapter();
-      halfPrecision = !!adapter?.features.has('shader-f16');
-    } catch {
-      halfPrecision = false;
-    }
+    void hasHalfPrecision().then(half => {
+      if (!half || signal.aborted) return;
+      halfPrecision = true;
+      paintStart();
+    });
     const results = h('div', { class: 'aim-results', role: 'list', 'aria-label': 'Models found' });
     const more = h('button', { type: 'button', class: 'btn', hidden: true }, 'Show more');
     const status = h('div', { class: 'statusbar', role: 'status' });

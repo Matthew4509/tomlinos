@@ -3,6 +3,7 @@
 // Face, where its makers publish it, at the version TOMLIN OS is pinned to; nothing typed leaves the device. The model's
 // program (the part that runs as code) is checked against its pinned SHA-256 before it runs (checkedLib). The text helpers below are plain functions,
 // tested in Node.
+import { gpuFacts } from '../../core/gpu.ts';
 import { localStatus } from '../../core/local.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -121,20 +122,15 @@ export interface DeviceCheck {
 export const OLD_CHIP_MAX_INPUT = 600;
 
 export async function checkDevice(): Promise<DeviceCheck> {
-  const nav = navigator as Navigator & { gpu?: any; deviceMemory?: number };
+  const nav = navigator as Navigator & { deviceMemory?: number };
   const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
   const memoryGb = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : null;
-  let adapter: any = null;
-  try {
-    adapter = nav.gpu ? await nav.gpu.requestAdapter() : null;
-  } catch {
-    adapter = null;
-  }
-  if (!adapter) {
+  const gpu = await gpuFacts();
+  if (!gpu) {
     return { webgpu: false, chip: '', memoryGb, phone, maxInput: 0, advice: 'This browser cannot use the graphics chip for AI (it has no WebGPU). Chrome or Edge on a computer usually can; the built-in AI is switched off here.' };
   }
-  const chip = [adapter.info?.vendor, adapter.info?.architecture, adapter.info?.description].filter(Boolean).join(' ') || 'graphics chip';
-  const oldChip = !adapter.features.has('shader-f16');
+  const chip = gpu.chip || 'graphics chip';
+  const oldChip = !gpu.features.has('shader-f16');
   const weak = phone || oldChip || (memoryGb !== null && memoryGb < 8);
   return {
     webgpu: true, chip, memoryGb, phone, maxInput: oldChip ? OLD_CHIP_MAX_INPUT : MAX_INPUT_CHARS,
@@ -150,12 +146,8 @@ export async function checkDevice(): Promise<DeviceCheck> {
  * older integrated GPU: the default and 128 crashed, 32 worked (SmolLM2 360M read 10.5 and wrote 6.2 tokens/s).
  */
 async function chunkOverride(): Promise<Record<string, number>> {
-  try {
-    const adapter = await (navigator as Navigator & { gpu?: any }).gpu?.requestAdapter();
-    return adapter && !adapter.features.has('shader-f16') ? { prefill_chunk_size: 16 } : {};
-  } catch {
-    return {};
-  }
+  const gpu = await gpuFacts();
+  return gpu && !gpu.features.has('shader-f16') ? { prefill_chunk_size: 16 } : {};
 }
 
 let loading: Promise<any> | null = null;
