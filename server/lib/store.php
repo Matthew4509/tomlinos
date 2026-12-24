@@ -86,47 +86,59 @@ function store_charge(int $bytes): int
     return $bytes <= 0 ? 0 : max(STORE_MIN_CHARGE, $bytes);
 }
 
-/** Bytes the store counts as held: kept in .usage, worked out once by adding up the records when that file is missing. */
+/**
+ * Bytes the store counts as held: kept in .usage, worked out by adding up the records when that file is missing or does
+ * not hold a number the store can use.
+ */
 function store_usage(string $dataDir): int
 {
-    $raw = @file_get_contents($dataDir . '/.usage');
-    if ($raw !== false && preg_match('/^\d+$/', $raw)) {
-        return (int) $raw;
-    }
-    $total = 0;
-    if (is_dir($dataDir . '/objects')) {
-        $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dataDir . '/objects', FilesystemIterator::SKIP_DOTS));
-        foreach ($it as $file) {
-            if ($file->isFile() && !str_ends_with($file->getFilename(), '.tmp')) {
-                $total += store_charge($file->getSize());
-            }
-        }
-    }
+    $kept = store_total_kept($dataDir . '/.usage');
 
-    return $total;
+    return $kept >= 0 ? $kept : store_tally($dataDir)[0];
 }
 
 /**
- * How many records (files and folders) the store holds: kept in .count, worked out once by counting when that file is
- * missing. Every hosting account has a limit on files, so each person has one too (max_files in the config).
+ * How many records (files and folders) the store holds: kept in .count, worked out by counting when that file is
+ * missing or unusable. Every hosting account has a limit on files, so each person has one too (max_files in the config).
  */
 function store_count(string $dataDir): int
 {
-    $raw = @file_get_contents($dataDir . '/.count');
-    if ($raw !== false && preg_match('/^\d+$/D', $raw)) {
-        return (int) $raw;
+    $kept = store_total_kept($dataDir . '/.count');
+
+    return $kept >= 0 ? $kept : store_tally($dataDir)[1];
+}
+
+/**
+ * A total as kept in .usage or .count: -1 when there is none (or it cannot be read just now), -2 when it is there but is
+ * not a number the store can use. Fifteen digits is far beyond any disk (999 terabytes); a longer run of digits is damage,
+ * and read as a number it would say every save is over the quota for good.
+ */
+function store_total_kept(string $path): int
+{
+    $raw = @file_get_contents($path);
+    if ($raw === false) {
+        return -1;
     }
-    $total = 0;
+
+    return preg_match('/^\d{1,15}$/D', $raw) ? (int) $raw : -2;
+}
+
+/** @return array{0: int, 1: int} the bytes charged and the number of records, counted from the record files themselves. */
+function store_tally(string $dataDir): array
+{
+    $usage = 0;
+    $count = 0;
     if (is_dir($dataDir . '/objects')) {
         $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dataDir . '/objects', FilesystemIterator::SKIP_DOTS));
         foreach ($it as $file) {
             if ($file->isFile() && !str_ends_with($file->getFilename(), '.tmp')) {
-                $total++;
+                $usage += store_charge($file->getSize());
+                $count++;
             }
         }
     }
 
-    return $total;
+    return [$usage, $count];
 }
 
 // How the browser marks a sealed (encrypted) record: src/auth/vault.ts MAGIC, then a 12-byte nonce and at least the 16-byte
@@ -214,8 +226,11 @@ function store_reading(string $dataDir, callable $fn, bool $finish = true): mixe
     }
 }
 
-/** Runs $fn holding the store's lock, so no commit is part-way through while it runs. */
-function store_locked(string $dataDir, callable $fn): mixed
+/**
+ * Runs $fn holding the store's lock, so no commit is part-way through while it runs. $recovered: what was done about a
+ * damaged journal found on the way in (see store_recover_journal), or null when there was none.
+ */
+function store_locked(string $dataDir, callable $fn, ?array &$recovered = null): mixed
 {
     if (!is_dir($dataDir) && !@mkdir($dataDir, 0700, true) && !is_dir($dataDir)) {
         throw new RuntimeException('the data folder cannot be created');
@@ -225,7 +240,7 @@ function store_locked(string $dataDir, callable $fn): mixed
         throw new RuntimeException('the store lock cannot be taken');
     }
     try {
-        store_apply_journal($dataDir);
+        $recovered = store_apply_journal($dataDir);
 
         return $fn();
     } finally {
@@ -490,31 +505,61 @@ function store_publish(string $dataDir, array $final, int $quotaBytes, int $maxF
 }
 
 /**
- * Finishes the moves a commit wrote down in its journal (see store_commit), then removes the journal. Run under the
- * store lock. Safe to repeat: a move already made has no temporary file left, and deleting twice is harmless.
+ * A journal's moves and totals, or null when it cannot be read whole (cut short, empty, not the shape store_publish
+ * writes). Earlier versions wrote the moves alone (a list) and the totals beside it. A byte-order mark (the file opened
+ * and saved in Notepad) is read past, as jsonfile.php does.
+ *
+ * @return array{moves: list<array{0: ?string, 1: string}>, usage: ?int, count: ?int}|null
  */
-function store_apply_journal(string $dataDir): void
+function store_journal_read(string $raw): ?array
+{
+    if (str_starts_with($raw, "\xEF\xBB\xBF")) {
+        $raw = substr($raw, 3);
+    }
+    $record = json_decode($raw, true);
+    $moves = is_array($record) && array_is_list($record) ? $record : (is_array($record) ? ($record['moves'] ?? null) : null);
+    if (!is_array($moves) || !array_is_list($moves)) {
+        return null;
+    }
+    foreach ($moves as $move) {
+        if (!is_array($move) || !array_is_list($move) || count($move) !== 2 || !(is_string($move[0]) || $move[0] === null) || !is_string($move[1])) {
+            return null;
+        }
+    }
+    $total = static fn (string $k): ?int => is_int($record[$k] ?? null) && $record[$k] >= 0 ? $record[$k] : null;
+
+    return ['moves' => $moves, 'usage' => array_is_list($record) ? null : $total('usage'), 'count' => array_is_list($record) ? null : $total('count')];
+}
+
+/**
+ * Finishes the moves a commit wrote down in its journal (see store_commit), then removes the journal. Run under the
+ * store lock. Safe to repeat: a move already made has no temporary file left, and deleting twice is harmless. A journal
+ * that cannot be read whole is mended by store_recover_journal; what it did is returned (null when nothing was damaged).
+ */
+function store_apply_journal(string $dataDir): ?array
 {
     $journal = $dataDir . '/.journal';
     if (!is_file($journal)) {
-        return;
+        return null;
     }
-    $record = json_decode((string) file_get_contents($journal), true);
-    // Earlier versions wrote the moves alone (a list) and the totals beside it.
-    $renames = is_array($record) && array_is_list($record) ? $record : ($record['moves'] ?? null);
-    if (!is_array($renames)) {
-        throw new RuntimeException('the store journal is damaged; the data folder needs checking before more changes (php tomlinos/tools/store-check.php)');
+    $raw = @file_get_contents($journal);
+    if ($raw === false) {
+        // Held by another program for a moment: never taken for damage.
+        throw new StoreUnreadable('the store journal cannot be read just now');
+    }
+    $record = store_journal_read($raw);
+    if ($record === null) {
+        return store_recover_journal($dataDir, $raw);
     }
     foreach (['usage', 'count'] as $total) {
-        if (is_int($record[$total] ?? null) && !store_write_total($dataDir . '/.' . $total, $record[$total])) {
+        if ($record[$total] !== null && !store_write_total($dataDir . '/.' . $total, $record[$total])) {
             throw new RuntimeException('the store\'s totals could not be written (is the disk full?)');
         }
     }
     $objects = realpath($dataDir . '/objects');
-    foreach ($renames as $move) {
-        [$tmp, $path] = $move;
+    foreach ($record['moves'] as [$tmp, $path]) {
         // Only ever touch files inside the objects folder, whatever the journal says.
-        $dir = realpath(dirname((string) $path));
+        $dir = realpath(dirname($path));
         if ($objects === false || $dir === false || !str_starts_with($dir, $objects)) {
             continue;
         }
@@ -528,26 +573,108 @@ function store_apply_journal(string $dataDir): void
         }
     }
     @unlink($journal);
+
+    return null;
+}
+
+/**
+ * Mends a journal that cannot be read whole (disk trouble, a sync client, a backup put back part-way), under the store
+ * lock. Refusing every read and save until someone deletes it by hand helps nobody, so only what the disk itself proves
+ * is done, and the rest is kept and said:
+ * - A move whose pair survives whole in the readable part, whose temporary file names that very record
+ *   (<record>.<8 hex>.tmp) and is still there, is made: the commit passed every check before its journal was written,
+ *   and its temporary files were written whole before that. Temporary files of other saves waiting for the lock are
+ *   never named in this journal, so they are left alone.
+ * - A delete is never made from a damaged journal: the record is kept (store-check then reports it as one no folder
+ *   reaches). Keeping a record too many loses nothing.
+ * - Every other temporary file is left as it is, and counted in the log.
+ * - The totals are counted again from the records on disk.
+ * - The journal is set aside, never deleted, as .journal.damaged-<date>-<time>-<random> (two in one second never clash).
+ * The moves are made before it is set aside, so a run cut off here is simply done again.
+ *
+ * @return array{aside: string, moved: int, kept: int, temps: int}
+ */
+function store_recover_journal(string $dataDir, string $raw): array
+{
+    $journal = $dataDir . '/.journal';
+    $objects = realpath($dataDir . '/objects');
+    $moved = 0;
+    $kept = 0;
+    // A pair of two JSON strings, or null and a string: the moves as store_publish writes them.
+    preg_match_all('/\[\s*(null|"(?:[^"\\\\]|\\\\.)*")\s*,\s*("(?:[^"\\\\]|\\\\.)*")\s*\]/', $raw, $pairs, PREG_SET_ORDER);
+    foreach ($pairs as $pair) {
+        $tmp = $pair[1] === 'null' ? null : json_decode($pair[1]);
+        $path = json_decode($pair[2]);
+        if (!is_string($path) || ($tmp !== null && !is_string($tmp))) {
+            continue;
+        }
+        $dir = realpath(dirname($path));
+        $name = basename($path);
+        if ($objects === false || $dir === false || !str_starts_with($dir, $objects) || !store_valid_key($name === 'root' ? '/' : $name)) {
+            continue;
+        }
+        if ($tmp === null) {
+            if (is_file($path)) {
+                $kept++;
+            }
+            continue;
+        }
+        if (strlen($tmp) === strlen($path) + 13 && str_starts_with($tmp, $path) && preg_match('/^\.[0-9a-f]{8}\.tmp$/D', substr($tmp, strlen($path)))
+            && is_file($tmp)) {
+            if (!store_rename($tmp, $path)) {
+                throw new RuntimeException('a record could not be moved into place');
+            }
+            $moved++;
+        }
+    }
+    [$usage, $count] = store_tally($dataDir);
+    if (!store_write_total($dataDir . '/.usage', $usage) || !store_write_total($dataDir . '/.count', $count)) {
+        throw new RuntimeException('the store\'s totals could not be written (is the disk full?)');
+    }
+    $temps = 0;
+    if ($objects !== false) {
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($objects, FilesystemIterator::SKIP_DOTS)) as $file) {
+            $temps += $file->isFile() && str_ends_with($file->getFilename(), '.tmp') ? 1 : 0;
+        }
+    }
+    $aside = $journal . '.damaged-' . date('Ymd-His') . '-' . bin2hex(random_bytes(4));
+    if (!@rename($journal, $aside)) {
+        throw new StoreUnreadable('the damaged store journal could not be set aside just now');
+    }
+    error_log('TOMLIN OS: the store journal of ' . basename($dataDir) . ' was damaged and was set aside as ' . basename($aside)
+        . "; $moved move(s) it still named whole were finished"
+        . ($kept ? "; $kept record(s) it was to delete were kept" : '')
+        . ($temps ? "; $temps temporary file(s) could not be proved part of it and were left as they are" : '')
+        . '; the totals were counted again from the files. A save cut off part-way may be only partly in place:'
+        . ' the files it changed may hold their earlier version.');
+
+    return ['aside' => basename($aside), 'moved' => $moved, 'kept' => $kept, 'temps' => $temps];
 }
 
 /**
  * Checks one person's store against itself: a cut-off commit still to finish, the totals against the records, temporary
  * files left by cut-off saves, damaged records, and (for files that are not encrypted, whose folders the server can
  * read) folder entries whose record is missing and records no folder reaches. Read-only unless $repair: then the commit
- * is finished, the totals are written again and temporary files over an hour old are removed. Records are never deleted.
+ * is finished (a damaged journal mended as store_recover_journal says), the totals are written again and temporary files
+ * over an hour old are removed, except in the run that mended a damaged journal (they may be the rest of its save).
+ * Records are never deleted. A total kept as -1 is none kept; -2 is one that is there but not a usable number.
  *
- * @return array{journal: bool, usage: array{0: int, 1: int}, count: array{0: int, 1: int}, temps: int, damaged: list<string>, missing: list<string>, unreached: list<string>, encrypted: bool}
+ * @return array{journal: bool, journal_damaged: bool, recovered: ?array, usage: array{0: int, 1: int}, count: array{0: int, 1: int}, temps: int, damaged: list<string>, missing: list<string>, unreached: list<string>, encrypted: bool}
  */
 function store_check(string $dataDir, bool $repair = false): array
 {
     // Seen before any lock is taken: taking the lock to repair finishes a cut-off commit at once, so looking for its
-    // journal afterwards would never find one to report.
+    // journal afterwards would never find one to report. A journal that cannot be read just now is not called damaged.
     $journal = is_file($dataDir . '/.journal');
-    $run = static function () use ($dataDir, $repair, $journal): array {
-        $report = ['journal' => $journal, 'temps' => 0, 'damaged' => [], 'missing' => [], 'unreached' => [], 'encrypted' => false];
+    $raw = $journal ? @file_get_contents($dataDir . '/.journal') : false;
+    $journalDamaged = $raw !== false && store_journal_read($raw) === null;
+    $recovered = null;
+    $run = static function () use ($dataDir, $repair, $journal, $journalDamaged, &$recovered): array {
+        $report = ['journal' => $journal, 'journal_damaged' => $journalDamaged, 'recovered' => null, 'temps' => 0, 'damaged' => [], 'missing' => [], 'unreached' => [], 'encrypted' => false];
         if ($repair && is_file($dataDir . '/.journal')) {
-            store_apply_journal($dataDir);
+            $recovered = store_apply_journal($dataDir) ?? $recovered;
         }
+        $report['recovered'] = $recovered;
         $usage = 0;
         $count = 0;
         $keys = [];
@@ -558,7 +685,7 @@ function store_check(string $dataDir, bool $repair = false): array
                 }
                 if (str_ends_with($file->getFilename(), '.tmp')) {
                     $report['temps']++;
-                    if ($repair && $file->getMTime() < time() - 3600) {
+                    if ($repair && $recovered === null && $file->getMTime() < time() - 3600) {
                         @unlink($file->getPathname());
                     }
                     continue;
@@ -574,9 +701,8 @@ function store_check(string $dataDir, bool $repair = false): array
                 }
             }
         }
-        $kept = static fn (string $name): int => preg_match('/^\d+$/D', (string) @file_get_contents($dataDir . '/' . $name)) ? (int) file_get_contents($dataDir . '/' . $name) : -1;
-        $report['usage'] = [$kept('.usage'), $usage];
-        $report['count'] = [$kept('.count'), $count];
+        $report['usage'] = [store_total_kept($dataDir . '/.usage'), $usage];
+        $report['count'] = [store_total_kept($dataDir . '/.count'), $count];
         if ($repair && ($report['usage'][0] !== $usage || $report['count'][0] !== $count)) {
             store_write_total($dataDir . '/.usage', $usage);
             store_write_total($dataDir . '/.count', $count);
@@ -615,7 +741,7 @@ function store_check(string $dataDir, bool $repair = false): array
         return $report;
     };
 
-    return $repair ? store_locked($dataDir, $run) : store_reading($dataDir, $run, false);
+    return $repair ? store_locked($dataDir, $run, $recovered) : store_reading($dataDir, $run, false);
 }
 
 /** Writes a total whole (a temporary file renamed into place), so a reader never sees half a number. */
