@@ -234,6 +234,29 @@ export function lineCol(text: string, offset: number): { line: number; col: numb
   return { line: before.split('\n').length, col };
 }
 
+/**
+ * The most lines Light Notes opens. The browser lays out its text box line by line, about 8 microseconds a line in
+ * Chrome whatever is on it, and again at each key: 200,000 lines open in about 2 s and take about half a second a key;
+ * 2.4 million empty lines (only 2.4 MB) froze the window for 18 s. Past this the file is left for Light Code, whose
+ * editor lays out only the lines in view.
+ */
+export const MAX_BOX_LINES = 200_000;
+
+/** How many lines the text box shows for `text` (its endings already "\n"): one more than its line breaks. */
+export function boxLines(text: string): number {
+  let n = 1;
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) n++;
+  return n;
+}
+
+/** Why Light Notes does not open `text` (more lines than MAX_BOX_LINES), in words, or null when it does. */
+export function tooManyLines(text: string): string | null {
+  const lines = boxLines(text);
+  if (lines <= MAX_BOX_LINES) return null;
+  const n = (x: number) => x.toLocaleString('en-GB');
+  return `This file has ${n(lines)} lines. Light Notes opens text of up to ${n(MAX_BOX_LINES)} lines: more makes the window too slow to use. It is safe where it is: Light Code opens it.`;
+}
+
 /** The offset where 1-based `line` starts; past the end means the last line. */
 export function lineStart(text: string, line: number): number {
   let at = 0;

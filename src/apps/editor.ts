@@ -11,7 +11,7 @@ import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts'
 import type { AppDef } from '../shell/types.ts';
 import {
   cannotHold, decodeFile, detectEol, encodedSize, encodeFile, ENCODING_NAMES, EOL_NAMES, fileSize, findNext, keptEndings, lineCol, lineEndings, lineStart,
-  replaceAll, sameMatch, toBox, toFile, withEndings, type Encoding, type Eol,
+  replaceAll, sameMatch, toBox, toFile, tooManyLines, withEndings, type Encoding, type Eol,
 } from './notepad/text.ts';
 import { APPS } from './catalog.ts';
 import { createDocWindow } from '../shell/docwindow.ts';
@@ -175,6 +175,8 @@ export const editorApp: AppDef = {
 
     /** Why the file could not be opened; the window then keeps only Open, New and Close working. */
     let refused = '';
+    /** The file was refused for its many lines: the window offers to open it in Light Code. */
+    let toCode = false;
     if (path) {
       // Nothing can be typed until the file is in: typing now would be thrown away when it arrives.
       area.readOnly = true;
@@ -187,14 +189,20 @@ export const editorApp: AppDef = {
         } else {
           const bytes = await shell.fs.readFile(path);
           const file = decodeFile(bytes);
+          const box = file ? toBox(file.text) : '';
+          // So many lines that the text box would freeze the window for many seconds laying them out: Light Code opens it.
+          const lines = file ? tooManyLines(box) : null;
           if (!file) {
             refused = 'This file does not look like text, so it was not opened. It is safe where it is.';
+          } else if (lines) {
+            refused = lines;
+            toCode = true;
           } else {
             bom = file.bom;
             encoding = file.encoding;
             eol = savedEol = detectEol(file.text, '\n');
             const ends = lineEndings(file.text);
-            area.value = toBox(file.text);
+            area.value = box;
             saved = area.value;
             if (ends) mixed = { text: saved, ends };
             savedMixed = !!mixed;
@@ -216,6 +224,14 @@ export const editorApp: AppDef = {
       bar.refresh();
       if (path) app.setTitle(baseName(path));
       status.textContent = refused;
+      if (toCode && path && shell.hasApp('notepadpro')) {
+        // In place of the empty box: what happened, and a button that opens the file in Light Code (this window goes).
+        const there = path;
+        const open = h('button', { type: 'button', class: 'btn' }, 'Open in Light Code');
+        on(open, 'click', () => void shell.openApp('notepadpro', there).then(() => app.close()), app.signal);
+        area.hidden = true;
+        area.after(h('div', { class: 'app-message', role: 'alert' }, h('p', {}, refused), h('p', {}, open)));
+      }
       // The keys (Ctrl+O, Alt+N) still reach the window: its inside takes the focus the disabled box cannot, also when clicked.
       app.root.tabIndex = -1;
       app.root.style.outline = 'none';

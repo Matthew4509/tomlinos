@@ -57,12 +57,21 @@ export function loadCodeMirror(): Promise<Bundle> {
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const EOL_SHORT: Record<Eol, string> = { '\r\n': 'CRLF', '\n': 'LF', '\r': 'CR' };
 
+/** The size last worked out for a text (texts never change: a change makes a new one), and how it was to be saved. */
+const sizes = new WeakMap<object, { how: string; size: number }>();
 /** The file's size once saved: the bytes Save writes in the tab's own encoding, each line ending as written, and the BOM if it has one. */
 function savedSize(doc: any, d: { eol: Eol; bom: boolean; encoding: Encoding }): number {
+  // Going over every line costs about a quarter of a second in a file of millions of lines, so a caret moved with
+  // the text unchanged uses the size worked out before.
+  const how = `${d.eol}|${d.bom}|${d.encoding}`;
+  const known = sizes.get(doc);
+  if (known?.how === how) return known.size;
   function* pieces() {
     for (const iter = doc.iter(); !iter.next().done;) yield iter.lineBreak ? '\n' : (iter.value as string);
   }
-  return codeFileSize(pieces(), d.eol, d.bom, d.encoding);
+  const size = codeFileSize(pieces(), d.eol, d.bom, d.encoding);
+  sizes.set(doc, { how, size });
+  return size;
 }
 
 /** Why a file's bytes may not be text, asked before opening it and before saving it back. */
@@ -426,6 +435,10 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     previewPane.scrollTop = scroll;
   }
 
+  /** The size each tab's status bar shows, and the wait before a long text's new size is worked out. */
+  const shownSize = new WeakMap<Doc, number>();
+  let sizeTimer = 0;
+  app.signal.addEventListener('abort', () => clearTimeout(sizeTimer), { once: true });
   function refresh(changed = false) {
     const d = active;
     app.setDirty(docs.some(isDirty));
@@ -443,9 +456,18 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     const col = [...line.text.slice(0, sel.head - line.from)].length + 1;
     const chosen = state.selection.ranges.reduce((n: number, r: any) => n + (r.to - r.from), 0);
     const count = markers(state).length;
+    // In a text of many lines the size follows once typing pauses (its sum goes over every line): a key shows the
+    // size from before it until then.
+    let size = shownSize.get(d);
+    if (!changed || size === undefined || (state.doc.lines < 100_000 && state.doc.length < 1_000_000)) size = savedSize(state.doc, d);
+    else {
+      clearTimeout(sizeTimer);
+      sizeTimer = window.setTimeout(() => active === d && refresh(), 150);
+    }
+    shownSize.set(d, size);
     status.textContent = [
       `Ln ${line.number}, Col ${col}${chosen ? `, ${chosen} chosen` : ''}`,
-      `${plural(state.doc.lines, 'line')}, ${formatSize(savedSize(state.doc, d))}`,
+      `${plural(state.doc.lines, 'line')}, ${formatSize(size)}`,
       langById(d.lang).label, d.mixed ? 'Mixed line endings' : EOL_NAMES[d.eol], encodingLabel(d.encoding, d.bom), `${zoom}%`,
       count ? plural(count, 'bookmark') : '',
     ].filter(Boolean).join('  ·  ');
