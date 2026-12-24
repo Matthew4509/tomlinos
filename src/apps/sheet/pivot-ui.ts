@@ -81,6 +81,9 @@ export function mountPivotPane(ctx: SheetContext, host: HTMLElement): { sync(): 
   host.append(pane);
   let closed = false;
   let shownFor = '';
+  /** The workbook's version the pane's data was read at, and how to bring the pane up to date where it stands. */
+  let shownVersion = -1;
+  let inPlace: ((p: Pivot) => void) | null = null;
 
   const apply = (p: Pivot, patch: Partial<Pivot>) => {
     try {
@@ -227,8 +230,15 @@ export function mountPivotPane(ctx: SheetContext, host: HTMLElement): { sync(): 
       return;
     }
     const key = JSON.stringify(p);
-    if (!force && key === shownFor && !pane.hidden) return;
+    if (!force && key === shownFor && !pane.hidden) {
+      // The same PivotTable, but the cells changed: its data is read again and its headings changed where they stand,
+      // so the pane does not jump while it is used.
+      if (wb.version !== shownVersion) inPlace?.(p);
+      return;
+    }
     shownFor = key;
+    shownVersion = wb.version;
+    inPlace = null;
     try {
       data = wb.pivotData(wb.active, p.source);
     } catch (error) {
@@ -287,13 +297,46 @@ export function mountPivotPane(ctx: SheetContext, host: HTMLElement): { sync(): 
       }, signal);
       return box;
     };
+    const areas = h('div', { class: 'pv-areas' }, areaBox('filters'), areaBox('cols'), areaBox('rows'), areaBox('values'));
     pane.replaceChildren(
       h('div', { class: 'pv-head' }, h('h2', { class: 'pv-title' }, 'PivotTable Fields'), close),
       h('p', { class: 'pv-hint' }, `${p.name}: tick fields to add them; numbers go to Values, others to Rows.`),
       search, list,
       h('p', { class: 'pv-hint' }, 'Drag fields between the boxes, or use each one\'s ▾.'),
-      h('div', { class: 'pv-areas' }, areaBox('filters'), areaBox('cols'), areaBox('rows'), areaBox('values')),
+      areas,
     );
+    inPlace = now => {
+      shownVersion = wb.version;
+      let fresh: PivotData;
+      try {
+        fresh = wb.pivotData(wb.active, now.source);
+      } catch {
+        draw(true);
+        return;
+      }
+      // Columns added or taken away: the list is made again.
+      if (fresh.fields.length !== data!.fields.length) {
+        draw(true);
+        return;
+      }
+      data = fresh;
+      [...list.children].forEach((row, i) => {
+        const name = row.querySelector('span');
+        if (name && name.textContent !== fresh.fields[i]) name.textContent = fresh.fields[i];
+      });
+      const order: Array<[Area, number[]]> = [['filters', now.filters.map(f => f.field)], ['cols', now.cols], ['rows', now.rows], ['values', now.values.map(v => v.field)]];
+      [...areas.children].forEach((box, k) => {
+        const [area, fields] = order[k];
+        [...box.querySelectorAll<HTMLElement>('.pv-chip')].forEach((chipEl, i) => {
+          const label = area === 'values' ? valueName(now.values[i], fresh.fields) : fresh.fields[fields[i]];
+          const shown = chipEl.querySelector('span');
+          if (shown && label !== undefined && shown.textContent !== label) {
+            shown.textContent = label;
+            chipEl.title = `${label}: move it, or change it`;
+          }
+        });
+      });
+    };
   }
 
   return {
