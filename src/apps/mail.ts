@@ -348,7 +348,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     }));
     if (more) {
       const older = h('button', { type: 'button', class: 'btn mail-more' }, 'Show older messages');
-      on(older, 'click', () => void loadList(true), app.signal);
+      on(older, 'click', () => void loadList('older'), app.signal);
       list.append(older);
     }
     if (!rows.length) list.append(h('p', { class: 'mail-empty' }, query ? `Nothing matches “${query}”.` : 'No messages here.'));
@@ -360,19 +360,26 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     if (folder && total >= 0) status.textContent = `${folderLabel(folder)}: ${plural(total, 'message')}${folder.unread ? `, ${folder.unread} unread` : ''}${query ? ` matching “${query}”` : ''}.`;
   }
 
-  async function loadList(older = false) {
+  /**
+   * 'open': the newest page. 'older': the page below the oldest shown ("Show older messages"). 'again': the newest page
+   * read again (Refresh, the two-minute check), keeping the older messages loaded by hand (keepOlder).
+   */
+  async function loadList(how: 'open' | 'older' | 'again' = 'open') {
     if (!folder) return;
     listing?.abort();
     const ctl = new AbortController();
     listing = ctl;
-    status.textContent = older ? 'Loading older messages...' : `Opening ${folderLabel(folder)}...`;
+    status.textContent = how === 'older' ? 'Loading older messages...' : `Opening ${folderLabel(folder)}...`;
     try {
-      const before = older && rows.length ? Math.min(...rows.map(r => r.uid)) : 0;
+      const before = how === 'older' && rows.length ? Math.min(...rows.map(r => r.uid)) : 0;
       const res = await client.list(folder.raw, before, query, ctl.signal);
       if (ctl.signal.aborted) return;
       const got = res.rows.map(toRow);
-      rows = older ? [...rows, ...got] : got;
-      more = res.more;
+      if (how === 'again') ({ rows, more } = keepOlder(rows, more, got, res.more));
+      else {
+        rows = how === 'older' ? [...rows, ...got] : got;
+        more = res.more;
+      }
       total = res.total;
       paintList();
       showCounts();
@@ -822,7 +829,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     await loadFolders();
     if (folder) folder = folders.find(f => f.raw === folder!.raw) ?? folder;
     paintFolders();
-    await loadList();
+    await loadList('again');
     void loadSent();
     const now = folder?.unread ?? 0;
     if (folder?.use === 'inbox' && now > before) shell.notify('New mail', `${plural(now - before, 'new message')} in ${acct.email}.`, { label: 'Open Mail', run: () => void shell.openApp('mail') });
@@ -894,10 +901,18 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     }
   }, app.signal);
 
-  // New mail is checked every two minutes while Mail is open (not while the screen is locked).
+  // New mail is checked every two minutes while Mail is open (not while the screen is locked, nor while the browser tab
+  // is hidden: a check missed then is made as soon as the tab shows again).
   let locked = false;
+  let missed = false;
   shell.lockChanged.on(l => (locked = l), app.signal);
-  const timer = window.setInterval(() => !locked && folder?.use === 'inbox' && void refresh(), 120_000);
+  const check = () => {
+    if (locked || folder?.use !== 'inbox') return;
+    missed = document.hidden;
+    if (!missed) void refresh();
+  };
+  document.addEventListener('visibilitychange', () => !document.hidden && missed && check(), { signal: app.signal });
+  const timer = window.setInterval(check, 120_000);
   app.signal.addEventListener('abort', () => clearInterval(timer), { once: true });
 
   paintReader();
@@ -910,6 +925,20 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     shell.changes.on(paths => paths.includes('/Documents') && void loadContacts(), app.signal);
   }
   list.focus();
+}
+
+/**
+ * The newest page read again (`got`) over the rows shown (`held`, newest first): the older messages loaded with "Show
+ * older messages" stay below it, and the oldest shown still says whether there are more. Only while the new page
+ * reaches down to the rows held: with more new mail than one page, messages between could be missing, so the new page
+ * is shown alone, as when the folder is opened. The new page's own rows win (they were read just now).
+ */
+export function keepOlder(held: Row[], heldMore: boolean, got: Row[], gotMore: boolean): { rows: Row[]; more: boolean } {
+  if (!gotMore || !got.length || !held.length) return { rows: got, more: gotMore };
+  const low = Math.min(...got.map(r => r.uid));
+  if (low > Math.max(...held.map(r => r.uid))) return { rows: got, more: gotMore };
+  const older = held.filter(r => r.uid < low);
+  return older.length ? { rows: [...got, ...older], more: heldMore } : { rows: got, more: gotMore };
 }
 
 /**
