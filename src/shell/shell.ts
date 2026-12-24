@@ -26,6 +26,7 @@ import { Session, THEMES, type Theme, type Wallpaper } from './session.ts';
 import { StartMenu } from './startmenu.ts';
 import { buildTaskbar } from './taskbar.ts';
 import { Transfers } from './transfer.ts';
+import { JobList } from './jobs.ts';
 import { purgeCutoff, RecycleBin, TRASH_DIR } from './trash.ts';
 import type { Account, AppDef, AppHandle, Clipboard, Shell } from './types.ts';
 import { WindowManager, type CloseAnswer } from './windows.ts';
@@ -73,6 +74,7 @@ class DesktopShell implements Shell {
   readonly bin: RecycleBin;
   readonly actions: FileActions;
   readonly transfers: Transfers;
+  readonly jobs = new JobList();
   readonly changes = new Bus<string[]>();
   readonly clipboardChanged = new Bus<void>();
   readonly lockChanged = new Bus<boolean>();

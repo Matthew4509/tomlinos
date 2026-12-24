@@ -1,4 +1,5 @@
-// Task Manager: the open windows (switch to one, or end it; a window with unsaved work still asks first), and how the
+// Task Manager: the open windows (switch to one, or end it; a window with unsaved work still asks first), the background
+// jobs (uploads, downloads, Extract all, AI answers being written: how far each has got, and Stop where it can stop), and how the
 // desktop is doing: smoothness (frames a second and how often the page stalls), memory (where the browser tells us),
 // and how much your files take up (measured on request, as it reads every folder).
 import { h, on } from '../core/dom.ts';
@@ -71,7 +72,10 @@ export const taskManagerApp: AppDef = {
     const headRow = h('div', { class: 'tm-heads' }, h('span', { class: 'tm-head-icon' }), ...heads);
     const switchBtn = h('button', { type: 'button', class: 'btn' }, 'Switch to');
     const endBtn = h('button', { type: 'button', class: 'btn' }, 'End task');
-    appsPane.append(headRow, list, h('div', { class: 'row-buttons' }, switchBtn, endBtn));
+    // The background jobs (src/shell/jobs.ts), under the windows: each with how far it has got, and Stop where it has one.
+    const jobsList = h('div', { class: 'tm-jobs', role: 'list', 'aria-labelledby': `${app.id}-jobs-head` });
+    appsPane.append(headRow, list, h('div', { class: 'row-buttons' }, switchBtn, endBtn),
+      h('h3', { class: 'tm-jobs-head', id: `${app.id}-jobs-head` }, 'Background jobs'), jobsList);
     const titleOf = (id: string) => shell.apps().find(a => a.id === id)?.title ?? id;
     const stateOf = (w: Win) => (w.dirty ? 'Not saved' : w.state === 'min' ? 'Minimised' : 'Running');
     /** The other windows, in the order shown. */
@@ -117,8 +121,43 @@ export const taskManagerApp: AppDef = {
       }));
       if (!wins.length) list.append(h('p', { class: 'tm-empty' }, 'No other windows are open.'));
       switchBtn.disabled = endBtn.disabled = !chosen;
-      status.textContent = plural(wins.length, 'window') + ' open';
+      paintStatus();
     }
+    const paintStatus = () => {
+      const running = shell.jobs.list().length;
+      status.textContent = plural(shown().length, 'window') + ' open' + (running ? `, ${plural(running, 'background job')}` : '');
+    };
+    // Rows are kept and changed in place as a job moves on, so its Stop button is not swapped under the pointer.
+    const jobRows = new Map<number, { row: HTMLElement; detail: HTMLElement; bar: HTMLProgressElement; stop: HTMLButtonElement }>();
+    const noJobs = h('p', { class: 'tm-empty' }, 'No background jobs are running.');
+    function paintJobs() {
+      const running = shell.jobs.list();
+      for (const [id, r] of jobRows) if (!running.some(j => j.id === id)) (r.row.remove(), jobRows.delete(id));
+      for (const job of running) {
+        let r = jobRows.get(job.id);
+        if (!r) {
+          const detail = h('span', { class: 'tm-job-detail' });
+          const bar = h('progress', { class: 'tm-job-bar', max: 1, 'aria-label': `${job.name}: how far it has got` });
+          const stop = h('button', { type: 'button', class: 'btn tm-job-stop', title: `Stop ${job.name}` }, 'Stop');
+          on(stop, 'click', () => void shell.jobs.stop(job.id), app.signal);
+          const row = h('div', { class: 'tm-job', role: 'listitem', 'data-job': String(job.id) }, h('span', { class: 'tm-job-name' }, job.name), detail, bar, stop);
+          r = { row, detail, bar, stop };
+          jobRows.set(job.id, r);
+          jobsList.append(row);
+        }
+        r.detail.textContent = job.stopping ? 'Stopping...' : job.detail;
+        // A job that does not know how far it has got shows a moving bar (no value) rather than a made-up figure.
+        if (job.fraction === null) r.bar.removeAttribute('value');
+        else r.bar.value = job.fraction;
+        r.bar.title = job.fraction === null ? 'How far it has got is not known' : `${Math.round(job.fraction * 100)}% done`;
+        r.stop.hidden = !job.canStop;
+        r.stop.disabled = job.stopping;
+      }
+      if (running.length) noJobs.remove();
+      else if (!noJobs.isConnected) jobsList.append(noJobs);
+      paintStatus();
+    }
+    shell.jobs.changed.on(paintJobs, app.signal);
     const chosenWin = () => shell.windows.list().find(w => w.id === chosen);
     // End task closes the window the same way its Close button does, so unsaved work is asked about. A window whose
     // close is still waiting (its question is open, or its own close check never answers) can be ended by force: the
@@ -382,5 +421,6 @@ export const taskManagerApp: AppDef = {
       if (e.key === 'Delete' && chosen && !appsPane.hidden) endBtn.click();
     }, app.signal);
     paintApps();
+    paintJobs();
   },
 };

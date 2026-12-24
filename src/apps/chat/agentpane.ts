@@ -530,12 +530,22 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       if (pending.first === null && t) pending.first = Date.now();
       pending.text = t;
       live.pending = pending;
+      job.update(`${t.length.toLocaleString()} characters so far`);
       if (drawSoon) return;
       drawSoon = window.setTimeout(() => {
         drawSoon = 0;
         if (live.pending === pending) live.tell('pending');
       }, 80);
     };
+    // Listed in the Task Manager while it is written (ended in the finally below), with the same Stop as the button here.
+    const job = shell.jobs.start(`AI answer from ${by}`, {
+      detail: 'Waiting for the first words',
+      stop: () => {
+        stopAsked = true;
+        if (agent === 'claude' || agent === 'openrouter') claudeStop?.abort();
+        else ai.stop();
+      },
+    });
     let answer = '';
     let perSecond = 0;
     let failed: string | null = null;
@@ -577,6 +587,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       } else failed = words;
     } finally {
       clearInterval(ticker);
+      job.end();
       claudeStop = null;
       busy = false;
       live.busy = false;

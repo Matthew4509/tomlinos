@@ -3,7 +3,8 @@
 //   node test/browser-audit-taskmanager.mjs [http://127.0.0.1:3138] [data folder of that server] [screenshot folder]
 // With the data folder given, "Your files" is also checked against what the server counts against the storage limit.
 import { chromium } from 'playwright-core';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:3138';
@@ -240,6 +241,41 @@ await step('TM-P1-files: "Your files" agrees with what the server counts against
   const shownBytes = Number(m[1]) * unit;
   console.log(`       server counts ${counted} bytes against the limit; Task Manager shows about ${Math.round(shownBytes)}`);
   ok(Math.abs(shownBytes - counted) <= counted * 0.1, `Task Manager shows ${shown}, the server counts ${(counted / 1048576).toFixed(2)} MB`);
+});
+
+await step('TM-P1-jobs: an upload is listed with how far it has got, and Stop in the Task Manager stops it', async () => {
+  await closeAll();
+  const dir = mkdtempSync(join(process.env.AUDIT_TMP ?? tmpdir(), 'tm-jobs-'));
+  const files = Array.from({ length: 40 }, (_, i) => {
+    const path = join(dir, `job-${i}.txt`);
+    writeFileSync(path, 'x'.repeat(100));
+    return path;
+  });
+  // Each save is held back a moment, so the upload is still going while the Task Manager looks at it.
+  const slow = /store\.php\?op=commit/;
+  await page.route(slow, async route => {
+    await new Promise(r => setTimeout(r, 400));
+    await route.continue();
+  });
+  try {
+    await page.keyboard.press('Control+Alt+e');
+    const explorer = page.locator('.win.active');
+    await explorer.locator('.item', { hasText: 'Documents' }).first().dblclick();
+    const chooser = page.waitForEvent('filechooser');
+    await explorer.getByRole('button', { name: 'Upload' }).click();
+    await (await chooser).setFiles(files);
+    await openTm();
+    const job = tmWin().locator('.tm-job', { hasText: 'Uploading' });
+    await job.locator('.tm-job-detail', { hasText: / of 40: / }).waitFor({ timeout: 10000 });
+    ok(await job.locator('progress').evaluate(p => p.value > 0 && p.value < 1), 'the bar shows part of the way');
+    await job.getByRole('button', { name: 'Stop' }).click();
+    await page.locator('.toast', { hasText: 'Stopped.' }).waitFor({ timeout: 15000 });
+    await job.waitFor({ state: 'detached', timeout: 10000 });
+    await tmWin().locator('.tm-jobs .tm-empty', { hasText: 'No background jobs are running.' }).waitFor();
+  } finally {
+    await page.unroute(slow);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 await step('TM-mem: Memory follows what the page holds (100 MB more is shown within a few seconds)', async () => {

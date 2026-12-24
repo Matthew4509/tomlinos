@@ -2022,6 +2022,13 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .tm-head.on { font-weight: 700; }
 .tm-graph-text { margin: 0; font-size: 12px; color: var(--ink-soft); }
 .tm-reset { align-self: flex-start; margin-top: 4px; }
+.tm-jobs-head { margin: 4px 0 0; font-size: 13px; }
+.tm-jobs { flex: none; max-height: 40%; overflow: auto; border: 1px solid var(--line); }
+.tm-job { display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: 13px; }
+.tm-job + .tm-job { border-top: 1px solid var(--line); }
+.tm-job-name { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.tm-job-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft); font-size: 12px; }
+.tm-job-bar { flex: none; width: 110px; }
 
 /* ---- AI parts (src/apps/assistant/: Settings › AI, Chat › Agents) ---- */
 .ai { display: flex; flex-direction: column; height: 100%; background: #fff; }

@@ -12,6 +12,7 @@ import type { MenuLayer } from './menu.ts';
 import type { Session } from './session.ts';
 import type { RecycleBin } from './trash.ts';
 import type { Transfers } from './transfer.ts';
+import type { JobList } from './jobs.ts';
 import type { WindowManager } from './windows.ts';
 
 /** What an app is given for its window: enough to work, nothing more. */
@@ -98,6 +99,8 @@ export interface Shell {
   readonly bin: RecycleBin;
   readonly actions: FileActions;
   readonly transfers: Transfers;
+  /** Background jobs (uploads, downloads, Extract all, AI answers being written), for the Task Manager. */
+  readonly jobs: JobList;
   /** Told the folder paths that changed, from this window or another tab. */
   readonly changes: Bus<string[]>;
   clipboard: Clipboard | null;

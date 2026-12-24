@@ -8,6 +8,7 @@ import { checkZipName, zipStore, ZipLimitError, type ZipEntry } from '../core/zi
 import { cleanName, joinPath, nameKey, splitPath, uniqueName } from '../fs/names.ts';
 import { destinationReason } from './actions.ts';
 import { describeError } from './dialogs.ts';
+import type { JobHandle, JobList } from './jobs.ts';
 import type { Failure } from './trash.ts';
 import type { Shell } from './types.ts';
 
@@ -138,6 +139,7 @@ export function collectDrop(data: DataTransfer): Promise<{ picked: Picked[]; pro
 
 // ---- The progress panel -----------------------------------------------------------------------------------------
 
+/** One upload or download: its progress panel with a Cancel button, also listed in the Task Manager (`jobs`). */
 export class Job {
   readonly signal: AbortSignal;
   private controller = new AbortController();
@@ -145,28 +147,37 @@ export class Job {
   private line: HTMLElement;
   private cancelBtn: HTMLButtonElement;
   private el: HTMLElement;
+  private listed: JobHandle | null;
 
-  constructor(host: HTMLElement, title: string) {
+  constructor(host: HTMLElement, title: string, jobs?: JobList) {
     this.signal = this.controller.signal;
     this.bar = h('progress', { max: 1, value: 0, 'aria-label': title });
     this.line = h('div', { class: 'transfer-line' });
     this.cancelBtn = h('button', { type: 'button', class: 'btn' }, 'Cancel');
     this.el = h('div', { class: 'transfer', role: 'group', 'aria-label': title }, h('div', { class: 'transfer-title' }, title), this.bar, this.line, this.cancelBtn);
-    on(this.cancelBtn, 'click', () => {
-      this.controller.abort();
-      this.cancelBtn.disabled = true;
-      this.line.textContent = 'Stopping...';
-    }, new AbortController().signal);
+    on(this.cancelBtn, 'click', () => this.cancel(), new AbortController().signal);
     host.append(this.el);
+    this.listed = jobs?.start(title, { stop: () => this.cancel() }) ?? null;
+  }
+
+  /** What Cancel does, here or from the Task Manager's Stop: the work stops at its next step. */
+  cancel(): void {
+    if (this.signal.aborted) return;
+    this.controller.abort();
+    this.cancelBtn.disabled = true;
+    this.line.textContent = 'Stopping...';
+    this.listed?.stopping();
   }
 
   progress(text: string, fraction: number): void {
     this.bar.value = Math.max(0, Math.min(1, fraction));
     this.line.textContent = text;
+    this.listed?.update(text, this.bar.value);
   }
 
   end(): void {
     this.el.remove();
+    this.listed?.end();
   }
 }
 
@@ -228,7 +239,7 @@ export class Transfers {
     }
     const failures: Failure[] = [...problems];
     let saved = 0;
-    const job = new Job(this.host, 'Uploading');
+    const job = new Job(this.host, 'Uploading', this.shell.jobs);
     try {
       const fs = this.shell.fs;
       const taken = (await fs.list(destFolder, true)).map(e => e.name);
@@ -302,7 +313,7 @@ export class Transfers {
       await this.shell.dialogs.alert('Nothing to download', 'The desktop\'s own System folder, and the top folder itself, cannot be downloaded.');
       return;
     }
-    const job = new Job(this.host, 'Preparing download');
+    const job = new Job(this.host, 'Preparing download', this.shell.jobs);
     try {
       const entries = await Promise.all(usable.map(p => fs.stat(p)));
       if (usable.length === 1 && entries[0]?.kind === 'file') {

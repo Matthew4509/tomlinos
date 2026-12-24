@@ -106,6 +106,11 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
   const stopBtn = h('button', { type: 'button', class: 'tool wide', title: 'Stop extracting; the files already extracted stay' }, 'Stop');
   stopBtn.hidden = true;
   let stopped = false;
+  /** Stop, from this window's button or the Task Manager: the files already extracted stay. */
+  const stopExtract = () => {
+    stopped = true;
+    stopBtn.disabled = true;
+  };
   const where = h('span', { class: 'archive-where' });
   const list = h('div', { class: 'archive-list', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Inside the archive', tabindex: '0' });
   const files = entries.filter(e => !e.folder);
@@ -274,6 +279,8 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
     // Each folder in the archive (by its folded path) -> the name it was given on disk.
     const folderNames = new Map<string, string>();
     const fileCount = pick.filter(p => !p.folder).length;
+    // Listed in the Task Manager while it runs, with the same Stop as the button here.
+    const job = shell.jobs.start(`Extracting ${archiveName}`, { stop: stopExtract });
     try {
       const target = (await shell.fs.mkdir(joinPath(folder, name))).name;
       const root = joinPath(folder, target);
@@ -326,6 +333,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
         }
         const shownAs = e.parts.join('/');
         status.textContent = `Extracting ${++reached} of ${fileCount}: ${shownAs}`;
+        job.update(`${reached} of ${fileCount}: ${shownAs}`, fileCount ? (reached - 1) / fileCount : null);
         if (e.locked) {
           skipped.push(`“${shownAs}” is locked with a password`);
           continue;
@@ -374,16 +382,14 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
       if (error instanceof ArchiveError) await shell.dialogs.alert('Could not extract everything', `${error.message} ${plural(done, 'file')} before it were extracted.`);
       else await shell.report('Could not extract', error);
     } finally {
+      job.end();
       allBtn.disabled = false;
       someBtn.disabled = chosen.size === 0;
       stopBtn.hidden = true;
     }
   }
 
-  on(stopBtn, 'click', () => {
-    stopped = true;
-    stopBtn.disabled = true;
-  }, app.signal);
+  on(stopBtn, 'click', stopExtract, app.signal);
   on(upBtn, 'click', goUp, app.signal);
   on(allBtn, 'click', () => void extract(entries), app.signal);
   on(someBtn, 'click', () => {

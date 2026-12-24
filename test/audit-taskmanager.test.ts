@@ -48,7 +48,7 @@ test('TM-P1-sort: the window list can be sorted (name, app, state)', () => {
   assert.match(src, /sort/i);
 });
 
-test('TM-P1-jobs: uploads, downloads and other background jobs (transfers, an AI reply still running) are listed', { todo: 'P1' }, () => {
+test('TM-P1-jobs: uploads, downloads and other background jobs (transfers, an AI reply still running) are listed', () => {
   assert.match(src, /transfer|job/i);
 });
 
