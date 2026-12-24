@@ -1848,6 +1848,9 @@ export const cadApp: AppDef = {
     /** Puts a drawing at the top of File > Recent drawings (merged with what other windows added meanwhile). */
     async function remember(p: string): Promise<void> {
       shell.native?.remember(p);
+      // On the list at once, so File > Recent drawings opened straight after a save shows it; then merged with the
+      // kept list, which another window may have added to meanwhile.
+      settings.recent = [p, ...settings.recent.filter(r => r !== p)].slice(0, RECENT_MAX);
       let recent = settings.recent;
       const saved = (await settingsKept.load()) as Partial<Settings>;
       if (Array.isArray(saved.recent)) recent = saved.recent.filter((r): r is string => typeof r === 'string');
