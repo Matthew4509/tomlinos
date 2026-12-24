@@ -115,6 +115,16 @@ test('drawing: title, legend, axis steps and one shape per value; pie slices; li
   assert.ok(pp.texts().includes('Sales'), 'an automatic title: the one series name');
   assert.ok(pp.texts().includes('Jan') && pp.texts().includes('200'), 'slices in the legend, values on them');
 
+  // A 100% stacked area: each band runs along its top, then back along the one below it, point for point.
+  const area: Chart = { ...col, type: 'area', group: 'percent' };
+  const ap = new RecordPainter();
+  drawChart(ap, area, chartData(wb, 0, area), area.w, area.h);
+  const [first, second] = ['#4472c4', '#ed7d31'].map(c => ap.ops.find(o => o.op === 'shape' && o.args[1] === c)!.args[0] as number[]);
+  assert.equal(first.length, 4 * 2 * 2, 'four points along the top, four back along the base');
+  const pairs = (a: number[]) => Array.from({ length: a.length / 2 }, (_, i) => [a[2 * i], a[2 * i + 1]]);
+  assert.deepEqual(pairs(second.slice(8)), pairs(first.slice(0, 8)).reverse(), 'the second band\'s base is the first band\'s top, last point first');
+  assert.equal(new Set(pairs(second.slice(0, 8)).map(p => Math.round(p[1]))).size, 1, 'the top band reaches 100% at every month');
+
   const line: Chart = { ...col, type: 'line' };
   const lp = new RecordPainter();
   drawChart(lp, line, chartData(wb, 0, line), line.w, line.h);

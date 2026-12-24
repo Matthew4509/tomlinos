@@ -712,24 +712,25 @@ function drawAxes(p: Painter, chart: Chart, data: ChartData, left: number, top: 
     }
   } else if (chart.type === 'area') {
     const below = new Array(n).fill(0);
+    // Each category's total for a 100% chart, worked out once (not once a series).
+    const sums = percent ? Array.from({ length: n }, (_, k) => series.reduce((t, y) => t + Math.abs(y.values[k] ?? 0), 0)) : [];
     series.forEach(x => {
       const pts: number[] = [];
       const under: number[] = [];
       for (let k = 0; k < n; k++) {
         let v = x.values[k] ?? 0;
-        if (percent) {
-          const sum = series.reduce((t, y) => t + Math.abs(y.values[k] ?? 0), 0);
-          v = sum ? v / sum : 0;
-        }
+        if (percent) v = sums[k] ? v / sums[k] : 0;
         const from = stacked ? below[k] : 0;
         const to = from + v;
         if (stacked) below[k] = to;
         // An area's points sit on the category lines, from the first to the last (not in the middle of each).
         const xk = n > 1 ? left + (pw * k) / (n - 1) : left + pw / 2;
         pts.push(xk, vPos(to));
-        under.unshift(xk, vPos(from));
+        under.push(xk, vPos(from));
       }
-      p.shape([...pts, ...under], x.colour, null);
+      // Back along the base, last point first, each point still x then y.
+      for (let i = under.length - 2; i >= 0; i -= 2) pts.push(under[i], under[i + 1]);
+      p.shape(pts, x.colour, null);
     });
   } else {
     // Lines and scatter points, each series with its own marker shape.
