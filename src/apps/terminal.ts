@@ -132,16 +132,25 @@ export const terminalApp: AppDef = {
       }
     };
     // Pasting more than one line runs each whole line in turn, as a shell does; the part after the last line break
-    // waits in the line for Enter. (A one-line input would otherwise join them into one command.)
-    on(input, 'paste', async (event: ClipboardEvent) => {
-      const pasted = event.clipboardData?.getData('text/plain') ?? '';
-      if (!/[\r\n]/.test(pasted)) return;
-      event.preventDefault();
+    // waits in the line for Enter. (A one-line input would otherwise join them into one command.) One line goes in
+    // where the cursor is. Used by Ctrl+V (the paste listener) and Edit > Paste alike.
+    const manyLines = (text: string) => /[\r\n]/.test(text);
+    const pasteText = async (pasted: string): Promise<void> => {
+      if (!manyLines(pasted)) {
+        input.setRangeText(pasted, input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, 'end');
+        return;
+      }
       if (busy) return;
       const lines = (input.value.slice(0, input.selectionStart ?? input.value.length) + pasted + input.value.slice(input.selectionEnd ?? input.value.length)).split(/\r\n|\r|\n/);
       const rest = lines.pop() ?? '';
       for (const line of lines) await submit(line);
       input.value = rest;
+    };
+    on(input, 'paste', (event: ClipboardEvent) => {
+      const pasted = event.clipboardData?.getData('text/plain') ?? '';
+      if (!manyLines(pasted)) return; // the browser's own paste
+      event.preventDefault();
+      void pasteText(pasted);
     }, app.signal);
     on(input, 'keydown', async (event: KeyboardEvent) => {
       if (event.key === 'Enter') {
@@ -189,11 +198,7 @@ export const terminalApp: AppDef = {
         return;
       }
       input.focus();
-      // As a paste typed into the line: more than one line runs each in turn (the paste handler above).
-      const data = new DataTransfer();
-      data.setData('text/plain', text);
-      const event = new ClipboardEvent('paste', { clipboardData: data, cancelable: true });
-      if (input.dispatchEvent(event)) input.setRangeText(text, input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, 'end');
+      await pasteText(text);
     };
     const bar = classicBar({
       menus: [
