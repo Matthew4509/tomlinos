@@ -66,6 +66,31 @@ export function afterDelete(names: string[], index: number): { names: string[]; 
   return { names: left, index: Math.min(index, left.length - 1) };
 }
 
+const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
+
+/** The pictures of a folder's list, in the order Pictures steps through them. */
+function pictureNames(entries: Array<{ kind: string; name: string }>): string[] {
+  return entries.filter(e => e.kind === 'file' && fileTypeOf(e.name).apps.includes('photos')).map(e => e.name).sort(byName);
+}
+
+/**
+ * The list once the folder has changed: its pictures as they are now (`fresh`), with the one showing (at `index`)
+ * still showing and in its place among them, so Previous and Next go on from it. When that one was deleted meanwhile
+ * it stays in the list until the next change after the person moves on. Nothing showing (-1) stays as it is.
+ */
+export function followFolder(names: string[], index: number, fresh: string[]): { names: string[]; index: number } {
+  const showing = names[index];
+  if (showing === undefined) return { names: [...names], index };
+  const list = [...fresh].sort(byName);
+  let at = list.findIndex(n => nameKey(n) === nameKey(showing));
+  if (at < 0) {
+    list.push(showing);
+    list.sort(byName);
+    at = list.indexOf(showing);
+  }
+  return { names: list, index: at };
+}
+
 async function showPictures(app: AppHandle, arg: string | undefined, setDelete: (fn: (() => Promise<void>) | null) => void): Promise<void> {
   const shell = app.shell;
   setDelete(null);
@@ -77,7 +102,7 @@ async function showPictures(app: AppHandle, arg: string | undefined, setDelete: 
   const folder = parentPath(arg);
   let names: string[] = [];
   try {
-    names = (await shell.fs.list(folder)).filter(e => e.kind === 'file' && fileTypeOf(e.name).apps.includes('photos')).map(e => e.name).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    names = pictureNames(await shell.fs.list(folder));
   } catch {
     names = [];
   }
@@ -101,12 +126,16 @@ async function showPictures(app: AppHandle, arg: string | undefined, setDelete: 
     img.classList.toggle('fit', fitted);
     zoom.textContent = fitted ? 'Full size' : 'Fit window';
   };
+  /** The arrows and the "2 of 5" for the picture showing. */
+  const place = () => {
+    prev.disabled = index === 0;
+    next.disabled = index >= names.length - 1;
+    label.textContent = `${names[index]}  (${index + 1} of ${names.length})`;
+  };
   async function show(): Promise<void> {
     const mine = ++generation;
     const name = names[index];
-    prev.disabled = index === 0;
-    next.disabled = index >= names.length - 1;
-    label.textContent = `${name}  (${index + 1} of ${names.length})`;
+    place();
     app.setTitle(name);
     status.textContent = 'Loading...';
     try {
@@ -185,6 +214,24 @@ async function showPictures(app: AppHandle, arg: string | undefined, setDelete: 
     }
   }
   setDelete(deleteThis);
+  // A picture added to the folder meanwhile (saved from Photo Editor, copied in, or from another tab) comes up with the
+  // arrows: the list is read again whenever the folder changes, and the picture showing keeps its place.
+  let listing = 0;
+  async function relist(): Promise<void> {
+    const mine = ++listing;
+    let fresh: string[];
+    try {
+      fresh = pictureNames(await shell.fs.list(folder));
+    } catch {
+      return; // the folder cannot be read just now: the list stays as it is
+    }
+    if (mine !== listing || app.signal.aborted || !names.length) return;
+    ({ names, index } = followFolder(names, index, fresh));
+    place();
+  }
+  shell.changes.on(paths => {
+    if (paths.some(p => nameKey(joinPath(p)) === nameKey(folder))) void relist();
+  }, app.signal);
   on(edit, 'click', editThis, app.signal);
   on(zoom, 'click', () => {
     fitted = !fitted;
