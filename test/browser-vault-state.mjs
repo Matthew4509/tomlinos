@@ -157,7 +157,13 @@ await step('a real turn-off left part-way is still carried on, once the person s
   // As My account does it: the password starts the turn-off; the tab then "closes" before it finishes.
   await signIn();
   await desktop();
-  const r = await page.evaluate(p => fetch('api/auth.php?op=vault', { method: 'POST', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ state: 'migrating-off', password: p }) }).then(x => x.status), PASS);
+  // With the id of the file key the page holds, as My account sends it: the server starts a turn-off only from the
+  // current key (a page with an older one could not open the files it would be decrypting).
+  const r = await page.evaluate(async p => {
+    const H = { 'X-Desktop-Store': '1', 'Content-Type': 'application/json' };
+    const keyId = (await fetch('api/auth.php?op=status', { headers: H }).then(x => x.json())).vaultKeys?.keyId;
+    return fetch('api/auth.php?op=vault', { method: 'POST', headers: H, body: JSON.stringify({ state: 'migrating-off', password: p, ...(keyId ? { keyId } : {}) }) }).then(x => x.status);
+  }, PASS);
   eq(r, 200, 'turning off started');
   await page.reload();
   await page.locator('.gate h1', { hasText: 'Carry on decrypting' }).waitFor({ timeout: 20000 });
