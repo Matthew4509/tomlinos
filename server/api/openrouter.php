@@ -269,7 +269,7 @@ if ($r['cost'] === null && $r['in'] === 0 && $r['out'] === 0) {
 }
 $r['in'] = max(0, $r['in']);
 $r['out'] = max(0, $r['out']);
-$cost = ai_book_after($root, $uid, $reserve, ['model' => $model['name'], 'in' => $r['in'], 'out' => $r['out'], 'cost' => $cost, 'note' => $note ?: ($r['stop'] === 'length' ? 'cut at the length limit' : '')] + ($estimated ? ['est' => true] : []), OR_BOOK);
+$cost = ai_book_after($root, $uid, $reserve, ['model' => $model['name'], 'in' => $r['in'], 'out' => $r['out'], 'cost' => $cost, 'note' => $note ?: ($r['stop'] === 'length' ? 'cut at the length limit' : ''), 'worst' => $worst] + ($estimated ? ['est' => true] : []), OR_BOOK);
 if ($cost === null) {
     $emit(['error' => AI_BOOK_HELD_WORDS]);
     exit;

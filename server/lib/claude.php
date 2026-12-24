@@ -587,8 +587,13 @@ function ai_book(string $dataDir, string $userId, string $reserveId, array $entr
         unset($l['unbooked'], $l['over']); // worked out on reading, never stored
         // A cost that is not a whole number from 0 up (a token count or cost below nothing or past any number from a
         // provider) is never booked as nothing: it is booked at what was set aside, the most the request could cost (or
-        // at the most any cost can be, with no set-aside to go by). So the month's spending never goes down and the cap
-        // is never lifted. A cost past the ceiling is held at it.
+        // at its "worst", or the most any cost can be, with no set-aside to go by). So the month's spending never goes
+        // down and the cap is never lifted. A cost past the ceiling is held at it.
+        // With no set-aside to go by (the book lost it), the most the request could cost is the caller's "worst", the
+        // same sum the set-aside uses (model price times its max tokens); only when even that is unknown, the ceiling.
+        $worst = $entry['worst'] ?? null;
+        unset($entry['worst']);
+        $setAside ??= is_int($worst) && $worst >= 0 ? min($worst, AI_COST_CEILING) : null;
         $cost = $entry['cost'] ?? null;
         if (!is_int($cost) || $cost < 0) {
             $cost = $setAside ?? AI_COST_CEILING;

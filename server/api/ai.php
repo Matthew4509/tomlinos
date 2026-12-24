@@ -252,7 +252,7 @@ unset($said);
 $cost = ai_cost_micro($model, $in, $out, $cacheWrite, $cacheRead);
 $inAll = max(0, $in) + max(0, $cacheWrite) + max(0, $cacheRead);
 $out = max(0, $out);
-$cost = ai_book_after($root, $uid, $reserve, ['model' => $model, 'in' => $inAll, 'out' => $out, 'cost' => $cost, 'note' => $note ?: ($stop === 'max_tokens' ? 'cut at the length limit' : ($stop === 'refusal' ? 'declined' : ''))] + ($estimated ? ['est' => true] : []));
+$cost = ai_book_after($root, $uid, $reserve, ['model' => $model, 'in' => $inAll, 'out' => $out, 'cost' => $cost, 'note' => $note ?: ($stop === 'max_tokens' ? 'cut at the length limit' : ($stop === 'refusal' ? 'declined' : '')), 'worst' => $worst] + ($estimated ? ['est' => true] : []));
 if ($cost === null) {
     $emit(['error' => AI_BOOK_HELD_WORDS]);
     exit;
