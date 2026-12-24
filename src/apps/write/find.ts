@@ -19,7 +19,10 @@ export interface Hit {
 /** Most places found (more are not marked: a search for "e" in a long book stays quick). */
 export const MOST_HITS = 5000;
 
-const isWordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}_]/u.test(c);
+// An accent typed as a mark of its own after its letter (a decomposed é: e and U+0301) is part of the word.
+const isWordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}\p{M}_]/u.test(c);
+/** True for a mark that sits on the letter before it (an accent typed on its own). */
+const isMark = (c: string | undefined) => !!c && /\p{M}/u.test(c);
 
 /** The character that ends just before `i` (a letter outside the basic plane is two UTF-16 units, taken together). */
 const charBefore = (s: string, i: number): string | undefined => {
@@ -77,7 +80,10 @@ export function findAll(doc: any, query: string, opts: FindOptions, most = MOST_
     let at = hay.indexOf(needle);
     while (at >= 0 && hits.length < most) {
       const end = at + needle.length;
-      if (!onObject(at, end) && (!opts.wholeWord || (!isWordChar(charBefore(text, at)) && !isWordChar(charAt(text, end))))) hits.push({ from: pos + 1 + at, to: pos + 1 + end });
+      // A find never ends between a letter and its accent: "cafe" is not in a decomposed "café", and a Replace there
+      // would leave the accent on the new word.
+      const splits = isMark(charAt(text, end));
+      if (!onObject(at, end) && !splits && (!opts.wholeWord || (!isWordChar(charBefore(text, at)) && !isWordChar(charAt(text, end))))) hits.push({ from: pos + 1 + at, to: pos + 1 + end });
       at = hay.indexOf(needle, at + Math.max(1, needle.length));
     }
     return false;
