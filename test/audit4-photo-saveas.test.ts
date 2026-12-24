@@ -46,12 +46,14 @@ test('Replace with nothing saved since writes without a second question', async 
 
 test('PHO4-P0-2: Photo Editor Save as keeps the id pickSave gave and writes with it (no "replace whatever is there")', () => {
   const s = src('apps/photoedit.ts');
-  const saveAs = s.slice(s.indexOf('async function saveAs('), s.indexOf('async function overOpenedOk('));
-  assert.match(saveAs, /let id = target\.id;/, 'saveAs() drops target.id');
+  // Save as is the document window's pickTarget (shell/docwindow.ts), which writes the target through writeChosen.
+  const saveAs = s.slice(s.indexOf('async function pickPictureTarget('), s.indexOf('async function overOpenedOk('));
+  assert.match(saveAs, /let id = target\.id;/, 'Save as drops target.id');
   assert.match(saveAs, /id = existing\?\.id;/, 'the name given its ending again does not take the id of the file there');
-  assert.match(saveAs, /write\(dest, replace \? \{ replacing: id \} : 'new'\)/);
+  assert.match(saveAs, /return \{ path: dest, replace, id \};/);
   assert.doesNotMatch(s, /'any'/, "a write that replaces whatever is there is still offered");
-  assert.match(s, /writeChosen\(shell, how === 'new'/);
+  assert.match(s, /pickTarget: \(\) => pickPictureTarget\(\),/);
+  assert.match(src('shell/docwindow.ts'), /const entry = await writeChosen\(shell, chosen, snap\.bytes, ask\);/);
 });
 
 test('siblings: Mail, the AI chat, the DWG output and the Calendar export write a Replace through writeChosen', () => {

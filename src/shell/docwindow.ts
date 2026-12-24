@@ -1,6 +1,6 @@
 // One document window's file plumbing, shared by the document apps (Calculator, Light Notes, RISC-V Studio, Light Code,
-// Sheet, Write, CAD Draft): which file the window has open (its path and the id of the copy it read), Save and Save as
-// through one queue, and a check after every wait that the window still holds the same document. Photo Editor, Mail and
+// Photo Editor, Sheet, Write, CAD Draft): which file the window has open (its path and the id of the copy it read), Save
+// and Save as through one queue, and a check after every wait that the window still holds the same document. Mail and
 // others use only writeChosen (below) for a Save as or an export.
 //
 // Why each part is here:

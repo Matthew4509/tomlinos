@@ -9,7 +9,7 @@
 // file (an SVG's script, say) can run.
 import { css, h, on } from '../core/dom.ts';
 import { formatSize } from '../core/format.ts';
-import { baseName, parentPath, splitExtension, uniqueName } from '../fs/names.ts';
+import { baseName, nameKey, parentPath, splitExtension, uniqueName } from '../fs/names.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import { extensionOf } from '../shell/filetypes.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
@@ -20,8 +20,7 @@ import { toolIcon, type ToolIconId } from '../shell/toolicons.ts';
 import { mediaTypeOf } from './media.ts';
 import { MAX_PICTURE_PIXELS, pictureTooBig } from '../core/imagesize.ts';
 import { APPS } from './catalog.ts';
-import { saveOver } from '../shell/savefile.ts';
-import { writeChosen } from '../shell/docwindow.ts';
+import { createDocWindow, type DocSnapshot, type DocTarget } from '../shell/docwindow.ts';
 import { createRecovery } from '../shell/recovery.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
 import { factsOf, openedFile, overOpened, type OpenedFile } from './photoedit/fileinfo.ts';
@@ -102,15 +101,16 @@ export const photoEditApp: AppDef = {
  *  system clipboard too, so a paste can tell it is our own copy and put it back in the same place. */
 let internalClip: { canvas: HTMLCanvasElement; x: number; y: number; png: number } | null = null;
 
+/** What a save writes, taken as it starts: the file's bytes, where they go, and how the picture stood then (a change
+ *  made while the save is on its way stays unsaved; layers put into a flat file leave the picture unsaved). */
+type PictureSnapshot = DocSnapshot & { dest: string; edits: number; at: HistoryMark; flatLayers: boolean };
+
 async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   const shell = app.shell;
   app.root.classList.add('pe');
+  /** The file the window has open (kept in step by the document window below, `file`). */
   let path: string | null = null;
-  let loadedId = '';
   let dirty = false;
-  /** Which picture the window holds: bumped by New, Open, a paste as a new picture and a recovered copy, so a save or
-   *  an open still on its way when the picture is replaced knows it no longer belongs to this one. */
-  let docGen = 0;
   /** Bumped by each Open: only the last one chosen may land. */
   let openGen = 0;
   /** Where the undo history stood when the picture was last saved or opened (null: no such place, as after a flat
@@ -474,10 +474,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     lasso = null;
     preview = null;
     doc.reset(w, hgt, [layer]);
-    docGen++;
-    path = null;
-    app.setPath?.(path);
-    loadedId = '';
+    file.open(null);
     dirty = false;
     clean = doc.history.mark();
     recoveredName = null;
@@ -515,8 +512,9 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   };
 
   /** Opens an .ora into the editor; the changes opening it made (said to the person here) are returned. `still`: false
-   *  once read means the window no longer wants it (null is returned, the picture left as it is). */
-  async function openOraFile(bytes: Uint8Array, still: () => boolean | Promise<boolean> = () => true): Promise<string[] | null> {
+   *  once read means the window no longer wants it (null is returned, the picture left as it is). `land`: tells the
+   *  document window, at the moment the picture is replaced, which file it now holds (none, for a recovered copy). */
+  async function openOraFile(bytes: Uint8Array, still: () => boolean | Promise<boolean> = () => true, land: () => void = () => file.open(null)): Promise<string[] | null> {
     const ora = await openOra(bytes);
     const notes = [...ora.notes];
     const { width: w, height: hgt } = ora.stack;
@@ -557,17 +555,17 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     if (!(await still())) return null;
     xf = null;
     doc.reset(w, hgt, layers);
-    docGen++;
+    land();
     if (notes.length) await shell.dialogs.alert('Opened, with changes', `Photo Editor opened this layered picture, but:\n\n• ${notes.join('\n• ')}`);
     return notes;
   }
 
   async function openPath(p: string): Promise<boolean> {
     // A picture still loading when New, another Open or a paste as a new picture replaced it is dropped when it lands.
-    const mine = ++openGen, gen = docGen, editsAt = edits;
-    const stale = () => mine !== openGen || gen !== docGen;
+    const mine = ++openGen, gen = file.generation, editsAt = edits;
+    const stale = () => mine !== openGen || !file.current(gen);
     const dropped = () => {
-      if (gen !== docGen && mine === openGen) shell.toast(`“${baseName(p)}” was not opened: another picture was started while it was loading.`);
+      if (!file.current(gen) && mine === openGen) shell.toast(`“${baseName(p)}” was not opened: another picture was started while it was loading.`);
       if (mine === openGen) refresh();
       return false;
     };
@@ -598,7 +596,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       // An .ora from GIMP or Krita may be changed by opening it (groups opened out...): Save asks before making that for good.
       let oraNotes: string[] = [];
       if (extensionOf(entry.name) === 'ora') {
-        const notes = await openOraFile(bytes, mayReplace);
+        const notes = await openOraFile(bytes, mayReplace, () => file.open(p, entry.id));
         if (!notes) return dropped();
         oraNotes = notes;
       } else {
@@ -638,11 +636,8 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
         if (!(await mayReplace())) return dropped();
         xf = null;
         doc.reset(w, hgt, [layer]);
-        docGen++;
+        file.open(p, entry.id);
       }
-      path = p;
-      app.setPath?.(path);
-      loadedId = entry.id;
       dirty = false;
       clean = doc.history.mark();
       recoveredName = null;
@@ -759,44 +754,66 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     return false;
   }
 
-  /** `copy`: a copy of the opened file is wanted, so the name offered is a free one ("Photo (2).jpg"), never its own. */
-  async function saveAs(preferOra = false, copy = false): Promise<boolean> {
-    settle();
-    const [stem, ext] = splitExtension(path ? baseName(path) : recoveredName ?? 'Untitled.png');
-    const layered = doc.layers.length > 1 || doc.layers.some(l => l.text || l.mask);
-    const keep = preferOra || (layered && !path) ? '.ora' : SAVE_TYPES[ext.slice(1).toLowerCase()] ? ext : '.png';
-    const folder = path ? parentPath(path) : recoveredFolder ?? '/Pictures';
-    let name = stem + keep;
-    if (copy) {
-      let taken: string[] = [];
-      try {
-        taken = (await shell.fs.list(folder, true)).map(e => e.name);
-      } catch {
-        // Saving will say the folder is gone.
+  /** Save as (the document window's pickTarget): the name and kind, then the questions about that file. A Save
+   *  turned into a Save as by one of them offers a free name ("Photo (2).jpg", a copy) or the .ora kind. */
+  let asCopy = false;
+  let asOra = false;
+  async function pickPictureTarget(): Promise<DocTarget | null> {
+    let preferOra = asOra;
+    let copy = asCopy;
+    asOra = asCopy = false;
+    for (;;) {
+      const [stem, ext] = splitExtension(path ? baseName(path) : recoveredName ?? 'Untitled.png');
+      const layered = doc.layers.length > 1 || doc.layers.some(l => l.text || l.mask);
+      const keep = preferOra || (layered && !path) ? '.ora' : SAVE_TYPES[ext.slice(1).toLowerCase()] ? ext : '.png';
+      const folder = path ? parentPath(path) : recoveredFolder ?? '/Pictures';
+      let name = stem + keep;
+      if (copy) {
+        let taken: string[] = [];
+        try {
+          taken = (await shell.fs.list(folder, true)).map(e => e.name);
+        } catch {
+          // Saving will say the folder is gone.
+        }
+        name = uniqueName(name, taken);
       }
-      name = uniqueName(name, taken);
+      // The kind offered in the name comes first, so the window starts on it.
+      const first = SAVE_CHOICES.findIndex(t => t.ext.includes(keep.slice(1).toLowerCase()));
+      const types = first > 0 ? [SAVE_CHOICES[first], ...SAVE_CHOICES.filter((_, i) => i !== first)] : SAVE_CHOICES;
+      const target = await pickSave(shell, { title: 'Save picture as', folder, name, accept: OPEN_EXTS, types });
+      if (!target) return null;
+      let dest = target.path;
+      let replace = target.replace;
+      // The copy the person agreed to replace: a save made to that file after the question is asked about before it is
+      // written over (the questions below can stay open a while).
+      let id = target.id;
+      if (!SAVE_TYPES[extensionOf(dest)]) {
+        dest += layered ? '.ora' : '.png';
+        const existing = await shell.fs.stat(dest).catch(() => null);
+        replace = !!existing;
+        id = existing?.id;
+        if (replace && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(dest)}” already exists. Replace it?`, ok: 'Replace', danger: true }))) return null;
+      }
+      const flat = await flatOk(dest);
+      if (flat === 'ora') {
+        preferOra = true;
+        continue;
+      }
+      if (!flat) return null;
+      // However the opened file's name was reached (Save as with its own name and Replace too), its checks run before
+      // it is written over. Onto the window's own file the window makes this a Save, which asks them itself.
+      if (!(replace && file.path !== null && nameKey(dest) === nameKey(file.path))) {
+        const over = await overOpenedOk(dest);
+        if (over === 'copy') {
+          copy = true;
+          preferOra = false;
+          continue;
+        }
+        if (!over) return null;
+      }
+      aim = dest;
+      return { path: dest, replace, id };
     }
-    // The kind offered in the name comes first, so the window starts on it.
-    const first = SAVE_CHOICES.findIndex(t => t.ext.includes(keep.slice(1).toLowerCase()));
-    const types = first > 0 ? [SAVE_CHOICES[first], ...SAVE_CHOICES.filter((_, i) => i !== first)] : SAVE_CHOICES;
-    const target = await pickSave(shell, { title: 'Save picture as', folder, name, accept: OPEN_EXTS, types });
-    if (!target) return false;
-    let dest = target.path;
-    let replace = target.replace;
-    // The copy the person agreed to replace: a save made to that file after the question is asked about before it is
-    // written over (the questions below can stay open a while).
-    let id = target.id;
-    if (!SAVE_TYPES[extensionOf(dest)]) {
-      dest += layered ? '.ora' : '.png';
-      const existing = await shell.fs.stat(dest).catch(() => null);
-      replace = !!existing;
-      id = existing?.id;
-      if (replace && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(dest)}” already exists. Replace it?`, ok: 'Replace', danger: true }))) return false;
-    }
-    const flat = await flatOk(dest);
-    if (flat === 'ora') return saveAs(true, copy);
-    if (!flat) return false;
-    return write(dest, replace ? { replacing: id } : 'new');
   }
 
   /**
@@ -822,84 +839,84 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     return true;
   }
 
-  /** `how`: 'new' = the name must be free; 'opened' = replace only the copy opened; `replacing` = Save as with Replace:
-   *  replace only the copy the person agreed to replace (a newer one is asked about first).
-   *  `asked`: the opened-file question was asked already (Save asks it before the flat-file question). */
-  /** True while a save is on its way (a second Ctrl+S then does nothing, rather than racing the first). */
-  let saving = false;
-  async function write(dest: string, how: 'new' | 'opened' | { replacing?: string }, asked = false): Promise<boolean> {
-    if (saving) return false;
-    // However the name was reached (Save, or Save As with the opened file's own name and Replace), the opened file's
-    // checks run before it is written over.
-    if (!asked) {
+  /** Where the save on its way writes: set by prepare (Save) or pickTarget (Save as), read by snapshot. */
+  let aim = '';
+  /** The last save put layers into a flat file (said when it is done). */
+  let flatSaved = false;
+  // The picture's file, and Save and Save as one at a time (shell/docwindow.ts): a second Save while one is on its way
+  // waits its turn, and a picture replaced meanwhile (New, Open, a paste as a new picture) keeps its own name and mark.
+  const file = createDocWindow<PictureSnapshot>(shell, {
+    async prepare(asNew) {
+      settle();
+      if (asNew || file.path === null) return true;
+      const dest = file.path;
+      if (!SAVE_TYPES[extensionOf(dest)]) {
+        await shell.dialogs.alert('Save as a new file', `Photo Editor saves PNG, JPEG, WebP and OpenRaster (.ora). “${baseName(dest)}” stays as it is; choose a name for the edited copy next.`);
+        return 'saveAs';
+      }
+      // Asked before the flat-file question, so a copy is offered first.
       const over = await overOpenedOk(dest);
-      if (over === 'copy') return saveAs(false, true);
+      if (over === 'copy') {
+        asCopy = true;
+        return 'saveAs';
+      }
       if (!over) return false;
-    }
-    saving = true;
-    try {
-      const before = edits;
-      const gen = docGen;
+      const flat = await flatOk(dest);
+      if (flat === 'ora') {
+        asOra = true;
+        return 'saveAs';
+      }
+      if (!flat) return false;
+      aim = dest;
+      return true;
+    },
+    pickTarget: () => pickPictureTarget(),
+    async snapshot() {
+      const dest = aim;
+      // Taken before the wait: a change made while the file is being made stays unsaved.
+      const edited = edits;
       const at = doc.history.mark();
       // Layers (or text, or a mask) put into a flat file: the file is saved, the picture as it is here is not.
       const flatLayers = extensionOf(dest) !== 'ora' && (doc.layers.length > 1 || doc.layers.some(l => l.text || l.mask));
-      const data = await encode(extensionOf(dest));
+      return { dest, edits: edited, at, flatLayers, bytes: await encode(extensionOf(dest)) };
+    },
+    async check(snap) {
       // A file bigger than Photo Editor opens would not open again: not written, and the picture stays unsaved here.
-      if (data.length > MAX_FILE) {
-        await shell.dialogs.alert('Too big to save', `This picture would make a file of ${formatSize(data.length)}. Photo Editor opens pictures up to ${formatSize(MAX_FILE)}, so it was not saved. The picture is still here: save it as .jpg or .webp, or make it smaller.`);
-        return false;
-      }
-      const entry = how === 'opened'
-        ? await saveOver(shell, dest, data, loadedId)
-        : await writeChosen(shell, how === 'new' ? { path: dest, replace: false } : { path: dest, replace: true, id: how.replacing }, data);
-      if (!entry) return false;
-      // New or Open replaced the picture while it was being saved: the file holds the picture saved, and the one in the
-      // window keeps its own name (its Save never goes into this file without asking).
-      if (gen !== docGen) {
-        shell.toast(`Saved “${entry.name}” (${formatSize(entry.size)}).`);
-        return true;
-      }
-      path = dest;
-      app.setPath?.(path);
-      loadedId = entry.id;
-      if (opened?.path === dest) opened = null;
-      if (edits === before && !flatLayers) {
+      if (snap.bytes.length <= MAX_FILE) return true;
+      await shell.dialogs.alert('Too big to save', `This picture would make a file of ${formatSize(snap.bytes.length)}. Photo Editor opens pictures up to ${formatSize(MAX_FILE)}, so it was not saved. The picture is still here: save it as .jpg or .webp, or make it smaller.`);
+      return false;
+    },
+    saved(snap) {
+      if (opened?.path === snap.dest) opened = null;
+      if (edits === snap.edits && !snap.flatLayers) {
         dirty = false;
-        clean = at;
+        clean = snap.at;
       } else clean = null;
+      flatSaved = snap.flatLayers;
       refresh();
-      shell.toast(flatLayers
+    },
+    moved(p) {
+      path = p;
+      app.setPath?.(p);
+    },
+    done(entry) {
+      shell.toast(flatSaved
         ? `Saved “${entry.name}” (${formatSize(entry.size)}) as one flat picture. The layers are not saved: save as .ora to keep them.`
         : `Saved “${entry.name}” (${formatSize(entry.size)}).`);
-      return true;
-    } catch (error) {
-      await shell.report('Could not save the picture', error);
-      return false;
-    } finally {
-      saving = false;
-    }
-  }
+    },
+    failed: async error => void (await shell.report('Could not save the picture', error)),
+  });
 
   async function save(): Promise<boolean> {
     settle();
-    if (!path || !SAVE_TYPES[extensionOf(path)]) {
-      if (path) await shell.dialogs.alert('Save as a new file', `Photo Editor saves PNG, JPEG, WebP and OpenRaster (.ora). “${baseName(path)}” stays as it is; choose a name for the edited copy next.`);
-      return saveAs();
-    }
     // Unchanged: nothing is written (a JPEG or WebP saved again loses a little detail each time).
-    if (!dirty && !xf) {
+    if (path && SAVE_TYPES[extensionOf(path)] && !dirty && !xf) {
       shell.toast('No changes to save.');
       return true;
     }
-    // Asked before the flat-file question, so a copy is offered first; write() then does not ask again.
-    const over = await overOpenedOk(path);
-    if (over === 'copy') return saveAs(false, true);
-    if (!over) return false;
-    const flat = await flatOk(path);
-    if (flat === 'ora') return saveAs(true);
-    if (!flat) return false;
-    return write(path, 'opened', true);
+    return file.save();
   }
+  const saveAs = (): Promise<boolean> => file.saveAs();
   // The close question offers Save. A picture saved flat that still has its layers stays unsaved, so the window stays open.
   app.onSave?.(save);
 
@@ -2195,10 +2212,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       layer.ctx.drawImage(source, 0, 0);
       xf = null;
       doc.reset(w, hgt, [layer]);
-      docGen++;
-      path = null;
-      app.setPath?.(path);
-      loadedId = '';
+      file.open(null);
       dirty = true;
       clean = null;
       flatAgreed.clear();

@@ -32,10 +32,12 @@ for (const [name, file] of [['Spreadsheet', 'src/apps/sheet.ts'], ['CAD Draft', 
 // ---- Saves over the open limit ----
 
 test('Photo Editor: a file bigger than it opens is not written (checked before writing)', () => {
-  const w = block(read('src/apps/photoedit.ts'), 'async function write(');
-  const check = w.search(/data\.length > MAX_FILE/);
-  assert.ok(check > 0, 'the encoded file is not checked against the 60 MiB open limit');
-  assert.ok(check < w.indexOf('saveOver(shell, dest, data'), 'checked before the file is written');
+  // The document window's check hook runs on the snapshot before anything is written (docwindow.test.ts).
+  const src = read('src/apps/photoedit.ts');
+  const opts = src.slice(src.indexOf('const file = createDocWindow<PictureSnapshot>('));
+  const check = opts.slice(opts.indexOf('async check(snap)'), opts.indexOf('saved(snap)'));
+  assert.match(check, /if \(snap\.bytes\.length <= MAX_FILE\) return true;/, 'the encoded file is not checked against the 60 MiB open limit');
+  assert.match(check, /return false;/);
 });
 
 test('Light Code: Save and Save as check the size against what it opens', () => {
