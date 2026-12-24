@@ -8,7 +8,7 @@
 // at nothing outside itself.
 import { textStrokes, type Align } from './font.ts';
 import { P, TAU, add, at, curveThrough, dist, isFull, mul, normAngle, rotatePt, sub, trimZeros, type Box, type Pt } from './geom.ts';
-import { CadProblem, STRAIGHT_BULGE, shapeBox, type Drawing, type Ent, type Shape } from './model.ts';
+import { CadProblem, STRAIGHT_BULGE, TYPE_NAMES, shapeBox, type Drawing, type Ent, type Shape } from './model.ts';
 import { arcGoesAsLines, arcLetters, dimParts, textShapeStrokes, type NoteText, type TextShape } from './notes.ts';
 import { boxAsText, boxGoesAsLines } from './textbox.ts';
 import { paperInk } from './print.ts';
@@ -77,6 +77,15 @@ export function writeSvg(d: Drawing, o: SvgOptions): SvgWritten {
   const ents = d.ents.filter(e => onNames.has(e.layer) && (o.construction || e.type !== 'xline'));
   const leftHidden = d.ents.filter(e => !onNames.has(e.layer)).length;
   const leftXlines = d.ents.filter(e => onNames.has(e.layer) && !o.construction && e.type === 'xline').length;
+
+  // An item with a number too big for an SVG is named, so it can be found (the whole file is still refused).
+  const huge = (v: unknown): boolean =>
+    typeof v === 'number' ? Math.abs(v) >= 1e15 : Array.isArray(v) ? v.some(huge) : !!v && typeof v === 'object' && Object.entries(v).some(([key, x]) => key !== 'id' && huge(x));
+  for (const e of ents) {
+    if (!huge(e) && !huge(shapeBox(e))) continue;
+    const at = d.ents.indexOf(e) + 1;
+    throw new CadProblem(`A number in item ${at.toLocaleString('en-GB')} of the drawing (${TYPE_NAMES[e.type]} on layer ${e.layer}) is too big for an SVG (more than 1,000,000,000,000,000). Something drawn very far away, or scaled hugely, is the likely cause: Zoom fit shows it.`);
+  }
 
   let box: Box | null = null;
   for (const e of ents) {
