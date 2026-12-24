@@ -96,3 +96,16 @@ test('T-shell-21: Ctrl+Alt+F asks File Explorer for its search box by an argumen
   assert.match(explorer, /const SEARCH = 'search:';/);
   assert.match(explorer, /app\.onReopen\(again => again\.startsWith\(SEARCH\) && findBox\(\)\)/);
 });
+
+test('T-shell-22: what the search reads inside and how the picker words a type come from flags, not from the labels', async () => {
+  const { fileTypeOf } = await import('../src/shell/filetypes.ts');
+  const { typeLabel } = await import('../src/shell/picktypes.ts');
+  const searched = ['txt', 'md', 'json', 'html', 's', 'sheet', 'csv', 'ics', 'vcf', 'url'];
+  const notSearched = ['png', 'docx', 'xlsx', 'pdf', 'zip', 'm3u', 'vtt', 'tcad', 'calc', 'desktop'];
+  for (const ext of searched) assert.equal(fileTypeOf(`a.${ext}`).searchText, true, ext);
+  for (const ext of notSearched) assert.equal(fileTypeOf(`a.${ext}`).searchText, undefined, ext);
+  assert.equal(typeLabel('png'), 'PNG picture (*.png)');
+  assert.equal(typeLabel('json'), 'JSON code or data file (*.json)');
+  assert.equal(typeLabel('docx'), 'Word document (*.docx)');
+  assert.equal(typeLabel('ics'), 'Calendar (*.ics)');
+});

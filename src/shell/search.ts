@@ -25,7 +25,6 @@ export interface SearchOptions {
 export const MAX_HITS = 500;
 const MAX_CONTENT_FILE = 1024 * 1024;
 const MAX_CONTENT_TOTAL = 64 * 1024 * 1024;
-const CONTENT_TYPES = new Set(['Text document', 'Code or data file', 'RISC-V program', 'Spreadsheet', 'Calendar', 'Contacts', 'Web link']);
 
 /** The form text is compared in: one Unicode spelling ("é" typed two ways is one letter, as names.ts says) and lower case. */
 const fold = (text: string) => text.normalize('NFC').toLowerCase();
@@ -79,7 +78,7 @@ export async function searchFiles(fs: FileSystem, root: string, query: string, o
       const hit: SearchHit = { path, name: e.name, kind: e.kind, size: e.size, modified: e.modified };
       if (matchesAll(e.name, words)) {
         o.onHit(hit);
-      } else if (o.contents && e.kind === 'file' && e.size <= MAX_CONTENT_FILE && read + e.size <= MAX_CONTENT_TOTAL && CONTENT_TYPES.has(fileTypeOf(e.name).label)) {
+      } else if (o.contents && e.kind === 'file' && e.size <= MAX_CONTENT_FILE && read + e.size <= MAX_CONTENT_TOTAL && fileTypeOf(e.name).searchText) {
         read += e.size;
         let text: string;
         try {

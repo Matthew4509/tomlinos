@@ -4,17 +4,14 @@ import { nameProblem, splitExtension } from '../fs/names.ts';
 import type { FileTypeChoice } from './filepicker.ts';
 import { extensionOf, fileTypeOf } from './filetypes.ts';
 
-/** Kinds whose label says nothing about the ending, so the ending goes in front ("PNG picture"). */
-const GENERIC = new Set(['Text document', 'Picture', 'Layered picture', 'Video', 'Music', 'Spreadsheet', 'Code or data file', 'Compressed folder', 'Calculator sheet']);
-
 function cleanExt(ext: string): string {
   return ext.trim().replace(/^\*?\./, '').toLowerCase();
 }
 
 /** "PNG picture (*.png)", "Word document (*.docx)". */
 export function typeLabel(ext: string): string {
-  const label = fileTypeOf(`x.${ext}`).label;
-  const kind = GENERIC.has(label) ? `${ext.toUpperCase()} ${label.toLowerCase()}` : label;
+  const type = fileTypeOf(`x.${ext}`);
+  const kind = type.generic ? `${ext.toUpperCase()} ${type.label.toLowerCase()}` : type.label;
   return `${kind} (*.${ext})`;
 }
 
