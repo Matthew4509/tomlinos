@@ -13,7 +13,17 @@ function api_config(): array
 {
     static $config = null;
     if ($config === null) {
-        $config = require (is_file(__DIR__ . '/../config.php') ? __DIR__ . '/../config.php' : __DIR__ . '/../config.example.php');
+        // Anything the file prints is held back: a config.php saved with a byte-order mark (Notepad, some editors)
+        // would otherwise put that mark in front of every answer, before its headers.
+        ob_start();
+        try {
+            $config = require (is_file(__DIR__ . '/../config.php') ? __DIR__ . '/../config.php' : __DIR__ . '/../config.example.php');
+        } finally {
+            $printed = (string) ob_get_clean();
+        }
+        if (trim(str_replace("\u{FEFF}", '', $printed)) !== '') {
+            error_log('TOMLIN OS: config.php printed text when it was read; it was left out of the answer');
+        }
     }
 
     return $config;
