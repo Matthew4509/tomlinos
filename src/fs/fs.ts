@@ -64,6 +64,12 @@ const fromUtf8 = new TextDecoder();
 export const PART_ENTRIES = 100;
 /** How many of a big folder's parts are read at the same time. */
 const PART_READS_AT_ONCE = 4;
+/**
+ * The most file records one delete clears in the same save that takes the folders away. The server takes at most 10,000
+ * operations in one save (STORE_MAX_OPS, server/lib/store.php); a delete of more files than this clears them in later
+ * saves of this many each (see remove).
+ */
+const DELETES_AT_ONCE = 5000;
 
 /** One record a folder is kept in (its head, under the folder's own key, or a part), as read or as planned. */
 interface Seg {
@@ -923,9 +929,10 @@ export class FileSystem {
    */
   async remove(paths: string[], options: { ids?: string[] } = {}): Promise<number> {
     const only = options.ids ? new Set(options.ids) : null;
-    return this.change(async c => {
+    const { count, later } = await this.change(async c => {
       const changed = new Set<string>();
       let count = 0;
+      const files: string[] = [];
       for (const path of outermost(paths)) {
         if (only) {
           const now = findEntry(await c.folder(await c.folderKey(parentPath(path))), baseName(path));
@@ -934,15 +941,50 @@ export class FileSystem {
         const { parent, entry } = await c.entry(path);
         const records: Array<{ key: string; kind: 'file' | 'folder' }> = [];
         await c.collect(entry, records);
-        for (const r of records) c.drop(r.key, r.kind);
+        for (const r of records) {
+          if (r.kind === 'folder') c.drop(r.key, 'folder');
+          else files.push(r.key);
+        }
         const folder = await c.folder(parent);
         folder.entries = folder.entries.filter(e => e.id !== entry.id);
         c.saveFolder(parent, folder);
         changed.add(parentPath(path));
         count++;
       }
-      return { result: count, changed: [...changed] };
+      // Up to DELETES_AT_ONCE files go in this same save, all or nothing. More would make a save the server refuses
+      // (a folder that could be put in the Recycle Bin but never emptied from it): then this save takes the items out
+      // of their folders and deletes every folder record under them, still all at once and checked against the
+      // versions read, and the files' records, which nothing names any more, are cleared afterwards in batches.
+      const later = files.length > DELETES_AT_ONCE ? files : [];
+      if (!later.length) for (const key of files) c.drop(key, 'file');
+      return { result: { count, later }, changed: [...changed] };
     });
+    await this.clearUnnamed(later);
+    return count;
+  }
+
+  /**
+   * Deletes file records that no folder names any more (what a big delete leaves, see remove), a batch at a time, each
+   * tried a few times. What is deleted is already gone from every folder, so a batch that still fails is given up with a
+   * warning in the console: the person's files are as they asked, and the records left only take up room on the
+   * server (store-check lists them).
+   */
+  private async clearUnnamed(keys: string[]): Promise<void> {
+    for (let from = 0; from < keys.length; from += DELETES_AT_ONCE) {
+      const ops: StoreOp[] = keys.slice(from, from + DELETES_AT_ONCE).map(key => ({ op: 'del', key, expect: '*' }));
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await this.store.commit(ops);
+          break;
+        } catch (error) {
+          if (attempt >= 3) {
+            console.warn(`${keys.length - from} records of deleted files could not be cleared from the server just now.`, error);
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve, 500 * attempt));
+        }
+      }
+    }
   }
 
   /** The keys of a folder and every folder above it, for refusing to move a folder into itself. */
