@@ -2071,8 +2071,17 @@ export class Workbook {
    * `dest`); each piece is read as typing would read it (numbers, dates). Text in quotes keeps its delimiters. One Undo.
    */
   splitText(s: number, col: number, r0: number, r1: number, opts: SplitOptions, dest = { col, row: r0 }): number {
+    const plan = this.planSplit(s, col, r0, r1, opts, dest);
+    this.assertRoom(plan.created);
+    if (plan.changes.length) this.applyChanges(plan.changes);
+    return plan.widest;
+  }
+
+  /** What splitText would write, changing nothing: the cells (so the dialog can ask before data is written over). */
+  planSplit(s: number, col: number, r0: number, r1: number, opts: SplitOptions, dest = { col, row: r0 }): { changes: Change[]; cells: Array<{ col: number; row: number }>; created: number; widest: number } {
     this.useDates();
     const changes: Change[] = [];
+    const cells: Array<{ col: number; row: number }> = [];
     let created = 0;
     let widest = 0;
     const delims = opts.delims.filter(Boolean);
@@ -2102,11 +2111,10 @@ export class Workbook {
         if (old?.n !== undefined) after = { ...(after ?? {}), n: old.n };
         if (!old && after) created++;
         changes.push({ sheet: s, key, after });
+        cells.push({ col: c, row: rr });
       });
     }
-    this.assertRoom(created);
-    if (changes.length) this.applyChanges(changes);
-    return widest;
+    return { changes, cells, created, widest };
   }
 
   // ---- Rows, columns, sheets ---------------------------------------------------------------------------------------

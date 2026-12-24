@@ -67,3 +67,29 @@ test('T-sheet-deep-3: the Text to columns preview splits as Split does, text qua
   // The case from the review: two pieces, not three.
   assert.deepEqual(previewSplit(sheetWith(cells), 0, 0, 0, 0, cases[0])[0], ['Smith, John', '42']);
 });
+
+test('T-sheet-deep-4: "Replace what is there?" is asked for every cell Split would write, and only for those', async () => {
+  const { splitWouldReplace } = await import('../src/apps/sheet/data-ui.ts');
+  const comma: Opts = { delims: [','], consecutive: false, quote: '"' };
+  // The destination is another column that holds data: its first column is written over.
+  let wb = sheetWith({ A1: 'a,b', A2: 'c,d', D1: 'keep me' });
+  assert.equal(splitWouldReplace(wb, 0, 0, 0, 1, comma, { col: 3, row: 0 }), true, 'data in the destination column D');
+  // Pieces past the thirtieth column.
+  wb = sheetWith({ A1: Array.from({ length: 40 }, (_, i) => `p${i}`).join(',') });
+  wb.setInput(0, 35, 0, 'far right');
+  assert.equal(splitWouldReplace(wb, 0, 0, 0, 0, comma, { col: 0, row: 0 }), true, 'data in the 36th column, where piece 36 goes');
+  // A quoted piece keeps its comma, so only two cells are written: the data in C is not touched.
+  wb = sheetWith({ A1: '"Smith, John",42', C1: 'notes' });
+  assert.equal(splitWouldReplace(wb, 0, 0, 0, 0, comma, { col: 0, row: 0 }), false, 'nothing is written in C');
+  // Two pieces, data twenty columns away: nothing to ask.
+  wb = sheetWith({ A1: 'a,b' });
+  wb.setInput(0, 20, 0, 'far away');
+  assert.equal(splitWouldReplace(wb, 0, 0, 0, 0, comma, { col: 0, row: 0 }), false, 'data far to the right is not in the way');
+  // The text being split is replaced without asking, as Excel does.
+  wb = sheetWith({ A1: 'a,b', A2: 'c,d' });
+  assert.equal(splitWouldReplace(wb, 0, 0, 0, 1, comma, { col: 0, row: 0 }), false, 'the source column itself');
+  assert.equal(splitWouldReplace(wb, 0, 0, 0, 1, comma, { col: 0, row: 1 }), false, 'the source cells, one row down');
+  // A row below the source written over by the last row's pieces.
+  wb = sheetWith({ A1: 'a,b', A2: 'c,d', A3: 'below' });
+  assert.equal(splitWouldReplace(wb, 0, 0, 0, 1, comma, { col: 0, row: 1 }), true, 'A3 is not being split, and is written over');
+});

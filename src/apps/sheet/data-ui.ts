@@ -299,6 +299,15 @@ export function previewSplit(wb: Workbook, s: number, col: number, r0: number, r
   return rows;
 }
 
+/**
+ * Whether Split would write over data that is there: asked first, as Excel asks. Every cell Split plans to write is
+ * looked at (not a guess at its width), so a destination column of its own, or pieces far to the right, are asked about.
+ * The cells being split are replaced without asking, as Excel does: their text is read before anything is written.
+ */
+export function splitWouldReplace(wb: Workbook, s: number, col: number, r0: number, r1: number, opts: SplitOptions, dest: { col: number; row: number }): boolean {
+  return wb.planSplit(s, col, r0, r1, opts, dest).cells.some(c => !(c.col === col && c.row >= r0 && c.row <= r1) && wb.value(s, c.col, c.row) !== null);
+}
+
 /** Data > Text to columns: split the text of one column at a delimiter into the columns to its right. */
 export async function textToColumnsDialog(ctx: SheetContext): Promise<void> {
   const { shell, wb, grid } = ctx;
@@ -355,11 +364,9 @@ export async function textToColumnsDialog(ctx: SheetContext): Promise<void> {
   const dest = readRanges(destIn.value);
   try {
     if (!dest) throw new SyntaxProblem('The destination is not a cell address. Type one such as B2.');
-    // Cells to the right that would be written over: asked first, as Excel asks.
-    let busy = false;
-    for (let r = r0; r <= r1 && !busy; r++) for (let c = dest[0].c0 + 1; c < dest[0].c0 + 30 && !busy; c++) busy = c !== s.c0 && wb.value(wb.active, c, dest[0].r0 + r - r0) !== null;
-    if (busy && !(await shell.dialogs.confirm({ title: 'Replace what is there?', text: 'There is already data in the cells the pieces go into. Replace it? Ctrl+Z takes it back.', ok: 'Replace' }))) return;
-    wb.splitText(wb.active, s.c0, r0, r1, { delims: delims(), consecutive: consecutive.b.checked, quote: quote.value || null }, { col: dest[0].c0, row: dest[0].r0 });
+    const to = { col: dest[0].c0, row: dest[0].r0 };
+    if (splitWouldReplace(wb, wb.active, s.c0, r0, r1, options(), to) && !(await shell.dialogs.confirm({ title: 'Replace what is there?', text: 'There is already data in the cells the pieces go into. Replace it? Ctrl+Z takes it back.', ok: 'Replace' }))) return;
+    wb.splitText(wb.active, s.c0, r0, r1, options(), to);
     grid.fitRows();
     ctx.onChange();
   } catch (error) {
