@@ -2,11 +2,12 @@
 // finding them: the item under the pointer, the items inside a window or touching a crossing box, and a chain of
 // items joined end to end.
 import {
-  P, add, angleOf, boxOf, dist, distTo, intersect, mirrorDir, mirrorPt, mul, normAngle, rotatePt, sample, stepsFor, sub,
+  P, add, angleOf, boxOf, dist, distTo, intersect, mirrorDir, mirrorPt, mul, normAngle, polar, rotatePt, sample, stepsFor, sub,
   type Box, type Piece, type Pt,
 } from './geom.ts';
 import { endsOf, outlineOf, shapeBox, type Ent, type Shape } from './model.ts';
-import { distToText, readable } from './notes.ts';
+import { lineWidth } from './font.ts';
+import { arcFootRadius, arcInside, distToText, readable, type TextShape } from './notes.ts';
 import { boxToWorld, flipWarpAcross, flipWarpUp } from './textbox.ts';
 
 /** Applies a point change to every point of a shape that is a point (not a length or a direction). */
@@ -60,6 +61,7 @@ export function mirrorShape<S extends Shape>(s: S, a: Pt, b: Pt): S {
   const axis = angleOf(sub(b, a));
   const moved = mapPoints(s, p => mirrorPt(p, a, b));
   const boxMid = s.type === 'text' && s.box && !s.arc ? mirrorPt(boxToWorld(s, P(s.box.w / 2, s.box.h / 2)), a, b) : null;
+  if (s.type === 'text' && s.arc && moved.type === 'text') return mirrorArcText(s, moved, a, b) as S;
   switch (moved.type) {
     case 'arc': {
       const a0 = normAngle(2 * axis - moved.a1);
@@ -75,7 +77,6 @@ export function mirrorShape<S extends Shape>(s: S, a: Pt, b: Pt): S {
       return { ...moved, d: mirrorDir(moved.d, axis) } as S;
     case 'text': {
       // Text is never seen backwards: it keeps reading left to right, lined up from its other end if it turned over.
-      if (moved.arc) return moved as S;
       const a = normAngle(angleOf(mirrorDir(P(Math.cos(moved.angle), Math.sin(moved.angle)), axis)));
       const r = readable(a);
       const flip = Math.abs(r - a) > 1e-9;
@@ -97,6 +98,28 @@ export function mirrorShape<S extends Shape>(s: S, a: Pt, b: Pt): S {
     default:
       return moved as S;
   }
+}
+
+/**
+ * Text round a circle, seen in a mirror: it keeps standing on the same side of the circle and covers the mirrored
+ * stretch of it, read clockwise over the top half and anticlockwise under it so it is never upside down. When the
+ * way it reads stays the same it is lined up from its other end; when it changes, its letters turn over instead.
+ */
+function mirrorArcText(s: TextShape, moved: TextShape, a: Pt, b: Pt): TextShape {
+  const arc = s.arc!;
+  const r = arcFootRadius(arc, s.h);
+  const total = lineWidth(s.text.replace(/\n/g, ' '), s.h);
+  const start = s.align === 'left' ? 0 : s.align === 'centre' ? -total / 2 : -total;
+  const along = (start + total / 2) / r;
+  const a0 = angleOf(sub(s.p, arc.c));
+  const middle = mirrorPt(polar(arc.c, r, arc.cw ? a0 - along : a0 + along), a, b);
+  const up = Math.sin(angleOf(sub(middle, moved.arc!.c)));
+  const cw = up > 1e-9 ? true : up < -1e-9 ? false : arc.cw;
+  if (cw === arc.cw) {
+    const align = s.align === 'left' ? 'right' : s.align === 'right' ? 'left' : s.align;
+    return { ...moved, align, arc: { ...moved.arc!, ...(arc.warp ? { warp: flipWarpAcross(arc.warp) } : {}) } };
+  }
+  return { ...moved, arc: { ...moved.arc!, cw, side: arcInside(arc) ? 'in' : 'out', ...(arc.warp ? { warp: flipWarpUp(arc.warp) } : {}) } };
 }
 
 export function scaleShape<S extends Shape>(s: S, c: Pt, k: number): S {

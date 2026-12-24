@@ -7,7 +7,7 @@ import { boxOfShapes, distToShape, mirrorShape, moveShape, rotateShape, scaleSha
 import { LINE_SPACING, lineWidth, textRows, textStrokes } from '../src/apps/cad/font.ts';
 import { newDrawing, outlineOf, piecesOf, readTcad, rectangle, writeTcad, type Ent, type Shape } from '../src/apps/cad/model.ts';
 import { areaOf } from '../src/apps/cad/modify.ts';
-import { angleArms, dimLabel, dimNumber, dimParts, dimValue, type DimShape, type TextShape } from '../src/apps/cad/notes.ts';
+import { angleArms, arcInside, arcLetters, dimLabel, dimNumber, dimParts, dimValue, type DimShape, type TextShape } from '../src/apps/cad/notes.ts';
 import { curveToBulges, decodeMtext, decodeText, r12Name, r12Text, readDxf, writeDxf } from '../src/apps/cad/dxf.ts';
 
 const near = (a: Pt, b: Pt, what: string, tol = 1e-6) => assert.ok(dist(a, b) <= tol, `${what}: expected ${b.x},${b.y}, got ${a.x},${a.y}`);
@@ -70,6 +70,43 @@ test('text: moved, turned, mirrored (never reads backwards) and scaled', () => {
   const s = scaleShape(t, P(0, 0), 2) as TextShape;
   close(s.h, 12, 'twice the height');
   near(s.p, P(20, 0), 'twice as far out');
+});
+
+test('text round an arc, mirrored: it covers the mirrored stretch of the circle on the same side, upright and reading left to right', () => {
+  // Each letter's middle, and which way its top points.
+  const middles = (t: TextShape) => arcLetters(t).map(l => {
+    const w = lineWidth(l.ch, t.h);
+    const up = P(Math.cos(l.angle + Math.PI / 2), Math.sin(l.angle + Math.PI / 2));
+    return { at: P(l.at.x + Math.cos(l.angle) * w / 2 + up.x * t.h / 2, l.at.y + Math.sin(l.angle) * w / 2 + up.y * t.h / 2), up };
+  });
+  const across = (p: Pt, a: Pt, b: Pt) => { // p mirrored in the line through a and b
+    const dx = b.x - a.x, dy = b.y - a.y, k = ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy);
+    return P(2 * (a.x + k * dx) - p.x, 2 * (a.y + k * dy) - p.y);
+  };
+  for (const align of ['left', 'centre', 'right'] as const) {
+    for (const side of [undefined, 'in', 'out'] as const) {
+      // Left of the top of a circle, so the vertical mirror really moves it.
+      const t = text({ text: 'ABCD', h: 5, align, p: P(100 * Math.cos(2), 100 * Math.sin(2)), arc: { c: P(0, 0), r: 100, cw: true, ...(side ? { side } : {}) } });
+      const was = middles(t);
+      for (const [a, b, what] of [[P(0, -1), P(0, 1), 'in the Y axis'], [P(-1, -20), P(1, -20), 'in a line below the circle']] as const) {
+        const m = mirrorShape(t, a, b) as TextShape;
+        const now = middles(m);
+        const c = m.arc!.c;
+        assert.equal(arcInside(m.arc!), arcInside(t.arc!), `${align} ${side} ${what}: still on the same side of the circle`);
+        for (const l of now) assert.ok(l.up.y > 0, `${align} ${side} ${what}: no letter upside down`);
+        for (let i = 1; i < now.length; i++) assert.ok(now[i].at.x > now[i - 1].at.x, `${align} ${side} ${what}: reads left to right`);
+        const band = (l: { at: Pt }) => dist(l.at, c);
+        close(band(now[0]), dist(was[0].at, t.arc!.c), `${align} ${side} ${what}: the letters stand in the same band round the circle`, 1e-6);
+        // The whole text sits where the mirror puts it: the middle of its stretch lands on the mirrored middle.
+        const midOf = (ls: Array<{ at: Pt }>, o: Pt) => {
+          const angs = ls.map(l => Math.atan2(l.at.y - o.y, l.at.x - o.x));
+          return (Math.min(...angs) + Math.max(...angs)) / 2;
+        };
+        const mirroredMid = across(P(Math.cos(midOf(was, t.arc!.c)) * 100, Math.sin(midOf(was, t.arc!.c)) * 100), a, b);
+        close(midOf(now, c), Math.atan2(mirroredMid.y - c.y, mirroredMid.x - c.x), `${align} ${side} ${what}: in the mirrored place`, 0.03);
+      }
+    }
+  }
 });
 
 test('text round an arc: letters stand on the circle, reading clockwise along the outside', () => {
