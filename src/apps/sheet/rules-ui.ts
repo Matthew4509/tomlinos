@@ -2,6 +2,7 @@
 // bars, colour scales, a rule with a formula, clearing, and Manage rules) and for data validation (Data > Data
 // Validation). The rules themselves are in condfmt.ts and validate.ts.
 import { css, h, on } from '../../core/dom.ts';
+import { askForm } from '../../shell/dialogs.ts';
 import type { MenuItem } from '../../shell/menu.ts';
 import type { SheetContext } from './charts-ui.ts';
 import { describeRule, OP_WORDS, PRESETS, type CellOp, type CfEntry, type CfFormat, type CfRule } from './condfmt.ts';
@@ -9,6 +10,9 @@ import { parseFormula } from './formula.ts';
 import { addressOf, parseCellRef, SyntaxProblem } from './refs.ts';
 import { DV_LABEL, DV_TYPES, itemsFormula, literalItems, newValidation, validationAt, type DvType, type Validation } from './validate.ts';
 import { parseEntry, type Range } from './workbook.ts';
+
+/** Said when OK is pressed on a form that does not read yet and its own check gave no words. */
+const NOT_YET = 'Fill in what is asked, then press OK.';
 
 const rangeText = (r: Range) => (r.c0 === r.c1 && r.r0 === r.r1 ? addressOf(r.c0, r.r0) : `${addressOf(r.c0, r.r0)}:${addressOf(r.c1, r.r1)}`);
 
@@ -221,20 +225,19 @@ async function highlightDialog(ctx: SheetContext, kind: string): Promise<void> {
     }
   };
   const body = h('div', { class: 'cf-dialog' }, ...parts);
-  let rule: CfRule | null = null;
+  // (Set inside the form's check.)
+  let rule = null as CfRule | null;
   // Asked again, with what was typed still in it, until it reads or is cancelled.
-  for (;;) {
-    const answer = await shell.dialogs.ask<boolean>({
-      title: titles[kind] ?? 'Conditional formatting',
-      body,
-      buttons: [{ label: 'OK', value: true, primary: true }, { label: 'Cancel', value: false }],
-      cancel: false,
-      focus: () => (kind === 'dup' ? which : kind === 'blank' ? blankSel : kind.startsWith('top') || kind.startsWith('bottom') ? n : kind === 'above' || kind === 'below' ? preset : v1),
-    });
-    if (!answer) break;
-    rule = build();
-    if (rule) break;
-  }
+  await askForm(shell.dialogs, {
+    title: titles[kind] ?? 'Conditional formatting',
+    body,
+    problem,
+    focus: () => (kind === 'dup' ? which : kind === 'blank' ? blankSel : kind.startsWith('top') || kind.startsWith('bottom') ? n : kind === 'above' || kind === 'below' ? preset : v1),
+    submit: () => {
+      rule = build();
+      return rule ? null : problem.textContent || NOT_YET;
+    },
+  });
   done.abort();
   if (!rule) {
     grid.focus();
@@ -309,18 +312,16 @@ async function manageRules(ctx: SheetContext): Promise<void> {
     return out;
   };
   const body = h('div', { class: 'cf-manage-wrap' }, h('p', { class: 'dialog-detail' }, 'Rules higher in the list win where two set the same thing.'), box, problem);
-  let out: CfEntry[] | null = null;
-  for (;;) {
-    const answer = await shell.dialogs.ask<boolean>({
-      title: 'Manage conditional formatting rules',
-      body,
-      buttons: [{ label: 'OK', value: true, primary: true }, { label: 'Cancel', value: false }],
-      cancel: false,
-    });
-    if (!answer) break;
-    out = check();
-    if (out) break;
-  }
+  let out = null as CfEntry[] | null;
+  await askForm(shell.dialogs, {
+    title: 'Manage conditional formatting rules',
+    body,
+    problem,
+    submit: () => {
+      out = check();
+      return out ? null : problem.textContent || NOT_YET;
+    },
+  });
   done.abort();
   if (out) {
     try {
@@ -462,20 +463,18 @@ export async function validationDialog(ctx: SheetContext): Promise<void> {
         h('label', { class: 'chart-row' }, h('span', {}, 'Message'), errText)),
       h('p', { class: 'dialog-detail' }, 'Only typing is checked: pasted values, filled cells and formulas are not (as in Excel).'),
       problem);
-  let answer: 'ok' | 'clear' | null = null;
-  let rule: Validation | null = null;
-  for (;;) {
-    answer = await shell.dialogs.ask<'ok' | 'clear' | null>({
-      title: `Data validation (${rangeText(range)})`,
-      body,
-      buttons: [{ label: 'OK', value: 'ok', primary: true }, { label: 'Clear all', value: 'clear' }, { label: 'Cancel', value: null }],
-      cancel: null,
-      focus: () => allow,
-    });
-    if (answer !== 'ok') break;
-    rule = build();
-    if (rule) break;
-  }
+  let rule = null as Validation | null;
+  const answer = await askForm<'clear'>(shell.dialogs, {
+    title: `Data validation (${rangeText(range)})`,
+    body,
+    problem,
+    more: [{ label: 'Clear all', value: 'clear' }],
+    focus: () => allow,
+    submit: () => {
+      rule = build();
+      return rule ? null : problem.textContent || NOT_YET;
+    },
+  });
   done.abort();
   try {
     if (answer === 'clear') {

@@ -2,6 +2,7 @@
 // repeat, header and footer), Print (a preview of every page with the common settings beside it), printing through the
 // browser, and a PDF made here (downloaded, or saved in Documents). The pages themselves are drawn by print.ts.
 import { h, on } from '../../core/dom.ts';
+import { askForm } from '../../shell/dialogs.ts';
 import { savePdfAs } from '../../shell/filepicker.ts';
 import { printPages } from '../../shell/print.ts';
 import type { SheetContext } from './charts-ui.ts';
@@ -215,19 +216,18 @@ export async function pageSetupDialog(ctx: PrintContext): Promise<void> {
       gridlines.row, headings.row,
       h('label', { class: 'chart-row' }, h('span', {}, 'Page order'), order)),
     problem);
-  let result: PageSetup | null = null;
-  for (;;) {
-    const answer = await shell.dialogs.ask<boolean>({
-      title: `Page setup: ${wb.sheets[wb.active].name}`,
-      body,
-      buttons: [{ label: 'OK', value: true, primary: true }, { label: 'Cancel', value: false }],
-      cancel: false,
-      focus: () => paper,
-    });
-    if (!answer) break;
-    result = build();
-    if (result) break;
-  }
+  // (Set inside the form's check.)
+  let result = null as PageSetup | null;
+  await askForm(shell.dialogs, {
+    title: `Page setup: ${wb.sheets[wb.active].name}`,
+    body,
+    problem,
+    focus: () => paper,
+    submit: () => {
+      result = build();
+      return result ? null : problem.textContent || 'Fill in what is asked, then press OK.';
+    },
+  });
   done.abort();
   if (result) {
     const final = result;

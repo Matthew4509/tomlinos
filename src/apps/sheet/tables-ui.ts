@@ -2,6 +2,7 @@
 // tab shown while the active cell is in a table (name, resize, convert to range, header and total rows, banding,
 // filter buttons, style), and the drop-down of each total row cell (Sum, Average, Count...).
 import { h, on } from '../../core/dom.ts';
+import { askForm } from '../../shell/dialogs.ts';
 import type { MenuItem } from '../../shell/menu.ts';
 import type { SheetContext } from './charts-ui.ts';
 import { readRanges } from './rules-ui.ts';
@@ -28,40 +29,32 @@ export async function insertTableDialog(ctx: SheetContext, style?: string): Prom
   // Ticked as Excel guesses it: a first row of words over rows holding numbers or dates.
   const first = Array.from({ length: guess.c1 - guess.c0 + 1 }, (_, i) => wb.value(s, guess.c0 + i, guess.r0));
   const second = guess.r1 > guess.r0 ? Array.from({ length: guess.c1 - guess.c0 + 1 }, (_, i) => wb.value(s, guess.c0 + i, guess.r0 + 1)) : [];
-  let values = { where: rangeText(guess), header: first.some(v => typeof v === 'string') && first.every(v => v === null || typeof v === 'string') && (second.some(v => typeof v !== 'string' && v !== null) || guess.r1 > guess.r0) };
-  for (;;) {
-    const whereIn = h('input', { type: 'text', class: 'field', value: values.where, 'aria-label': 'Where is the data for the table?', autocomplete: 'off', spellcheck: false });
-    const headIn = h('input', { type: 'checkbox' });
-    headIn.checked = values.header;
-    const ok = await shell.dialogs.ask<boolean>({
-      title: 'Create table',
-      body: h('div', { class: 'name-dialog' },
-        h('label', { class: 'dialog-label' }, 'Where is the data for your table?', whereIn),
-        h('label', {}, headIn, ' My table has headers'),
-        h('p', { class: 'dialog-detail' }, 'The first row becomes the column names. Without headers, the empty row above the data takes them (Column1, Column2...).')),
-      buttons: [{ label: 'OK', value: true, primary: true }, { label: 'Cancel', value: false }],
-      cancel: false,
-      focus: () => whereIn,
-    });
-    if (!ok) {
-      grid.focus();
-      return;
-    }
-    values = { where: whereIn.value.trim(), header: headIn.checked };
-    const ranges = readRanges(values.where);
-    try {
-      if (!ranges || ranges.length !== 1) throw new SyntaxProblem('Type one block of cells, such as A1:D20.');
-      const t = wb.addTable(s, ranges[0], { header: values.header, style });
-      grid.select(t.range, { col: t.range.c0, row: t.range.r0 });
-      ctx.onChange();
-      shell.toast(`Made the table “${t.name}”. Table Design changes its look; formulas can use ${t.name}[${t.columns[0].name}].`);
-      grid.focus();
-      return;
-    } catch (error) {
-      const why = error instanceof SyntaxProblem ? error.message : 'That could not be done.';
-      await shell.dialogs.alert('The table could not be made', why, 'Fix it and press OK again.');
-    }
-  }
+  const whereIn = h('input', { type: 'text', class: 'field', value: rangeText(guess), 'aria-label': 'Where is the data for the table?', autocomplete: 'off', spellcheck: false });
+  const headIn = h('input', { type: 'checkbox' });
+  headIn.checked = first.some(v => typeof v === 'string') && first.every(v => v === null || typeof v === 'string') && (second.some(v => typeof v !== 'string' && v !== null) || guess.r1 > guess.r0);
+  // Asked again, with what was typed still in it and what is wrong said in it, until it is made or cancelled.
+  await askForm(shell.dialogs, {
+    title: 'Create table',
+    body: h('div', { class: 'name-dialog' },
+      h('label', { class: 'dialog-label' }, 'Where is the data for your table?', whereIn),
+      h('label', {}, headIn, ' My table has headers'),
+      h('p', { class: 'dialog-detail' }, 'The first row becomes the column names. Without headers, the empty row above the data takes them (Column1, Column2...).')),
+    focus: () => whereIn,
+    submit: () => {
+      const ranges = readRanges(whereIn.value.trim());
+      try {
+        if (!ranges || ranges.length !== 1) throw new SyntaxProblem('Type one block of cells, such as A1:D20.');
+        const t = wb.addTable(s, ranges[0], { header: headIn.checked, style });
+        grid.select(t.range, { col: t.range.c0, row: t.range.r0 });
+        ctx.onChange();
+        shell.toast(`Made the table “${t.name}”. Table Design changes its look; formulas can use ${t.name}[${t.columns[0].name}].`);
+        return null;
+      } catch (error) {
+        return error instanceof SyntaxProblem ? error.message : 'That could not be done.';
+      }
+    },
+  });
+  grid.focus();
 }
 
 /** Home > Format as Table: Excel's styles in three groups; the active table changes, or a new one is made with it. */

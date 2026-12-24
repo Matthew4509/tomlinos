@@ -2,6 +2,7 @@
 // from a corner, deleted, and changed in the Chart dialog (type, title, data, legend, axis titles, labels, colours).
 // The frames follow the grid as it scrolls and zooms; the chart itself is redrawn only when the workbook changes.
 import { css, h, on } from '../../core/dom.ts';
+import { askForm } from '../../shell/dialogs.ts';
 import type { MenuItem } from '../../shell/menu.ts';
 import type { Shell } from '../../shell/types.ts';
 import {
@@ -432,20 +433,15 @@ export function mountCharts(ctx: SheetContext): ChartLayer {
         seriesBox,
         problem),
       preview);
-    let answer: 'ok' | 'delete' | null;
-    let again = false;
-    for (;;) {
-      answer = await shell.dialogs.ask<'ok' | 'delete' | null>({
-        title: 'Change chart',
-        body: form,
-        buttons: [{ label: 'OK', value: 'ok', primary: true }, { label: 'Delete chart', value: 'delete', danger: true }, { label: 'Cancel', value: null }],
-        cancel: null,
-        focus: () => (again ? dataInput : typeSel),
-      });
-      // Data cells that do not read keep the dialog open with the reason, rather than OK keeping the old data unsaid.
-      if (answer !== 'ok' || readData()) break;
-      again = true;
-    }
+    // Data cells that do not read keep the dialog open with the reason, rather than OK keeping the old data unsaid.
+    const answer = await askForm<'delete'>(shell.dialogs, {
+      title: 'Change chart',
+      body: form,
+      problem,
+      more: [{ label: 'Delete chart', value: 'delete', danger: true }],
+      focus: again => (again ? dataInput : typeSel),
+      submit: () => (readData() ? null : problem.textContent || 'Type the cells the chart shows, such as A1:B10.'),
+    });
     done.abort();
     if (answer === 'delete') remove(id);
     else if (answer === 'ok') {

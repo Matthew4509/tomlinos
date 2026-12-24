@@ -2,6 +2,7 @@
 // beside the grid (tick fields; drag them, or use each one's menu, between Filters, Columns, Rows and Values), and the
 // PivotTable Analyze tab (refresh, change the data, totals, delete). The reports themselves are worked out in pivot.ts.
 import { h, on } from '../../core/dom.ts';
+import { askForm } from '../../shell/dialogs.ts';
 import type { MenuItem } from '../../shell/menu.ts';
 import type { SheetContext } from './charts-ui.ts';
 import { AGG_LABEL, AGGS, fieldItems, SHOW_LABEL, valueName, type Agg, type DateGroup, type Pivot, type PivotData, type PivotValue, type ShowAs } from './pivot.ts';
@@ -28,59 +29,49 @@ export async function insertPivotDialog(ctx: SheetContext, select: (s: number, c
   const t = wb.tableAt(s, a.col, a.row);
   const region = sel.r1 > sel.r0 || sel.c1 > sel.c0 ? sel : wb.currentRegion(s, a.col, a.row);
   const abs = (c: number, r: number) => `$${colName(c)}$${r + 1}`;
-  let values = {
-    // A table: its header and data rows, as Excel reads a table (not its total row).
-    source: t ? `${t.name}[[#Headers],[#Data]]` : `${quoteSheet(wb.sheets[s].name)}!${abs(region.c0, region.r0)}:${abs(region.c1, region.r1)}`,
-    newSheet: true,
-    where: addressOf(region.c1 + 2, region.r0),
-  };
-  for (;;) {
-    const sourceIn = h('input', { type: 'text', class: 'field', value: values.source, 'aria-label': 'Table or range', autocomplete: 'off', spellcheck: false });
-    const newIn = h('input', { type: 'radio', name: 'pv-where', checked: values.newSheet });
-    const hereIn = h('input', { type: 'radio', name: 'pv-where', checked: !values.newSheet });
-    const whereIn = h('input', { type: 'text', class: 'field', value: values.where, 'aria-label': 'Cell for the report', autocomplete: 'off', spellcheck: false });
-    const ok = await shell.dialogs.ask<boolean>({
-      title: 'Create PivotTable',
-      body: h('div', { class: 'name-dialog' },
-        h('label', { class: 'dialog-label' }, 'The data to sum up: a table, or cells with a header row (the column names)', sourceIn),
-        h('p', { class: 'dialog-text' }, 'Where the report goes:'),
-        h('label', {}, newIn, ' A new sheet'),
-        h('label', {}, hereIn, ` This sheet (${wb.sheets[s].name}), from cell:`), whereIn),
-      buttons: [{ label: 'OK', value: true, primary: true }, { label: 'Cancel', value: false }],
-      cancel: false,
-      focus: () => sourceIn,
-    });
-    if (!ok) {
-      grid.focus();
-      return;
-    }
-    values = { source: sourceIn.value.trim().replace(/^=/, ''), newSheet: newIn.checked, where: whereIn.value.trim() };
-    try {
-      wb.pivotData(s, values.source);
-      let target = s;
-      let at = { col: 0, row: 2 };
-      if (!values.newSheet) {
-        const r = readRanges(values.where);
-        if (!r) throw new SyntaxProblem('The cell for the report is not an address. Type one such as F1.');
-        at = { col: r[0].c0, row: r[0].r0 };
-      } else target = wb.addSheet();
-      // A source written without its sheet (A1:D9) means this sheet, wherever the report goes.
-      const source = !values.newSheet || /!|\[/.test(values.source) || wb.names.some(n => n.name.toLowerCase() === values.source.toLowerCase()) ? values.source : `${quoteSheet(wb.sheets[s].name)}!${values.source}`;
+  // A table: its header and data rows, as Excel reads a table (not its total row).
+  const sourceIn = h('input', { type: 'text', class: 'field', value: t ? `${t.name}[[#Headers],[#Data]]` : `${quoteSheet(wb.sheets[s].name)}!${abs(region.c0, region.r0)}:${abs(region.c1, region.r1)}`, 'aria-label': 'Table or range', autocomplete: 'off', spellcheck: false });
+  const newIn = h('input', { type: 'radio', name: 'pv-where', checked: true });
+  const hereIn = h('input', { type: 'radio', name: 'pv-where', checked: false });
+  const whereIn = h('input', { type: 'text', class: 'field', value: addressOf(region.c1 + 2, region.r0), 'aria-label': 'Cell for the report', autocomplete: 'off', spellcheck: false });
+  // Asked again, with what was typed still in it and what is wrong said in it, until it is made or cancelled.
+  const answer = await askForm(shell.dialogs, {
+    title: 'Create PivotTable',
+    body: h('div', { class: 'name-dialog' },
+      h('label', { class: 'dialog-label' }, 'The data to sum up: a table, or cells with a header row (the column names)', sourceIn),
+      h('p', { class: 'dialog-text' }, 'Where the report goes:'),
+      h('label', {}, newIn, ' A new sheet'),
+      h('label', {}, hereIn, ` This sheet (${wb.sheets[s].name}), from cell:`), whereIn),
+    focus: () => sourceIn,
+    submit: () => {
+      const values = { source: sourceIn.value.trim().replace(/^=/, ''), newSheet: newIn.checked, where: whereIn.value.trim() };
       try {
-        const p = wb.addPivot(target, source, at);
-        select(target, p.at.col, p.at.row);
-        ctx.onChange();
-        shell.toast(`Made “${p.name}”. Tick fields in the PivotTable Fields pane to build the report.`);
+        wb.pivotData(s, values.source);
+        let target = s;
+        let at = { col: 0, row: 2 };
+        if (!values.newSheet) {
+          const r = readRanges(values.where);
+          if (!r) throw new SyntaxProblem('The cell for the report is not an address. Type one such as F1.');
+          at = { col: r[0].c0, row: r[0].r0 };
+        } else target = wb.addSheet();
+        // A source written without its sheet (A1:D9) means this sheet, wherever the report goes.
+        const source = !values.newSheet || /!|\[/.test(values.source) || wb.names.some(n => n.name.toLowerCase() === values.source.toLowerCase()) ? values.source : `${quoteSheet(wb.sheets[s].name)}!${values.source}`;
+        try {
+          const p = wb.addPivot(target, source, at);
+          select(target, p.at.col, p.at.row);
+          ctx.onChange();
+          shell.toast(`Made “${p.name}”. Tick fields in the PivotTable Fields pane to build the report.`);
+        } catch (error) {
+          if (values.newSheet) wb.undo();
+          throw error;
+        }
+        return null;
       } catch (error) {
-        if (values.newSheet) wb.undo();
-        throw error;
+        return error instanceof SyntaxProblem ? error.message : 'That could not be done.';
       }
-      return;
-    } catch (error) {
-      const why = error instanceof SyntaxProblem ? error.message : 'That could not be done.';
-      await shell.dialogs.alert('The PivotTable could not be made', why, 'Fix it and press OK again.');
-    }
-  }
+    },
+  });
+  if (answer === null) grid.focus();
 }
 
 /** The PivotTable Fields pane: shown beside the grid while the active cell is in a PivotTable. */

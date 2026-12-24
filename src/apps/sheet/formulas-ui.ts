@@ -2,6 +2,7 @@
 // function menus by kind, Name Manager (names for cells and values: add, change, delete), Define Name, Create names from
 // the selection's labels, and Use in formula. The names themselves live in workbook.ts.
 import { h, on } from '../../core/dom.ts';
+import { askForm } from '../../shell/dialogs.ts';
 import type { MenuItem } from '../../shell/menu.ts';
 import type { SheetContext } from './charts-ui.ts';
 import { FN_CATEGORIES, FN_HELP, helpFor, type FnCategory } from './fn-help.ts';
@@ -105,51 +106,48 @@ export async function nameDialog(ctx: SheetContext, existing?: DefinedName): Pro
     }
     return '';
   };
-  let values = { name: existing?.name ?? guess(), scope: existing?.scope ?? '', comment: existing?.comment ?? '', ref: existing ? `=${existing.ref}` : `=${selectionRef(ctx)}` };
-  for (;;) {
-    const nameIn = h('input', { type: 'text', class: 'field', value: values.name, 'aria-label': 'Name', autocomplete: 'off', spellcheck: false });
-    const scopeIn = h('select', { class: 'field', 'aria-label': 'Where the name counts', disabled: !!existing },
-      h('option', { value: '' }, 'The whole workbook'), ...wb.sheets.map(sh => h('option', { value: sh.name }, `Only on ${sh.name}`)));
-    scopeIn.value = values.scope;
-    const noteIn = h('input', { type: 'text', class: 'field', value: values.comment, 'aria-label': 'Comment', autocomplete: 'off', maxlength: 255 });
-    const refIn = h('input', { type: 'text', class: 'field', value: values.ref, 'aria-label': 'Stands for', autocomplete: 'off', spellcheck: false });
-    const problem = h('p', { class: 'dialog-problem', role: 'alert' });
-    const check = () => {
-      const why = nameRuleProblem(nameIn.value.trim());
-      problem.textContent = nameIn.value.trim() ? why ?? '' : '';
-      return !why && !!refIn.value.trim();
-    };
-    const done = new AbortController();
-    on(nameIn, 'input', check, done.signal);
-    on(refIn, 'input', check, done.signal);
-    check();
-    const ok = await shell.dialogs.ask<boolean>({
-      title: existing ? `Edit name “${existing.name}”` : 'New name',
-      body: h('div', { class: 'name-dialog' },
-        h('label', { class: 'dialog-label' }, 'Name (letters, numbers, _ and full stops; no spaces)', nameIn),
-        h('label', { class: 'dialog-label' }, 'Where it counts', scopeIn),
-        h('label', { class: 'dialog-label' }, 'Comment (optional)', noteIn),
-        h('label', { class: 'dialog-label' }, 'Stands for (cells such as =Sheet1!$A$2:$A$40, or a value such as =0.15)', refIn),
-        problem),
-      buttons: [{ label: 'OK', value: true, primary: true }, { label: 'Cancel', value: false }],
-      cancel: false,
-      primaryEnabled: check,
-      focus: () => nameIn,
-    });
-    done.abort();
-    if (!ok) return false;
-    values = { name: nameIn.value.trim(), scope: scopeIn.value, comment: noteIn.value.trim(), ref: refIn.value.trim() };
-    try {
-      if (existing) wb.editName(existing, values.name, values.ref, values.comment || undefined);
-      else wb.setName(values.name, values.ref, values.scope || undefined, values.comment || undefined);
-      ctx.onChange();
-      return true;
-    } catch (error) {
-      // Opened again with what was typed still in it, saying what is wrong.
-      const why = error instanceof SyntaxProblem ? error.message : 'That could not be done.';
-      await shell.dialogs.alert('That name could not be kept', why, 'Fix it and press OK again.');
-    }
-  }
+  const nameIn = h('input', { type: 'text', class: 'field', value: existing?.name ?? guess(), 'aria-label': 'Name', autocomplete: 'off', spellcheck: false });
+  const scopeIn = h('select', { class: 'field', 'aria-label': 'Where the name counts', disabled: !!existing },
+    h('option', { value: '' }, 'The whole workbook'), ...wb.sheets.map(sh => h('option', { value: sh.name }, `Only on ${sh.name}`)));
+  scopeIn.value = existing?.scope ?? '';
+  const noteIn = h('input', { type: 'text', class: 'field', value: existing?.comment ?? '', 'aria-label': 'Comment', autocomplete: 'off', maxlength: 255 });
+  const refIn = h('input', { type: 'text', class: 'field', value: existing ? `=${existing.ref}` : `=${selectionRef(ctx)}`, 'aria-label': 'Stands for', autocomplete: 'off', spellcheck: false });
+  const problem = h('p', { class: 'dialog-problem', role: 'alert' });
+  const check = () => {
+    const why = nameRuleProblem(nameIn.value.trim());
+    problem.textContent = nameIn.value.trim() ? why ?? '' : '';
+    return !why && !!refIn.value.trim();
+  };
+  const done = new AbortController();
+  on(nameIn, 'input', check, done.signal);
+  on(refIn, 'input', check, done.signal);
+  check();
+  // Opened again with what was typed still in it, saying what is wrong, until the name is kept or cancelled.
+  const answer = await askForm(shell.dialogs, {
+    title: existing ? `Edit name “${existing.name}”` : 'New name',
+    body: h('div', { class: 'name-dialog' },
+      h('label', { class: 'dialog-label' }, 'Name (letters, numbers, _ and full stops; no spaces)', nameIn),
+      h('label', { class: 'dialog-label' }, 'Where it counts', scopeIn),
+      h('label', { class: 'dialog-label' }, 'Comment (optional)', noteIn),
+      h('label', { class: 'dialog-label' }, 'Stands for (cells such as =Sheet1!$A$2:$A$40, or a value such as =0.15)', refIn),
+      problem),
+    problem,
+    primaryEnabled: check,
+    focus: () => nameIn,
+    submit: () => {
+      const values = { name: nameIn.value.trim(), scope: scopeIn.value, comment: noteIn.value.trim(), ref: refIn.value.trim() };
+      try {
+        if (existing) wb.editName(existing, values.name, values.ref, values.comment || undefined);
+        else wb.setName(values.name, values.ref, values.scope || undefined, values.comment || undefined);
+        ctx.onChange();
+        return null;
+      } catch (error) {
+        return error instanceof SyntaxProblem ? error.message : 'That could not be done.';
+      }
+    },
+  });
+  done.abort();
+  return answer === 'ok';
 }
 
 /** Formulas > Name Manager: every name, what it stands for, where it counts; New, Edit and Delete. */

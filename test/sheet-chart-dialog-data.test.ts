@@ -17,8 +17,9 @@ test('readData says whether the data box read, and an emptied box is a problem, 
 });
 
 test('OK with a data box that does not read asks again, with the same form and the reason shown', () => {
-  assert.match(edit, /for \(;;\) \{\s+answer = await shell\.dialogs\.ask/);
-  assert.match(edit, /if \(answer !== 'ok' \|\| readData\(\)\) break;/);
+  // The one "ask until it reads" form (shell/dialogs.ts askForm, tested in shell-askform.test.ts), checked by readData.
+  assert.match(edit, /= await askForm<'delete'>\(shell\.dialogs, \{/);
+  assert.match(edit, /submit: \(\) => \(readData\(\) \? null : /);
   const after = edit.slice(edit.indexOf('done.abort();'));
   assert.doesNotMatch(after, /readData\(\)/, 'not read again after the dialog has closed');
 });

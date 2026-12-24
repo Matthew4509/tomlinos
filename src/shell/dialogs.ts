@@ -191,3 +191,52 @@ export class DialogLayer {
     return answer === null ? null : input.value;
   }
 }
+
+export interface FormOptions<T> {
+  title: string;
+  /** The form. It is shown again as it was typed each time what was typed is not taken. */
+  body: Node;
+  /** Where what is wrong is said: a line of the form's own, or one put under it. */
+  problem?: HTMLElement;
+  /** The OK button's words (OK when not given). */
+  ok?: string;
+  /** Buttons besides OK and Cancel (Clear all, Delete): one pressed ends the form with its value, nothing checked. */
+  more?: DialogButton<T>[];
+  /** Where the typing starts: `again` is true when the form is shown again after a problem. */
+  focus?: (again: boolean) => HTMLElement | null;
+  primaryEnabled?: () => boolean;
+  /** Does what OK asks: null when it is done, or what is wrong in words (said in the form, which is asked again). */
+  submit: () => string | null | Promise<string | null>;
+}
+
+/**
+ * A form asked until what was typed is taken (the one way every such dialog behaves): OK runs `submit`; when it
+ * gives what is wrong, the form opens again with the typing kept and the words in its problem line. Answers 'ok' when
+ * taken, the value of another button pressed, or null when cancelled.
+ */
+export async function askForm<T = never>(dialogs: Pick<DialogLayer, 'ask'>, o: FormOptions<T>): Promise<'ok' | T | null> {
+  const problem = o.problem ?? h('p', { class: 'dialog-problem', role: 'alert' });
+  const body = o.problem ? o.body : h('div', {}, o.body, problem);
+  let again = false;
+  for (;;) {
+    const answer = await dialogs.ask<{ ok: true } | { more: T } | null>({
+      title: o.title,
+      body,
+      buttons: [
+        { label: o.ok ?? 'OK', value: { ok: true }, primary: true },
+        ...(o.more ?? []).map(b => ({ ...b, primary: false, value: { more: b.value } })),
+        { label: 'Cancel', value: null },
+      ],
+      cancel: null,
+      primaryEnabled: o.primaryEnabled,
+      focus: o.focus ? () => o.focus!(again) : undefined,
+    });
+    if (answer === null) return null;
+    if ('more' in answer) return answer.more;
+    problem.textContent = '';
+    const why = await o.submit();
+    if (why === null) return 'ok';
+    problem.textContent = why;
+    again = true;
+  }
+}
