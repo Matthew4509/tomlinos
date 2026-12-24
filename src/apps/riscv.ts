@@ -10,7 +10,7 @@ import { dosAlert, dosBox, DosMenuBar, dosPrompt, type DosItem } from './riscv/d
 import { EXAMPLES } from './riscv/examples.ts';
 import { HELLO_SOURCE, LINUX_SOURCE } from './riscv/hello.ts';
 import { tokenizeLine } from './riscv/highlight.ts';
-import { KEY_BITS, Machine, PALETTE, PALETTE_NAMES, REGISTERS, SCREEN_H, SCREEN_W, SERVICES } from './riscv/machine.ts';
+import { KEY_BITS, Machine, PALETTE, type InputRequest, PALETTE_NAMES, REGISTERS, SCREEN_H, SCREEN_W, SERVICES } from './riscv/machine.ts';
 import { BASE_MNEMONICS, hex, PSEUDO_MNEMONICS } from './riscv/rv32i.ts';
 import { APPS } from './catalog.ts';
 
@@ -72,6 +72,11 @@ class Studio {
   private panel: HTMLElement;
   private tabs: HTMLButtonElement[];
   private statusLeft: HTMLElement;
+  /** The answer box under Output, shown while the program waits for something typed (services 5, 8 and 12). */
+  private askRow: HTMLFormElement;
+  private askLabel: HTMLElement;
+  private askBox: HTMLInputElement;
+  private asked: InputRequest | null = null;
   private statusPos: HTMLElement;
   private menu: DosMenuBar;
   private palette32: Uint32Array;
@@ -151,7 +156,19 @@ class Studio {
       return b;
     });
     this.panel = h('pre', { class: 'studio-panel', role: 'tabpanel', tabindex: 0 });
-    const infoPane = h('section', { class: 'dos-pane studio-info' }, h('div', { class: 'studio-tabs', role: 'tablist' }, ...this.tabs), this.panel);
+    this.askLabel = h('label', { class: 'studio-ask-label', for: `studio-ask-${app.id}`, 'aria-live': 'polite' });
+    this.askBox = h('input', { type: 'text', class: 'studio-ask-input', id: `studio-ask-${app.id}`, autocomplete: 'off', spellcheck: 'false' });
+    this.askRow = h('form', { class: 'studio-ask', hidden: true }, this.askLabel, this.askBox);
+    on(this.askRow, 'submit', (event: Event) => {
+      event.preventDefault();
+      this.answer();
+    }, signal);
+    on(this.askBox, 'keydown', (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      this.area.focus();
+    }, signal);
+    const infoPane = h('section', { class: 'dos-pane studio-info' }, h('div', { class: 'studio-tabs', role: 'tablist' }, ...this.tabs), this.panel, this.askRow);
     const side = h('div', { class: 'studio-side' }, screenPane, infoPane);
 
     this.statusLeft = h('span', { class: 'status-keys' }, 'F1 Help · F5 Run · F6 Pause · F8 Step · F9 Check · Esc Code');
@@ -757,15 +774,48 @@ class Studio {
     this.showState();
   }
 
+  /** Shows the answer box while the program waits for input, and hides it once it has its answer or stops. */
+  private showAsk(): void {
+    const m = this.machine;
+    const ask = m.state === 'waiting' ? m.input : null;
+    this.askRow.hidden = !ask;
+    if (ask === this.asked) return;
+    this.asked = ask;
+    if (!ask) return;
+    this.askRow.classList.remove('refused');
+    this.askLabel.textContent = `${ask.prompt} Type it here and press Enter.`;
+    this.askBox.value = '';
+    if (this.tab !== 'output') this.showTab('output');
+    this.askBox.focus();
+  }
+
+  private answer(): void {
+    const said = this.machine.giveInput(this.askBox.value);
+    if (said) {
+      this.askRow.classList.add('refused');
+      this.askLabel.textContent = said;
+      this.askBox.select();
+      return;
+    }
+    this.asked = null;
+    this.askRow.hidden = true;
+    // Back to the screen, so a game that asked a question gets its keys again.
+    this.screenBox.focus();
+    this.drawPanel();
+    this.showState();
+  }
+
   private showState(): void {
     const m = this.machine;
-    const label = { empty: 'READY', ready: 'READY', running: 'RUNNING', waiting: 'RUNNING', paused: 'PAUSED', halted: 'ENDED', fault: 'FAULT' }[m.state];
+    this.showAsk();
+    const asking = m.state === 'waiting' && m.input !== null;
+    const label = asking ? 'INPUT' : { empty: 'READY', ready: 'READY', running: 'RUNNING', waiting: 'RUNNING', paused: 'PAUSED', halted: 'ENDED', fault: 'FAULT' }[m.state];
     if (label !== this.lastState) {
       this.badge.textContent = label;
       this.badge.dataset.state = m.state;
       this.lastState = label;
     }
-    this.statusLeft.textContent = m.state === 'fault' || m.state === 'halted' || m.state === 'paused' ? m.message : m.active ? 'Esc Code · F6 Pause · Shift+F5 Restart · keys go to the program while the screen has focus' : 'F1 Help · F5 Run · F6 Pause · F8 Step · F9 Check · F10 Menu';
+    this.statusLeft.textContent = m.state === 'fault' || m.state === 'halted' || m.state === 'paused' ? m.message : asking ? `${m.input!.prompt} Type it in the box under Output and press Enter · F6 Pause · Shift+F5 Restart` : m.active ? 'Esc Code · F6 Pause · Shift+F5 Restart · keys go to the program while the screen has focus' : 'F1 Help · F5 Run · F6 Pause · F8 Step · F9 Check · F10 Menu';
   }
 
   private drawScreen(): void {

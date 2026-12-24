@@ -851,6 +851,12 @@ body.is-dragging .win-body { pointer-events: none; }
 .studio-tab { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--st-dim); padding: 6px 10px; cursor: pointer; }
 .studio-tab:hover { color: var(--st-text); }
 .studio-tab[aria-selected="true"] { color: var(--st-text); border-bottom-color: var(--st-accent); }
+.studio-ask { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 10px; background: var(--st-panel); border-top: 1px solid var(--st-edge); }
+.studio-ask[hidden] { display: none; }
+.studio-ask-label { color: var(--st-text); font-size: 13px; }
+.studio-ask.refused .studio-ask-label { color: #e5c07b; }
+.studio-ask-input { flex: 1 1 140px; min-width: 0; box-sizing: border-box; border: 1px solid var(--st-edge); border-radius: 4px; background: var(--st-bg); color: var(--st-text); caret-color: #fff; padding: 4px 8px; font: 13px/18px var(--dos-font); outline: none; }
+.studio-ask-input:focus { border-color: var(--st-accent); box-shadow: 0 0 0 2px rgba(74, 144, 217, .4); }
 .studio-panel { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 8px 10px; background: var(--st-bg); color: var(--st-text); font: 13px/18px var(--dos-font); white-space: pre-wrap; word-break: break-all; outline: none; }
 .dos-status { flex: none; display: flex; justify-content: space-between; gap: 12px; background: var(--st-bar); color: #555753; border-top: 1px solid var(--st-bar-edge); padding: 3px 10px; font-size: 12px; white-space: nowrap; overflow: hidden; }
 .status-keys { overflow: hidden; text-overflow: ellipsis; }

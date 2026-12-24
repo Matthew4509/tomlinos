@@ -22,7 +22,7 @@ export const FRAME_BUDGET = 40000;
 export const OUTPUT_LINES = 500;
 export const OUTPUT_LINE_MAX = 400;
 
-const UTF8 = new TextDecoder('utf-8');
+const ENCODE = new TextEncoder();
 
 export const PALETTE = ['#000000', '#ffffff', '#ff3b30', '#34c759', '#3b6cff', '#ffd60a', '#5ac8fa', '#ff2d92', '#8e8e93', '#3a3a3c', '#ff9500', '#e9b46f', '#7bf4e8', '#0b1a3a', '#8b5a2b', '#ffb3c6'];
 export const PALETTE_NAMES = ['BLACK', 'WHITE', 'RED', 'GREEN', 'BLUE', 'YELLOW', 'CYAN', 'MAGENTA', 'GREY', 'DARK GREY', 'ORANGE', 'AMBER', 'SAT CYAN', 'NAVY', 'BROWN', 'PINK'];
@@ -75,8 +75,11 @@ const BY_ADDR = new Map(REGISTERS.map(r => [r.addr >>> 0, r]));
 export const SERVICES: Array<[number, string]> = [
   [1, 'print a0 as a number'],
   [4, 'print the text at a0 (ends at a zero byte; read as UTF-8)'],
+  [5, 'read a whole number into a0 (the program waits for it to be typed)'],
+  [8, 'read text into memory at a0, at most a1 - 1 bytes, then a new line if it fits, then a zero'],
   [10, 'exit'],
-  [11, 'print a0 as one character'],
+  [11, 'print the low byte of a0 (bytes of one UTF-8 letter, printed one after another, join into it)'],
+  [12, 'read one character into a0 (a letter beyond plain English comes as its UTF-8 bytes, one per call)'],
   [30, 'time: a0 low, a1 high milliseconds'],
   [32, 'sleep a0 milliseconds'],
   [34, 'print a0 in hex'],
@@ -90,6 +93,15 @@ export const SERVICES: Array<[number, string]> = [
 ];
 
 export type MachineState = 'empty' | 'ready' | 'running' | 'waiting' | 'paused' | 'halted' | 'fault';
+
+/** What a read-input service (5, 8 or 12) is waiting for, with the question to show. */
+export interface InputRequest {
+  service: 5 | 8 | 12;
+  prompt: string;
+  /** Service 8: where the text goes and how many bytes it may take, the zero included. */
+  addr: number;
+  max: number;
+}
 
 export class Machine {
   cpu = new Cpu();
@@ -116,6 +128,17 @@ export class Machine {
   private waitFrame = false;
   private debt = 0;
   private seed = ((Date.now() ^ 0x9e3779b9) >>> 0) || 1;
+  /** The question a read service is waiting on; null when none is. */
+  input: InputRequest | null = null;
+  /** Bytes typed for service 12 not yet handed over (the rest of a letter of two to four UTF-8 bytes). */
+  private typed: number[] = [];
+  /**
+   * Printed bytes are joined into letters as they come, so a UTF-8 letter written a byte at a time (Linux write of one
+   * byte, service 11) shows as itself; a letter cut across two writes waits here for its last byte. The text screen
+   * (TEXT_OUT) has its own, as it is a different place.
+   */
+  private outBytes = new TextDecoder('utf-8');
+  private screenBytes = new TextDecoder('utf-8');
 
   /** Assembles and loads. Returns the problem and its line, or null when it assembled. */
   load(source: string): { line: number; message: string } | null {
@@ -157,6 +180,10 @@ export class Machine {
     this.frames = 0;
     this.wakeAt = 0;
     this.waitFrame = false;
+    this.input = null;
+    this.typed = [];
+    this.outBytes = new TextDecoder('utf-8');
+    this.screenBytes = new TextDecoder('utf-8');
     this.state = this.assembled ? 'ready' : 'empty';
   }
 
@@ -167,8 +194,8 @@ export class Machine {
     // The clock stands still while the program is paused: MILLIS counts only the time it ran.
     if (this.state === 'paused') this.startedAt += Math.max(0, now - this.pausedAt);
     this.now = now;
-    this.state = 'running';
-    this.message = 'Running';
+    this.state = this.input ? 'waiting' : 'running';
+    this.message = this.input ? this.input.prompt : 'Running';
   }
 
   pause(): void {
@@ -194,6 +221,7 @@ export class Machine {
     this.now = now;
     if (!this.active) return;
     this.frames++;
+    if (this.input) return;
     if (this.state === 'waiting') {
       if (this.waitFrame) {
         this.waitFrame = false;
@@ -216,6 +244,11 @@ export class Machine {
   step(now: number): string {
     if (!this.assembled) return 'Nothing is assembled.';
     if (this.state === 'halted' || this.state === 'fault') return this.message;
+    // The program is waiting for an answer: nothing can run until it is typed.
+    if (this.input) {
+      this.message = `${this.input.prompt} Press F5, type it in the box under Output and press Enter.`;
+      return this.message;
+    }
     if (this.state === 'ready') this.startedAt = now;
     if (this.state === 'paused') this.startedAt += Math.max(0, now - this.pausedAt);
     this.now = now;
@@ -248,6 +281,10 @@ export class Machine {
   }
 
   private end(state: 'halted' | 'fault', message: string): 'end' {
+    // A letter cut short by the end shows as one replacement mark, as a terminal shows it.
+    this.print('');
+    this.input = null;
+    this.typed = [];
     this.state = state;
     this.message = message;
     this.keys = 0;
@@ -282,13 +319,37 @@ export class Machine {
           bytes.push(c);
         }
         this.debt += bytes.length;
-        this.print(UTF8.decode(new Uint8Array(bytes)));
+        this.printBytes(new Uint8Array(bytes));
         return 'ok';
       }
+      case 5:
+        return this.ask({ service: 5, prompt: 'The program is waiting for a whole number.', addr: 0, max: 0 });
+      case 8: {
+        const addr = a0 >>> 0;
+        const max = x[11] | 0;
+        // As fgets: below 1 reads nothing; 1 has room only for the zero.
+        if (max < 1) return 'ok';
+        const first = this.region(addr);
+        const last = this.region((addr + max - 1) >>> 0);
+        if (!first || !last || first.mem !== last.mem || addr + max - 1 > 0xffffffff) {
+          return this.end('fault', `Fault: service 8 cannot put ${max} bytes at 0x${hex(addr)}: that is not all in memory (a0, at 0x${hex(this.cpu.pc - 4)}).`);
+        }
+        if (max === 1) {
+          first.mem[first.off] = 0;
+          return 'ok';
+        }
+        return this.ask({ service: 8, prompt: `The program is waiting for a line of text (up to ${max - 1} bytes).`, addr, max });
+      }
+      case 12:
+        if (this.typed.length) {
+          x[10] = this.typed.shift()!;
+          return 'ok';
+        }
+        return this.ask({ service: 12, prompt: 'The program is waiting for one character.', addr: 0, max: 0 });
       case 10:
         return this.end('halted', `Program ended (exit) after ${this.cpu.retired} instructions.`);
       case 11:
-        this.print(String.fromCharCode(a0 & 0xff));
+        this.printBytes(Uint8Array.of(a0 & 0xff));
         return 'ok';
       case 30: {
         const now = Date.now();
@@ -337,7 +398,7 @@ export class Machine {
           }
         }
         this.debt += length;
-        this.print(UTF8.decode(bytes));
+        this.printBytes(bytes);
         x[10] = length;
         return 'ok';
       }
@@ -349,6 +410,63 @@ export class Machine {
     }
   }
 
+  private ask(request: InputRequest): 'wait' {
+    this.input = request;
+    this.state = 'waiting';
+    this.message = request.prompt;
+    return 'wait';
+  }
+
+  /**
+   * The answer to the waiting read service, as typed. Returns null when it was taken (the program goes on), or the
+   * reason in words when it was not (the program keeps waiting, so it can be typed again).
+   */
+  giveInput(text: string): string | null {
+    const want = this.input;
+    if (!want) return 'The program is not waiting for anything to be typed.';
+    const x = this.cpu.x;
+    if (want.service === 5) {
+      const t = text.trim();
+      const n = /^[+-]?\d{1,10}$/.test(t) ? Number(t) : NaN;
+      if (!Number.isInteger(n) || n < -0x80000000 || n > 0x7fffffff) return 'Type a whole number from -2147483648 to 2147483647, such as 42 or -7, then press Enter.';
+      x[10] = n | 0;
+    } else if (want.service === 12) {
+      const chars = Array.from(text);
+      if (chars.length !== 1) return 'Type one character, then press Enter.';
+      const bytes = Array.from(ENCODE.encode(chars[0]));
+      x[10] = bytes.shift()!;
+      this.typed = bytes;
+    } else {
+      // As fgets: at most max - 1 bytes, never part of a letter; the new line only when all of it fitted with room
+      // to spare; then the zero.
+      const room = want.max - 1;
+      const out: number[] = [];
+      let whole = true;
+      for (const ch of text) {
+        const b = ENCODE.encode(ch);
+        if (out.length + b.length > room) {
+          whole = false;
+          break;
+        }
+        out.push(...b);
+      }
+      if (whole && out.length < room) out.push(10);
+      out.push(0);
+      const r = this.region(want.addr);
+      if (!r) return 'The program is not waiting for anything to be typed.';
+      r.mem.set(out, r.off);
+    }
+    this.input = null;
+    // Echoed under Output, as a console shows what was typed.
+    this.print(text + '\n');
+    // Answered while paused, it stays paused; Run goes on from here.
+    if (this.state === 'waiting') {
+      this.state = 'running';
+      this.message = 'Running';
+    }
+    return null;
+  }
+
   private random(): number {
     let v = this.seed;
     v ^= v << 13;
@@ -358,7 +476,18 @@ export class Machine {
     return this.seed;
   }
 
+  private printBytes(bytes: Uint8Array): void {
+    this.printText(this.outBytes.decode(bytes, { stream: true }));
+  }
+
+  /** Text that is not bytes (numbers, the echo): a letter still part way is ended first, as on a terminal. */
   private print(s: string): void {
+    // Ending the stream gives '' when no letter is part way, and one replacement mark when one is.
+    this.printText(this.outBytes.decode() + s);
+  }
+
+  private printText(s: string): void {
+    if (!s) return;
     const cap = (line: string) => (line.length > OUTPUT_LINE_MAX ? line.slice(0, OUTPUT_LINE_MAX) : line);
     const parts = s.split('\n');
     if (!this.output.length) this.output.push('');
@@ -485,7 +614,7 @@ export class Machine {
         this.cursor = (Math.min((value >> 8) & 0xff, TEXT_ROWS - 1) << 8) | Math.min(value & 0xff, TEXT_COLS - 1);
         return;
       case 'TEXT_OUT':
-        this.textOut(value & 0xff);
+        this.textByte(value & 0xff);
         return;
       case 'BRIGHTNESS':
         this.brightness = value & 0xff;
@@ -502,8 +631,18 @@ export class Machine {
     throw new BusFault(`${reg.device}.${reg.name} cannot be written`);
   }
 
-  private textOut(c: number): void {
-    if (c === 12) {
+  /** One byte to the text screen: the bytes of a UTF-8 letter are joined into it, as for printed text. */
+  private textByte(c: number): void {
+    if (c === 10 || c === 12) {
+      for (const ch of this.screenBytes.decode()) this.textOut(ch);
+      this.textOut(c === 10 ? '\n' : '\f');
+      return;
+    }
+    for (const ch of this.screenBytes.decode(Uint8Array.of(c), { stream: true })) this.textOut(ch);
+  }
+
+  private textOut(ch: string): void {
+    if (ch === '\f') {
       this.text = [];
       this.cursor = 0;
       return;
@@ -511,12 +650,15 @@ export class Machine {
     let row = this.cursor >> 8;
     let col = this.cursor & 0xff;
     while (this.text.length <= row) this.text.push('');
-    if (c === 10) {
+    if (ch === '\n') {
       row++;
       col = 0;
     } else {
-      const line = this.text[row].padEnd(col, ' ');
-      this.text[row] = (line.slice(0, col) + String.fromCharCode(c) + line.slice(col + 1)).slice(0, TEXT_COLS);
+      // By letters, not UTF-16 units, so a letter beyond the first 65,536 takes one column too.
+      const line = Array.from(this.text[row]);
+      while (line.length < col) line.push(' ');
+      line[col] = ch;
+      this.text[row] = line.slice(0, TEXT_COLS).join('');
       col++;
       if (col >= TEXT_COLS) {
         col = 0;
@@ -530,3 +672,4 @@ export class Machine {
     this.cursor = (row << 8) | col;
   }
 }
+
