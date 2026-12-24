@@ -94,25 +94,59 @@ async function playList(app: AppHandle, path: string): Promise<void> {
   }
   if (app.signal.aborted) return;
   if (!items.length) return message('This playlist names no music or video files in your files.');
-  let at = 0;
   let track: AbortController | null = null;
-  const next = (): void => {
+  let skips = 0;
+  runPlaylist(items.length, (index, done) => {
     track?.abort();
-    if (at >= items.length || app.signal.aborted) return;
+    if (app.signal.aborted) return;
     track = new AbortController();
     const signal = AbortSignal.any([app.signal, track.signal]);
-    const index = at++;
-    void playOne(app, items[index], { signal, onEnded: next, place: `${index + 1} of ${items.length} in ${baseName(path)}` });
-  };
-  next();
+    void playOne(app, items[index], { signal, onEnded: done.ended, onFailed: done.failed, place: `${index + 1} of ${items.length} in ${baseName(path)}` });
+  }, (index, why, last) => {
+    // Each of the first few is named; after that one word for the rest, so a list of missing files is not a flood.
+    if (++skips <= 3) app.shell.toast(`Skipped “${baseName(items[index])}” (${index + 1} of ${items.length})${last ? ', the last in the playlist' : ''}: ${why}`);
+    else if (skips === 4) app.shell.toast(`More items in ${baseName(path)} cannot be played. They are skipped too.`);
+  });
 }
 
-interface TrackOptions { signal: AbortSignal; onEnded: () => void; place: string }
+/**
+ * Plays items 0 to count-1 one after another: each plays when the one before ends. An item that cannot be played (not
+ * there, too big, damaged) is skipped: `skipped` is told which and why, and the next one plays. A word from an item
+ * that is no longer the one playing (a late error, a second "ended") changes nothing.
+ */
+export function runPlaylist(
+  count: number,
+  playItem: (index: number, done: { ended: () => void; failed: (why: string) => void }) => void,
+  skipped: (index: number, why: string, last: boolean) => void,
+): void {
+  let current = -1;
+  const start = (index: number): void => {
+    current = index;
+    if (index >= count) return;
+    const mine = () => current === index;
+    playItem(index, {
+      ended: () => { if (mine()) start(index + 1); },
+      failed: why => {
+        if (!mine()) return;
+        skipped(index, why, index === count - 1);
+        start(index + 1);
+      },
+    });
+  };
+  start(0);
+}
+
+interface TrackOptions { signal: AbortSignal; onEnded: () => void; onFailed: (why: string) => void; place: string }
 
 async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promise<void> {
   const shell = app.shell;
   const signal = list?.signal ?? app.signal;
-  const message = (text: string) => app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
+  const shown = (text: string) => app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
+  // In a playlist an item that cannot be played is skipped (the playlist says so and plays the next one).
+  const message = (text: string) => {
+    shown(text);
+    if (list && !signal.aborted) list.onFailed(text);
+  };
   const name = baseName(arg);
   app.setTitle(name);
   const kind = fileTypeOf(name);
@@ -137,7 +171,11 @@ async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promis
     const status = h('div', { class: 'statusbar', role: 'status' }, `${kind.label}, ${formatSize(entry.size)}`);
     // Locking the screen stops the sound too; it does not start again by itself.
     app.shell.lockChanged.on(locked => locked && media.pause(), signal);
-    media.addEventListener('error', () => (status.textContent = 'The browser cannot play this file. It may be damaged or in a format this browser does not know.'), { signal });
+    media.addEventListener('error', () => {
+      const why = 'The browser cannot play this file. It may be damaged or in a format this browser does not know.';
+      status.textContent = why;
+      if (list && !signal.aborted) list.onFailed(why);
+    }, { signal });
     if (isVideo) await addSubtitles(app, arg, media as HTMLVideoElement, signal);
     if (signal.aborted) return;
     if (list) {
