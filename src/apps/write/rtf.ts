@@ -5,7 +5,7 @@
 // to keep the pictures (images.ts). An .rtf is read character by character, never with patterns that could run long.
 import { addPicture } from './images.ts';
 import { fontPt, spacePt } from './docx.ts';
-import { linkHref, STYLES, type MarkJSON, type NodeJSON } from './model.ts';
+import { linkHref, readListMark, STYLES, type MarkJSON, type NodeJSON } from './model.ts';
 
 export class RtfProblem extends Error {}
 
@@ -287,9 +287,12 @@ export function readRtf(bytes: Uint8Array): RtfRead {
     }
     closeTable();
     if (para.list || mark) {
-      // Bullets and numbers: the mark WordPad and Word write before the text says which (a digit or letter: numbered).
+      // Bullets and numbers: the mark WordPad and Word write before the text says which (a digit or letter: numbered),
+      // and how a numbered list counts (1. a) (iv) C.), kept as the editor's own kinds and shapes.
       const ordered = /^[(]?[0-9a-zA-Z]+[.)]/.test(mark);
       const kind = ordered ? 'ordered_list' : 'bullet_list';
+      const num = ordered ? readListMark(mark) : null;
+      const counting = num ? { order: num.order, ...(num.kind !== 'decimal' ? { kind: num.kind } : {}), ...(num.shape !== 'dot' ? { shape: num.shape } : {}) } : null;
       const last = blocks[blocks.length - 1];
       const item: NodeJSON = { type: 'list_item', content: [node] };
       let list = last && last.type === kind ? last : null;
@@ -299,13 +302,14 @@ export function readRtf(bytes: Uint8Array): RtfRead {
         const inner: NodeJSON | undefined = lastItem.content![lastItem.content!.length - 1];
         if (inner && inner.type === kind) list = inner;
         else {
-          const made: NodeJSON = kind === 'ordered_list' ? { type: kind, attrs: { order: 1 }, content: [] } : { type: kind, content: [] };
+          // (Nested, a list of plain numbers says so: by itself a list inside a list counts a. b. c.)
+          const made: NodeJSON = kind === 'ordered_list' ? { type: kind, attrs: counting && num ? { ...counting, kind: num.kind } : { order: 1 }, content: [] } : { type: kind, content: [] };
           lastItem.content!.push(made);
           list = made;
         }
       }
       if (list) list.content!.push(item);
-      else blocks.push(kind === 'ordered_list' ? { type: kind, attrs: { order: Number(/\d+/.exec(mark)?.[0] ?? 1) || 1 }, content: [item] } : { type: kind, content: [item] });
+      else blocks.push(kind === 'ordered_list' ? { type: kind, attrs: counting ?? { order: Number(/\d+/.exec(mark)?.[0] ?? 1) || 1 }, content: [item] } : { type: kind, content: [item] });
       return;
     }
     blocks.push(node);

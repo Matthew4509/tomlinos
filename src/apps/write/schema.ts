@@ -6,7 +6,7 @@
 // read from the style attribute's text, never applied to anything first: before pasted HTML is parsed, each style
 // attribute is renamed data-wp-style (pastedHtml), so the page's security policy never sees an inline style to refuse.
 import { cleanFace, cssFamily } from '../../core/fonts.ts';
-import { linkHref, NUMBER_KINDS, NUMBER_SHAPES, STYLE_IDS, type StyleId } from './model.ts';
+import { linkHref, NUMBER_KINDS, NUMBER_SHAPES, readListMark, STYLE_IDS, type StyleId } from './model.ts';
 import { imageByUrl, imageUrl } from './images.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -190,9 +190,13 @@ export function tidyPasted(doc: Document): void {
       if (!top || top.level < level || (top.list.nodeName === 'OL') !== ordered) {
         if (top && top.level === level) stack.pop();
         const list = doc.createElement(ordered ? 'ol' : 'ul');
-        const start = /^\(?(\d+)/.exec(mark)?.[1];
-        if (ordered && start && start !== '1') list.setAttribute('start', start);
         const parent = stack[stack.length - 1];
+        // How a numbered list counts (1. a) (iv) C.), as the mark says; a list of plain numbers inside another says so.
+        const num = ordered ? readListMark(mark) : null;
+        const start = num ? String(num.order) : /^\(?(\d+)/.exec(mark)?.[1];
+        if (ordered && start && start !== '1') list.setAttribute('start', start);
+        if (num && (num.kind !== 'decimal' || parent)) list.setAttribute('data-kind', num.kind);
+        if (num && num.shape !== 'dot') list.setAttribute('data-shape', num.shape);
         if (parent) (parent.list.lastElementChild ?? parent.list).append(list);
         else outer.push(list);
         top = { list, level };

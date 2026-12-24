@@ -82,6 +82,34 @@ export function numberIn(kind: NumberKind, n: number): string {
   return String(n);
 }
 
+/**
+ * A list number as a file writes it before the words ("1.", "b)", "(iv)", "C."): how the list counts, what goes round
+ * the number, and the number. A single letter that is also a Roman number (c, v, x...) is a letter, except i, as a
+ * lettered list seldom starts at i. Null when it is not a list number.
+ */
+export function readListMark(mark: string): { kind: NumberKind; shape: NumberShape; order: number } | null {
+  const m = /^(\(?)([0-9]+|[a-z]+|[A-Z]+)([.)])/.exec(mark.trim());
+  if (!m) return null;
+  const [, open, body, close] = m;
+  const shape: NumberShape = open ? 'both' : close === ')' ? 'paren' : 'dot';
+  if (/^[0-9]+$/.test(body)) return { kind: 'decimal', shape, order: Math.max(1, Math.min(10000, Number(body))) };
+  const upper = body !== body.toLowerCase();
+  const lower = body.toLowerCase();
+  if (lower.length > 1 || lower === 'i') {
+    let n = 0;
+    for (let i = 0; i < lower.length; i++) {
+      const v = ROMAN.find(([, s]) => s === lower[i])?.[0] ?? 0;
+      const next = ROMAN.find(([, s]) => s === lower[i + 1])?.[0] ?? 0;
+      n += v < next ? -v : v;
+    }
+    if (n >= 1 && n <= 3999 && numberIn('lowerRoman', n) === lower) return { kind: upper ? 'upperRoman' : 'lowerRoman', shape, order: n };
+  }
+  if (lower.length > 3) return null;
+  let n = 0;
+  for (const ch of lower) n = n * 26 + (ch.charCodeAt(0) - 96);
+  return { kind: upper ? 'upperLetter' : 'lowerLetter', shape, order: Math.min(10000, n) };
+}
+
 /** A number with what goes round it ("(c)", "IV."). */
 export function shapeNumber(text: string, shape: NumberShape): string {
   return shape === 'paren' ? `${text})` : shape === 'both' ? `(${text})` : shape === 'plain' ? text : `${text}.`;
