@@ -125,9 +125,15 @@ test('AI4-P0-4: one entry of another shape is set aside with the file, and the o
 test('AI4-P0-4: a links.json that cannot be read just now answers 503 "try again", and is not taken for damage', { skip: (noPhp || process.platform !== 'win32') && 'needs PHP on Windows (a file held with no sharing)' }, async () => {
   const a = plant(people.owner.id);
   const had = asideCopies().length;
-  const holder = spawn('powershell', ['-NoProfile', '-Command', `$f=[IO.File]::Open('${file}','Open','ReadWrite','None'); Start-Sleep -Milliseconds 2500; $f.Close()`], { stdio: 'ignore' });
+  // The holder says "held" once the file is open; on a busy PC PowerShell can take seconds to start, so a fixed wait
+  // could ask before the file was held.
+  const holder = spawn('powershell', ['-NoProfile', '-Command', `$f=[IO.File]::Open('${file}','Open','ReadWrite','None'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); Start-Sleep -Milliseconds 2500; $f.Close()`], { stdio: ['ignore', 'pipe', 'ignore'] });
   const gone = new Promise<void>(r => holder.on('exit', () => r()));
-  await new Promise(r => setTimeout(r, 1200));
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('the file was not held within 30 s')), 30000);
+    holder.stdout!.on('data', (d: Buffer) => { if (d.toString().includes('held')) { clearTimeout(timer); resolve(); } });
+    holder.on('exit', () => { clearTimeout(timer); reject(new Error('the holder ended before holding the file')); });
+  });
   const p = await poll(a.token);
   const l = await web('owner', 'links', {});
   await gone;
