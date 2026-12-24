@@ -531,6 +531,12 @@ function store_journal_read(string $raw): ?array
     return ['moves' => $moves, 'usage' => array_is_list($record) ? null : $total('usage'), 'count' => array_is_list($record) ? null : $total('count')];
 }
 
+/** A folder (as realpath gives it) is the objects folder or inside it; a folder beside it named "objects-old" is not. */
+function store_in_objects(string $dir, string $objects): bool
+{
+    return $dir === $objects || str_starts_with($dir, rtrim($objects, '/\\') . DIRECTORY_SEPARATOR);
+}
+
 /**
  * Finishes the moves a commit wrote down in its journal (see store_commit), then removes the journal. Run under the
  * store lock. Safe to repeat: a move already made has no temporary file left, and deleting twice is harmless. A journal
@@ -560,7 +566,7 @@ function store_apply_journal(string $dataDir): ?array
     foreach ($record['moves'] as [$tmp, $path]) {
         // Only ever touch files inside the objects folder, whatever the journal says.
         $dir = realpath(dirname($path));
-        if ($objects === false || $dir === false || !str_starts_with($dir, $objects)) {
+        if ($objects === false || $dir === false || !store_in_objects($dir, $objects)) {
             continue;
         }
         if ($tmp === null) {
@@ -610,7 +616,7 @@ function store_recover_journal(string $dataDir, string $raw): array
         }
         $dir = realpath(dirname($path));
         $name = basename($path);
-        if ($objects === false || $dir === false || !str_starts_with($dir, $objects) || !store_valid_key($name === 'root' ? '/' : $name)) {
+        if ($objects === false || $dir === false || !store_in_objects($dir, $objects) || !store_valid_key($name === 'root' ? '/' : $name)) {
             continue;
         }
         if ($tmp === null) {
