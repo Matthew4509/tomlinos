@@ -4,6 +4,8 @@
 // through the desktop's own picker, and the file Ctrl+P was pressed on.
 import { h } from '../core/dom.ts';
 import { readLocalText } from '../core/local.ts';
+import { baseName } from '../fs/names.ts';
+import { describeError, isLockRefusal, isSignedOutRefusal } from '../shell/dialogs.ts';
 import { pickFile } from '../shell/filepicker.ts';
 import { jsonFile } from '../shell/jsonfile.ts';
 import type { AppDef, Shell } from '../shell/types.ts';
@@ -46,9 +48,19 @@ function loadCode(): Promise<GameModule> {
   return code;
 }
 
-/** A file in the person's store, as the game reads it: its name and size now, its bytes only if the game asks. */
+/**
+ * A file in the person's store, as the game reads it: its name and size now, its bytes only if the game asks. Null
+ * when there is no such file. One that could not be reached just now (the server, a damaged folder) is said in words,
+ * as the rest of the desktop does, and then printed as no file; the lock and sign-in screens say their own.
+ */
 async function fileAt(shell: Shell, path: string): Promise<GameFile | null> {
-  const entry = await shell.fs.stat(path).catch(() => null);
+  let entry;
+  try {
+    entry = await shell.fs.stat(path);
+  } catch (error) {
+    if (!isLockRefusal(error) && !isSignedOutRefusal(error)) shell.toast(`Office Printer could not read ${baseName(path)} just now: ${describeError(error)}`);
+    return null;
+  }
   if (!entry || entry.kind !== 'file') return null;
   return { name: entry.name, path, size: entry.size, blob: async () => new Blob([(await shell.fs.readFile(path)) as BlobPart]) };
 }

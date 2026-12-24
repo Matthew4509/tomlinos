@@ -488,3 +488,20 @@ test('the game writes no HTML from text, runs no code from text, and reaches no 
   assert.ok(page.includes('http-equiv="Content-Security-Policy"'), 'the stand-alone page carries its own security policy');
   assert.ok(!/<script(?![^>]*\bsrc=)/.test(page) && !/\sstyle=/.test(page) && !/\son[a-z]+=/.test(page), 'no inline script, style or handler');
 });
+
+test('T-small-apps-5: Ctrl+P on a file that could not be reached still hands it to the printer, which says why; a missing one prints the report', async () => {
+  const { printFront, PRINT_NOW } = await import('../src/apps/printer/entry.ts');
+  const opened: string[] = [];
+  const shellWith = (stat: () => Promise<unknown>) => ({
+    windows: { front: () => ({ appId: 'write', key: 'write:/Documents/letter.docx' }), find: () => null },
+    fs: { stat },
+    openApp: async (_id: string, arg: string) => { opened.push(arg); },
+  }) as unknown as Parameters<typeof printFront>[0];
+  await printFront(shellWith(async () => ({ kind: 'file', name: 'letter.docx' })));
+  await printFront(shellWith(async () => null));
+  await printFront(shellWith(async () => ({ kind: 'folder', name: 'letter.docx' })));
+  await printFront(shellWith(async () => { throw new Error('The server could not be reached.'); }));
+  assert.deepEqual(opened, ['/Documents/letter.docx', PRINT_NOW, PRINT_NOW, '/Documents/letter.docx']);
+  const src = readFileSync(join(import.meta.dirname, '..', 'src', 'apps', 'printer.ts'), 'utf8');
+  assert.doesNotMatch(src, /stat\(path\)\.catch\(\(\) => null\)/, 'printer.ts tells "could not reach" from "no file"');
+});

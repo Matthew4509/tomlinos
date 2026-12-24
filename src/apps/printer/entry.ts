@@ -29,7 +29,9 @@ export function fileOfWindow(appId: string, key: string): string | null {
 export async function printFront(shell: Shell): Promise<void> {
   const front = shell.windows.front();
   let path = front ? fileOfWindow(front.appId, front.key) : null;
-  if (path && (await shell.fs.stat(path).catch(() => null))?.kind !== 'file') path = null;
+  // Not there, or a folder: the printer's own report. One that could not be reached just now still goes to the printer,
+  // which says why it could not read it.
+  if (path && (await shell.fs.stat(path).then(e => e?.kind === 'file', () => true)) === false) path = null;
   const open = shell.windows.find('printer');
   if (open) {
     shell.windows.focus(open);
