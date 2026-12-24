@@ -160,9 +160,10 @@ function sectionsOf(bytes: Uint8Array) {
 
 /**
  * A written file with its section map changed (the section map and page map are the last pages: they are written
- * again at the end, and the masked file header pointed at them).
+ * again at the end, and the masked file header pointed at them). `pageMap` may change the page map's list of
+ * [page number, size] too: pages are laid end to end in its order, so a page of size 0 shares the next page's place.
  */
-function withSectionMap(bytes: Uint8Array, change: (sm: DataView, raw: Uint8Array) => Uint8Array | void): Uint8Array {
+function withSectionMap(bytes: Uint8Array, change: (sm: DataView, raw: Uint8Array) => Uint8Array | void, pageMap?: (list: Array<[number, number]>) => Array<[number, number]>): Uint8Array {
   const v = new DataView(bytes.buffer, bytes.byteOffset);
   const head = unmaskHeader18(bytes);
   const hv = new DataView(head.buffer);
@@ -192,7 +193,8 @@ function withSectionMap(bytes: Uint8Array, change: (sm: DataView, raw: Uint8Arra
   };
   const newSm = page(0x4163003b, changed);
   const keep = bytes.subarray(0, smAt);
-  const list = pages.filter(([n]) => n !== hv.getUint32(0x5c, true) && n !== hv.getUint32(0x50, true));
+  let list = pages.filter(([n]) => n !== hv.getUint32(0x5c, true) && n !== hv.getUint32(0x50, true));
+  if (pageMap) list = pageMap(list);
   const smNum = 900;
   const pmNum = 901;
   list.push([smNum, newSm.length]);
@@ -302,6 +304,66 @@ test('a section that says it is huge, or has millions of pages, is refused witho
     sm.setUint32(d.at + 8, 50_000_000, true);
   });
   assert.match(clean(() => readDwg(many)), /more pages than it holds/);
+});
+
+test('pages of no size that all point at the place of one real page are refused, quickly, not read again and again (2004 to 2018)', () => {
+  // A crafted file: the page map lists thousands of page numbers of size 0 just before the objects' real page, so all of
+  // them sit at its place, and the objects section lists every one of them, each at a place of its own in the section
+  // (so they do not overlap). Read as it was, the same page was read once for each of them.
+  const N = 3000;
+  const { p, rebuild } = sectionsOf(written());
+  const big = new Uint8Array(p.objects.length + 100_000);
+  big.set(p.objects);
+  let real = -1;
+  const hostile = withSectionMap(rebuild(big), (sm, raw) => {
+    const objects = descriptions(sm, raw).find(x => x.name === 'AcDb:AcDbObjects')!;
+    const first = objects.at + 96;
+    real = sm.getUint32(first, true);
+    const dataSize = sm.getUint32(first + 4, true);
+    const out = new Uint8Array(raw.length + N * 16);
+    out.set(raw.subarray(0, first));
+    out.set(raw.subarray(first), first + N * 16);
+    const ov = new DataView(out.buffer);
+    ov.setUint32(objects.at + 8, objects.pages + N, true);
+    // Pages of 8 bytes, stored as they are: the real pages sit at multiples of 16 in the section, these between them.
+    ov.setUint32(objects.at + 12, 8, true);
+    ov.setUint32(objects.at + 20, 1, true);
+    for (let i = 0; i < N; i++) {
+      ov.setUint32(first + i * 16, 2000 + i, true);
+      ov.setUint32(first + i * 16 + 4, dataSize, true);
+      ov.setBigUint64(first + i * 16 + 8, BigInt(16 * i + 8), true);
+    }
+    return out;
+  }, list => {
+    const i = list.findIndex(([n]) => n === real);
+    return [...list.slice(0, i), ...Array.from({ length: N }, (_, k): [number, number] => [2000 + k, 0]), ...list.slice(i)];
+  });
+  // A page of size 0 has no room for its data, so the first one is refused.
+  assert.match(clean(() => readParts(hostile), 1000), /a page of its AcDbObjects section is bigger than its place in the file/);
+});
+
+test('pages of a section that overlap each other are refused, and so is a page bigger than its own place in the file', () => {
+  // Objects of about 100 KB, so the writer cuts them into four pages.
+  const { p, rebuild } = sectionsOf(written());
+  const big = new Uint8Array(p.objects.length + 100_000);
+  big.set(p.objects);
+  const bytes = rebuild(big);
+  assert.ok(readParts(bytes).objects.length >= big.length, 'the rebuilt file reads');
+  const overlapping = withSectionMap(bytes, (sm, raw) => {
+    const objects = descriptions(sm, raw).find(x => x.name === 'AcDb:AcDbObjects')!;
+    assert.ok(objects.pages >= 2, `${objects.pages} pages`);
+    for (let k = 0; k < objects.pages; k++) sm.setBigUint64(objects.at + 96 + k * 16 + 8, 0n, true);
+  });
+  assert.match(clean(() => readParts(overlapping)), /pages of its AcDbObjects section overlap/);
+  // The page map gives the objects' first page less room than its data needs: its data would run into the next page.
+  let real = -1;
+  const squeezed = withSectionMap(bytes, (sm, raw) => {
+    real = sm.getUint32(descriptions(sm, raw).find(x => x.name === 'AcDb:AcDbObjects')!.at + 96, true);
+  }, list => {
+    const i = list.findIndex(([n]) => n === real);
+    return [...list.slice(0, i), [real, 64], [3000, list[i][1] - 64], ...list.slice(i + 1)];
+  });
+  assert.match(clean(() => readParts(squeezed)), /a page of its AcDbObjects section is bigger than its place in the file/);
 });
 
 test('an object map with a huge count, and objects that point at one place, are refused', () => {
@@ -469,7 +531,7 @@ function interleave(data: Uint8Array, factor: number, k: number): Uint8Array {
   return out;
 }
 
-function make2007(sections: Array<[string, Uint8Array]>): Uint8Array {
+function make2007(sections: Array<[string, Uint8Array]>, opts: { repeat?: number; maxSize?: number } = {}): Uint8Array {
   const chunks: Uint8Array[] = [];
   let offset = 0;
   const pageMap: Array<[number, number]> = [];
@@ -480,15 +542,21 @@ function make2007(sections: Array<[string, Uint8Array]>): Uint8Array {
     return [...b];
   };
   let id = 0;
-  for (const [name, data] of sections) {
+  for (const [s, [name, data]] of sections.entries()) {
     const pid = ++id;
     const factor = Math.max(1, Math.ceil(((data.length + 7) & ~7) / 251));
     const page = interleave(data, factor, 251);
     chunks.push(page);
+    // opts.repeat (for a crafted file): the last section lists that many more pages, each a page of size 0 in the page
+    // map just before its real page, so all of them sit at the real page's place.
+    const extra = s === sections.length - 1 ? opts.repeat ?? 0 : 0;
+    // Each of those holds 8 bytes, stored as they are, at a place of its own after the real page's data.
+    for (let k = 0; k < extra; k++) pageMap.push([0, 1000 + k]);
     pageMap.push([page.length, pid]);
     const utf16 = [...name, '\u0000'].flatMap(c => [c.charCodeAt(0) & 0xff, c.charCodeAt(0) >> 8]);
-    sm.push(...u64(data.length), ...u64(Math.max(1, data.length)), ...u64(0), ...u64(0), ...u64(utf16.length), ...u64(0), ...u64(4), ...u64(1), ...utf16);
+    sm.push(...u64(data.length + extra * 8), ...u64(opts.maxSize ?? Math.max(1, data.length)), ...u64(0), ...u64(0), ...u64(utf16.length), ...u64(0), ...u64(4), ...u64(1 + extra), ...utf16);
     sm.push(...u64(0), ...u64(page.length), ...u64(pid), ...u64(data.length), ...u64(data.length), ...u64(0), ...u64(0));
+    for (let k = 0; k < extra; k++) sm.push(...u64(data.length + k * 8), ...u64(page.length), ...u64(1000 + k), ...u64(8), ...u64(8), ...u64(0), ...u64(0));
     offset += page.length;
   }
   const system = (data: Uint8Array) => {
@@ -552,6 +620,13 @@ test('the 2007 layout: a file built from its published description gives back ea
   // Cut short, or a section missing: a clear message naming 2007.
   assert.match(clean(() => readDwg(file.subarray(0, file.length - 300))), /AutoCAD 2007 DWG \(AC1021\) cannot be opened/);
   assert.match(clean(() => readDwg(make2007([['AcDb:Header', source.header]]))), /AutoCAD 2007 DWG \(AC1021\) cannot be opened: it has no Classes section/);
+});
+
+test('the 2007 layout: pages that all point at one place, or pages bigger than a real drawing\'s, are refused', () => {
+  const source = readParts(fixture('acadsharp-full-AC1024.dwg'));
+  const parts: Array<[string, Uint8Array]> = [['AcDb:Header', source.header], ['AcDb:Classes', source.classes], ['AcDb:Handles', source.handles], ['AcDb:AcDbObjects', source.objects]];
+  assert.match(clean(() => readParts(make2007(parts, { repeat: 1000 })), 1000), /uses one page in two places/);
+  assert.match(clean(() => readParts(make2007(parts, { maxSize: 0x10000000 }))), /pages bigger than a real drawing's/);
 });
 
 test('a drawing over the item limit is refused with the limit named', () => {

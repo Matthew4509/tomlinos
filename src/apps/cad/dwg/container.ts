@@ -9,6 +9,27 @@ import { decompress18, decompress21 } from './lz77.ts';
 export const MAX_SECTION_BYTES = 256 * 1024 * 1024;
 /** The most pages a section may be cut into. */
 const MAX_PAGES = 100_000;
+/** The most one page of a section may unpack to (a real drawing's are 0x7400 bytes). */
+const MAX_PAGE_BYTES = 0x100000;
+
+/**
+ * Refuses pages of a section that overlap each other, so a section never unpacks to more than it holds. With places
+ * used once (usePlace), this bounds the work of reading a file by its own size and its sections' sizes: a crafted
+ * file of thousands of page entries all at one place, or all at the start of the section, made the reader unpack the
+ * same bytes thousands of times.
+ */
+function checkNoOverlap(spans: Array<[number, number]>, what: string): void {
+  const sorted = [...spans].sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i][0] < sorted[i - 1][0] + sorted[i - 1][1]) throw new DwgProblem(`pages of its ${what} section overlap (damaged)`);
+  }
+}
+
+/** Marks a page's place in the file as read; a place read twice (page entries of no size share one) is refused. */
+function usePlace(places: Set<number>, at: number): void {
+  if (places.has(at)) throw new DwgProblem('it uses one page in two places (damaged: its section map loops)');
+  places.add(at);
+}
 
 export const VERSION_NAMES: Record<string, string> = {
   AC1012: 'AutoCAD R13', AC1014: 'AutoCAD R14', AC1015: 'AutoCAD 2000', AC1018: 'AutoCAD 2004', AC1021: 'AutoCAD 2007', AC1024: 'AutoCAD 2010',
@@ -156,6 +177,7 @@ function readR2004(bytes: Uint8Array, ver: V, name: string): DwgParts {
     sections.set(secName, { name: secName, size, maxSize, compressed, encrypted, pages: list });
   }
   const used = new Set<number>();
+  const places = new Set<number>();
   const section = (secName: string, required: boolean): Uint8Array => {
     const s = sections.get(secName);
     if (!s) {
@@ -164,19 +186,25 @@ function readR2004(bytes: Uint8Array, ver: V, name: string): DwgParts {
     }
     if (s.encrypted === 1) throw new DwgProblem('This DWG is protected with a password; CAD Draft cannot open it. Save an unprotected copy in the program that made it.');
     if (s.size > MAX_SECTION_BYTES) throw new DwgProblem(`its ${secName.replace('AcDb:', '')} section says it holds ${s.size.toLocaleString('en-GB')} bytes, more than CAD Draft opens (damaged, or far too big)`);
-    if (s.maxSize > 0x100000) throw new DwgProblem(`its ${secName.replace('AcDb:', '')} section has pages bigger than a real drawing's (damaged)`);
+    const what = secName.replace('AcDb:', '');
+    if (s.maxSize > MAX_PAGE_BYTES) throw new DwgProblem(`its ${what} section has pages bigger than a real drawing's (damaged)`);
+    // Checked before anything is unpacked: each page's place in the section, and that no two overlap.
+    for (const pg of s.pages) if (pg.start >= s.size) throw new DwgProblem(`a page of its ${what} section lies outside its section (damaged)`);
+    checkNoOverlap(s.pages.map(pg => [pg.start, Math.min(s.maxSize, s.size - pg.start)]), what);
     const out = new Uint8Array(s.size);
     for (const pg of s.pages) {
       if (used.has(pg.number)) throw new DwgProblem('it uses one page in two places (damaged: its section map loops)');
       used.add(pg.number);
       const loc = pages.get(pg.number);
-      if (!loc || loc.at + 32 > bytes.length) throw new DwgProblem(`a page of its ${secName.replace('AcDb:', '')} section is missing (cut short or damaged)`);
+      if (!loc || loc.at + 32 > bytes.length) throw new DwgProblem(`a page of its ${what} section is missing (cut short or damaged)`);
+      usePlace(places, loc.at);
       const mask = (0x4164536b ^ loc.at) >>> 0;
       const h = (k: number) => (fv.getUint32(loc.at + k * 4, true) ^ mask) >>> 0;
-      if (h(0) !== 0x4163043b) throw new DwgProblem(`a page of its ${secName.replace('AcDb:', '')} section is damaged (its header is wrong)`);
+      if (h(0) !== 0x4163043b) throw new DwgProblem(`a page of its ${what} section is damaged (its header is wrong)`);
       const dataSize = h(2);
       if (loc.at + 32 + dataSize > bytes.length) throw new DwgProblem('it is cut short (a page runs past the end of the file)');
-      if (pg.start >= s.size) throw new DwgProblem(`a page of its ${secName.replace('AcDb:', '')} section lies outside its section (damaged)`);
+      // Its data stays inside its own place, so no two pages read the same bytes.
+      if (32 + dataSize > loc.size) throw new DwgProblem(`a page of its ${what} section is bigger than its place in the file (damaged)`);
       const room = Math.min(s.maxSize, s.size - pg.start);
       const raw = bytes.subarray(loc.at + 32, loc.at + 32 + dataSize);
       const data = s.compressed === 2 ? decompress18(raw, s.maxSize) : raw;
@@ -298,22 +326,31 @@ function readR2007(bytes: Uint8Array, name: string): DwgParts {
     sections.set(secName, { size, maxSize, encoding, encrypted, pages: list });
   }
   const used = new Set<number>();
+  const places = new Set<number>();
   const section = (secName: string): Uint8Array => {
     const s = sections.get(secName);
-    if (!s) throw new DwgProblem(`it has no ${secName.replace('AcDb:', '')} section (damaged)`);
+    const what = secName.replace('AcDb:', '');
+    if (!s) throw new DwgProblem(`it has no ${what} section (damaged)`);
     if (s.encrypted === 1) throw new DwgProblem('This DWG is protected with a password; CAD Draft cannot open it. Save an unprotected copy in the program that made it.');
-    if (s.size > MAX_SECTION_BYTES) throw new DwgProblem(`its ${secName.replace('AcDb:', '')} section is bigger than CAD Draft opens (damaged, or far too big)`);
+    if (s.size > MAX_SECTION_BYTES) throw new DwgProblem(`its ${what} section is bigger than CAD Draft opens (damaged, or far too big)`);
+    if (s.maxSize > MAX_PAGE_BYTES) throw new DwgProblem(`its ${what} section has pages bigger than a real drawing's (damaged)`);
+    for (const pg of s.pages) {
+      if (pg.uncomp > s.maxSize || pg.offset + pg.uncomp > s.size || pg.comp > pg.uncomp + 0x10000) throw new DwgProblem('a page of it is bigger than its section (damaged)');
+    }
+    checkNoOverlap(s.pages.map(pg => [pg.offset, pg.uncomp]), what);
     const out = new Uint8Array(s.size);
     for (const pg of s.pages) {
       if (used.has(pg.id)) throw new DwgProblem('it uses one page in two places (damaged: its section map loops)');
       used.add(pg.id);
       const loc = pages.get(pg.id);
-      if (!loc) throw new DwgProblem(`a page of its ${secName.replace('AcDb:', '')} section is missing (damaged)`);
-      if (pg.uncomp > s.maxSize || pg.offset + pg.uncomp > out.length || pg.comp > pg.uncomp + 0x10000) throw new DwgProblem('a page of it is bigger than its section (damaged)');
+      if (!loc) throw new DwgProblem(`a page of its ${what} section is missing (damaged)`);
+      usePlace(places, loc.at);
       const at = 0x480 + loc.at;
       const stored = (pg.comp + 7) & ~7;
       const factor = Math.max(1, Math.ceil(stored / 251));
       if (at + Math.min(loc.size, factor * 255) > bytes.length) throw new DwgProblem('it is cut short (a page runs past the end of the file)');
+      // Its data stays inside its own place, so no two pages read the same bytes.
+      if (stored > loc.size) throw new DwgProblem(`a page of its ${what} section is bigger than its place in the file (damaged)`);
       const raw = bytes.subarray(at, Math.min(bytes.length, at + factor * 255));
       const data = s.encoding === 4 ? deinterleave(raw, factor, 251, factor * 251) : raw;
       out.set(pg.comp !== pg.uncomp ? decompress21(data.subarray(0, pg.comp), pg.uncomp) : data.subarray(0, pg.uncomp), pg.offset);
