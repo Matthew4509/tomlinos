@@ -59,10 +59,12 @@ function captcha_svg(string $answer): string
         }
         $x += random_int(30, 36);
     }
-    // Stray lines across the digits, so the strokes cannot simply be read off one by one.
+    // Stray lines across the digits, so the strokes cannot simply be read off one by one. They are drawn lighter than
+    // the digits, so a person (poor eyesight too) still reads the digits: the real guard is the hold after five wrong
+    // answers and the rate limit, not the picture.
     for ($i = 0; $i < 6; $i++) {
         $stray = captcha_points([random_int(0, 40), random_int(5, 65)], [random_int(40, 90), random_int(0, 70)], [random_int(100, 160), random_int(0, 70)], [random_int(160, 200), random_int(5, 65)], 12);
-        $parts[] = captcha_line($stray, captcha_ink(), random_int(8, 14) / 10);
+        $parts[] = captcha_line($stray, captcha_light_ink(), random_int(8, 14) / 10);
     }
     shuffle($parts);
 
@@ -70,12 +72,18 @@ function captcha_svg(string $answer): string
 }
 
 /**
- * One piece's colour: every piece, of a digit or a stray line, gets its own from the same range of dark inks, so the
- * pieces cannot be sorted into digits (or told from the stray lines) by colour or width without looking at the picture.
+ * One digit piece's colour: every piece of every digit gets its own from the same range of dark inks, so the pieces
+ * cannot be sorted into digits by colour or width without looking at the picture.
  */
 function captcha_ink(): string
 {
     return sprintf('#%02x%02x%02x', random_int(20, 110), random_int(20, 110), random_int(40, 130));
+}
+
+/** One stray line's colour: a light grey, a little different for each line, well lighter than any digit's ink. */
+function captcha_light_ink(): string
+{
+    return sprintf('#%02x%02x%02x', random_int(140, 160), random_int(145, 165), random_int(160, 180));
 }
 
 /**
