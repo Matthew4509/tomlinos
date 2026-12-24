@@ -65,9 +65,23 @@ export function cleanName(name: string): string {
   return clean;
 }
 
-/** The form two names are compared in. */
+/**
+ * The form two names are compared in. Windows puts each letter in capitals, one letter for one, before comparing, so
+ * a final sigma and a sigma, or a long s and an s, are one name there; they are one name here too. A letter whose
+ * capital is two letters (sharp s) is compared as it is, as Windows does. Each letter is changed on its own, so the
+ * answer never depends on the letters around it or on the browser's language.
+ */
 export function nameKey(name: string): string {
-  return name.normalize('NFC').toLowerCase();
+  const nfc = name.normalize('NFC');
+  if (/^[\x00-\x7f]*$/.test(nfc)) return nfc.toLowerCase();
+  let key = '';
+  for (const ch of nfc) {
+    const upper = ch.toUpperCase();
+    const one = [...upper].length === 1 ? upper : ch;
+    const lower = one.toLowerCase();
+    key += [...lower].length === 1 ? lower : one;
+  }
+  return key;
 }
 
 /** "Report.txt" -> ["Report", ".txt"]; a leading dot is part of the name, not an extension. */

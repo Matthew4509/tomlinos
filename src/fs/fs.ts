@@ -242,8 +242,11 @@ function uniqueEntries(list: Entry[]): Entry[] {
 }
 
 function findEntry(folder: FolderRecord, name: string): Entry | undefined {
+  // The very name first: two names kept side by side by an older version (a final sigma and a sigma, which are one
+  // name now) can each still be opened by their own.
+  const exact = name.normalize('NFC');
   const key = nameKey(name);
-  return folder.entries.find(e => nameKey(e.name) === key);
+  return folder.entries.find(e => e.name === exact) ?? folder.entries.find(e => nameKey(e.name) === key);
 }
 
 /** A date a caller asks a new file to keep (ms since 1970), or undefined if it is not one a file can have. */
@@ -605,7 +608,7 @@ export class FileSystem {
     if (!name) return null;
     try {
       const siblings = await this.list(parentPath(path), true);
-      return siblings.find(e => nameKey(e.name) === nameKey(name)) ?? null;
+      return findEntry({ v: 1, entries: siblings }, name) ?? null;
     } catch (error) {
       // A damaged folder on the way is not "nothing there": something made in its place would hide what it holds.
       if (error instanceof FsError && !(error instanceof FolderDamaged)) return null;
