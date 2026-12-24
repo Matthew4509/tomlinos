@@ -62,6 +62,8 @@ const fromUtf8 = new TextDecoder();
 
 /** A folder is kept in records of at most this many entries each: its head, then as many parts as it needs. */
 export const PART_ENTRIES = 100;
+/** How many of a big folder's parts are read at the same time. */
+const PART_READS_AT_ONCE = 4;
 
 /** One record a folder is kept in (its head, under the folder's own key, or a part), as read or as planned. */
 interface Seg {
@@ -489,7 +491,17 @@ export class FileSystem {
   private async withParts(key: string, record: StoreRecord): Promise<Loaded | null> {
     const head = decodeHead(key, record.data);
     const segs: Seg[] = [{ key, version: record.version, entries: head.entries }];
-    const parts = await Promise.all(head.parts.map(k => this.store.get(k)));
+    // A few at a time, not all at once: a folder of thousands of entries has dozens of parts, and that many requests
+    // at once can be refused by a small host (or PHP's own test server) before any is answered.
+    const parts: (StoreRecord | null)[] = new Array(head.parts.length).fill(null);
+    let next = 0;
+    const reader = async (): Promise<void> => {
+      while (next < head.parts.length) {
+        const i = next++;
+        parts[i] = await this.store.get(head.parts[i]);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PART_READS_AT_ONCE, head.parts.length) }, reader));
     for (let i = 0; i < parts.length; i++) {
       const r = parts[i];
       if (!r) return null;
