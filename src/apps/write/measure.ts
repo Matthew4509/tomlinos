@@ -128,7 +128,8 @@ function paragraphUnits(view: any, node: any, pos: number, f: Frame, desc?: any)
   const box = dom.getBoundingClientRect();
   const pTop = yOf(f, box.top);
   const pBottom = yOf(f, box.bottom);
-  if (wholeParagraphs && !dom.querySelector('.wp-spacer') && node.content.size) {
+  // A paragraph holding a footnote's number is measured line by line: the note belongs to the line its number is on.
+  if (wholeParagraphs && !dom.querySelector('.wp-spacer, .wp-fn') && node.content.size) {
     const whole = wholeParagraphs;
     return [{
       unit: { top: pTop, height: Math.max(1, pBottom - pTop), spacer: 0 },
@@ -285,8 +286,8 @@ export function measure(view: any, paper: HTMLElement, box: PageBox, noteHeights
   const f = frameOf(paper, box.w);
   let measured: Measured[] = [];
   const top = childDescs(view.docView, view.state.doc);
-  // With footnotes, every line is measured (a note belongs to the line its number is on).
-  wholeParagraphs = !(view.dom as HTMLElement).querySelector('.wp-fn');
+  // Paragraphs are taken whole at first; one with a footnote's number in it is not (paragraphUnits).
+  wholeParagraphs = true;
   try {
     view.state.doc.forEach((node: any, offset: number, i: number) => blockUnits(view, node, offset, f, measured, top[i]));
   } finally {
