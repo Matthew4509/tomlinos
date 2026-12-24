@@ -211,7 +211,7 @@ function readFrom(parts: DwgParts, label: string): DwgRead {
     };
     if (!s) {
       if (o.name === 'VIEWPORT') return;
-      tag(0, LEFT_OUT[o.name] ?? (o.name.startsWith('TYPE ') ? 'UNKNOWN ITEM' : o.name));
+      tag(0, LEFT_OUT[o.name] ?? (o.name.startsWith('TYPE ') ? 'UNKNOWN ITEM' : clean(o.name)));
       common();
       return;
     }
