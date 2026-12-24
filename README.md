@@ -190,6 +190,7 @@ npm install
 npm run build      # the page into out/
 npm run package    # the release zip into dist/ (from a clean tree only; add -- --allow-dirty for a local look)
 npm test           # unit and server tests (set PHP_BIN to your php if it is not on the PATH)
+REQUIRE_PHP=1 npm test   # before a release: fails instead of skipping the server tests when PHP is not found
 npm run check      # type check
 ```
 

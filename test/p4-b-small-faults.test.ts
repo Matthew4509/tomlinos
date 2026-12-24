@@ -125,6 +125,11 @@ test('php tests: REQUIRE_PHP=1 fails a run without PHP', () => {
   assert.match(r.stderr, /PHP/);
 });
 
+test('php tests: the release steps run the tests with REQUIRE_PHP=1, so a release check cannot pass by skipping', () => {
+  assert.match(read('tools/release.mjs').split('\nimport ')[0], /REQUIRE_PHP=1 npm test/);
+  assert.match(read('README.md'), /REQUIRE_PHP=1 npm test/);
+});
+
 test('reader library: a fresh run gives exactly the live file', () => {
   const out = join(tempDir('tomlinos-p4b-library-'), 'library.json');
   const r = spawnSync(process.execPath, [join(root, 'tools', 'build-library.mjs'), out], { encoding: 'utf8' });

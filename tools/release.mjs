@@ -1,4 +1,6 @@
 // Signs a built TOMLIN OS zip for System update: run AFTER npm run package.
+// Before that, test with PHP required:  REQUIRE_PHP=1 npm test  (without PHP the server tests would skip, which reads
+// as a pass; REQUIRE_PHP=1 fails the run instead).
 //   node tools/release.mjs "What's new, in plain words for the owner"            sign it, and print the steps to send it
 //   node tools/release.mjs "What's new, in plain words for the owner" --github   sign it and send it to GitHub as well
 // Writes releases/latest.json (signed with the private release key, which never leaves this PC). The zip goes up as a
