@@ -190,8 +190,11 @@ export const DXF_LINE_TYPES: Record<LineType, { name: string; text: string; mm: 
   dotted: { name: 'DOT', text: '. . . . . .', mm: [0, -6.35] },
 };
 
-/** Smaller than this, a number is written as 0 (it is float noise almost always, and some readers mishandle it). */
-const DXF_ZERO_BELOW = 5e-11;
+/**
+ * Smaller than this, a number is written as 0 (it is float noise almost always, and some readers mishandle it). The
+ * writer, the count of the drawing's own values written so and the output's note that says how many all use this one.
+ */
+const DXF_ZERO_BELOW = 1e-10;
 
 /** A number as DXF writes it: no exponent, with every digit it needs to read back the same (up to 17 significant). */
 export function dxfNum(v: number): string {
@@ -1038,7 +1041,7 @@ function buildDxf(d: Drawing, o: DxfOptions, version: DxfVersion, ascii: boolean
   if (d.ents.some(e => e.type === 'text') && !o.textAsLines) notes.push('Text is written as text: the other program draws it in its own letters, so its width may differ a little.');
   const bent = ents.filter(e => e.type === 'text' && (boxGoesAsLines(e) || arcGoesAsLines(e))).length;
   if (bent && !o.textAsLines) notes.push(`${bent} stretched or bent text box${bent === 1 ? ' is' : 'es are'} written as polylines in CAD Draft's own letters (the other program's letters could not follow a stretch or a bend).`);
-  if (zeroed) notes.push(`${zeroed} value${zeroed === 1 ? '' : 's'} smaller than 0.0000000001 ${zeroed === 1 ? 'was' : 'were'} written as 0.`);
+  if (zeroed) notes.push(`${zeroed} value${zeroed === 1 ? '' : 's'} smaller than ${dxfNum(DXF_ZERO_BELOW)} ${zeroed === 1 ? 'was' : 'were'} written as 0.`);
   if (leftHidden) notes.push(`${leftHidden} item${leftHidden === 1 ? '' : 's'} on hidden layers left out.`);
   if (leftXlines) notes.push(`${leftXlines} construction line${leftXlines === 1 ? '' : 's'} left out.`);
   if (!modern && d.layers.some(l => /[a-z]/.test(l.name))) notes.push('Layer names are written in capitals (R12 has no small letters).');
