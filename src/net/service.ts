@@ -19,24 +19,39 @@ export class ServiceApi {
 
   /**
    * A POST whose answer arrives as lines of JSON while the server writes it (ai.php's chat). Each line goes to `onLine`
-   * as it comes. A refusal before anything is written arrives as a normal error answer and throws like `call`.
+   * as it comes. A refusal before anything is written arrives as a normal error answer and throws like `call`. A line
+   * that is not a JSON object (a server fault's web page in the middle of the answer) is passed over, never thrown on, so
+   * the lines that came stay; how many were passed over is returned.
    */
-  async stream(op: string, body: unknown, onLine: (line: Record<string, unknown>) => void, signal?: AbortSignal): Promise<void> {
+  async stream(op: string, body: unknown, onLine: (line: Record<string, unknown>) => void, signal?: AbortSignal): Promise<{ unreadable: number }> {
     const res = await desktopFetch(`${this.base}?${new URLSearchParams({ op })}`, { body, signal });
     if (!res.ok || !res.body || !/ndjson/.test(res.headers.get('Content-Type') ?? '')) throw await refusalOf(res);
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let rest = '';
+    let unreadable = 0;
+    const take = (text: string) => {
+      const line = text.trim();
+      if (!line) return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        parsed = null;
+      }
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) onLine(parsed as Record<string, unknown>);
+      else unreadable++;
+    };
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
       rest += value;
       let nl: number;
       while ((nl = rest.indexOf('\n')) >= 0) {
-        const line = rest.slice(0, nl).trim();
+        take(rest.slice(0, nl));
         rest = rest.slice(nl + 1);
-        if (line) onLine(JSON.parse(line) as Record<string, unknown>);
       }
     }
-    if (rest.trim()) onLine(JSON.parse(rest) as Record<string, unknown>);
+    take(rest);
+    return { unreadable };
   }
 }

@@ -72,18 +72,34 @@ export function claudeTurns(turns: ChatTurn[], maxChars = CLAUDE_MAX_INPUT, maxT
   return out;
 }
 
-/** One question to Claude, the answer arriving in `onText` as it is written. Throws the server's words on refusal. */
+/**
+ * One question to Claude (or OpenRouter), the answer arriving in `onText` as it is written. Throws the server's words on
+ * refusal, and a Stop as an AbortError. An answer that ends without the server's closing "done" line (the connection
+ * dropped, or the server hit a fault part-way) comes back with what came and words saying it was cut off, never as a
+ * whole answer; the connection failing before any words throws as before.
+ */
 export async function askClaude(api: ServiceApi, turns: ChatTurn[], onText: (all: string) => void, signal: AbortSignal): Promise<{ text: string; done: ClaudeDone | null; error: string | null }> {
   let text = '';
   let done: ClaudeDone | null = null;
   let error: string | null = null;
-  await api.stream('chat', { messages: claudeTurns(turns) }, line => {
-    if (typeof line.t === 'string') {
-      text += line.t;
-      onText(text);
-    } else if (line.done) done = line as unknown as ClaudeDone;
-    else if (typeof line.error === 'string') error = line.error;
-  }, signal);
+  let unreadable = 0;
+  try {
+    ({ unreadable } = await api.stream('chat', { messages: claudeTurns(turns) }, line => {
+      if (typeof line.t === 'string') {
+        text += line.t;
+        onText(text);
+      } else if (line.done) done = line as unknown as ClaudeDone;
+      else if (typeof line.error === 'string') error = line.error;
+    }, signal));
+  } catch (failure) {
+    if ((failure as Error).name === 'AbortError' || signal.aborted || (!text && !error)) throw failure;
+  }
+  if (!done && !error) {
+    const part = text ? ' The part that came is shown.' : '';
+    error = unreadable
+      ? `The answer broke off: the server sent something that could not be read (it may have hit a fault) before the answer finished.${part}`
+      : `The answer broke off before it finished: the connection to the server ended early.${part}`;
+  }
   return { text, done, error };
 }
 
