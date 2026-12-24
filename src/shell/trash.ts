@@ -145,7 +145,7 @@ export class RecycleBin {
     for (const path of ['/System', TRASH_DIR]) {
       const mended = await this.fs.mendFolder(path);
       if (!mended) continue;
-      const kept = `A copy of the damaged list was kept as “${mended.keptAs}”.`;
+      const kept = mended.keptAs ? `A copy of the damaged list was kept as “${mended.keptAs}”.` : 'Part of that list was missing altogether.';
       let words: string;
       if (path === TRASH_DIR) {
         const items = mended.entries.filter(e => e.kind === 'folder').length;

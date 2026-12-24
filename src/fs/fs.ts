@@ -2,6 +2,11 @@
 // entries; every file is one record holding its bytes. Only the root folder has a fixed key ("/"); everything else
 // has a random key, so the server never learns a name.
 //
+// A folder of more than PART_ENTRIES entries is kept in parts: its own record (the head) holds the first part and the
+// keys of the others, each a record of its own. A change sends only the parts it changed, not the whole list again (a
+// folder of 1,000 files filled one file at a time sent tens of MB that way), and checks that every other part is still
+// as it read it, so a change made meanwhile in another window to any part of the folder is still caught.
+//
 // Every change is ONE store commit, so it happens completely or not at all. Each commit names the version of every
 // folder it read; if another window or device changed one of them first, the store refuses, and the change is
 // worked out again from fresh copies (up to three times) instead of overwriting what the other device did.
@@ -10,7 +15,7 @@
 // folder record changes too, so two devices saving the same file are caught like any other clash.
 import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath, uniqueName } from './names.ts';
 import { FileChanged, FolderDamaged, FsError } from './errors.ts';
-import { isStoreKey, newKey, ROOT_KEY, StoreConflict, type Store, type StoreOp } from '../store/store.ts';
+import { isStoreKey, newKey, ROOT_KEY, StoreConflict, type Store, type StoreOp, type StoreRecord } from '../store/store.ts';
 
 export interface Entry {
   name: string;
@@ -55,18 +60,114 @@ const MAX_TRIES = 6;
 const utf8 = new TextEncoder();
 const fromUtf8 = new TextDecoder();
 
+/** A folder is kept in records of at most this many entries each: its head, then as many parts as it needs. */
+export const PART_ENTRIES = 100;
+
+/** One record a folder is kept in (its head, under the folder's own key, or a part), as read or as planned. */
+interface Seg {
+  key: string;
+  /** The version read; '' for a record not there yet. */
+  version: string;
+  entries: Entry[];
+}
+
+/** A folder as read: all its entries in one list, the head's version, and the records they came from. */
+interface Loaded {
+  version: string;
+  folder: FolderRecord;
+  segs: Seg[];
+}
+
 function encodeFolder(folder: FolderRecord): Uint8Array {
   return utf8.encode(JSON.stringify(folder));
 }
 
-function decodeFolder(key: string, data: Uint8Array): FolderRecord {
+/**
+ * A folder's head record. Without parts it is the record a folder always had ({v: 1, entries}). With parts it is v 2:
+ * an older version of the desktop then says the folder cannot be read, rather than showing (and saving over) only its
+ * first part. A part is {v: 2, part: 1, entries}.
+ */
+function encodeHead(entries: Entry[], parts: string[]): Uint8Array {
+  return utf8.encode(JSON.stringify(parts.length ? { v: 2, entries, parts } : { v: 1, entries }));
+}
+
+function encodePart(entries: Entry[]): Uint8Array {
+  return utf8.encode(JSON.stringify({ v: 2, part: 1, entries }));
+}
+
+const isPartKey = (k: unknown): k is string => typeof k === 'string' && k !== ROOT_KEY && isStoreKey(k);
+
+/** A folder's head record: its own entries and the keys of its other parts. FolderDamaged when it is not one. */
+function decodeHead(key: string, data: Uint8Array): { entries: Entry[]; parts: string[] } {
   try {
     const parsed = JSON.parse(fromUtf8.decode(data));
-    if (parsed && parsed.v === 1 && Array.isArray(parsed.entries)) return parsed;
+    if (parsed && parsed.v === 1 && Array.isArray(parsed.entries)) return { entries: parsed.entries, parts: [] };
+    if (parsed && parsed.v === 2 && !parsed.part && Array.isArray(parsed.entries) && Array.isArray(parsed.parts) && parsed.parts.every(isPartKey)) {
+      return { entries: parsed.entries, parts: parsed.parts };
+    }
   } catch {
     // Reported below.
   }
   throw new FolderDamaged(key);
+}
+
+/** The entries of one of a folder's parts (`key` the folder's own, for the error). */
+function decodePart(key: string, data: Uint8Array): Entry[] {
+  try {
+    const parsed = JSON.parse(fromUtf8.decode(data));
+    if (parsed && parsed.v === 2 && parsed.part === 1 && Array.isArray(parsed.entries)) return parsed.entries;
+  } catch {
+    // Reported below.
+  }
+  throw new FolderDamaged(key);
+}
+
+const sameEntries = (a: Entry[], b: Entry[]) => a.length === b.length && JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Where a folder's entries go when it is written: each entry stays in the record it was read from (a file saved again
+ * keeps its place by name), new ones fill the last record and then new parts, and a part left empty goes. So a change
+ * to one entry rewrites one record. Packed afresh when the parts have thinned out to under half full, and back to one
+ * record (the head alone) once the folder holds PART_ENTRIES or fewer.
+ */
+function planSegs(key: string, old: Seg[], entries: Entry[]): Array<{ key: string; entries: Entry[] }> {
+  if (entries.length <= PART_ENTRIES) return [{ key, entries }];
+  const from = old.length ? old : [{ key, version: '', entries: [] }];
+  const at = new Map<string, number>();
+  const byName = new Map<string, number>();
+  from.forEach((s, i) => s.entries.forEach(e => (at.set(e.id, i), byName.set(nameKey(e.name), i))));
+  const placed: Entry[][] = from.map(() => []);
+  const newcomers: Entry[] = [];
+  for (const e of entries) {
+    const i = at.get(e.id) ?? byName.get(nameKey(e.name));
+    if (i === undefined || placed[i].length >= PART_ENTRIES) newcomers.push(e);
+    else placed[i].push(e);
+  }
+  let segs = from.map((s, i) => ({ key: s.key, entries: placed[i] })).filter((s, i) => i === 0 || s.entries.length);
+  for (const e of newcomers) {
+    let last = segs[segs.length - 1];
+    if (last.entries.length >= PART_ENTRIES) segs.push((last = { key: newKey(), entries: [] }));
+    last.entries.push(e);
+  }
+  const fewest = Math.ceil(entries.length / PART_ENTRIES);
+  if (segs.length > fewest * 2) {
+    // Thinned out (many deleted): packed again, keeping the keys there are, so fewer records are read for the folder.
+    const all = segs.flatMap(s => s.entries);
+    const keys = segs.map(s => s.key);
+    segs = [];
+    for (let i = 0; i < all.length; i += PART_ENTRIES) segs.push({ key: keys[segs.length] ?? newKey(), entries: all.slice(i, i + PART_ENTRIES) });
+  }
+  return segs;
+}
+
+/**
+ * The sizes of the records a folder with these entries is kept in, packed as planSegs packs a folder written whole
+ * (the Task Manager's estimate of what folders count against the storage limit).
+ */
+export function folderRecordSizes(entries: Entry[]): number[] {
+  const segs = planSegs(ROOT_KEY, [], entries);
+  const parts = segs.slice(1).map(() => '00000000-0000-4000-8000-000000000000');
+  return segs.map((s, i) => (i === 0 ? encodeHead(s.entries, parts) : encodePart(s.entries)).length);
 }
 
 const isEntry = (e: any): e is Entry =>
@@ -79,16 +180,14 @@ const ENTRY_HEAD = /^\{"name":("(?:[^"\\]|\\.)*"),"id":"([0-9a-f-]{36})","kind":
 /**
  * The entries that can still be read from a damaged folder record's text (one cut short, say): every whole entry, and
  * an entry cut part-way whose name, record and kind are still there (its size and date are then not known). The same
- * record or name twice keeps the first; nothing is made up.
+ * record twice keeps the first; nothing is made up.
  */
 export function mendFolderText(text: string): Entry[] {
   const found: Entry[] = [];
   const ids = new Set<string>();
-  const names = new Set<string>();
   const keep = (e: Entry) => {
-    if (ids.has(e.id) || names.has(nameKey(e.name))) return;
+    if (ids.has(e.id)) return;
     ids.add(e.id);
-    names.add(nameKey(e.name));
     found.push(e);
   };
   for (let at = text.indexOf('{"name"'); at >= 0; at = text.indexOf('{"name"', at + 1)) {
@@ -119,6 +218,27 @@ export function mendFolderText(text: string): Entry[] {
     if (whole) keep(whole);
   }
   return found;
+}
+
+/** The keys of the parts a damaged head record still names. */
+function partKeysIn(text: string): string[] {
+  const list = /"parts":\[([^\]]*)/.exec(text)?.[1] ?? '';
+  return [...new Set(list.match(/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/g) ?? [])];
+}
+
+/** Entries put back together from several records: the same record once, and a name used twice made unique. */
+function uniqueEntries(list: Entry[]): Entry[] {
+  const ids = new Set<string>();
+  const names: string[] = [];
+  const out: Entry[] = [];
+  for (const e of list) {
+    if (ids.has(e.id)) continue;
+    ids.add(e.id);
+    const name = names.some(n => nameKey(n) === nameKey(e.name)) ? uniqueName(e.name, names, e.kind === 'folder') : e.name;
+    names.push(name);
+    out.push(name === e.name ? e : { ...e, name });
+  }
+  return out;
 }
 
 function findEntry(folder: FolderRecord, name: string): Entry | undefined {
@@ -157,8 +277,14 @@ function checkName(name: string): void {
 /** One attempt at a change: the folders it read (with their versions) and the operations it will commit. */
 class Change {
   private fs: FileSystem;
-  private read = new Map<string, { version: string; folder: FolderRecord }>();
+  private read = new Map<string, Loaded>();
   private written = new Map<string, FolderRecord>();
+  /** Folders deleted by this change: every record they are kept in goes. */
+  private dropped = new Set<string>();
+  /** Records written again even when their entries are as read: damaged ones being mended (replaceDamaged). */
+  private rewrite = new Set<string>();
+  /** Where each written folder's entries went (commitOps), for remembering it once committed. */
+  private planned = new Map<string, Seg[]>();
   readonly ops: StoreOp[] = [];
   /**
    * The first attempt may read remembered copies, which another window may have made old; a later one has dropped them,
@@ -195,10 +321,6 @@ class Change {
     return structuredClone(seen.folder);
   }
 
-  /** The version this change read a folder at ("" if it did not exist). */
-  versionOf(key: string): string {
-    return this.read.get(key)?.version ?? '';
-  }
 
   /** Something a path names is not in the folder read: said so, unless the folder was a remembered copy that may be old. */
   private missing(message: string): never {
@@ -227,24 +349,31 @@ class Change {
     return { parent, entry };
   }
 
+  /** The folder is written as it is now when the change is committed (only the records of it that changed). */
   saveFolder(key: string, folder: FolderRecord, isNew = false): void {
+    if (isNew) this.read.delete(key);
     this.written.set(key, folder);
-    this.ops.push({ op: 'put', key, expect: isNew ? '' : this.versionOf(key), data: encodeFolder(folder) });
   }
 
-  /** Writes a mended folder over a damaged record, which must still be the copy read (`version`). */
-  replaceDamaged(key: string, version: string, folder: FolderRecord): void {
+  /**
+   * Writes a mended folder over the records it was read from, damaged ones included (`segs`, with the versions read and
+   * what could be read of each), which must still be the copies read. `damaged`: the keys of those records to write
+   * again whatever they hold (the head too when it names a part that is gone).
+   */
+  replaceDamaged(key: string, segs: Seg[], folder: FolderRecord, damaged: string[]): void {
+    this.read.set(key, { version: segs[0].version, folder: { v: 1, entries: segs.flatMap(s => s.entries) }, segs });
     this.written.set(key, folder);
-    this.ops.push({ op: 'put', key, expect: version, data: encodeFolder(folder) });
+    for (const k of damaged) this.rewrite.add(k);
   }
 
   putBytes(key: string, data: Uint8Array): void {
     this.ops.push({ op: 'put', key, expect: '', data });
   }
 
-  /** Deletes a record. A folder must still be at the version read, or something new inside it would be lost. */
+  /** Deletes a record. A folder (every record of it) must still be at the version read, or something new inside it would be lost. */
   drop(key: string, kind: 'file' | 'folder'): void {
-    this.ops.push({ op: 'del', key, expect: kind === 'folder' ? this.versionOf(key) : '*' });
+    if (kind === 'folder') this.dropped.add(key);
+    else this.ops.push({ op: 'del', key, expect: '*' });
   }
 
   /** Every record under a folder, deepest first, for deleting it. A folder whose own record is gone has nothing to drop. */
@@ -269,22 +398,42 @@ class Change {
    * Bin would land there, unseen, because the folder's own record had not changed, only its place.
    */
   commitOps(): StoreOp[] {
-    const checks: StoreOp[] = [...this.read].map(([key, seen]) => ({ op: 'check', key, expect: seen.version }));
-    return [...this.ops, ...checks];
+    const ops: StoreOp[] = [...this.ops];
+    this.planned.clear();
+    for (const [key, folder] of this.written) {
+      if (this.dropped.has(key)) continue;
+      const old = this.read.get(key)?.segs ?? [];
+      const before = new Map(old.map(s => [s.key, s]));
+      const plan = planSegs(key, old, folder.entries);
+      const parts = plan.slice(1).map(s => s.key);
+      const oldParts = old.slice(1).map(s => s.key);
+      plan.forEach((s, i) => {
+        const was = before.get(s.key);
+        // A record whose entries (and, for the head, list of parts) are as read is not sent again: it is checked below.
+        if (was && !this.rewrite.has(s.key) && sameEntries(was.entries, s.entries) && (i > 0 || parts.join() === oldParts.join())) return;
+        ops.push({ op: 'put', key: s.key, expect: was?.version ?? '', data: i === 0 ? encodeHead(s.entries, parts) : encodePart(s.entries) });
+      });
+      for (const s of old) if (!plan.some(p => p.key === s.key)) ops.push({ op: 'del', key: s.key, expect: s.version });
+      this.planned.set(key, plan.map(s => ({ ...s, version: before.get(s.key)?.version ?? '' })));
+    }
+    for (const key of this.dropped) for (const s of this.read.get(key)?.segs ?? []) ops.push({ op: 'del', key: s.key, expect: s.version });
+    const checks: StoreOp[] = [...this.read.values()].flatMap(seen => seen.segs.map(s => ({ op: 'check' as const, key: s.key, expect: s.version })));
+    return [...ops, ...checks];
   }
 
   commitCache(versions: Record<string, string>): void {
-    for (const [key, version] of Object.entries(versions)) {
-      const folder = this.written.get(key);
-      if (version && folder) this.fs.remember(key, version, folder);
+    for (const [key, plan] of this.planned) {
+      const segs = plan.map(s => ({ ...s, version: versions[s.key] ?? s.version }));
+      if (segs.every(s => s.version)) this.fs.remember(key, { version: segs[0].version, folder: { v: 1, entries: segs.flatMap(s => s.entries) }, segs });
       else this.fs.forget(key);
     }
+    for (const key of this.dropped) this.fs.forget(key);
   }
 }
 
 export class FileSystem {
   readonly store: Store;
-  private cache = new Map<string, { version: string; folder: FolderRecord }>();
+  private cache = new Map<string, Loaded>();
   private listeners = new Set<(paths: string[]) => void>();
 
   constructor(store: Store) {
@@ -297,8 +446,8 @@ export class FileSystem {
     return () => this.listeners.delete(listener);
   }
 
-  remember(key: string, version: string, folder: FolderRecord): void {
-    this.cache.set(key, { version, folder: structuredClone(folder) });
+  remember(key: string, loaded: Loaded): void {
+    this.cache.set(key, structuredClone(loaded));
   }
 
   forget(key: string): void {
@@ -310,25 +459,46 @@ export class FileSystem {
     this.cache.clear();
   }
 
-  async loadFolder(key: string, fresh = false): Promise<{ version: string; folder: FolderRecord }> {
+  async loadFolder(key: string, fresh = false): Promise<Loaded> {
     const loaded = await this.loadFolderIfThere(key, fresh);
     if (!loaded) throw new FsError('A folder is not there any more. It may have been deleted in another window.');
     return loaded;
   }
 
-  /** As loadFolder, but null when the folder's record is gone. */
-  async loadFolderIfThere(key: string, fresh = false): Promise<{ version: string; folder: FolderRecord } | null> {
+  /** As loadFolder, but null when the folder's record is gone. A part that cannot be read is FolderDamaged. */
+  async loadFolderIfThere(key: string, fresh = false): Promise<Loaded | null> {
     const cached = !fresh && this.cache.get(key);
     if (cached) return cached;
-    const record = await this.store.get(key);
-    if (!record) return key === ROOT_KEY ? this.createRoot() : null;
-    const loaded = { version: record.version, folder: decodeFolder(key, record.data) };
+    for (let attempt = 1; ; attempt++) {
+      const record = await this.store.get(key);
+      if (!record) return key === ROOT_KEY ? this.createRoot() : null;
+      const loaded = await this.withParts(key, record);
+      if (loaded) return loaded;
+      // A part gone: another window may have rewritten the folder between the two reads. Read again; a part still
+      // missing from the same head is a damaged folder.
+      const again = await this.store.get(key);
+      if (attempt < 3 && again?.version !== record.version) continue;
+      throw new FolderDamaged(key);
+    }
+  }
+
+  /** The folder whose head record is this, with its parts read; null when one of them is not there. */
+  private async withParts(key: string, record: StoreRecord): Promise<Loaded | null> {
+    const head = decodeHead(key, record.data);
+    const segs: Seg[] = [{ key, version: record.version, entries: head.entries }];
+    const parts = await Promise.all(head.parts.map(k => this.store.get(k)));
+    for (let i = 0; i < parts.length; i++) {
+      const r = parts[i];
+      if (!r) return null;
+      segs.push({ key: head.parts[i], version: r.version, entries: decodePart(key, r.data) });
+    }
+    const loaded: Loaded = { version: record.version, folder: { v: 1, entries: segs.flatMap(s => s.entries) }, segs };
     this.cache.set(key, loaded);
     return loaded;
   }
 
   /** The first time a store is used: the top folder with Desktop, Documents, Pictures, Videos, Music, System. */
-  private async createRoot(): Promise<{ version: string; folder: FolderRecord }> {
+  private async createRoot(): Promise<Loaded> {
     const now = Date.now();
     const ops: StoreOp[] = [];
     const entries: Entry[] = [];
@@ -341,8 +511,9 @@ export class FileSystem {
     ops.push({ op: 'put', key: ROOT_KEY, expect: '', data: encodeFolder(root) });
     try {
       const versions = await this.store.commit(ops);
-      this.remember(ROOT_KEY, versions[ROOT_KEY], root);
-      return { version: versions[ROOT_KEY], folder: root };
+      const loaded: Loaded = { version: versions[ROOT_KEY], folder: root, segs: [{ key: ROOT_KEY, version: versions[ROOT_KEY], entries }] };
+      this.remember(ROOT_KEY, loaded);
+      return loaded;
     } catch (error) {
       // Another window created it at the same moment: use theirs. Read once, not through loadFolder: a top folder the
       // store refuses as "already there" yet answers "not there" for (a proxy or a broken host answering 404) would
@@ -350,8 +521,8 @@ export class FileSystem {
       if (!(error instanceof StoreConflict)) throw error;
       const record = await this.store.get(ROOT_KEY);
       if (!record) throw new FsError('The top folder of your files could not be read just now (the server answered "not there", yet it is there). Nothing was changed. Reload the page; if this keeps happening, the server needs looking at.');
-      const loaded = { version: record.version, folder: decodeFolder(ROOT_KEY, record.data) };
-      this.cache.set(ROOT_KEY, loaded);
+      const loaded = await this.withParts(ROOT_KEY, record);
+      if (!loaded) throw new FolderDamaged(ROOT_KEY);
       return loaded;
     }
   }
@@ -460,11 +631,12 @@ export class FileSystem {
   // ---- Changing ------------------------------------------------------------------------------------------------
 
   /**
-   * Mends the folder at `path` when its own record is damaged (FolderDamaged): the damaged record is first kept, whole,
-   * as a file beside the folder ("Trash.damaged-1733300000000.json", hidden when the folder is), then the folder is
-   * written again with every entry that can still be read from it (mendFolderText). Both in one change, over the damaged
-   * copy read, so a mend made meanwhile in another window is not done twice. No record is deleted: what the damaged
-   * record no longer names stays in the store (the server's store check lists it). Null when the folder needs no mending.
+   * Mends the folder at `path` when a record it is kept in is damaged or gone (FolderDamaged): each damaged record is
+   * first kept, whole, as a file beside the folder ("Trash.damaged-1733300000000.json", hidden when the folder is), then
+   * the folder is written again with every entry that can still be read (mendFolderText for a damaged record). Both in one
+   * change, over the copies read, so a mend made meanwhile in another window is not done twice. No file or folder record
+   * is deleted: what a damaged record no longer names stays in the store (the server's store check lists it). Null when
+   * the folder needs no mending. `keptAs` is '' when nothing was there to keep (a part that is gone).
    */
   async mendFolder(path: string): Promise<{ keptAs: string; entries: Entry[] } | null> {
     const name = baseName(path);
@@ -476,20 +648,50 @@ export class FileSystem {
       if (!entry || entry.kind !== 'folder') return { result: null, changed: [] };
       const record = await this.store.get(entry.id);
       if (!record) return { result: null, changed: [] };
+      const damaged: Uint8Array[] = [];
+      const damagedKeys: string[] = [];
+      let head: { entries: Entry[]; parts: string[] };
       try {
-        decodeFolder(entry.id, record.data);
-        return { result: null, changed: [] };
-      } catch (error) {
-        if (!(error instanceof FolderDamaged)) throw error;
+        head = decodeHead(entry.id, record.data);
+      } catch {
+        const words = fromUtf8.decode(record.data);
+        head = { entries: mendFolderText(words), parts: partKeysIn(words) };
+        damaged.push(record.data);
+        damagedKeys.push(entry.id);
       }
-      const entries = mendFolderText(fromUtf8.decode(record.data));
-      const keptName = uniqueName(`${entry.name}.damaged-${Date.now()}.json`, parent.entries.map(e => e.name), false);
-      const keptId = newKey();
-      c.putBytes(keptId, record.data);
-      parent.entries.push({ name: keptName, id: keptId, kind: 'file', size: record.data.length, modified: Date.now(), ...(entry.hidden ? { hidden: true } : {}) });
-      c.saveFolder(parentKey, parent);
-      c.replaceDamaged(entry.id, record.version, { v: 1, entries });
-      return { result: { keptAs: joinPath(parentPath(path), keptName), entries: entries.map(e => ({ ...e })) }, changed: [parentPath(path), joinPath(path)] };
+      const segs: Seg[] = [{ key: entry.id, version: record.version, entries: head.entries }];
+      let gone = 0;
+      for (const k of head.parts) {
+        const part = await this.store.get(k);
+        if (!part) {
+          gone++;
+          damagedKeys.push(entry.id);
+          continue;
+        }
+        let entries: Entry[];
+        try {
+          entries = decodePart(entry.id, part.data);
+        } catch {
+          entries = mendFolderText(fromUtf8.decode(part.data));
+          damaged.push(part.data);
+          damagedKeys.push(k);
+        }
+        segs.push({ key: k, version: part.version, entries });
+      }
+      if (!damaged.length && !gone) return { result: null, changed: [] };
+      let keptAs = '';
+      if (damaged.length) {
+        const keptName = uniqueName(`${entry.name}.damaged-${Date.now()}.json`, parent.entries.map(e => e.name), false);
+        const keptId = newKey();
+        const bytes = damaged.length === 1 ? damaged[0] : utf8.encode(damaged.map(d => fromUtf8.decode(d)).join('\n'));
+        c.putBytes(keptId, bytes);
+        parent.entries.push({ name: keptName, id: keptId, kind: 'file', size: bytes.length, modified: Date.now(), ...(entry.hidden ? { hidden: true } : {}) });
+        c.saveFolder(parentKey, parent);
+        keptAs = joinPath(parentPath(path), keptName);
+      }
+      const entries = uniqueEntries(segs.flatMap(s => s.entries));
+      c.replaceDamaged(entry.id, segs, { v: 1, entries }, damagedKeys);
+      return { result: { keptAs, entries: entries.map(e => ({ ...e })) }, changed: [parentPath(path), joinPath(path)] };
     });
   }
 

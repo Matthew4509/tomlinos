@@ -4,6 +4,7 @@
 // and how much your files take up (measured on request, as it reads every folder).
 import { h, on } from '../core/dom.ts';
 import { formatSize, plural } from '../core/format.ts';
+import { folderRecordSizes } from '../fs/fs.ts';
 import { joinPath } from '../fs/names.ts';
 import { icon } from '../shell/icons.ts';
 import { bindContextMenu } from '../shell/menu.ts';
@@ -21,8 +22,6 @@ interface ChromeMemory {
 const RECORD_MIN_CHARGE = 16384;
 const RECORD_STAMP = 32;
 const recordCharge = (bytes: number) => Math.max(RECORD_MIN_CHARGE, RECORD_STAMP + bytes);
-/** The size of a folder's record: its list of entries, as the file system writes it (src/fs/fs.ts). */
-const folderRecordBytes = (entries: unknown[]) => new TextEncoder().encode(JSON.stringify({ v: 1, entries })).length;
 
 /** How long a close may run before End task offers to end the window by force (a save may still be on its way). */
 const CLOSE_GRACE = 1500;
@@ -349,7 +348,8 @@ export const taskManagerApp: AppDef = {
       let counted = 0;
       const walk = async (path: string): Promise<void> => {
         const entries = await shell.fs.list(path, true);
-        counted += recordCharge(folderRecordBytes(entries));
+        // A folder is one record, or a head and parts for a big one (src/fs/fs.ts): each record counts on its own.
+        for (const bytes of folderRecordSizes(entries)) counted += recordCharge(bytes);
         for (const e of entries) {
           if (stopped()) return;
           if (e.kind === 'folder') {

@@ -6,6 +6,7 @@ import { formatDate, formatSize, plural } from '../core/format.ts';
 import { type Entry } from '../fs/fs.ts';
 import { joinPath, nameKey, splitPath } from '../fs/names.ts';
 import { describeError } from './dialogs.ts';
+import { coalesced } from './coalesce.ts';
 import { collectDrop } from './transfer.ts';
 import { recentlyDragged, watchForDrag } from './dragdrop.ts';
 import { fileTypeOf } from './filetypes.ts';
@@ -114,7 +115,14 @@ export function createFolderView(o: ViewOptions): FolderView {
     return desc ? -result : result;
   }
 
-  async function refresh(): Promise<void> {
+  /**
+   * Reads the folder again and redraws. Changes coming fast (an upload of a thousand files, each a change to this
+   * folder) do not each read the whole folder again: asks made while a read of this folder is on its way share one more
+   * read after it (src/shell/coalesce.ts). A refresh of another folder (the view moved on) starts at once.
+   */
+  const refresh = coalesced(load, () => nameKey(joinPath(o.path())));
+
+  async function load(): Promise<void> {
     const mine = ++generation;
     let next: Item[] = [];
     let problem: string | null = null;

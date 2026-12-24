@@ -40,7 +40,7 @@ test('TM-P1-files: the files figure uses the server\'s own charging rule (minimu
   assert.match(src, new RegExp(`RECORD_MIN_CHARGE = ${min};`), 'same minimum as the server');
   assert.match(src, new RegExp(`RECORD_STAMP = ${stamp};`), 'same version stamp as the server');
   assert.match(store, /store_charge\(STORE_VERSION_LEN \+ strlen\(\$o\['data'\]\)\)/, 'the server still charges stamp + bytes');
-  assert.match(src, /counted \+= recordCharge\(folderRecordBytes\(entries\)\)/, 'folder records are counted');
+  assert.match(src, /for \(const bytes of folderRecordSizes\(entries\)\) counted \+= recordCharge\(bytes\)/, 'folder records (a big folder\'s parts too) are counted');
   assert.match(src, /counted against your storage limit/);
 });
 

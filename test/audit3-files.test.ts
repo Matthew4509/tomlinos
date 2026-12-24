@@ -217,7 +217,7 @@ test('FIL3-P2-2: extracting "photos.v1.zip" next to an earlier extract makes "ph
 
 // ---- Scale: the folder record is sent whole with every file -----------------------------------------------------------
 
-test('FIL3-P1-12: putting 1,000 files in one folder does not send tens of MB (each save sends the whole folder list)', { todo: 'P1' }, async () => {
+test('FIL3-P1-12: putting 1,000 files in one folder does not send tens of MB (each save sends the whole folder list)', async () => {
   const mem = new MemoryStore();
   let sent = 0;
   const { encodeCommit } = await import('../src/store/server-store.ts');

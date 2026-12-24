@@ -723,6 +723,15 @@ function store_check(string $dataDir, bool $repair = false): array
                 break;
             }
             $folder = json_decode($data, true);
+            // A big folder is kept in parts (src/fs/fs.ts): its head names the others, each a record of entries.
+            foreach (is_array($folder) && is_array($folder['parts'] ?? null) ? $folder['parts'] : [] as $part) {
+                $part = (string) $part;
+                if (!isset($keys[$part])) {
+                    $report['missing'][] = $part;
+                } else {
+                    $walk[] = $part;
+                }
+            }
             foreach (is_array($folder) && is_array($folder['entries'] ?? null) ? $folder['entries'] : [] as $e) {
                 $id = (string) ($e['id'] ?? '');
                 if (!isset($keys[$id])) {
