@@ -1,6 +1,8 @@
-// The question box's primary-button hook (T-shell-10): a dialog can keep itself open when its primary button is
-// pressed (the file picker's Save opens a chosen folder instead), and is handed that button rather than finding it by
-// its CSS class. Built on a stand-in page (test/dom-stand-in.ts). Run: node --test test/p3-shell-dialogs.test.ts
+// Shell tidy-ups from the code review, built on a stand-in page (test/dom-stand-in.ts).
+// T-shell-10: a dialog can keep itself open when its primary button is pressed (the file picker's Save opens a chosen
+// folder instead), and is handed that button rather than finding it by its CSS class.
+// T-shell-13: while one big file is being sent, the upload bar says "saving" and moves without filling.
+// Run: node --test test/p3-shell-d.test.ts
 import { StandInElement, standInDocument } from './dom-stand-in.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -66,4 +68,21 @@ test('T-shell-10: Enter in a box goes through onPrimary as well', async () => {
   assert.equal(dialogs.isOpen, true, 'the first Enter was kept back');
   enter();
   assert.equal(await answer, 'ok');
+});
+
+test('T-shell-13: an upload step whose progress is not known shows a moving bar, and the Task Manager hears "not known"', async () => {
+  const { Job } = await import('../src/shell/transfer.ts');
+  const { JobList } = await import('../src/shell/jobs.ts');
+  const host = standInDocument.createElement('div');
+  standInDocument.body.append(host);
+  const jobs = new JobList();
+  const job = new Job(host as unknown as HTMLElement, 'Uploading', jobs);
+  const bar = host.querySelector('progress')!;
+  job.progress('1 of 1: film.mp4', 1);
+  assert.equal(jobs.list()[0].fraction, 1);
+  job.progress('1 of 1: saving film.mp4...', null);
+  assert.equal(bar.hasAttribute('value'), false, 'a progress bar with no value moves without filling');
+  assert.equal(jobs.list()[0].fraction, null);
+  assert.equal(jobs.list()[0].detail, '1 of 1: saving film.mp4...');
+  job.end();
 });

@@ -15,6 +15,8 @@ import type { Shell } from './types.ts';
 export const MAX_FILE_BYTES = 200 * 1024 * 1024;
 export const MAX_DOWNLOAD_BYTES = 300 * 1024 * 1024;
 export const MAX_ITEMS = 10000;
+/** A file at least this big takes a while to send once read; the bar says it is being saved instead of sitting full. */
+const SLOW_SAVE_BYTES = 4 * 1024 * 1024;
 const MAX_DEPTH = 24;
 
 /** One thing picked or dropped: a file (parts = folders then its own name) or an empty-or-not folder (parts = its path). */
@@ -172,10 +174,12 @@ export class Job {
     this.listed?.stopping();
   }
 
-  progress(text: string, fraction: number): void {
-    this.bar.value = Math.max(0, Math.min(1, fraction));
+  /** Says what the work is on and how far it has got (0 to 1). Null: not known, and the bar moves without filling. */
+  progress(text: string, fraction: number | null): void {
+    if (fraction === null) this.bar.removeAttribute('value');
+    else this.bar.value = Math.max(0, Math.min(1, fraction));
     this.line.textContent = text;
-    this.listed?.update(text, this.bar.value);
+    this.listed?.update(text, fraction === null ? null : this.bar.value);
   }
 
   end(): void {
@@ -285,6 +289,8 @@ export class Transfers {
             job.progress(`${n} of ${plan.files.length}: ${label}`, done / total);
           });
           if (!bytes) break;
+          // The bytes are sent in one request with no progress of its own: say so, rather than show the bar full.
+          if (bytes.length >= SLOW_SAVE_BYTES) job.progress(`${n} of ${plan.files.length}: saving ${label}...`, null);
           await fs.writeFile(joinPath(destFolder, ...target.parts), bytes, { mustBeNew: true });
           saved++;
         } catch (error) {
