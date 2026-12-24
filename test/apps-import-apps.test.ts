@@ -18,7 +18,6 @@ const SHARED = new Set(['catalog', 'classic-menus', 'media', 'viewer', 'calendar
 const DEBT = [
   'aimodels -> assistant/hfsearch.ts', 'aimodels -> assistant/suggest.ts',
   'appmanager -> storeapp.ts',
-  'cad -> sheet/paint.ts', 'cad -> sheet/pdf.ts',
   'chat -> assistant/claude.ts', 'chat -> assistant/engine.ts', 'chat -> assistant/models.ts', 'chat -> assistant/openrouter.ts', 'chat -> assistant/persona.ts', 'chat -> assistant/prefs.ts',
   'chat -> notepadpro/findfiles.ts',
   'editor -> notepad/history.ts', 'editor -> notepad/recovery.ts', 'editor -> notepad/text.ts',
@@ -28,7 +27,8 @@ const DEBT = [
   'projects -> contacts.ts',
   'reader -> reader-epub.ts',
   'settings -> assistant/aisettings.ts', 'settings -> chat/agents.ts',
-  'write -> link.ts', 'write -> sheet/fonts.ts', 'write -> sheet/pdf.ts', 'write -> sheet/print.ts', 'write -> sheet/workbook.ts', 'write -> sheet/xlsx.ts',
+  // Inserting a table from a spreadsheet file reads it with Spreadsheet's own reader (loaded only then).
+  'write -> link.ts', 'write -> sheet/workbook.ts', 'write -> sheet/xlsx.ts',
 ];
 
 const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.ts') ? [join(d, e.name)] : []));

@@ -5,8 +5,8 @@ import { h, on } from '../../core/dom.ts';
 import { savePdfAs } from '../../shell/filepicker.ts';
 import { printPages } from '../../shell/print.ts';
 import type { SheetContext } from './charts-ui.ts';
-import { SvgPainter } from './paint.ts';
-import { PdfDocument } from './pdf.ts';
+import { SvgPainter } from '../../core/paint.ts';
+import { PdfDocument } from '../../core/pdf.ts';
 import {
   drawPage, HEADER_PRESETS, headerParts, MARGINS, pageOf, PAPERS, paperSize, pdfLettersLost, planPages, type Margins, type PageSetup, type Paper, type PrintPlan,
 } from './print.ts';

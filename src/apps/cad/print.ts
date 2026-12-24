@@ -1,10 +1,10 @@
 // Printing a drawing to scale: the paper, 1:1, 1:2, 1:5, 1:10 (or any 1:n) or fitted to the page, and a plain title
 // block with a 50 mm check bar to measure with a ruler. A drawing too big for one sheet at that scale is printed
 // across several, each with its row and column, to be trimmed on the frame and taped together. Every page is drawn
-// through the Painter (sheet/paint.ts), so the preview (SVG), the browser's print and the PDF are the same drawing.
+// through the Painter (core/paint.ts), so the preview (SVG), the browser's print and the PDF are the same drawing.
 // No browser needed here.
-import type { Painter } from '../sheet/paint.ts';
-import { textWidth } from '../sheet/paint.ts';
+import type { Painter } from '../../core/paint.ts';
+import { textWidth } from '../../core/paint.ts';
 import { boxOfShapes } from './edit.ts';
 import { P, at, domain, type Box, type Piece, type Pt } from './geom.ts';
 import { outlineOf, type Drawing, type Ent, type LineType } from './model.ts';

@@ -5,7 +5,7 @@
 // in: everything else (scripts, event handlers, outside pictures, unknown tags) is dropped. Styles in pasted HTML are
 // read from the style attribute's text, never applied to anything first: before pasted HTML is parsed, each style
 // attribute is renamed data-wp-style (pastedHtml), so the page's security policy never sees an inline style to refuse.
-import { cleanFace, cssFamily } from '../sheet/fonts.ts';
+import { cleanFace, cssFamily } from '../../core/fonts.ts';
 import { linkHref, NUMBER_KINDS, NUMBER_SHAPES, STYLE_IDS, type StyleId } from './model.ts';
 import { imageByUrl, imageUrl } from './images.ts';
 

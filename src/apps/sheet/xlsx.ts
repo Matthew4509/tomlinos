@@ -22,7 +22,7 @@ import {
 } from './xlsx-parts.ts';
 import type { Chart } from './chart.ts';
 import type { CfFormat } from './condfmt.ts';
-import { cleanFace, fontKind } from './fonts.ts';
+import { cleanFace, fontKind } from '../../core/fonts.ts';
 import { rewriteStructs } from './workbook.ts';
 import { dataRows, TOTAL_LABEL, type Table, type TotalFn } from './tables.ts';
 import { AGGS, type Agg, type DateGroup, type ShowAs } from './pivot.ts';

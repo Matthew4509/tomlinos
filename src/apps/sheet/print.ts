@@ -1,25 +1,20 @@
 // Printing a sheet: its page setup (paper, which way round, margins, scaling or fit to pages, gridlines, row and column
 // headings, a print area, rows to repeat, header and footer), how the cells are cut into pages ("down, then over" as in
-// Excel), and drawing one page through a Painter: on screen for print preview and printing, or into a PDF (pdf.ts).
+// Excel), and drawing one page through a Painter: on screen for print preview and printing, or into a PDF (core/pdf.ts).
 // Sizes on paper are in points (72 to the inch); a column 64 pixels wide is 48 points, as in Excel. No browser needed.
 import { chartData, drawChart } from './chart.ts';
 import { cfLook } from './condfmt.ts';
-import { fitText, OffsetPainter, RecordPainter, textWidth, wrapText, type Painter } from './paint.ts';
-import { pdfCannotShow } from './pdf.ts';
-import { fontKind } from './fonts.ts';
+import { fitText, OffsetPainter, RecordPainter, textWidth, wrapText, type Painter } from '../../core/paint.ts';
+import { pdfCannotShow } from '../../core/pdf.ts';
+import { fontKind } from '../../core/fonts.ts';
 import { colName, MAX_COLS, MAX_ROWS } from './refs.ts';
 import { CellError, type CellStyle, type Line } from './values.ts';
 import type { Range, Workbook } from './workbook.ts';
+import { PAPERS, type Paper } from '../../core/paper.ts';
 
 const keyOf = (col: number, row: number): number => row * MAX_COLS + col;
 
-export type Paper = 'a4' | 'letter' | 'legal' | 'a3';
-export const PAPERS: Record<Paper, { label: string; w: number; h: number; code: number }> = {
-  a4: { label: 'A4 (210 × 297 mm)', w: 595.28, h: 841.89, code: 9 },
-  letter: { label: 'Letter (8.5 × 11 in)', w: 612, h: 792, code: 1 },
-  legal: { label: 'Legal (8.5 × 14 in)', w: 612, h: 1008, code: 5 },
-  a3: { label: 'A3 (297 × 420 mm)', w: 841.89, h: 1190.55, code: 8 },
-};
+export { PAPERS, type Paper } from '../../core/paper.ts';
 
 export interface Margins {
   t: number;

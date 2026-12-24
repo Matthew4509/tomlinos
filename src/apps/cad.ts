@@ -41,9 +41,9 @@ import { MAX_SCALE, MIN_SCALE, fitView, render, toWorld, type View } from './cad
 import { OPACITIES, PHOTO_SIDE, photoBox, photoScale, pixelMatrix, placePhoto, planStraighten, warpPixels, type Photo } from './cad/photo.ts';
 import { CAD_PAPERS, CAD_SCALES, DEFAULT_SETUP, PT, drawCadPage, planPrint, scaleText, type CadPaper, type PageExtras, type PrintPlan, type PrintSetup } from './cad/print.ts';
 import { svg } from '../core/dom.ts';
-import { SvgPainter, type Painter } from './sheet/paint.ts';
+import { SvgPainter, type Painter } from '../core/paint.ts';
 import { isDwgFile, outputDwgFile, readDwg } from './cad/dwg/app.ts';
-import { PdfDocument, type PdfPage } from './sheet/pdf.ts';
+import { PdfDocument, type PdfPage } from '../core/pdf.ts';
 
 const SETTINGS = '/System/cad.json';
 /** The kinds Save as offers: the drawing itself, or a copy for another program. */

@@ -3,7 +3,7 @@
 // bottom rules (top 10, above average), data bars and colour scales. Rules are kept per sheet in priority order (the
 // first wins where two set the same thing; "stop if true" ends the list for that cell). No browser needed here.
 // A formula in a rule is written for the top-left cell of the first block it covers and moves with each cell, as in Excel.
-import { mixColour } from './paint.ts';
+import { mixColour } from '../../core/paint.ts';
 import { shiftFormula } from './refs.ts';
 import { CellError, type Value } from './values.ts';
 import type { Range, Workbook } from './workbook.ts';

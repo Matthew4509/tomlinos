@@ -9,7 +9,7 @@ import {
   type Chart, type ChartType,
 } from './chart.ts';
 import type { Grid } from './grid.ts';
-import { SvgPainter } from './paint.ts';
+import { SvgPainter } from '../../core/paint.ts';
 import { SyntaxProblem } from './refs.ts';
 import type { Range, Workbook } from './workbook.ts';
 

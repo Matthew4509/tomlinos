@@ -9,8 +9,8 @@ import {
   photoBox, photoCorners, photoOnPage, pixelMatrix, placePhoto, readPhoto, scaleFromTwo, straightenTurn, turnPhoto, type Photo,
 } from '../src/apps/cad/photo.ts';
 import { CAD_PAPERS, DEFAULT_SETUP, MAX_PAGES, PT, drawCadPage, planPrint, samplePiece, scaleText, type PrintPlan, type PrintSetup } from '../src/apps/cad/print.ts';
-import type { Painter, TextLook } from '../src/apps/sheet/paint.ts';
-import { PdfDocument } from '../src/apps/sheet/pdf.ts';
+import type { Painter, TextLook } from '../src/core/paint.ts';
+import { PdfDocument } from '../src/core/pdf.ts';
 
 const near = (a: Pt, b: Pt, what: string, tol = 1e-6) => assert.ok(dist(a, b) <= tol, `${what}: expected ${b.x},${b.y}, got ${a.x},${a.y}`);
 const close = (a: number, b: number, what: string, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${what}: expected ${b}, got ${a}`);

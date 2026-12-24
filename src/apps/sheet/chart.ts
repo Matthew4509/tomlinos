@@ -1,10 +1,10 @@
 // Charts: what a chart is (its kind, its series as references to cells, where it sits on the sheet), how one is made
 // from the selected cells (the way Excel reads headings and decides between series in rows or in columns), and how it
-// is drawn through a Painter (paint.ts): title, legend, axes with round-number steps, then columns, bars, lines, areas,
+// is drawn through a Painter (core/paint.ts): title, legend, axes with round-number steps, then columns, bars, lines, areas,
 // pie slices, a doughnut or scatter points. No browser needed here, so it can be tested.
 // Each line series gets its own marker shape and each pie slice its own label in the legend, so colour is never the only
 // thing that tells the series apart.
-import { fitText, textWidth, type Painter } from './paint.ts';
+import { fitText, textWidth, type Painter } from '../../core/paint.ts';
 import { addressOf, colName, MAX_COLS, MAX_ROWS, parseCellRef, quoteSheet, sheetNameOf, SyntaxProblem, tokenize } from './refs.ts';
 import { isDateCode } from './numfmt.ts';
 import { CellError, formatValue, type CellStyle, type Value } from './values.ts';

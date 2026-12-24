@@ -2,7 +2,7 @@
 // (SVG), the PDF writer (pdf.ts) and the tests (a recorder) each implement. Text is measured with Helvetica's own
 // widths (Arial has the same), so a chart lays out the same in the window, on paper and in a PDF.
 // No browser needed here; the SVG painter is the only part that makes elements.
-import { svg } from '../../core/dom.ts';
+import { svg } from './dom.ts';
 import type { FontKind } from './fonts.ts';
 
 export interface TextLook {

@@ -84,7 +84,7 @@ test('a bomb: a stream that unpacks to far more than the limit is refused, not s
 });
 
 test('pdfCannotShow names the letters a PDF would turn into "?", and nothing for Western European text', async () => {
-  const { pdfCannotShow } = await import('../src/apps/sheet/pdf.ts');
+  const { pdfCannotShow } = await import('../src/core/pdf.ts');
   assert.deepEqual(pdfCannotShow('café – “quoted” €5 Ñandú\n\t'), []);
   assert.deepEqual(pdfCannotShow('測量 Ж x 測'), ['測', '量', 'Ж']);
 });

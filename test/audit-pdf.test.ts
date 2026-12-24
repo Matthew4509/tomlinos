@@ -223,7 +223,7 @@ test('FAULT (P1): a PDF encrypted with an empty open password (permissions only)
 });
 
 test('own round trip: a PDF written by the Spreadsheet/Write PDF writer opens and reads back its text', async () => {
-  const { PdfDocument: Writer } = await import('../src/apps/sheet/pdf.ts');
+  const { PdfDocument: Writer } = await import('../src/core/pdf.ts');
   const w = new Writer();
   const p1 = w.addPage(595, 842);
   p1.text(50, 50, 'Café total €12', { size: 12, kind: 'sans' } as never);

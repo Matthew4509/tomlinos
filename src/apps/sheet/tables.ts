@@ -2,7 +2,7 @@
 // rows in a ready-made style, filter buttons, an optional total row, and names formulas can use (Sales[Amount],
 // [@Amount] for the same row). The workbook keeps the tables (workbook.ts); this file has their rules: where a table
 // is, what part of it a reference means, and how each of Excel's table styles colours a cell.
-import { mixColour } from './paint.ts';
+import { mixColour } from '../../core/paint.ts';
 import { MAX_COLS, MAX_ROWS, type TablePart } from './refs.ts';
 import { CellError, E, type CellStyle, type Line } from './values.ts';
 

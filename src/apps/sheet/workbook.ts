@@ -14,7 +14,7 @@ import { cleanChart, mapChartRefs, MAX_CHARTS, type Chart } from './chart.ts';
 import { cleanRule, MAX_RANGES, MAX_RULES, shiftCfRule, shiftRuleFormula, subtractAll, type CfEntry } from './condfmt.ts';
 import { cleanPage, type PageSetup } from './print.ts';
 import { cleanValidation, MAX_VALIDATIONS, type Validation } from './validate.ts';
-import { cleanFace } from './fonts.ts';
+import { cleanFace } from '../../core/fonts.ts';
 import {
   cleanTable, dataRows, DEFAULT_STYLE, escapeColumn, MAX_TABLES, overTable, partBox, tableAt, tableLook, TOTAL_CODE, uniqueColumns,
   type Table, type TotalFn,

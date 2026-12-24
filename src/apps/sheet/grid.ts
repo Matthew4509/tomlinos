@@ -10,7 +10,7 @@ import { cfLook, type CfLook } from './condfmt.ts';
 import { CellError, type CellStyle } from './values.ts';
 import { describeValidation, listItems, passes, validationAt, type Validation } from './validate.ts';
 import { formulaHelper } from './autocomplete.ts';
-import { cssFamily, sizePx, STANDARD_PX } from './fonts.ts';
+import { cssFamily, sizePx, STANDARD_PX } from '../../core/fonts.ts';
 import { FUNCTION_NAMES } from './formula.ts';
 import { colOfKey, copyCells, cutInWords, keyOf, parseDelimited, pasteCopied, rowOfKey, type Range, type Workbook } from './workbook.ts';
 

@@ -5,8 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PdfPage } from '../src/apps/sheet/pdf.ts';
-import { textWidth } from '../src/apps/sheet/paint.ts';
+import { PdfPage } from '../src/core/pdf.ts';
+import { textWidth } from '../src/core/paint.ts';
 
 const tm = (op: string) => op.match(/(\S+) (\S+) (\S+) (\S+) (\S+) (\S+) Tm/)!.slice(1).map(Number);
 

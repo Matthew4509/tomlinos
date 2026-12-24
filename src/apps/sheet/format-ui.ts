@@ -2,7 +2,7 @@
 // borders and fill. Only what is changed on it is applied, so cells with different looks keep the rest of their own.
 import { css, h, on } from '../../core/dom.ts';
 import type { SheetContext } from './charts-ui.ts';
-import { FONT_FACES, FONT_SIZES, STANDARD_SIZE } from './fonts.ts';
+import { FONT_FACES, FONT_SIZES, STANDARD_SIZE } from '../../core/fonts.ts';
 import { codeProblem, formatCode, isDateCode } from './numfmt.ts';
 import { longDateCode, shortDateCode } from './dates.ts';
 import { CellError, type CellStyle, type Line } from './values.ts';

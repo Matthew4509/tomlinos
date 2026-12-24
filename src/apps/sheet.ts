@@ -26,7 +26,7 @@ import { downloadPdf, marginName, pageSetupDialog, printPreview, savePdfAsFile, 
 import { conditionalMenu, validationDialog } from './sheet/rules-ui.ts';
 import { autoSumMenu, createFromSelection, functionMenu, insertFunctionDialog, nameDialog, nameManager, useInFormulaMenu } from './sheet/formulas-ui.ts';
 import { APPS } from './catalog.ts';
-import { FONT_FACES, FONT_SIZES, STANDARD_SIZE, stepSize } from './sheet/fonts.ts';
+import { FONT_FACES, FONT_SIZES, STANDARD_SIZE, stepSize } from '../core/fonts.ts';
 import { activeTable, formatAsTableMenu, insertTableDialog, tableDesign, tableMenu, tableSummary, totalChoices } from './sheet/tables-ui.ts';
 import { dataRows as tableData } from './sheet/tables.ts';
 import { formatCellsDialog } from './sheet/format-ui.ts';
