@@ -12,7 +12,7 @@ import { icon } from '../shell/icons.ts';
 import { MAX_HITS, searchFiles } from '../shell/search.ts';
 import type { AppDef } from '../shell/types.ts';
 import { destinationReason } from '../shell/actions.ts';
-import { classicBar } from '../shell/menubar.ts';
+import { classicBar, type BarItem, type ToolButton } from '../shell/menubar.ts';
 import { APPS } from './catalog.ts';
 import { fromMenuItems, helpMenu } from './classic-menus.ts';
 import { Picks } from './explorer/picks.ts';
@@ -100,12 +100,29 @@ export const explorerApp: AppDef = {
       search.focus();
       search.select();
     };
+    // Each command the menus and the toolbar share, written once. `tip`: the toolbar's wording, where it says more.
+    type Act = BarItem & Pick<ToolButton, 'label' | 'action'> & { tip?: string };
+    const act = {
+      back: { label: 'Back', icon: 'back', shortcut: 'Alt+Left', enabled: () => back.length > 0, action: goBack },
+      forward: { label: 'Forward', icon: 'forward', shortcut: 'Alt+Right', enabled: () => forward.length > 0, action: goForward },
+      up: { label: 'Up one folder', icon: 'up-folder', shortcut: 'Alt+Up', enabled: () => !atTop(), action: up },
+      newFolder: { label: 'New folder', icon: 'new-folder', action: () => inFolder(() => cmd.create('folder')) },
+      cut: { label: 'Cut', icon: 'cut', shortcut: 'Ctrl+X', enabled: some, action: () => shell.actions.setClipboard('cut', chosen()) },
+      copy: { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', enabled: some, action: () => shell.actions.setClipboard('copy', chosen()) },
+      paste: { label: 'Paste', icon: 'paste', shortcut: 'Ctrl+V', enabled: () => !!shell.clipboard, action: () => inFolder(() => cmd.paste()) },
+      remove: { label: 'Delete', tip: 'Delete (to the Recycle Bin)', icon: 'recycle', shortcut: 'Delete', enabled: some, action: recycle },
+      rename: { label: 'Rename', icon: 'rename', shortcut: 'F2', enabled: () => count() === 1 && some(), action: renameChosen },
+      properties: { label: 'Properties', icon: 'properties', shortcut: 'Alt+Enter', action: properties },
+      refresh: { label: 'Refresh', icon: 'refresh', shortcut: 'F5', action: () => void view.refresh() },
+    } satisfies Record<string, Act>;
+    const item = ({ tip: _tip, ...a }: Act): BarItem => a;
+    const tool = ({ tip, ...a }: Act, id?: string): ToolButton => ({ ...a, label: tip ?? a.label, ...(id ? { id } : {}) });
     const bar = classicBar({
       menus: [
         { label: 'File', items: [
           { label: 'Open', shortcut: 'Enter', enabled: () => count() > 0, action: openChosen },
           { separator: true },
-          { label: 'New folder', icon: 'new-folder', action: () => inFolder(() => cmd.create('folder')) },
+          item(act.newFolder),
           { label: 'New', submenu: [
             { label: 'Text document', action: () => inFolder(() => cmd.create('text')) },
             { label: 'Spreadsheet', action: () => inFolder(() => cmd.create('sheet')) },
@@ -117,17 +134,17 @@ export const explorerApp: AppDef = {
           { label: 'Download', enabled: some, action: download },
           { separator: true },
           { label: 'Open Terminal here', shown: () => shell.hasApp('terminal'), action: () => void shell.openApp('terminal', path) },
-          { label: 'Properties', icon: 'properties', shortcut: 'Alt+Enter', action: properties },
+          item(act.properties),
           { separator: true },
           { label: 'Close', icon: 'close', shortcut: 'Alt+Q', action: () => app.close() },
         ] },
         { label: 'Edit', items: [
-          { label: 'Cut', icon: 'cut', shortcut: 'Ctrl+X', enabled: some, action: () => shell.actions.setClipboard('cut', chosen()) },
-          { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', enabled: some, action: () => shell.actions.setClipboard('copy', chosen()) },
-          { label: 'Paste', icon: 'paste', shortcut: 'Ctrl+V', enabled: () => !!shell.clipboard, action: () => inFolder(() => cmd.paste()) },
+          item(act.cut),
+          item(act.copy),
+          item(act.paste),
           { separator: true },
-          { label: 'Delete', icon: 'recycle', shortcut: 'Delete', enabled: some, action: recycle },
-          { label: 'Rename', icon: 'rename', shortcut: 'F2', enabled: () => count() === 1 && some(), action: renameChosen },
+          item(act.remove),
+          item(act.rename),
           { separator: true },
           { label: 'Select all', icon: 'select-all', shortcut: 'Ctrl+A', action: selectAll },
           { separator: true },
@@ -142,12 +159,12 @@ export const explorerApp: AppDef = {
             if (search.value.trim()) void runSearch();
           } },
           { separator: true },
-          { label: 'Refresh', icon: 'refresh', shortcut: 'F5', action: () => void view.refresh() },
+          item(act.refresh),
         ] },
         { label: 'Go', items: [
-          { label: 'Back', icon: 'back', shortcut: 'Alt+Left', enabled: () => back.length > 0, action: goBack },
-          { label: 'Forward', icon: 'forward', shortcut: 'Alt+Right', enabled: () => forward.length > 0, action: goForward },
-          { label: 'Up one folder', icon: 'up-folder', shortcut: 'Alt+Up', enabled: () => !atTop(), action: up },
+          item(act.back),
+          item(act.forward),
+          item(act.up),
           { separator: true },
           { label: 'Type a path...', shortcut: 'Ctrl+L', action: editPath },
           { label: 'This desktop', action: () => go('/') },
@@ -156,21 +173,15 @@ export const explorerApp: AppDef = {
         helpMenu(shell),
       ],
       tools: [
-        { label: 'Back', icon: 'back', shortcut: 'Alt+Left', enabled: () => back.length > 0, action: goBack },
-        { label: 'Forward', icon: 'forward', shortcut: 'Alt+Right', enabled: () => forward.length > 0, action: goForward },
-        { id: 'up', label: 'Up one folder', icon: 'up-folder', shortcut: 'Alt+Up', enabled: () => !atTop(), action: up },
+        tool(act.back), tool(act.forward), tool(act.up, 'up'),
         '|',
-        { label: 'New folder', icon: 'new-folder', action: () => inFolder(() => cmd.create('folder')) },
+        tool(act.newFolder),
         '|',
-        { label: 'Cut', icon: 'cut', shortcut: 'Ctrl+X', enabled: some, action: () => shell.actions.setClipboard('cut', chosen()) },
-        { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', enabled: some, action: () => shell.actions.setClipboard('copy', chosen()) },
-        { label: 'Paste', icon: 'paste', shortcut: 'Ctrl+V', enabled: () => !!shell.clipboard, action: () => inFolder(() => cmd.paste()) },
+        tool(act.cut), tool(act.copy), tool(act.paste),
         '|',
-        { label: 'Rename', icon: 'rename', shortcut: 'F2', enabled: () => count() === 1 && some(), action: renameChosen },
-        { label: 'Delete (to the Recycle Bin)', icon: 'recycle', shortcut: 'Delete', enabled: some, action: recycle },
-        { label: 'Properties', icon: 'properties', shortcut: 'Alt+Enter', action: properties },
+        tool(act.rename), tool(act.remove), tool(act.properties),
         '|',
-        { label: 'Refresh', icon: 'refresh', shortcut: 'F5', action: () => void view.refresh() },
+        tool(act.refresh),
       ],
     }, { layer: shell.menus, signal: app.signal, scope: app.root, doc: () => body.querySelector<HTMLElement>('[tabindex="0"]') ?? body, label: 'File Explorer menu bar' });
     app.root.append(bar.el, addressRow, body, results, statusEl);

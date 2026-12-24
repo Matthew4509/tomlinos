@@ -1,0 +1,66 @@
+// Every shortcut a menu shows is a key the app really handles (T-files-2, T-small-apps-4). The menu bar shows shortcut
+// text only (its key binding is off on purpose, so keys can follow focus: Delete in a text box edits the text), so each
+// app handles its keys itself. This lists, for each app, every shortcut its menus show and the code that handles it:
+// a shortcut shown with no handler here fails, as does a handler that is no longer there.
+// Run: node --test test/p3-shortcuts.test.ts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const read = (path: string) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+const shown = (src: string) => [...new Set([...src.matchAll(/shortcut: '([^']+)'/g)].map(m => m[1]))].sort();
+
+/** Where each key is handled: a file and a piece of its code. "browser": the text box's own copy or paste. */
+type Handled = { file: string; code: string } | 'browser';
+
+const APPS: Record<string, { menus: string; keys: Record<string, Handled> }> = {
+  explorer: {
+    menus: 'src/apps/explorer.ts',
+    keys: {
+      'Enter': { file: 'src/shell/foldview.ts', code: "key === 'Enter' && !event.altKey" },
+      'Alt+Enter': { file: 'src/shell/foldview.ts', code: "key === 'Enter' && event.altKey" },
+      'Alt+Q': { file: 'src/shell/windows.ts', code: "event.altKey && (event.key === 'F4' || event.key.toLowerCase() === 'q')" },
+      'Ctrl+X': { file: 'src/shell/foldview.ts', code: "ctrl && key.toLowerCase() === 'x'" },
+      'Ctrl+C': { file: 'src/shell/foldview.ts', code: "ctrl && key.toLowerCase() === 'c'" },
+      'Ctrl+V': { file: 'src/shell/foldview.ts', code: "ctrl && key.toLowerCase() === 'v'" },
+      'Ctrl+A': { file: 'src/shell/foldview.ts', code: "ctrl && key.toLowerCase() === 'a'" },
+      'Delete': { file: 'src/shell/foldview.ts', code: "key === 'Delete'" },
+      'F2': { file: 'src/shell/foldview.ts', code: "key === 'F2'" },
+      'F5': { file: 'src/shell/foldview.ts', code: "key === 'F5'" },
+      'Ctrl+F': { file: 'src/apps/explorer.ts', code: "(event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f'" },
+      'Ctrl+L': { file: 'src/apps/explorer.ts', code: "event.ctrlKey && event.key.toLowerCase() === 'l'" },
+      'Alt+Left': { file: 'src/apps/explorer.ts', code: "if (event.key === 'ArrowLeft') goBack();" },
+      'Alt+Right': { file: 'src/apps/explorer.ts', code: "else if (event.key === 'ArrowRight') goForward();" },
+      'Alt+Up': { file: 'src/apps/explorer.ts', code: "else if (event.key === 'ArrowUp') up();" },
+    },
+  },
+  terminal: {
+    menus: 'src/apps/terminal.ts',
+    keys: {
+      // Ctrl+C with text chosen copies it (the browser); with none it stops the running command.
+      'Ctrl+C': { file: 'src/apps/terminal.ts', code: "event.ctrlKey && event.key.toLowerCase() === 'c' && input.selectionStart === input.selectionEnd" },
+      'Ctrl+V': 'browser',
+      'Ctrl+L': { file: 'src/apps/terminal.ts', code: "event.ctrlKey && event.key.toLowerCase() === 'l'" },
+    },
+  },
+};
+
+for (const [app, { menus, keys }] of Object.entries(APPS)) {
+  test(`${app}: each shortcut its menus show is handled`, () => {
+    assert.deepEqual(shown(read(menus)), Object.keys(keys).sort(), 'shown shortcuts and the list here differ: add the handler here');
+    for (const [shortcut, where] of Object.entries(keys)) {
+      if (where === 'browser') continue;
+      assert.ok(read(where.file).includes(where.code), `${shortcut}: ${where.file} no longer has \`${where.code}\``);
+    }
+  });
+}
+
+test('T-files-1: Explorer writes each command its menus and toolbar share once, the toolbar wording as its tip', () => {
+  const whole = read('src/apps/explorer.ts');
+  // The commands, the menus and the toolbar (the search results' own right-click menu is another list).
+  const src = whole.slice(whole.indexOf('const act = {'), whole.indexOf("label: 'File Explorer menu bar'"));
+  for (const label of ['Back', 'Forward', 'Up one folder', 'New folder', 'Cut', 'Copy', 'Paste', 'Delete', 'Rename', 'Properties', 'Refresh']) {
+    assert.equal(src.split(`label: '${label}'`).length - 1, 1, label);
+  }
+  assert.match(src, /label: 'Delete', tip: 'Delete \(to the Recycle Bin\)'/);
+});
