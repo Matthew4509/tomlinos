@@ -26,14 +26,6 @@ const AUTH_COMMON = [
     'trustno1', 'superman', 'whatever', 'starwars', 'computer', 'michelle', 'jennifer', 'dragon12', 'monkey12', 'tomlinos123',
 ];
 
-final class AuthError extends RuntimeException
-{
-    public function __construct(public readonly int $status, string $message, public readonly array $extra = [])
-    {
-        parent::__construct($message);
-    }
-}
-
 /** An accounts file that is there but could not be read for a moment. Never a sign that it is empty: answer "try again". */
 final class AuthFileUnreadable extends JsonFileUnreadable
 {
