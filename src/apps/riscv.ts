@@ -778,6 +778,9 @@ class Studio {
   private showAsk(): void {
     const m = this.machine;
     const ask = m.state === 'waiting' ? m.input : null;
+    // A hidden box loses the focus to the page, where F5 would reload it: the screen takes it, so the Studio's keys
+    // (F5 to go on, F6, Esc) still work after a pause or a stop while it was asking.
+    if (!ask && !this.askRow.hidden && this.askRow.contains(document.activeElement)) this.screenBox.focus();
     this.askRow.hidden = !ask;
     if (ask === this.asked) return;
     this.asked = ask;
