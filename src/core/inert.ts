@@ -1,9 +1,10 @@
 // Reading HTML or XML that came from outside (an email's body, text pasted into Write, an EPUB book's pages) into a
 // document that is never shown: such a document runs no scripts and loads nothing, and the caller copies out only what
-// it allows. The page's security policy requires Trusted Types (security-headers.json), so this is the one place a
-// string becomes HTML,
-// through a policy that only this file can use; anything else that tries to put a string into the page as HTML or
-// script is stopped by the browser.
+// it allows. The page's security policy requires Trusted Types (security-headers.json), so this file's policy is the
+// one place a string becomes HTML: anything else that puts a plain string into the page as HTML or script is stopped by
+// the browser. parseInert never lets the markup out of its detached document. inertMarkup does hand back markup the
+// browser would take anywhere, the live page included, so it has one caller (Write's editor, for pasted HTML; a test
+// keeps it to that one), and the page's script-src 'self' (no inline scripts, no on... handlers) is the second wall.
 
 interface Policy { createHTML(input: string): unknown }
 type TrustedTypesFactory = { createPolicy(name: string, rules: { createHTML(input: string): string }): Policy };

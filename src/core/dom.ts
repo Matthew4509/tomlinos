@@ -81,10 +81,6 @@ export function on(target: EventTarget, type: string, handler: (event: any) => v
   target.addEventListener(type, handler, { ...options, signal });
 }
 
-export function clear(el: Element): void {
-  el.replaceChildren();
-}
-
 /** Whether a pointer event is the kind that can drag (a mouse or pen); touch scrolls and long-presses instead. */
 export function isPrecisePointer(event: PointerEvent): boolean {
   return event.pointerType === 'mouse' || event.pointerType === 'pen';
