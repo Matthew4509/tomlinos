@@ -12,7 +12,7 @@ import { css, h, on } from '../core/dom.ts';
 import { FsError } from '../fs/errors.ts';
 import { baseName, uniqueName } from '../fs/names.ts';
 import { COUNTRIES, regionOf, schoolNote, schoolYears } from '../core/holidays.ts';
-import { CALENDAR_PATH, REMIND_CHOICES, addDays, addMonths, calendarName, dateKey, dayOfArg, eventsShownOn, importEvents, icsWhole, importSummary, isDate, isTime, monthCells, occursOn, parseIcs, repeatLabel, timeLabel, weekdayNames, writeIcs, type CalEvent, type ImportReport, type Repeat } from '../core/ical.ts';
+import { CALENDAR_PATH, REMIND_CHOICES, addDays, addMonths, calendarName, dateKey, dayOfArg, eventsShownByDay, eventsShownOn, importEvents, icsWhole, importSummary, isDate, isTime, monthCells, occursOn, parseIcs, repeatLabel, timeLabel, weekdayNames, writeIcs, type CalEvent, type ImportReport, type Repeat } from '../core/ical.ts';
 import { ServiceApi } from '../net/service.ts';
 import { writeChosen } from '../shell/docwindow.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
@@ -256,11 +256,11 @@ export const calendarApp: AppDef = {
       const rows: Node[] = [h('div', { class: 'cal-row', role: 'row' }, ...weekdayNames('short').map(n => h('span', { class: 'cal-dow', role: 'columnheader' }, n)))];
       const days = monthCells(year, month);
       const today = (markedToday = todayKey());
-      const shown = within(allShown(), dateKey(days[0]), dateKey(days[days.length - 1]));
+      const byDay = eventsShownByDay(within(allShown(), dateKey(days[0]), dateKey(days[days.length - 1])), days.map(dateKey));
       for (let w = 0; w < 6; w++) {
         rows.push(h('div', { class: 'cal-row', role: 'row' }, ...days.slice(w * 7, w * 7 + 7).map(d => {
           const key = dateKey(d);
-          const list = eventsShownOn(shown, key);
+          const list = byDay.get(key) ?? [];
           return h('div', {
             role: 'gridcell', tabindex: key === chosen ? 0 : -1,
             class: `cal-cell${d.getMonth() !== month ? ' other' : ''}${key === today ? ' today' : ''}${key === chosen ? ' chosen' : ''}${list.length ? ' busy' : ''}`,

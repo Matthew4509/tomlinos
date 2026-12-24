@@ -1153,7 +1153,43 @@ const zoneHere = () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? '';
  *  gives only what starts that day: reminders and the Panel count from the start.) */
 export function eventsShownOn(events: CalEvent[], day: string): CalEvent[] {
   const here = zoneHere();
-  return events.map(e => shownOn(e, day, here)).filter((e): e is CalEvent => e !== null).sort((a, b) => (a.start || '').localeCompare(b.start || '') || a.title.localeCompare(b.title));
+  return events.map(e => shownOn(e, day, here)).filter((e): e is CalEvent => e !== null).sort(byStart);
+}
+
+const byStart = (a: CalEvent, b: CalEvent) => (a.start || '').localeCompare(b.start || '') || a.title.localeCompare(b.title);
+
+/**
+ * `eventsShownOn` for each of a run of days (the month grid's 42), worked out in one pass: an event that does not
+ * repeat is tried only on the days from its first to its last, so a long calendar is not walked once per day.
+ */
+export function eventsShownByDay(events: CalEvent[], days: string[]): Map<string, CalEvent[]> {
+  const here = zoneHere();
+  const out = new Map<string, CalEvent[]>(days.map(d => [d, []]));
+  const sorted = [...days].sort();
+  for (const e of events) {
+    const repeats = e.repeat !== 'none' || !!e.keep?.rule.length || !!e.keep?.extra?.length;
+    const from = repeats ? 0 : lowerBound(sorted, e.date);
+    for (let i = from; i < sorted.length; i++) {
+      const day = sorted[i];
+      if (!repeats && day > (e.endDate ?? e.date)) break;
+      const shown = shownOn(e, day, here);
+      if (shown) out.get(day)!.push(shown);
+    }
+  }
+  for (const list of out.values()) list.sort(byStart);
+  return out;
+}
+
+/** The first place in a sorted list at or after a day. */
+function lowerBound(sorted: string[], day: string): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (sorted[m] < day) lo = m + 1;
+    else hi = m;
+  }
+  return lo;
 }
 
 /** When the reminder for this event's showing on `day` is due, in ms since 1970 (local time); null if none. Counted back
