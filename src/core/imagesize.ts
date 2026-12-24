@@ -1,7 +1,7 @@
 // A picture's width and height, read from its first bytes, before anything decodes it. A small file can declare
 // an enormous picture (a 2 KB PNG of 60,000 x 60,000 pixels needs 14 GB to decode) and crash the tab; the apps that
 // show or edit pictures check this first and refuse with a reason.
-// Knows PNG, GIF, JPEG, WebP, BMP and ICO; anything else answers null (the browser's own limits then apply).
+// Knows PNG, GIF, JPEG, WebP, BMP, ICO and AVIF; anything else answers null (the browser's own limits then apply).
 
 export interface ImageSize {
   width: number;
@@ -18,6 +18,8 @@ const u32be = (b: Uint8Array, i: number) => ((b[i] << 24) >>> 0) + ((b[i + 1] <<
 const i32le = (b: Uint8Array, i: number) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24);
 
 export function imageSize(b: Uint8Array): ImageSize | null {
+  // AVIF first: its leading box size (00 00 01 00 for a 256-byte ftyp) could pass for an icon's header.
+  if (b.length >= 12 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) return avifSize(b);
   if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) {
     return { width: u32be(b, 16), height: u32be(b, 20) };
   }
@@ -113,6 +115,65 @@ function icoSize(b: Uint8Array): ImageSize | null {
       size = { width: Math.abs(i32le(b, at + 4)), height: Math.abs(i32le(b, at + 8)) / 2 };
     }
     if (!best || size.width * size.height > best.width * best.height) best = size;
+  }
+  return best;
+}
+
+interface Box {
+  type: string;
+  /** Where the box's contents start and end (the end never past the file's). */
+  start: number;
+  end: number;
+}
+
+/**
+ * The boxes of an ISO file (AVIF, HEIF, MP4) between from and to. Each box is its size (32 bits, or 1 and then 64
+ * bits, or 0 for "to the end"), its four-letter type, then its contents. A size smaller than its own header ends the
+ * walk, and every step moves forward, so a damaged file cannot make it loop or read past the end.
+ */
+function boxes(b: Uint8Array, from: number, to: number): Box[] {
+  const out: Box[] = [];
+  let i = from;
+  while (i + 8 <= to && out.length < 1000) {
+    let size = u32be(b, i);
+    let head = 8;
+    if (size === 1) {
+      if (i + 16 > to) break;
+      size = u32be(b, i + 8) * 2 ** 32 + u32be(b, i + 12);
+      head = 16;
+    } else if (size === 0) size = to - i;
+    if (size < head) break;
+    const end = Math.min(to, i + size);
+    out.push({ type: String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]), start: i + head, end });
+    i = end;
+  }
+  return out;
+}
+
+/**
+ * An AVIF's size, from the "ispe" (image spatial extent) properties in meta / iprp / ipco. A file may list several
+ * (a thumbnail, the alpha plane, the tiles of a grid and the grid itself); the biggest counts, as the browser may
+ * decode any of them. Null when the file is not an AVIF or lists no size.
+ */
+function avifSize(b: Uint8Array): ImageSize | null {
+  const top = boxes(b, 0, b.length);
+  const ftyp = top[0];
+  if (!ftyp || ftyp.type !== 'ftyp') return null;
+  const brands: string[] = [];
+  for (let i = ftyp.start; i + 4 <= ftyp.end; i += 4) if (i !== ftyp.start + 4) brands.push(String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]));
+  if (!brands.includes('avif') && !brands.includes('avis')) return null;
+  let best: ImageSize | null = null;
+  for (const meta of top.filter(x => x.type === 'meta')) {
+    // meta is a "full box": a version and flags come before its own boxes.
+    for (const iprp of boxes(b, meta.start + 4, meta.end).filter(x => x.type === 'iprp')) {
+      for (const ipco of boxes(b, iprp.start, iprp.end).filter(x => x.type === 'ipco')) {
+        for (const ispe of boxes(b, ipco.start, ipco.end).filter(x => x.type === 'ispe')) {
+          if (ispe.start + 12 > ispe.end) continue;
+          const size = { width: u32be(b, ispe.start + 4), height: u32be(b, ispe.start + 8) };
+          if (!best || size.width * size.height > best.width * best.height) best = size;
+        }
+      }
+    }
   }
   return best;
 }
