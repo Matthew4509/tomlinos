@@ -44,7 +44,7 @@ if ($method === 'GET' && $op === 'list') {
 if ($method !== 'POST' || !in_array($op, ['download', 'delete'], true)) {
     api_fail(404, 'Unknown request.');
 }
-$body = api_body();
+$body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
 require_admin($user);
 // Putting code on this server or taking an app away from everyone reaches beyond the owner's own account: the owner's
 // own password (and code) first, as adding a person does, so someone at the owner's unlocked, unattended desktop cannot.

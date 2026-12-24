@@ -23,7 +23,7 @@ if ($op !== 'fetch') {
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
     api_fail(405, 'Send the link with POST.');
 }
-$body = api_body();
+$body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
 $url = body_str($body, 'url');
 if ($url === '') {
     api_fail(400, 'Paste the calendar\'s link first.');

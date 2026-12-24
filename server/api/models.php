@@ -152,7 +152,7 @@ switch ("$method $op") {
 
     case 'POST piece': {
         require_admin($user);
-        $body = api_body();
+        $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
         $id = $idFrom($body);
         if (!is_dir($root . '/models') && !mkdir($root . '/models', 0700, true) && !is_dir($root . '/models')) {
             api_fail(500, 'The server could not make its working folder for model saves.');
@@ -212,7 +212,7 @@ switch ("$method $op") {
 
     case 'POST remove': {
         require_admin($user);
-        $body = api_body();
+        $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
         $id = body_str($body, 'id');
         $name = MODEL_RETIRED[$id] ?? MODEL_CATALOG[$idFrom($body)]['name'];
         // Taking a model away from everyone on this TOMLIN OS: the owner's own password (and code) first.

@@ -214,7 +214,7 @@ try {
         }
 
         case 'setup': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             $name = strtolower(trim(body_str($body, 'name')));
             $display = trim(body_str($body, 'display'));
             $password = body_str($body, 'password');
@@ -256,7 +256,7 @@ try {
         }
 
         case 'login': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             $name = strtolower(trim(body_str($body, 'name')));
             $password = body_str($body, 'password');
             // A try from an emailed unlock link skips the hold and the picture (the link proves the account's email).
@@ -346,7 +346,7 @@ try {
         }
 
         case 'code': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             $current = current_session($dataDir);
             if ($current === null || $current[1]['stage'] !== '2fa') {
                 api_fail(401, 'The sign-in ran out before the code arrived. Sign in again.', ['auth' => 'signin']);
@@ -440,7 +440,7 @@ try {
         }
 
         case 'unlock': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             $current = current_session($dataDir, true);
             if ($current === null || $current[1]['stage'] !== 'full') {
                 api_fail(401, 'You are signed out. Sign in again to carry on.', ['auth' => 'signin']);
@@ -503,7 +503,7 @@ try {
         }
 
         case 'password': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [$token, , $user] = require_full($dataDir);
             refuse_while_stale($user);
             // Each change below checks the code without using it up, and uses it up only in the write that makes the
@@ -530,7 +530,7 @@ try {
         }
 
         case 'pin': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [, , $user] = require_full($dataDir);
             $proof = confirm_identity($dataDir, $user, $body, false);
             $pin = $body['pin'] ?? null;
@@ -548,7 +548,7 @@ try {
         }
 
         case 'totp-begin': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [, , $user] = require_full($dataDir);
             if (!empty($user['totp']['enabled'])) {
                 api_fail(409, 'Two-step sign-in is already on. Turn it off first to move it to another authenticator.');
@@ -564,7 +564,7 @@ try {
         }
 
         case 'totp-enable': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [$token, , $user] = require_full($dataDir);
             if (empty($user['totp']['secret']) || !empty($user['totp']['enabled'])) {
                 api_fail(409, 'Start again from "Turn on two-step sign-in"; the setup was not waiting for a code.');
@@ -589,7 +589,7 @@ try {
         }
 
         case 'totp-disable': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [, , $user] = require_full($dataDir);
             if (empty($user['totp']['enabled'])) {
                 api_fail(409, 'Two-step sign-in is already off.');
@@ -606,7 +606,7 @@ try {
         }
 
         case 'recovery-new': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [, , $user] = require_full($dataDir);
             if (empty($user['totp']['enabled'])) {
                 api_fail(409, 'Recovery codes come with two-step sign-in. Turn that on first.');
@@ -624,7 +624,7 @@ try {
 
         case 'recovery-key': {
             // A new recovery key (the old one stops working). With encryption on, the browser also re-wraps the file key with it.
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [, , $user] = require_full($dataDir);
             refuse_while_stale($user);
             $proof = confirm_identity($dataDir, $user, $body, false);
@@ -647,7 +647,9 @@ try {
         case 'vault': {
             // Encryption on or off. Either way starts a move ("migrating-..."): the browser rewrites every record, then says
             // it has finished. Starting a move asks for the password (and code); finishing one does not.
-            $body = api_body();
+            // Turning encryption off carries a line for each file that only looks sealed (a key and a SHA-256, about 105
+            // bytes): 6 MB holds the default 50,000 files, under PHP's usual 8 MB limit on a request.
+            $body = api_body_limited(6 * 1048576, 'That is more files to check than one request can carry. Nothing was changed.');
             [, , $user] = require_full($dataDir);
             $from = (string) ($user['vault']['state'] ?? 'off');
             $to = body_str($body, 'state');
@@ -719,7 +721,7 @@ try {
         case 'vault-rewrap': {
             // After the owner (or the server tool) set a new password, the old wrap no longer opens: the person proves the
             // recovery key and sends the file key wrapped with the password they now have.
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [, , $user] = require_full($dataDir);
             if (!auth_vault_for_owner($user)) {
                 api_fail(409, 'Your files are not encrypted, so there is nothing to re-open.');
@@ -752,7 +754,7 @@ try {
         case 'vault-abandon': {
             // No password and no recovery key: the encrypted files cannot be opened. They are MOVED aside (never deleted), and
             // the person starts again with empty files and encryption off.
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [, , $user] = require_full($dataDir);
             if (!auth_vault_for_owner($user)) {
                 api_fail(409, 'Your files are not encrypted.');
@@ -802,7 +804,7 @@ try {
         case 'recover-start': {
             // "Forgot your password?": user name + recovery key (+ two-step code when on). Braked like signing in, and the
             // same answer whichever part was wrong.
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             $name = strtolower(trim(body_str($body, 'name')));
             $wait = auth_throttle_take($dataDir, $ip, $name);
             if ($wait > 0) {
@@ -843,7 +845,7 @@ try {
         }
 
         case 'recover-finish': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             $token = (string) ($_COOKIE[cookie_name()] ?? '');
             $session = $token === '' ? null : auth_session_load($dataDir, $token);
             if ($session === null || $session['stage'] !== 'reset') {
@@ -901,7 +903,7 @@ try {
         }
 
         case 'revoke': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [$token, , $user] = require_full($dataDir);
             $mine = hash('sha256', $token);
             $which = body_str($body, 'id');
@@ -942,7 +944,7 @@ try {
             // "Email me an unlock link": sent only when this name is held from this address, the account has an unlock
             // email, and none was sent since its last sign-in (so a thousand guessers cannot flood the inbox). The
             // answer is the same whatever happened, so it tells nobody whether the name or the email exists.
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             $name = strtolower(trim(body_str($body, 'name')));
             $same = ['ok' => true, 'message' => 'If this account has an unlock email and is held, a link is on its way. One is sent until the next sign-in; it works for an hour and gives 3 tries.'];
             $user = auth_name_problem($name) === null ? auth_find_user(auth_users($dataDir), $name) : null;
@@ -965,7 +967,7 @@ try {
         }
 
         case 'unlock-link': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             $token = body_str($body, 'token');
             if (preg_match('/^[A-Za-z0-9_-]{43}$/D', $token)) {
                 $hash = hash('sha256', $token);
@@ -980,7 +982,7 @@ try {
         }
 
         case 'unlock-email': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [, , $user] = require_full($dataDir);
             $proof = confirm_identity($dataDir, $user, $body, false);
             $email = trim(body_str($body, 'email'));
@@ -1004,7 +1006,7 @@ try {
         }
 
         case 'site-front': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [, , $user] = require_full($dataDir);
             if (empty($user['admin'])) {
                 api_fail(403, 'Only the owner of this desktop can choose what the site shows before sign-in.');
@@ -1026,7 +1028,7 @@ try {
 
         case 'user-create': {
             // {name, display, next}: the new person's first password is 'next'; 'password' (and 'code') are the owner's.
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [, , $me] = require_full($dataDir);
             require_admin($me);
             $name = strtolower(trim(body_str($body, 'name')));
@@ -1070,7 +1072,7 @@ try {
             // {id, password, code}: takes a person off this desktop, which frees their place under max_users and their
             // user name. Their files and sign-in history are left on the server as they are (data/users/<id>); nothing
             // of theirs is deleted here. The owner's own password (and code) first, as for the other changes below.
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [, , $me] = require_full($dataDir);
             require_admin($me);
             $id = body_str($body, 'id');
@@ -1106,7 +1108,7 @@ try {
         case 'user-password':
         case 'user-disable':
         case 'user-2fa-off': {
-            $body = api_body();
+            $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
             [, , $me] = require_full($dataDir);
             require_admin($me);
             $id = body_str($body, 'id');

@@ -47,7 +47,7 @@ switch ("$method $op") {
     }
 
     case 'POST save': {
-        $body = api_body();
+        $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
         $wait = rate_take($root, $uid, 'ai-save', 10, 3600);
         if ($wait > 0) {
             api_fail(429, 'That is 10 changes in an hour. Wait a while, then try again.', ['wait' => $wait]);

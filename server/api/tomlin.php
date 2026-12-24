@@ -91,7 +91,7 @@ function tomlin_locked(string $root, callable $fn): mixed
     }
 }
 
-/** The JSON object a POST carried, read up to $limit bytes (a request's box is larger than api_body() allows). */
+/** The JSON object a POST carried, read up to $limit bytes (a request's box is larger than API_SMALL_BODY). */
 function tomlin_body(int $limit): array
 {
     $raw = read_request_body($limit + 1);

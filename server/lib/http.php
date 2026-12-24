@@ -225,17 +225,13 @@ function api_body_limited(int $limit, string $tooBig): array
     return $body;
 }
 
-/** The JSON object a POST carried, or a refusal. */
-function api_body(): array
-{
-    $raw = (string) file_get_contents('php://input', false, null, 0, 65536);
-    $body = json_decode($raw, true);
-    if (!is_array($body)) {
-        api_fail(400, 'The desktop sent a request the server could not read. Reload the page and try again.');
-    }
-
-    return $body;
-}
+/**
+ * The limit for a request of short fields (a name, a password, a code, an id, a link, a chat message of at most 16,384
+ * characters, an API key): far more than any of them carries, and what every such request was cut at before. A request
+ * that carries more says so with its own limit.
+ */
+const API_SMALL_BODY = 65536;
+const API_SMALL_TOO_BIG = 'That request is bigger than the server takes (64 KB). Nothing was changed.';
 
 function api_https(): bool
 {

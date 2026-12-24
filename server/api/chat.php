@@ -362,7 +362,7 @@ try {
     if ($method !== 'POST') {
         api_fail(405, 'Chat only reads with GET state, messages and settings.');
     }
-    $body = api_body();
+    $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
 
     if ($op === 'key') {
         $pub = body_str($body, 'pub');
