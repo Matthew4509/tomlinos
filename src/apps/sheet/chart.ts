@@ -5,7 +5,7 @@
 // Each line series gets its own marker shape and each pie slice its own label in the legend, so colour is never the only
 // thing that tells the series apart.
 import { fitText, textWidth, type Painter } from '../../core/paint.ts';
-import { addressOf, colName, MAX_COLS, MAX_ROWS, parseCellRef, quoteSheet, sheetNameOf, SyntaxProblem, tokenize } from './refs.ts';
+import { colName, MAX_COLS, MAX_ROWS, parseCellRef, quoteSheet, sheetNameOf, SyntaxProblem, tokenize } from './refs.ts';
 import { isDateCode } from './numfmt.ts';
 import { CellError, formatValue, type CellStyle, type Value } from './values.ts';
 import type { Range, Workbook } from './workbook.ts';
@@ -817,4 +817,3 @@ export function describeChart(chart: Chart, data: ChartData): string {
 
 /** Cell address text for a series' values, for showing in a dialog ("Sheet1!B2:B6"). */
 export const plainRef = (text: string): string => text.replace(/\$/g, '');
-void addressOf;

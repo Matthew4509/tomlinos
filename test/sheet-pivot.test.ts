@@ -3,7 +3,8 @@
 // report kept up to date, guarded, moved and saved. Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCellRef } from '../src/apps/sheet/refs.ts';
+import { MAX_COLS, MAX_ROWS, parseCellRef } from '../src/apps/sheet/refs.ts';
+import { cleanPivot } from '../src/apps/sheet/pivot.ts';
 import { Workbook } from '../src/apps/sheet/workbook.ts';
 
 const put = (wb: Workbook, cells: Record<string, string>, s = 0) => {
@@ -173,4 +174,13 @@ test('a PivotTable made in Excel opens as a live PivotTable: its data, fields, s
   // Refreshed here, the report comes out the same as Excel's.
   wb.refreshPivot(1, p);
   assert.deepEqual(shown(wb, 1, 'A1', 6, 2), [['Rep', 'Bob'], ['', ''], ['Row Labels', 'Total of Amount'], ['North', '50'], ['South', '200'], ['Grand Total', '250']]);
+});
+
+test('a saved pivot may sit anywhere the sheet has cells, and no further', () => {
+  const saved = (col: number, row: number, fields = [0]) => cleanPivot({ id: 1, name: 'PivotTable1', source: 'Sheet1!A1:B3', at: { col, row }, rows: fields, cols: [], values: [], filters: [] }, () => null);
+  assert.ok(saved(MAX_COLS - 1, MAX_ROWS - 1), 'the last cell');
+  assert.equal(saved(MAX_COLS, 0), null, 'past the last column');
+  assert.equal(saved(0, MAX_ROWS), null, 'past the last row');
+  assert.ok(saved(0, 0, [MAX_COLS - 1]), 'a field in the last column');
+  assert.equal(saved(0, 0, [MAX_COLS]), null, 'a field past any column a source can have');
 });

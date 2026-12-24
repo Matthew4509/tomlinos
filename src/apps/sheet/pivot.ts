@@ -3,6 +3,7 @@
 // writes it), and worked out again by Refresh, or whenever its fields change. Our own code, after Excel's compact layout.
 import { CellError, clean, type CellStyle, type Value } from './values.ts';
 import { partsOf } from './dates.ts';
+import { MAX_COLS, MAX_ROWS } from './refs.ts';
 
 export interface Range {
   c0: number;
@@ -88,7 +89,7 @@ export interface PivotData {
 const BLANK = '(blank)';
 
 /** An item's label: a date grouped, a number, text or "(blank)". */
-function itemOf(v: Value, group: DateGroup | undefined, shown: string): { key: string; sort: [number, number | string]; label: Value } {
+function itemOf(v: Value, group: DateGroup | undefined): { key: string; sort: [number, number | string]; label: Value } {
   if (v === null || v === '') return { key: '\u0000blank', sort: [3, 0], label: BLANK };
   if (v instanceof CellError) return { key: `e${v.code}`, sort: [4, v.code], label: v };
   if (typeof v === 'number' && group) {
@@ -103,7 +104,6 @@ function itemOf(v: Value, group: DateGroup | undefined, shown: string): { key: s
   }
   if (typeof v === 'number') return { key: `n${clean(v)}`, sort: [0, v], label: v };
   if (typeof v === 'boolean') return { key: `l${v}`, sort: [2, Number(v)], label: v };
-  void shown;
   return { key: `s${v.toLowerCase()}`, sort: [1, v.toLowerCase()], label: v };
 }
 
@@ -160,7 +160,7 @@ function tree(data: PivotData, rowIdx: number[], fields: number[], p: Pivot, dep
   const by = new Map<string, Node>();
   const hidden = new Set((p.hidden[f] ?? []).map(x => x.toLowerCase()));
   for (const i of rowIdx) {
-    const it = itemOf(data.rows[i][f], p.groups[f], '');
+    const it = itemOf(data.rows[i][f], p.groups[f]);
     if (hidden.has(itemText(it.label).toLowerCase())) continue;
     let node = by.get(it.key);
     if (!node) {
@@ -179,7 +179,7 @@ function tree(data: PivotData, rowIdx: number[], fields: number[], p: Pivot, dep
 export function fieldItems(data: PivotData, field: number, group?: DateGroup): string[] {
   const seen = new Map<string, { sort: [number, number | string]; text: string }>();
   for (const row of data.rows) {
-    const it = itemOf(row[field], group, '');
+    const it = itemOf(row[field], group);
     if (!seen.has(it.key)) seen.set(it.key, { sort: it.sort, text: itemText(it.label) });
     if (seen.size > MAX_ITEMS) break;
   }
@@ -207,7 +207,7 @@ export function buildReport(p: Pivot, data: PivotData): Report {
     out.push({ col: c0 + 1, row: r0, v: !f.keep ? '(All)' : f.keep.length === 1 ? f.keep[0] : '(Multiple items)' });
     if (f.keep) {
       const keep = new Set(f.keep.map(k => k.toLowerCase()));
-      keepRows = keepRows.filter(i => keep.has(itemText(itemOf(data.rows[i][f.field], p.groups[f.field], '').label).toLowerCase()));
+      keepRows = keepRows.filter(i => keep.has(itemText(itemOf(data.rows[i][f.field], p.groups[f.field]).label).toLowerCase()));
     }
     r0++;
   }
@@ -215,7 +215,7 @@ export function buildReport(p: Pivot, data: PivotData): Report {
   // Items left out of a row or column field leave the totals too, as in Excel.
   for (const f of [...p.rows, ...p.cols]) {
     const hide = new Set((p.hidden[f] ?? []).map(x => x.toLowerCase()));
-    if (hide.size) keepRows = keepRows.filter(i => !hide.has(itemText(itemOf(data.rows[i][f], p.groups[f], '').label).toLowerCase()));
+    if (hide.size) keepRows = keepRows.filter(i => !hide.has(itemText(itemOf(data.rows[i][f], p.groups[f]).label).toLowerCase()));
   }
   const values = p.values;
   const rowTree = tree(data, keepRows, p.rows, p);
@@ -330,10 +330,11 @@ export function buildReport(p: Pivot, data: PivotData): Report {
 export function cleanPivot(raw: unknown, range: (raw: unknown) => Range | null): Pivot | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
-  const ints = (x: unknown): number[] | null => (Array.isArray(x) && x.length <= 64 && x.every(n => Number.isInteger(n) && n >= 0 && n < 16384) ? (x as number[]) : null);
+  // A field is a column of the source, and a place is a cell: both within what a sheet holds.
+  const ints = (x: unknown): number[] | null => (Array.isArray(x) && x.length <= 64 && x.every(n => Number.isInteger(n) && n >= 0 && n < MAX_COLS) ? (x as number[]) : null);
   const at = r.at as Record<string, unknown> | undefined;
   if (!Number.isInteger(r.id) || typeof r.name !== 'string' || r.name.length > 255 || typeof r.source !== 'string' || r.source.length > 4000) return null;
-  if (!at || !Number.isInteger(at.col) || !Number.isInteger(at.row) || (at.col as number) < 0 || (at.row as number) < 0 || (at.col as number) >= 256 || (at.row as number) >= 5000) return null;
+  if (!at || !Number.isInteger(at.col) || !Number.isInteger(at.row) || (at.col as number) < 0 || (at.row as number) < 0 || (at.col as number) >= MAX_COLS || (at.row as number) >= MAX_ROWS) return null;
   const rows = ints(r.rows);
   const cols = ints(r.cols);
   if (!rows || !cols || !Array.isArray(r.values) || !Array.isArray(r.filters)) return null;
