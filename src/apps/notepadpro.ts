@@ -545,20 +545,21 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   }
 
   // ---- Tabs ----
-  function makeTab(d: Doc): HTMLElement {
-    const close = h('button', { type: 'button', class: 'npp-tab-x', title: 'Close (Alt+W)', tabindex: '-1', 'aria-label': `Close ${d.name}` }, '×');
-    const label = h('span', { class: 'npp-tab-name' }, d.name);
-    const tab = h('div', { class: 'npp-tab', role: 'tab', tabindex: '-1', title: d.path ?? d.name }, label, close);
+  /** A tab for a file named `name`; `doc` is the tab's document, read when the tab is clicked. */
+  function makeTab(name: string, path: string | null, doc: () => Doc): HTMLElement {
+    const close = h('button', { type: 'button', class: 'npp-tab-x', title: 'Close (Alt+W)', tabindex: '-1', 'aria-label': `Close ${name}` }, '×');
+    const label = h('span', { class: 'npp-tab-name' }, name);
+    const tab = h('div', { class: 'npp-tab', role: 'tab', tabindex: '-1', title: path ?? name }, label, close);
     on(tab, 'mousedown', (e: MouseEvent) => {
       if (e.button === 1) {
         e.preventDefault();
-        void closeTab(d);
+        void closeTab(doc());
       }
     }, app.signal);
     on(tab, 'click', (e: MouseEvent) => {
-      if (e.target !== close) activate(d);
+      if (e.target !== close) activate(doc());
     }, app.signal);
-    on(close, 'click', () => void closeTab(d), app.signal);
+    on(close, 'click', () => void closeTab(doc()), app.signal);
     return tab;
   }
 
@@ -615,43 +616,44 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     const life = new AbortController();
     if (app.signal.aborted) life.abort();
     else app.signal.addEventListener('abort', () => life.abort(), { once: true });
+    // The tab, the recovery copy and the saves are made with the document: their callbacks read it only when they run,
+    // which is never before addDoc returns.
     const d: Doc = {
-      id: nextId++, path, name, state, saved: state.doc, eol, savedEol: eol, bom, encoding, mixed, savedMixed: !!mixed, odd, file: null as unknown as DocWindow, lang, tab: null as unknown as HTMLElement,
-      recovery: null as unknown as Recovery, life, folderHint: null,
+      id: nextId++, path, name, state, saved: state.doc, eol, savedEol: eol, bom, encoding, mixed, savedMixed: !!mixed, odd, lang, life, folderHint: null,
+      tab: makeTab(name, path, () => d),
+      // A copy of the tab's unsaved text every two minutes (and when the page goes to the background), offered back by
+      // the next Light Code window if the page stops before it is saved: the bytes a save would write, so it opens again
+      // with its encoding and line endings. A text too big for Light Code to open again is not kept.
+      recovery: createRecovery(shell, life.signal, {
+        ...CODE_COPIES,
+        unsaved: () => docs.includes(d) && isDirty(d),
+        // A text is never changed in place (a change makes a new one), so the text itself tells a change.
+        token: () => (d === active ? view.state.doc : d.state.doc),
+        snapshot: () => snapshot(d).bytes,
+        note: () => ({ label: d.name, path: d.path }),
+        canKeep: () => savedSize(d === active ? view.state.doc : d.state.doc, d) <= MAX_TEXT_BYTES,
+      }),
+      file: createDocWindow(shell, {
+        // Taken when a save starts, from this tab: typing (or switching tabs) while it is on its way does not count as saved.
+        snapshot: () => snapshot(d),
+        saved: (snap, entry) => {
+          d.name = entry.name;
+          const kind = langFor(entry.name).id;
+          if (kind !== d.lang && d === active) setLang(kind);
+          markSaved(d, snap);
+          labelTab(d);
+        },
+        moved: p => void (d.path = p),
+        prepare: async () => (await oddSaveOk(d)) && (await utf8Ok(d)),
+        // A file bigger than Light Code opens is not written: the tab keeps the text, still marked unsaved.
+        check: async snap => !(await tooBig(snap.bytes.length)),
+        pickTarget: async () => {
+          const target = await pickSave(shell, { title: 'Save as', folder: d.path ? parentPath(d.path) : d.folderHint ?? '/Documents', name: d.name, types: CODE_TYPES });
+          return target ? { path: target.path, replace: target.replace, id: target.id } : null;
+        },
+      }),
     };
-    // A copy of the tab's unsaved text every two minutes (and when the page goes to the background), offered back by
-    // the next Light Code window if the page stops before it is saved: the bytes a save would write, so it opens again
-    // with its encoding and line endings. A text too big for Light Code to open again is not kept.
-    d.recovery = createRecovery(shell, life.signal, {
-      ...CODE_COPIES,
-      unsaved: () => docs.includes(d) && isDirty(d),
-      // A text is never changed in place (a change makes a new one), so the text itself tells a change.
-      token: () => (d === active ? view.state.doc : d.state.doc),
-      snapshot: () => snapshot(d).bytes,
-      note: () => ({ label: d.name, path: d.path }),
-      canKeep: () => savedSize(d === active ? view.state.doc : d.state.doc, d) <= MAX_TEXT_BYTES,
-    });
-    d.file = createDocWindow(shell, {
-      // Taken when a save starts, from this tab: typing (or switching tabs) while it is on its way does not count as saved.
-      snapshot: () => snapshot(d),
-      saved: (snap, entry) => {
-        d.name = entry.name;
-        const kind = langFor(entry.name).id;
-        if (kind !== d.lang && d === active) setLang(kind);
-        markSaved(d, snap);
-        labelTab(d);
-      },
-      moved: p => void (d.path = p),
-      prepare: async () => (await oddSaveOk(d)) && (await utf8Ok(d)),
-      // A file bigger than Light Code opens is not written: the tab keeps the text, still marked unsaved.
-      check: async snap => !(await tooBig(snap.bytes.length)),
-      pickTarget: async () => {
-        const target = await pickSave(shell, { title: 'Save as', folder: d.path ? parentPath(d.path) : d.folderHint ?? '/Documents', name: d.name, types: CODE_TYPES });
-        return target ? { path: target.path, replace: target.replace, id: target.id } : null;
-      },
-    });
     if (path) d.file.open(path, fileId);
-    d.tab = makeTab(d);
     docs.push(d);
     tabs.append(d.tab);
     activate(d);
