@@ -41,14 +41,14 @@ function auth_link_use(string $dataDir, string $name, string $token): bool
     }
     $user = auth_find_user(auth_users($dataDir), $name);
     $link = $user['unlock'] ?? null;
-    if (!$user || !is_array($link) || ($link['until'] ?? 0) <= time() || ($link['tries'] ?? 0) < 1 || !hash_equals((string) $link['hash'], hash('sha256', $token))) {
+    if (!$user || !is_array($link) || !auth_until_live($link['until'] ?? 0, AUTH_LINK_TTL) || ($link['tries'] ?? 0) < 1 || !hash_equals((string) $link['hash'], hash('sha256', $token))) {
         return false;
     }
     // Checked again and used under the lock, so sign-ins sent at the same moment cannot share the last try.
     $taken = false;
     update_user($dataDir, $user['id'], static function (array $u) use ($token, &$taken): array {
         $link = $u['unlock'] ?? null;
-        if (is_array($link) && ($link['until'] ?? 0) > time() && ($link['tries'] ?? 0) >= 1 && hash_equals((string) ($link['hash'] ?? ''), hash('sha256', $token))) {
+        if (is_array($link) && auth_until_live($link['until'] ?? 0, AUTH_LINK_TTL) && ($link['tries'] ?? 0) >= 1 && hash_equals((string) ($link['hash'] ?? ''), hash('sha256', $token))) {
             $u['unlock']['tries'] = (int) $link['tries'] - 1;
             $taken = true;
         }
@@ -154,6 +154,10 @@ try {
                     auth_setup_code($dataDir); // made now, so it is there to be read before the form is sent
                 }
                 api_json(['setup' => true, 'setupCode' => !auth_is_local(), 'signedIn' => false]);
+            }
+            // A set-up cut off after the owner was saved left its code file behind: no use now that there is an owner.
+            if (is_file(auth_dir($dataDir) . '/SETUP-CODE.txt')) {
+                @unlink(auth_dir($dataDir) . '/SETUP-CODE.txt');
             }
             $current = current_session($dataDir);
             if ($current === null) {
@@ -768,6 +772,8 @@ try {
                 }
                 api_fail(401, 'Those do not match. Check the user name and the recovery key (and, if you use two-step sign-in, the code). If you have lost the recovery key, ask the owner of this desktop to set you a new password.');
             }
+            // The right key proves the person, as a right password does: the try charged to this address is given back.
+            auth_throttle_refund($dataDir, $ip);
             auth_throttle_clear($dataDir, $name);
             $token = auth_session_create($dataDir, $user['id'], 'reset');
             if ($codeProof) {
@@ -906,7 +912,7 @@ try {
                 $hash = hash('sha256', $token);
                 foreach (auth_users($dataDir) as $u) {
                     $l = $u['unlock'] ?? null;
-                    if (is_array($l) && hash_equals((string) $l['hash'], $hash) && ($l['until'] ?? 0) > time() && ($l['tries'] ?? 0) > 0) {
+                    if (is_array($l) && hash_equals((string) $l['hash'], $hash) && auth_until_live($l['until'] ?? 0, AUTH_LINK_TTL) && ($l['tries'] ?? 0) > 0) {
                         api_json(['ok' => true, 'name' => $u['name'], 'tries' => (int) $l['tries']]);
                     }
                 }

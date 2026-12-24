@@ -559,8 +559,24 @@ function auth_session_expired(array $session): bool
     $idle = (int) ($config['session_idle_hours'] ?? 12) * 3600;
     $life = (int) ($config['session_days'] ?? 30) * 86400;
     $limit = ($session['stage'] ?? '') === 'full' ? $idle : 600;
+    // Made or last seen while the clock ran fast: its idle and whole-life limits would not start until the clock caught
+    // up, so it is over now. A few minutes ahead (two servers whose clocks differ a little) is still taken.
+    if ((int) ($session['seen'] ?? 0) - time() > AUTH_CLOCK_AHEAD || (int) ($session['created'] ?? 0) - time() > AUTH_CLOCK_AHEAD) {
+        return true;
+    }
 
     return time() - (int) ($session['seen'] ?? 0) > $limit || time() - (int) ($session['created'] ?? 0) > $life;
+}
+
+/** How far ahead of now a time written by this server may be and still be taken (a clock set back a little). */
+const AUTH_CLOCK_AHEAD = 300;
+
+/** An "until" time that is live now: not passed, and no further ahead than its whole lifetime (made while the clock ran fast). */
+function auth_until_live(mixed $until, int $lifetime): bool
+{
+    $until = is_int($until) ? $until : 0;
+
+    return $until > time() && $until - time() <= $lifetime + AUTH_CLOCK_AHEAD;
 }
 
 /**

@@ -152,7 +152,7 @@ function captcha_new(string $dataDir, string $ip): array
     $id = bin2hex(random_bytes(12));
     auth_locked($dataDir, static function () use ($dataDir, $ip, $id, $answer): void {
         $now = time();
-        $kept = array_filter(auth_read_mendable(captcha_file($dataDir), []), static fn ($c) => is_array($c) && ($c['until'] ?? 0) > $now);
+        $kept = array_filter(auth_read_mendable(captcha_file($dataDir), []), static fn ($c) => is_array($c) && auth_until_live($c['until'] ?? 0, CAPTCHA_TTL));
         // One address cannot pile up pictures; the oldest of its own go first.
         $mine = array_keys(array_filter($kept, static fn ($c) => ($c['ip'] ?? '') === $ip));
         foreach (array_slice($mine, 0, max(0, count($mine) - CAPTCHA_MAX_PER_ADDRESS + 1)) as $old) {
@@ -192,6 +192,6 @@ function captcha_check(string $dataDir, string $id, string $answer): bool
         unset($kept[$id]);
         auth_write_json(captcha_file($dataDir), $kept);
 
-        return is_array($c) && ($c['until'] ?? 0) > time() && hash_equals((string) $c['hash'], hash('sha256', preg_replace('/\s+/', '', $answer) ?? ''));
+        return is_array($c) && auth_until_live($c['until'] ?? 0, CAPTCHA_TTL) && hash_equals((string) $c['hash'], hash('sha256', preg_replace('/\s+/', '', $answer) ?? ''));
     });
 }
