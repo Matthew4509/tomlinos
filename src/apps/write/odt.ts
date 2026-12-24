@@ -71,6 +71,9 @@ const listNumber = (value: string | number | undefined, fallback: number): numbe
 const MAX_TABLE_ROWS = 2000;
 const MAX_TABLE_CELLS = 40000;
 const MAX_TABLE_COLUMNS = 63;
+/** Parts that hold blocks as the body does: their blocks are read in place (a section, a contents page or other index,
+ * its body and its title). An index's -source part is its template, not text, so it is not among them. */
+const BLOCK_HOLDERS = new Set(['section', 'table-of-content', 'alphabetical-index', 'illustration-index', 'user-index', 'table-index', 'object-index', 'bibliography', 'index-body', 'index-title']);
 
 export interface OdtRead {
   doc: NodeJSON;
@@ -391,6 +394,18 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
   /** A list as the editor's list; more than one when an item restarts the numbers (text:start-value on the item). */
   const list = async (el: XmlEl, styleName: string | undefined, level: number, depth = 0): Promise<NodeJSON[]> => {
     if (level > MAX_NESTING) throw new OdtProblem(`This document has lists inside lists more than ${MAX_NESTING} levels deep, which Write does not open. The file may be damaged.`);
+    // Counted across sections too: a list, a section in its item, a list in that section and so on starts each list
+    // at level 1 again.
+    if (listDepth >= MAX_NESTING) throw new OdtProblem(`This document has lists inside lists (some inside sections) more than ${MAX_NESTING} levels deep, which Write does not open. The file may be damaged.`);
+    listDepth++;
+    try {
+      return await listParts(el, styleName, level, depth);
+    } finally {
+      listDepth--;
+    }
+  };
+  let listDepth = 0;
+  const listParts = async (el: XmlEl, styleName: string | undefined, level: number, depth: number): Promise<NodeJSON[]> => {
     const name = attr(el, 'text:style-name') ?? styleName;
     const bullet = listStyles.get(name ?? '')?.get(level) ?? true;
     const styleKey = `${name ?? ''}\u0000${level}`;
@@ -502,7 +517,16 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
 
   async function body(el: XmlEl, depth: number): Promise<NodeJSON[]> {
     const out: NodeJSON[] = [];
-    for (const k of el.kids) {
+    // Sections and the parts of a contents page hold blocks as the body does. They are walked here, each one's place
+    // kept on a list, not one read inside the last: sections nested thousands deep (a damaged file) still open.
+    const places: Array<{ kids: XmlEl[]; at: number }> = [{ kids: el.kids, at: 0 }];
+    while (places.length) {
+      const place = places[places.length - 1];
+      if (place.at >= place.kids.length) {
+        places.pop();
+        continue;
+      }
+      const k = place.kids[place.at++];
       if (k.name === 'p' || k.name === 'h') {
         const p = await paragraph(k, false);
         if (p.before && out.length) out.push({ type: 'page_break' });
@@ -524,8 +548,9 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
       else if (k.name === 'table') {
         if (depth > 6) dropped.add('tables inside tables more than six deep');
         else out.push(await table(k, depth));
-      } else if (k.name === 'section' || k.name === 'index-body' || k.name === 'table-of-content' || k.name === 'alphabetical-index' || k.name === 'illustration-index') {
-        out.push(...(await body(k, depth)));
+      } else if (BLOCK_HOLDERS.has(k.name)) {
+        // The title of a contents page or index (text:index-title, such as "Table of Contents") is one of these too.
+        places.push({ kids: k.kids, at: 0 });
       } else if (k.name === 'soft-page-break' || k.name === 'sequence-decls' || k.name === 'variable-decls' || k.name === 'user-field-decls' || k.name === 'tracked-changes') {
         if (k.name === 'tracked-changes') dropped.add('tracked changes (shown as the text stands)');
       } else if (k.name === 'frame') {
