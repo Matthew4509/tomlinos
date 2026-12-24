@@ -369,6 +369,8 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
     const going = () => !app.signal.aborted && !stop.signal.aborted;
     const endPreparing = () => {
       if (preparing === stop) preparing = null;
+      // A hidden button keeps no focus: the page gets it back, so the PDF's keys (Ctrl+P again, PageDown) still work.
+      if (document.activeElement === cancelPrint) stage.focus();
       cancelPrint.hidden = true;
     };
     /** Cancel printing was pressed: everything made so far is let go, and the status bar says so. */
