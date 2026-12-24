@@ -2,7 +2,8 @@
 // text only (its key binding is off on purpose, so keys can follow focus: Delete in a text box edits the text), so each
 // app handles its keys itself. This lists, for each app, every shortcut its menus show and the code that handles it:
 // a shortcut shown with no handler here fails, as does a handler that is no longer there.
-// Run: node --test test/p3-shortcuts.test.ts
+// Also: Explorer's shared commands written once (T-files-1), and each app's Application manager shelf (T-small-apps-3).
+// Run: node --test test/p3-apps-d.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -63,4 +64,13 @@ test('T-files-1: Explorer writes each command its menus and toolbar share once, 
     assert.equal(src.split(`label: '${label}'`).length - 1, 1, label);
   }
   assert.match(src, /label: 'Delete', tip: 'Delete \(to the Recycle Bin\)'/);
+});
+
+test('T-small-apps-3: every built-in app names its Application manager shelf in its own catalog entry', async () => {
+  const { APPS } = await import('../src/apps/catalog.ts');
+  for (const app of Object.values(APPS)) assert.ok(['games', 'office', 'system'].includes(app.shelf), app.id);
+  assert.equal(APPS.planetziods.shelf, 'games');
+  assert.equal(APPS.explorer.shelf, 'system');
+  assert.equal(APPS.write.shelf, 'office');
+  assert.doesNotMatch(read('src/apps/appmanager.ts'), /KIND_OF/);
 });

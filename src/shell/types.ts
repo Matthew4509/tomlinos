@@ -62,6 +62,8 @@ export interface AppDef {
   single?: boolean;
   /** The Start menu group for an app no group lists by name (store apps say theirs). */
   group?: string;
+  /** The Application manager's shelf for a built-in app (every entry in src/apps/catalog.ts names one). */
+  shelf?: 'games' | 'office' | 'system';
   /**
    * Built but not ready for people yet: Start shows it greyed out with these words, and it does not open. The desktop
    * opened with `?preview=1` at the end of its address opens it, for testing.

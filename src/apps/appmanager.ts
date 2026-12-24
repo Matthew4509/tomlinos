@@ -16,7 +16,7 @@ import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { sayStoreAppsChanged, type StoreApp } from './storeapp.ts';
 
-type Kind = 'games' | 'office' | 'system';
+type Kind = NonNullable<AppDef['shelf']>;
 
 const KINDS: Array<{ id: Kind | 'updates'; label: string }> = [
   { id: 'games', label: 'Games' },
@@ -25,12 +25,6 @@ const KINDS: Array<{ id: Kind | 'updates'; label: string }> = [
   { id: 'updates', label: 'Updates' },
 ];
 
-/** Which shelf each built-in app sits on; an app not named here is Office. */
-const KIND_OF: Partial<Record<string, Kind>> = {
-  planetziods: 'games', printer: 'games',
-  explorer: 'system', terminal: 'system', taskmanager: 'system', settings: 'system', account: 'system',
-  shortcuts: 'system', about: 'system', trash: 'system', riscv: 'system', aimodels: 'system', panel: 'system', appmanager: 'system',
-};
 
 interface Check {
   current: string;
@@ -181,7 +175,7 @@ export const appManagerApp: AppDef = {
     function paint(): void {
       for (const { k, b } of buttons) b.setAttribute('aria-current', String(k.id === showing));
       if (showing === 'updates') { void paintUpdates(); return; }
-      const builtIn = Object.values(APPS).filter(a => 'start' in a && a.start && !HIDDEN_APPS.includes(a.id) && (KIND_OF[a.id] ?? 'office') === showing);
+      const builtIn = Object.values(APPS).filter(a => 'start' in a && a.start && !HIDDEN_APPS.includes(a.id) && a.shelf === showing);
       const listed = new Map((store?.apps ?? []).map(a => [a.id, a]));
       const here = new Map((store?.here ?? [...shell.storeApps.values()]).map(a => [a.id, a]));
       const ids = [...new Set([...listed.keys(), ...here.keys()])].filter(id => !(id in APPS) && (here.get(id) ?? listed.get(id))!.kind === showing);
