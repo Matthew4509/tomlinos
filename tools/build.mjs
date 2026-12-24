@@ -63,9 +63,8 @@ for (const file of walk(join(root, 'src'))) {
   const rel = relative(join(root, 'src'), file).replace(/\.ts$/, '.js');
   const target = join(out, 'app', rel);
   mkdirSync(dirname(target), { recursive: true });
+  // Strip mode refuses enums and namespaces itself (as erasableSyntaxOnly does in the type check).
   const code = stripTypeScriptTypes(readFileSync(file, 'utf8'), { mode: 'strip' });
-  const leftover = /\b(enum|namespace)\s+\w+\s*\{/.exec(code);
-  if (leftover) throw new Error(`${rel}: enums and namespaces are not allowed (types must be erasable).`);
   writeFileSync(target, rewriteImports(code));
   count++;
 }
