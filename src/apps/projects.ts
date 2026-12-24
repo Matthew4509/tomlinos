@@ -8,10 +8,12 @@ import { CALENDAR_PATH, REMIND_CHOICES, addDays, dateKey, dayArg, dayLabel, isTi
 import { parseVcf } from '../core/vcard.ts';
 import { FsError } from '../fs/errors.ts';
 import { formBusy } from '../shell/formbusy.ts';
+import { classicBar } from '../shell/menubar.ts';
 import { keepDamaged } from '../shell/jsonfile.ts';
 import { recordFile } from '../shell/recordfile.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
+import { helpMenu } from './classic-menus.ts';
 import { CONTACTS_PATH } from './contacts.ts';
 import { askEntry } from './projects/entry-ui.ts';
 import {
@@ -139,7 +141,26 @@ export const projectsApp: AppDef = {
     const finishedBtn = h('button', { type: 'button', class: 'tool wide', 'aria-pressed': 'false' }, 'Finished');
     const gearBtn = h('button', { type: 'button', class: 'tool wide', 'aria-pressed': 'false' }, '⚙ Settings');
     const body = h('div', { class: 'proj-body' });
-    app.root.append(h('div', { class: 'toolbar' }, addBtn, apptBtn, h('span', { class: 'proj-spacer' }), finishedBtn, gearBtn), body);
+    // A classic menu bar over the toolbar: each item does what its toolbar button does (the button is the one place
+    // that does it), so the two never differ.
+    const bar = classicBar({
+      menus: [
+        { label: 'File', items: [
+          { label: 'Add project...', icon: 'new', action: () => addBtn.click() },
+          { label: 'Appointment...', icon: 'new', action: () => apptBtn.click() },
+          { separator: true },
+          { label: 'Close', icon: 'close', action: () => app.close() },
+        ] },
+        { label: 'View', items: [
+          { label: 'Projects', checked: () => view.kind === 'list' || (view.kind === 'project' && view.from !== 'finished'), action: () => void go({ kind: 'list' }) },
+          { label: 'Finished projects', checked: () => view.kind === 'finished' || (view.kind === 'project' && view.from === 'finished'), action: () => void go({ kind: 'finished' }) },
+          { separator: true },
+          { label: 'Settings', icon: 'settings', checked: () => view.kind === 'settings', action: () => void go({ kind: view.kind === 'settings' ? 'list' : 'settings' }) },
+        ] },
+        helpMenu(shell),
+      ],
+    }, { layer: shell.menus, signal, scope: app.root, doc: () => body.querySelector<HTMLElement>('button, input, select, textarea') ?? addBtn, label: 'My Projects menu bar' });
+    app.root.append(bar.el, h('div', { class: 'toolbar' }, addBtn, apptBtn, h('span', { class: 'proj-spacer' }), finishedBtn, gearBtn), body);
 
     const today = () => dateKey(new Date());
     /** The day the open view was last drawn on. */

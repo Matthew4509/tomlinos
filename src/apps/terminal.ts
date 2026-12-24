@@ -1,8 +1,11 @@
 // Terminal: a Debian-style shell (bash colours: green user@host, blue folder) over the person's own files, plus the
 // pretend training machine behind `ssh training`. The engine is in terminal/shell.ts; this file only draws it.
-// Tab completes, Up/Down bring back earlier lines, Ctrl+C abandons a line, Ctrl+L clears.
+// Tab completes, Up/Down bring back earlier lines, Ctrl+C abandons a line, Ctrl+L clears. A classic menu bar (File,
+// Edit, Help) over the screen; F10 or Alt reaches it from the keyboard, and Escape gives the keyboard back to the line.
 import { h, on } from '../core/dom.ts';
 import { protectedReason } from '../shell/actions.ts';
+import { classicBar } from '../shell/menubar.ts';
+import { helpMenu } from './classic-menus.ts';
 import type { AppDef } from '../shell/types.ts';
 import { TerminalShell, type Line, type Machine } from './terminal/shell.ts';
 import { makeTrainingMachine } from './terminal/training.ts';
@@ -57,7 +60,6 @@ export const terminalApp: AppDef = {
     // a deep folder used to push the screen sideways and leave a 40 px input.
     const promptLine = h('div', { class: 'term-line' }, h('span', { class: 'term-prompt' }, userHost, colon, where, tail), input);
     const screen = h('div', { class: 'term-screen', tabindex: -1 }, output, promptLine);
-    app.root.append(screen);
 
     const drawPrompt = () => {
       const p = term.prompt();
@@ -173,6 +175,46 @@ export const terminalApp: AppDef = {
         output.replaceChildren();
       }
     }, app.signal);
+    // ---- Menu bar: File, Edit, Help ----
+    const selected = () => {
+      const sel = window.getSelection();
+      return sel && !sel.isCollapsed && screen.contains(sel.anchorNode) ? sel.toString() : input.selectionStart !== input.selectionEnd ? input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0) : '';
+    };
+    const paste = async () => {
+      let text = '';
+      try {
+        text = await navigator.clipboard.readText();
+      } catch {
+        print([{ text: 'The browser did not let the Terminal read the clipboard. Press Ctrl+V in the command line instead.', kind: 'err' }]);
+        return;
+      }
+      input.focus();
+      // As a paste typed into the line: more than one line runs each in turn (the paste handler above).
+      const data = new DataTransfer();
+      data.setData('text/plain', text);
+      const event = new ClipboardEvent('paste', { clipboardData: data, cancelable: true });
+      if (input.dispatchEvent(event)) input.setRangeText(text, input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, 'end');
+    };
+    const bar = classicBar({
+      menus: [
+        { label: 'File', items: [
+          { label: 'New Terminal window', icon: 'new', action: () => void shell.openApp('terminal', term.machine.pretend ? undefined : term.cwd) },
+          { separator: true },
+          { label: 'Close', icon: 'close', action: () => app.close() },
+        ] },
+        { label: 'Edit', items: [
+          { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', enabled: () => !!selected(), action: () => void navigator.clipboard.writeText(selected()).catch(() => {}) },
+          { label: 'Paste', icon: 'paste', shortcut: 'Ctrl+V', enabled: () => !busy, action: () => void paste() },
+          { separator: true },
+          { label: 'Clear screen', icon: 'delete', shortcut: 'Ctrl+L', action: () => output.replaceChildren() },
+        ] },
+        helpMenu(shell, [
+          { label: 'Terminal commands', icon: 'help', enabled: () => !busy, action: () => void submit('help') },
+        ]),
+      ],
+    }, { layer: shell.menus, signal: app.signal, scope: app.root, doc: () => input, label: 'Terminal menu bar' });
+    app.root.append(bar.el, screen);
+
     on(screen, 'mouseup', () => {
       // Clicking the screen puts the cursor back in the line, unless the person is selecting text to copy.
       if (!window.getSelection()?.toString()) input.focus();
