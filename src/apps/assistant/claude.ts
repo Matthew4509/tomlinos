@@ -31,7 +31,8 @@ export interface ClaudeDone {
   out: number;
   cost: number;
   stop: string;
-  spent: number;
+  /** Null when the cost book could not be read just after the booking. */
+  spent: number | null;
   cap: number;
 }
 /** How much text one question may carry to Claude (letters); the server allows a little more for the conversation. */

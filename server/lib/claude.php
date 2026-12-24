@@ -134,8 +134,50 @@ function ai_answer_damaged_books(): void
         error_log('PHP Fatal error:  Uncaught ' . $e);
         if (!headers_sent()) {
             http_response_code(500);
+        } else {
+            // Part-way through a streamed answer: it still ends in words, never by simply stopping (AI4-P1-9).
+            echo json_encode(['error' => 'Something went wrong on the server before the answer was finished. The part that came is shown; try again in a minute.']), "\n";
         }
     });
+}
+
+/** How long a cost book held by another program is waited for at the end of an answer, in seconds. */
+const AI_BOOK_WAIT = 8.0;
+
+/** Said at the end of an answer whose cost could not be written in the cost book, however long it was waited for. */
+const AI_BOOK_HELD_WORDS = 'The answer came, but its cost could not be written in your cost book just now (another program on the server is holding the file). Until it can be, this question counts against your monthly limit at the most it could have cost.';
+
+/**
+ * ai_book at the end of an answer that was sent. A cost book held for a moment by another program (a backup, a virus
+ * check) is tried again for up to AI_BOOK_WAIT seconds, rather than ending the answer with no word (AI4-P1-9). Null when
+ * it still cannot be read: nothing is booked, so the set-aside stays, counted at the most the question could have cost,
+ * and the figure is written to the server's log (numbers only).
+ */
+function ai_book_after(string $dataDir, string $userId, string $reserveId, array $entry, string $book = 'cost'): ?int
+{
+    $until = microtime(true) + AI_BOOK_WAIT;
+    for (;;) {
+        try {
+            return ai_book($dataDir, $userId, $reserveId, $entry, null, $book);
+        } catch (JsonFileUnreadable) {
+            if (microtime(true) >= $until) {
+                error_log(sprintf('TOMLIN OS: a cost could not be booked, its %s book held by another program: %s millionths of a dollar, %s in, %s out; the set-aside %s stays counted', $book, var_export($entry['cost'] ?? null, true), var_export($entry['in'] ?? null, true), var_export($entry['out'] ?? null, true), $reserveId));
+
+                return null;
+            }
+            usleep(250000);
+        }
+    }
+}
+
+/** The month's spending in a book for the closing line of an answer, or null when the book cannot be read just now. */
+function ai_spent_now(string $dataDir, string $userId, string $book = 'cost'): ?int
+{
+    try {
+        return ai_ledger_total(ai_ledger_read($dataDir, $userId, ai_month(), $book));
+    } catch (JsonFileUnreadable) {
+        return null;
+    }
 }
 
 /** The folder for the people's AI settings and cost logs. */
@@ -287,8 +329,9 @@ function ai_ledger_log(string $bookPath, array $line): void
  * whole (the last one, cut short by a power cut) is passed over. A figure in a line that is not a whole number from 0
  * up counts as the most any cost can be. Null too when the log holds lines but not one of them reads: it proves nothing.
  */
-function ai_ledger_rebuild(string $bookPath): ?array
+function ai_ledger_rebuild(string $bookPath, ?int $now = null): ?array
 {
+    $now ??= time();
     $log = ai_ledger_log_path($bookPath);
     if (!is_file($log)) {
         return null;
@@ -321,7 +364,7 @@ function ai_ledger_rebuild(string $bookPath): ?array
         return null;
     }
     foreach ($l['reserved'] as $id => $r) {
-        if (ai_reserve_died($r, time())) {
+        if (ai_reserve_died($r, $now)) {
             $l['reserved'][$id]['unbooked'] = true;
         }
     }
@@ -335,8 +378,9 @@ function ai_ledger_rebuild(string $bookPath): ?array
  * 'unbooked' is the sum of the set-asides whose requests died without booking: counted against the cap with 'spent'.
  * @return array{spent: int, unbooked: int, reserved: array<string, array{m: int, at: int, unbooked?: bool}>, log: list<array>}
  */
-function ai_ledger_read(string $dataDir, string $userId, string $month, string $book = 'cost'): array
+function ai_ledger_read(string $dataDir, string $userId, string $month, string $book = 'cost', ?int $now = null): array
 {
+    $now ??= time();
     $path = ai_user_file($dataDir, $userId, $book . '-' . $month);
     $l = null;
     try {
@@ -353,7 +397,7 @@ function ai_ledger_read(string $dataDir, string $userId, string $month, string $
         // owner and the book is rebuilt from its day log (see ai_ledger_log); the next booking writes the rebuilt book
         // over the damaged one. With no log that reads, nothing is sent until the book is mended.
         ai_ledger_keep_copy($path);
-        $l = ai_ledger_rebuild($path);
+        $l = ai_ledger_rebuild($path, $now);
         if ($l === null) {
             throw new AiBookDamaged(sprintf('This month\'s %s cost book on the server is damaged, and its day log cannot rebuild it, so your monthly limit cannot be checked and nothing is sent. The server\'s owner can mend the file accounts/ai/%s in the data folder, or move it and %s aside together (this month\'s spending then starts again from $0).', $book === 'cost' ? 'Claude' : 'OpenRouter', basename($path), basename(ai_ledger_log_path($path))));
         }
@@ -362,14 +406,13 @@ function ai_ledger_read(string $dataDir, string $userId, string $month, string $
     if ($l === null) {
         // No book: a new month, or one deleted or moved aside. Its day log, when there is one, still proves what was
         // spent, so a book that went missing never reads as $0.
-        $l = is_file(ai_ledger_log_path($path)) ? ai_ledger_rebuild($path) : ['spent' => 0];
+        $l = is_file(ai_ledger_log_path($path)) ? ai_ledger_rebuild($path, $now) : ['spent' => 0];
         if ($l === null) {
             throw new AiBookDamaged(sprintf('This month\'s %s cost book on the server is missing and its day log %s cannot be read, so your monthly limit cannot be checked and nothing is sent. The server\'s owner can mend or move aside the day log in accounts/ai in the data folder (this month\'s spending then starts again from $0).', $book === 'cost' ? 'Claude' : 'OpenRouter', basename(ai_ledger_log_path($path))));
         }
     }
     $reserved = is_array($l['reserved'] ?? null) ? $l['reserved'] : [];
     // One that died is counted as unbooked from the moment it can be told, not only once a later question marks it.
-    $now = time();
     foreach ($reserved as $id => $r) {
         if (is_array($r) && empty($r['unbooked']) && ai_reserve_died($r, $now)) {
             $reserved[$id]['unbooked'] = true;
@@ -451,7 +494,7 @@ function ai_reserve(string $dataDir, string $userId, int $capCents, int $worstMi
 
     return auth_locked($dataDir, static function () use ($dataDir, $userId, $capCents, $worstMicro, $now, $book): ?string {
         $month = ai_month($now);
-        $l = ai_ledger_read($dataDir, $userId, $month, $book);
+        $l = ai_ledger_read($dataDir, $userId, $month, $book, $now);
         // A set-aside past its time was never booked: its request died. It stays counted (see AI_RESERVE_TTL).
         foreach ($l['reserved'] as $id => $r) {
             if (ai_reserve_died($r, $now)) {
@@ -461,7 +504,7 @@ function ai_reserve(string $dataDir, string $userId, int $capCents, int $worstMi
         $held = array_sum(array_map(static fn (array $r): int => (int) ($r['m'] ?? 0), $l['reserved']));
         // A request set aside in the last minutes of last month is booked into THIS month when it ends: counted here
         // too, or two requests straddling midnight on the last day could both land in the new month over its cap.
-        foreach (ai_ledger_read($dataDir, $userId, ai_month_before($now), $book)['reserved'] as $r) {
+        foreach (ai_ledger_read($dataDir, $userId, ai_month_before($now), $book, $now)['reserved'] as $r) {
             if (empty($r['unbooked']) && !ai_reserve_died($r, $now)) {
                 $held += (int) ($r['m'] ?? 0);
             }
@@ -492,14 +535,14 @@ function ai_book(string $dataDir, string $userId, string $reserveId, array $entr
 
     return auth_locked($dataDir, static function () use ($dataDir, $userId, $reserveId, $entry, $now, $book): int {
         $month = ai_month($now);
-        $l = ai_ledger_read($dataDir, $userId, $month, $book);
+        $l = ai_ledger_read($dataDir, $userId, $month, $book, $now);
         $setAside = null;
         if (isset($l['reserved'][$reserveId])) {
             $setAside = (int) $l['reserved'][$reserveId]['m'];
             unset($l['reserved'][$reserveId]);
         } else {
             $before = ai_month_before($now);
-            $earlier = ai_ledger_read($dataDir, $userId, $before, $book);
+            $earlier = ai_ledger_read($dataDir, $userId, $before, $book, $now);
             if (isset($earlier['reserved'][$reserveId])) {
                 $setAside = (int) $earlier['reserved'][$reserveId]['m'];
                 unset($earlier['reserved'][$reserveId], $earlier['unbooked']);

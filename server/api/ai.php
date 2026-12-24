@@ -247,9 +247,14 @@ unset($said);
 $cost = ai_cost_micro($model, $in, $out, $cacheWrite, $cacheRead);
 $inAll = max(0, $in) + max(0, $cacheWrite) + max(0, $cacheRead);
 $out = max(0, $out);
-$cost = ai_book($root, $uid, $reserve, ['model' => $model, 'in' => $inAll, 'out' => $out, 'cost' => $cost, 'note' => $note ?: ($stop === 'max_tokens' ? 'cut at the length limit' : ($stop === 'refusal' ? 'declined' : ''))] + ($estimated ? ['est' => true] : []));
+$cost = ai_book_after($root, $uid, $reserve, ['model' => $model, 'in' => $inAll, 'out' => $out, 'cost' => $cost, 'note' => $note ?: ($stop === 'max_tokens' ? 'cut at the length limit' : ($stop === 'refusal' ? 'declined' : ''))] + ($estimated ? ['est' => true] : []));
+if ($cost === null) {
+    $emit(['error' => AI_BOOK_HELD_WORDS]);
+    exit;
+}
+$spentNow = ai_spent_now($root, $uid);
 $emit([
     'done' => true, 'model' => AI_MODELS[$model]['name'], 'in' => $inAll, 'out' => $out, 'cost' => $dollars($cost),
-    'stop' => $stop, 'spent' => $dollars(ai_ledger_total(ai_ledger_read($root, $uid, ai_month()))), 'cap' => $s['cap'] / 100,
+    'stop' => $stop, 'spent' => $spentNow === null ? null : $dollars($spentNow), 'cap' => $s['cap'] / 100,
 ]);
 exit;
