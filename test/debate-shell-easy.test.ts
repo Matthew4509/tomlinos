@@ -33,3 +33,56 @@ test('T-shell-3: Show desktop twice brings back the window that was in front, no
   assert.deepEqual(wm.stack().map(w => w.title), ['B', 'C', 'A']);
   assert.ok([a, b, c].every(w => w.state === 'normal'));
 });
+
+// ---- T-shell-5: Left arrow out of a submenu ----------------------------------------------------------------------------
+const { MenuLayer } = await import('../src/shell/menu.ts');
+
+function press(key: string): void {
+  const event = new Event('keydown', { cancelable: true });
+  Object.defineProperty(event, 'key', { value: key });
+  // The key goes to the focused row and climbs to its menu, which answers it.
+  (standInDocument.activeElement!.parent ?? standInDocument.activeElement)!.dispatchEvent(event);
+}
+const focused = () => standInDocument.activeElement?.textContent ?? '';
+
+function menuWithSubmenu() {
+  const host = standInDocument.createElement('div');
+  standInDocument.body.append(host);
+  const menus = new MenuLayer(host as unknown as HTMLElement);
+  menus.show([
+    { label: 'Open', action: () => {} },
+    { label: 'Sort by', submenu: [{ label: 'Name', action: () => {} }, { label: 'Date', action: () => {} }] },
+    { label: 'Refresh', action: () => {} },
+    { label: 'Properties', action: () => {} },
+  ], 10, 10, { fromKeyboard: true });
+  return menus;
+}
+
+test('T-shell-5: Left out of a submenu goes back to the row it came from, so Down goes on to the next row', () => {
+  const menus = menuWithSubmenu();
+  assert.equal(focused(), 'Open');
+  press('ArrowDown');
+  assert.equal(focused(), 'Sort by▸');
+  press('ArrowRight');
+  assert.equal(focused(), 'Name', 'the submenu opens on its first row');
+  press('ArrowLeft');
+  assert.equal(focused(), 'Sort by▸', 'back on the row the submenu came from');
+  press('ArrowDown');
+  assert.equal(focused(), 'Refresh', 'Down goes on from there, not from the top');
+  menus.close(false);
+});
+
+test('T-shell-5: the same when the submenu was opened by the mouse and the pointer has moved into it', () => {
+  const menus = menuWithSubmenu();
+  const rows = (standInDocument.activeElement!.parent!).children.filter(r => r.classList.contains('menu-item'));
+  rows[1].dispatchEvent(new Event('pointerenter'));
+  const sub = standInDocument.activeElement!.parent!.parent!.children.at(-1)!;
+  sub.children[1].dispatchEvent(new Event('pointerenter'));
+  assert.equal(focused(), 'Date');
+  press('ArrowLeft');
+  assert.equal(focused(), 'Sort by▸');
+  assert.equal(sub.isConnected, false, 'the submenu is closed');
+  press('ArrowDown');
+  assert.equal(focused(), 'Refresh');
+  menus.close(false);
+});

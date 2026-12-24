@@ -22,6 +22,8 @@ export class MenuLayer {
   openedAt = -10000;
   private host: HTMLElement;
   private open: { root: HTMLElement; levels: HTMLElement[]; abort: AbortController; returnFocus: HTMLElement | null; onSide: ((step: 1 | -1) => void) | null; onClose: (() => void) | null } | null = null;
+  /** The row each submenu came from: Left goes back to it, so Down and Up go on from there. */
+  private openers = new WeakMap<HTMLElement, HTMLElement>();
 
   constructor(host: HTMLElement) {
     this.host = host;
@@ -74,10 +76,11 @@ export class MenuLayer {
     if (options.fromKeyboard) this.move(first, 1);
   }
 
-  private level(items: MenuItem[], x: number, y: number, depth: number): HTMLElement {
+  private level(items: MenuItem[], x: number, y: number, depth: number, opener: HTMLElement | null = null): HTMLElement {
     const state = this.open!;
     while (state.levels.length > depth) state.levels.pop()!.remove();
     const menu = h('div', { class: 'menu', role: 'menu', tabindex: -1 });
+    if (opener) this.openers.set(menu, opener);
     for (const item of items) {
       if (item.separator) {
         menu.append(h('div', { class: 'menu-sep', role: 'separator' }));
@@ -113,7 +116,7 @@ export class MenuLayer {
         if (item.disabled) return;
         if (item.submenu) {
           const rect = row.getBoundingClientRect();
-          const sub = this.level(item.submenu, rect.right - 2, rect.top - 4, depth + 1);
+          const sub = this.level(item.submenu, rect.right - 2, rect.top - 4, depth + 1, row);
           sub.focus({ preventScroll: true });
           this.move(sub, 1);
           return;
@@ -129,7 +132,7 @@ export class MenuLayer {
         while (state.levels.length > depth + 1) state.levels.pop()!.remove();
         if (item.submenu && !item.disabled) {
           const rect = row.getBoundingClientRect();
-          this.level(item.submenu, rect.right - 2, rect.top - 4, depth + 1);
+          this.level(item.submenu, rect.right - 2, rect.top - 4, depth + 1, row);
         }
       });
       menu.append(row);
@@ -198,9 +201,10 @@ export class MenuLayer {
           break;
         }
         stop();
-        this.open!.levels.pop()!.remove();
-        this.rows(this.open!.levels[depth - 1]).find(r => r.getAttribute('aria-haspopup') === 'menu' && r.matches(':hover, :focus'))?.focus();
-        this.open!.levels[depth - 1].focus();
+        // This submenu closes (and any opened from it), and the keys go back to the row it came from: focusing the
+        // menu itself would send the next Down to its first row.
+        while (this.open!.levels.length > depth) this.open!.levels.pop()!.remove();
+        (this.openers.get(menu) ?? this.open!.levels[depth - 1]).focus({ preventScroll: true });
         break;
       case 'Escape':
       case 'Tab':
