@@ -62,8 +62,8 @@ function resolve(fromFile: string, href: string): string {
   return parts.join('/');
 }
 
-/** The words of one page, a blank line between paragraphs; a heading stands on its own. */
-function pageText(doc: Document): string {
+/** The words of one page, a blank line between paragraphs; a heading stands on its own, and a table's cells keep a space between them. */
+export function pageText(doc: Document): string {
   const out: string[] = [];
   let line = '';
   const flush = () => {
@@ -82,6 +82,8 @@ function pageText(doc: Document): string {
         if (block) flush();
         walk(child);
         if (block) flush();
+        // Cells are written with no space between them as often as not: "<td>Name</td><td>Age</td>".
+        else if (name === 'td' || name === 'th') line += ' ';
       }
     }
   };
