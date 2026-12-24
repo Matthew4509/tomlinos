@@ -17,11 +17,6 @@ interface ChromeMemory {
   jsHeapSizeLimit: number;
 }
 
-// The server's rule for what one record counts against the limit (STORE_MIN_CHARGE and STORE_VERSION_LEN in
-// server/lib/store.php): its bytes plus the version stamp kept with them, but at least 16 KB.
-const RECORD_MIN_CHARGE = 16384;
-const RECORD_STAMP = 32;
-const recordCharge = (bytes: number) => Math.max(RECORD_MIN_CHARGE, RECORD_STAMP + bytes);
 
 /** How long a close may run before End task offers to end the window by force (a save may still be on its way). */
 const CLOSE_GRACE = 1500;
@@ -343,8 +338,10 @@ export const taskManagerApp: AppDef = {
       let files = 0;
       let folders = 0;
       const unread: string[] = [];
-      // What the server counts against the storage limit, worked out the way it does (server/lib/store.php): every
-      // file and every folder is one record, and a record counts its own size, but at least 16 KB.
+      // What the server counts against the storage limit, by the rule it sends (store.php op=charge): every file and
+      // every folder is one record, and a record counts its own size and stamp, but at least a minimum.
+      const rule = await shell.fs.store.chargeRule?.().catch(() => null) ?? null;
+      const recordCharge = (size: number) => (rule ? Math.max(rule.min, rule.stamp + size) : 0);
       let counted = 0;
       const walk = async (path: string): Promise<void> => {
         const entries = await shell.fs.list(path, true);
@@ -371,9 +368,11 @@ export const taskManagerApp: AppDef = {
         await walk('/');
         if (app.signal.aborted) return;
         const plain = `${formatSize(bytes)} in ${plural(files, 'file')} and ${plural(folders, 'folder')}`;
-        const whole = shell.storeLabel.includes('server')
-          ? `${formatSize(counted)} counted against your storage limit (${plain}; every file and folder counts at least 16 KB)`
-          : `${plain} (the Recycle Bin and settings included)`;
+        const whole = rule
+          ? `${formatSize(counted)} counted against your storage limit (${plain}; every file and folder counts at least ${formatSize(rule.min)})`
+          : shell.storeLabel.includes('server')
+            ? `${plain} (the server did not say how it counts them against your storage limit)`
+            : `${plain} (the Recycle Bin and settings included)`;
         const skipped = unread.length
           ? `; ${plural(unread.length, 'folder')} could not be read and ${unread.length === 1 ? 'is' : 'are'} left out: ${unread.slice(0, 3).join(', ')}${unread.length > 3 ? ', ...' : ''}`
           : '';

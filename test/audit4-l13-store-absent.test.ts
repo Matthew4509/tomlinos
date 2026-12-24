@@ -105,6 +105,23 @@ test('L13 store: the desktop\'s own reads ask with absent=empty and read the ans
   assert.match(seen[0], /[?&]absent=empty(&|$)/);
 });
 
+test('T-system-apps-1: the store says what one record counts against the limit, from its own constants', { skip: noPhp }, async () => {
+  const { readFileSync } = await import('node:fs');
+  const lib = readFileSync('server/lib/store.php', 'utf8');
+  const res = await call('store.php?op=charge', { method: 'GET' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { min: Number(/STORE_MIN_CHARGE = (\d+);/.exec(lib)?.[1]), stamp: Number(/STORE_VERSION_LEN = (\d+);/.exec(lib)?.[1]) });
+  const { ServerStore } = await import('../src/store/server-store.ts');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((url: string, init: RequestInit) =>
+    realFetch(`${BASE}/${String(url)}`, { ...init, headers: { ...(init.headers as Record<string, string>), Cookie: cookie } })) as typeof fetch;
+  try {
+    assert.deepEqual(await new ServerStore('api/store.php').chargeRule(), { min: 16384, stamp: 32 });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('L13 store: a 200 that is neither a record nor the store\'s "not there" (a proxy page) is still refused', async () => {
   const { ServerStore } = await import('../src/store/server-store.ts');
   await portFree(STAND_IN);

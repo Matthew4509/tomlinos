@@ -34,11 +34,11 @@ test('TM-P1-twice: End task is not run again while a close of that window is sti
 // size plus the version stamp, at least STORE_MIN_CHARGE. The figure now follows the server's rule; the browser test
 // checks it against the server's .usage file.
 test('TM-P1-files: the files figure uses the server\'s own charging rule (minimum per record, stamp, folders counted)', () => {
-  const min = /STORE_MIN_CHARGE = (\d+);/.exec(store)?.[1];
-  const stamp = /STORE_VERSION_LEN = (\d+);/.exec(store)?.[1];
-  assert.ok(min && stamp, 'the server rule is still in server/lib/store.php');
-  assert.match(src, new RegExp(`RECORD_MIN_CHARGE = ${min};`), 'same minimum as the server');
-  assert.match(src, new RegExp(`RECORD_STAMP = ${stamp};`), 'same version stamp as the server');
+  // T-system-apps-1: the numbers come from the server (store.php op=charge), not copies kept here.
+  assert.doesNotMatch(src, /RECORD_MIN_CHARGE|RECORD_STAMP/);
+  assert.match(src, /shell\.fs\.store\.chargeRule\?\.\(\)/);
+  assert.match(src, /Math\.max\(rule\.min, rule\.stamp \+ size\)/);
+  assert.match(readFileSync(new URL('../server/api/store.php', import.meta.url), 'utf8'), /api_json\(\['min' => STORE_MIN_CHARGE, 'stamp' => STORE_VERSION_LEN\]\)/);
   assert.match(store, /store_charge\(STORE_VERSION_LEN \+ strlen\(\$o\['data'\]\)\)/, 'the server still charges stamp + bytes');
   assert.match(src, /for \(const bytes of folderRecordSizes\(entries\)\) counted \+= recordCharge\(bytes\)/, 'folder records (a big folder\'s parts too) are counted');
   assert.match(src, /counted against your storage limit/);

@@ -28,6 +28,14 @@ export interface Store {
   get(key: string): Promise<StoreRecord | null>;
   /** Returns the new version of every key written ("" for a deleted key). Throws StoreConflict or StoreError. */
   commit(ops: StoreOp[]): Promise<Record<string, string>>;
+  /** A store with a storage limit: what one record counts against it, from the store itself (its bytes plus `stamp`,
+   *  but at least `min`). */
+  chargeRule?(): Promise<ChargeRule>;
+}
+
+export interface ChargeRule {
+  min: number;
+  stamp: number;
 }
 
 /** Another window or device changed one of these records after this one read it. Nothing was written. */

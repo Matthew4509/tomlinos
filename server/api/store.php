@@ -5,6 +5,7 @@
 //        console does not print a 404 for an ordinary "not there yet", such as the top folder at a new account's start)
 //   POST store.php?op=commit   a batch of puts and deletes, applied all-or-nothing (see lib/store.php)
 //   GET  store.php?op=keys     every key (for rewriting each record when encryption is turned on or off)
+//   GET  store.php?op=charge   what one record counts against the storage limit: {min, stamp} (see store_charge)
 // Nobody signed in: 401. Screen locked: 423 (the lock is held by the server, so reloading the page does not open it).
 declare(strict_types=1);
 
@@ -22,6 +23,10 @@ $dataDir = auth_user_store($root, $user['id']);
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 try {
+    if ($method === 'GET' && ($_GET['op'] ?? '') === 'charge') {
+        // A record counts its bytes and its version stamp, but at least STORE_MIN_CHARGE (the commit's own rule).
+        api_json(['min' => STORE_MIN_CHARGE, 'stamp' => STORE_VERSION_LEN]);
+    }
     if ($method === 'GET' && ($_GET['op'] ?? '') === 'keys') {
         api_json(['keys' => store_reading($dataDir, static fn (): array => store_list_keys($dataDir))]);
     }

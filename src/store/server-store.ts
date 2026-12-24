@@ -1,7 +1,7 @@
 // The store kept on this desktop's own server (server/api/store.php). It never keeps a copy in the browser, and it
 // never falls back to the browser if the server cannot be reached: the person is told instead.
 import { desktopHeaders, noticeOtherPerson } from '../net/fetchjson.ts';
-import { collapseOps, StoreConflict, StoreError, type Store, type StoreOp, type StoreRecord } from './store.ts';
+import { collapseOps, StoreConflict, StoreError, type ChargeRule, type Store, type StoreOp, type StoreRecord } from './store.ts';
 
 const OP_PUT = 1;
 const OP_DEL = 2;
@@ -141,6 +141,16 @@ export class ServerStore implements Store {
     if (!isStoreRecord(res)) throw new StoreError(NOT_THE_STORE);
     const version = res.headers.get('X-Store-Version') ?? '';
     return { version, data: new Uint8Array(await res.arrayBuffer()) };
+  }
+
+  /** What one record counts against the storage limit, as the server reckons it (store.php op=charge). */
+  async chargeRule(): Promise<ChargeRule> {
+    const res = await this.send(`${this.api}?op=charge`, { method: 'GET' });
+    if (!res.ok) throw await this.failure(res);
+    const { min, stamp } = await storeJson(res);
+    const whole = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+    if (!whole(min) || !whole(stamp)) throw new StoreError(NOT_THE_STORE);
+    return { min, stamp };
   }
 
   /** Every key in the signed-in person's store (to rewrite each record when encryption is turned on or off). */
