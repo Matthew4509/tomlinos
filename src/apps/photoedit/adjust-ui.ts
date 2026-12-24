@@ -3,8 +3,9 @@
 // window is open (inside the selection, on the active layer) and becomes one undo step when applied.
 import { h } from '../../core/dom.ts';
 import type { Shell } from '../../shell/types.ts';
-import type { Doc } from './doc.ts';
-import { clipRect } from './history.ts';
+import type { Doc, Layer } from './doc.ts';
+import { changesInside } from './filter-ui.ts';
+import { clipRect, type Rect } from './history.ts';
 import { brightnessContrast, saturation, type Pixels } from './pixels.ts';
 import { maskMix, selectedOnly } from './selection.ts';
 import {
@@ -316,11 +317,18 @@ export async function adjust(shell: Shell, doc: Doc, kind: AdjustKind, beforeApp
   layer.ctx.putImageData(original, r.x, r.y);
   doc.render(r);
   if (!ok || isNone()) return false;
-  // Settings that change no pixel here (gamma on pure colours, say) do nothing, and leave a text layer as text.
-  copy.set(original.data);
+  return applyOnce(doc, ADJUST_TITLES[kind], layer, r, original.data, copy, fn, beforeApply);
+}
+
+/**
+ * Apply, as the filter window does it: the change worked out once into `copy`, not yet kept inside the selection
+ * (changePixels does that, once), and handed over as it is. Settings that change no selected pixel (gamma on pure
+ * colours, say) do nothing, and leave a text layer as text.
+ */
+export function applyOnce(doc: Pick<Doc, 'selection' | 'width' | 'changePixels'>, title: string, layer: Layer, r: Rect, original: Uint8ClampedArray, copy: Uint8ClampedArray, fn: (p: Pixels) => void, beforeApply: () => void): boolean {
+  copy.set(original);
   fn({ data: copy, width: r.w, height: r.h });
-  if (doc.selection) maskMix(original.data, copy, doc.selection, r, doc.width);
-  if (copy.every((v, i) => v === original.data[i])) return false;
+  if (!changesInside(original, copy, doc.selection, r, doc.width)) return false;
   beforeApply();
-  return doc.changePixels(ADJUST_TITLES[kind], fn, r, layer);
+  return doc.changePixels(title, p => p.data.set(copy), r, layer);
 }
