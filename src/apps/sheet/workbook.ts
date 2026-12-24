@@ -43,8 +43,19 @@ const MAX_SHEETS = 50;
 /** How many formulas deep one look may go before the sheet is worked out top-down instead (well inside a browser's stack). */
 const MAX_CHAIN = 400;
 
-/** A chain of formulas deeper than one look may follow (caught by Workbook.value). */
-class TooDeep extends Error {}
+/** How many tries one look at a cell may take down a long chain (each try goes up to MAX_CHAIN further). */
+const MAX_TRIES = 20_000;
+/** The memo keys one sheet takes up. */
+const SHEET_SPAN = MAX_ROWS * MAX_COLS;
+
+/** A chain of formulas deeper than one look may follow (caught by Workbook.value), and the cell the look stopped at. */
+class TooDeep extends Error {
+  readonly key: number;
+  constructor(key: number) {
+    super('too deep');
+    this.key = key;
+  }
+}
 
 export interface Cell {
   v?: number | string | boolean;
@@ -438,6 +449,8 @@ export class Workbook {
   lastCut = { rows: 0, cols: 0 };
   private boundsCache: Array<{ v: number; cols: number; rows: number }> = [];
   private depth = 0;
+  /** The memo keys of the cells being worked out, outermost first. */
+  private path: number[] = [];
 
   // ---- Working out values ------------------------------------------------------------------------------------------
 
@@ -768,45 +781,41 @@ export class Workbook {
 
   value(s: number, col: number, row: number): Value {
     if (this.depth > 0) return this.valueOf(s, col, row);
-    // The cell asked for from outside (the grid, a sum): a chain of formulas each leaning on the one above (a running
-    // total down 5,000 rows) is too deep to work out in one go. Then the sheet is worked out from the top down once, each
-    // cell remembered, so every cell of the chain needs only its neighbour; only a chain that is still too deep is #NUM!.
+    // The cell asked for from outside (the grid, a sum). A chain of formulas each leaning on the next (a running total
+    // down 5,000 rows, either way up) is too deep to work out in one look. Then the cell where the look stopped is worked
+    // out first, on its own, and remembered, and the look is tried again: each try goes one look further down the chain.
+    // The cells still waiting are still being worked out, so meeting one again is a circle, as in one look.
+    const waiting: number[] = [];
+    let mk = this.memoKey(s, col, row);
     try {
-      return this.valueOf(s, col, row);
-    } catch (error) {
-      if (!(error instanceof TooDeep) && !(error instanceof RangeError)) throw error;
-    }
-    this.depth = 0;
-    this.visiting.clear();
-    if (!this.warming) {
-      this.warming = true;
-      try {
-        for (const k of [...this.sheets[s].cells.keys()].sort((a, b) => a - b)) {
-          if (k > keyOf(col, row)) break;
-          try {
-            this.valueOf(s, colOfKey(k), rowOfKey(k));
-          } catch (error) {
-            if (!(error instanceof TooDeep) && !(error instanceof RangeError)) throw error;
-            this.depth = 0;
-            this.visiting.clear();
-          }
+      for (let tries = 0; tries < MAX_TRIES; tries++) {
+        const sheet = Math.floor(mk / SHEET_SPAN);
+        const key = mk % SHEET_SPAN;
+        try {
+          const v = this.valueOf(sheet, colOfKey(key), rowOfKey(key));
+          const next = waiting.pop();
+          if (next === undefined) return v;
+          this.visiting.delete(next);
+          mk = next;
+        } catch (error) {
+          this.depth = 0;
+          this.path.length = 0;
+          this.visiting.clear();
+          for (const k of waiting) this.visiting.add(k);
+          if (error instanceof RangeError) return E.NUM;
+          if (!(error instanceof TooDeep)) throw error;
+          if (error.key === mk) return E.NUM;
+          waiting.push(mk);
+          this.visiting.add(mk);
+          mk = error.key;
         }
-      } finally {
-        this.warming = false;
       }
-      try {
-        return this.valueOf(s, col, row);
-      } catch (error) {
-        if (!(error instanceof TooDeep) && !(error instanceof RangeError)) throw error;
-        this.depth = 0;
-        this.visiting.clear();
-      }
+    } finally {
+      for (const k of waiting) this.visiting.delete(k);
     }
     // Not remembered: the next look may find more of the chain worked out.
     return E.NUM;
   }
-
-  private warming = false;
 
   private valueOf(s: number, col: number, row: number): Value {
     const cell = this.sheets[s]?.cells.get(keyOf(col, row));
@@ -816,8 +825,9 @@ export class Workbook {
     const known = this.memo.get(memoKey);
     if (known !== undefined) return known;
     if (this.visiting.has(memoKey)) return E.CIRC;
-    if (this.depth > MAX_CHAIN) throw new TooDeep();
+    if (this.depth > MAX_CHAIN) throw new TooDeep(memoKey);
     this.visiting.add(memoKey);
+    this.path.push(memoKey);
     this.depth++;
     let result: Value;
     try {
@@ -833,8 +843,14 @@ export class Workbook {
           if (givesList(tree, ctx)) this.spills.set(memoKey, result instanceof CellError ? null : [[result]]);
         }
       }
+    } catch (error) {
+      // The browser ran out of room before the chain limit (each formula here is a deep one): the look is tried again
+      // from half way along it.
+      if (error instanceof RangeError && this.path.length > 1) throw new TooDeep(this.path[this.path.length >> 1]);
+      throw error;
     } finally {
       this.visiting.delete(memoKey);
+      this.path.pop();
       this.depth--;
     }
     this.memo.set(memoKey, result);
@@ -2824,6 +2840,7 @@ export class Workbook {
       if (!(error instanceof TooDeep) && !(error instanceof RangeError)) throw error;
       this.depth = 0;
       this.visiting.clear();
+      this.path.length = 0;
       return E.NUM;
     }
   }
