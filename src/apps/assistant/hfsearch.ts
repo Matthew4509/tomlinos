@@ -68,7 +68,7 @@ export interface Found extends Listed {
   revision?: string;
 }
 
-type Fetch = (url: string) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; headers?: { get(name: string): string | null } }>;
+type Fetch = (url: string, init?: { signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; headers?: { get(name: string): string | null } }>;
 
 /** A full commit id; anything else (a branch name, a path) is not a pin. */
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -95,17 +95,20 @@ const rowsOf = (rows: unknown): Listed[] => (Array.isArray(rows) ? rows : []).fl
   return [{ repo, downloads: Number(r.downloads) || 0, likes: Number(r.likes) || 0, updated: String(r.lastModified ?? r.createdAt ?? '') }];
 });
 
-/** The repositories matching the words, in the order chosen, each once (Hugging Face gives at most `limit` a search). */
-export async function searchHF(query: string, sort: Filters['sort'], fetchFn: Fetch = fetch): Promise<Listed[]> {
+/**
+ * The repositories matching the words, in the order chosen, each once (Hugging Face gives at most `limit` a search).
+ * `signal` stops the requests when a newer search replaces this one.
+ */
+export async function searchHF(query: string, sort: Filters['sort'], fetchFn: Fetch = fetch, signal?: AbortSignal): Promise<Listed[]> {
   const [tagged, named] = searchUrls(query, sort);
-  const res = await fetchFn(tagged);
+  const res = await fetchFn(tagged, { signal });
   if (!res.ok) throw new Error(`Hugging Face did not answer the search (${res.status}). Try again in a minute.`);
   const rows = await res.json();
   if (!Array.isArray(rows)) throw new Error('Hugging Face answered the search with something unexpected.');
   const found = rowsOf(rows);
   if (named) {
     try {
-      const more = await fetchFn(named);
+      const more = await fetchFn(named, { signal });
       if (more.ok) found.push(...rowsOf(await more.json()).filter(r => /mlc/i.test(r.repo)));
     } catch {
       // The tagged ones are enough to show.
@@ -133,14 +136,15 @@ export function niceName(repo: string): string {
 /**
  * Reads a found repository's config and size. One whose config could not be read (offline, or an error other than
  * "not there") comes back with no program and marked unreadable, so it is not shown as one that can never run.
+ * `signal` stops the two requests when a newer search replaces the one that asked.
  */
-export async function describe(item: Listed, fetchFn: Fetch = fetch): Promise<Found> {
+export async function describe(item: Listed, fetchFn: Fetch = fetch, signal?: AbortSignal): Promise<Found> {
   const [uploader] = item.repo.split('/');
   const found: Found = { ...item, name: niceName(item.repo), uploader, bytes: 0, quant: '', type: '', context: null, lib: null };
   try {
     const [cfgRes, treeRes] = await Promise.all([
-      fetchFn(`${HF}/${item.repo}/resolve/main/mlc-chat-config.json`),
-      fetchFn(`${HF}/api/models/${item.repo}/tree/main`),
+      fetchFn(`${HF}/${item.repo}/resolve/main/mlc-chat-config.json`, { signal }),
+      fetchFn(`${HF}/api/models/${item.repo}/tree/main`, { signal }),
     ]);
     // 404: the repository has no MLC config, so no program runs it. Any other refusal says nothing about the model.
     if (!cfgRes.ok && cfgRes.status !== 404) found.unreadable = true;

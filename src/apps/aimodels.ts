@@ -148,6 +148,9 @@ export const aiModelsApp: AppDef = {
     let next = 0;
     let shown: Found[] = [];
     let run = 0;
+    // Stops the requests of a search that a newer one (or closing the window) replaced, not only its repaint.
+    let requests = new AbortController();
+    signal.addEventListener('abort', () => requests.abort(), { once: true });
     const filters = (): Filters => ({ size: size.value as Filters['size'], kind: kind.value as Filters['kind'], sort: sort.value as Filters['sort'] });
 
     function resultRow(m: Found): HTMLElement {
@@ -187,7 +190,7 @@ export const aiModelsApp: AppDef = {
         const batch = listed.slice(next, next + AT_ONCE);
         next += batch.length;
         status.textContent = `Reading the models' details: ${next} of ${listed.length} found...`;
-        const read = await Promise.all(batch.map(item => describe(item)));
+        const read = await Promise.all(batch.map(item => describe(item, fetch, requests.signal)));
         if (mineRun !== run || signal.aborted) return;
         const f = filters();
         // Those the engine cannot run are still listed, with the reason, so none silently vanish.
@@ -204,11 +207,13 @@ export const aiModelsApp: AppDef = {
 
     async function search(): Promise<void> {
       const mineRun = ++run;
+      requests.abort();
+      requests = new AbortController();
       shown = [];
       next = 0;
       results.replaceChildren();
       status.textContent = 'Searching Hugging Face...';
-      const got = await newestOnly(mineRun, () => run, () => searchHF(query.value, filters().sort));
+      const got = await newestOnly(mineRun, () => run, () => searchHF(query.value, filters().sort, fetch, requests.signal));
       if (!got) return; // a newer search fills the list and the status
       if (!got.ok) {
         status.textContent = searchFailure(got.error);

@@ -59,6 +59,19 @@ test('describing a result reads its config and adds up its model files', async (
   assert.equal(broken.lib, null, 'no config: cannot start');
 });
 
+test('a search and its detail reads carry the stop signal, so a replaced search stops downloading', async () => {
+  const stop = new AbortController();
+  const seen: (AbortSignal | undefined)[] = [];
+  await searchHF('gemma', 'downloads', (_url, init) => (seen.push(init?.signal), answer([])), stop.signal);
+  await describe({ repo: 'fan/x-MLC', downloads: 0, likes: 0, updated: '' }, (_url, init) => (seen.push(init?.signal), answer({}, 404)), stop.signal);
+  assert.equal(seen.length, 4, 'two search requests and two detail requests');
+  assert.ok(seen.every(s => s === stop.signal), 'every request gets the signal');
+  stop.abort();
+  const stopped = await describe({ repo: 'fan/y-MLC', downloads: 0, likes: 0, updated: '' }, (_url, init) =>
+    init?.signal?.aborted ? Promise.reject(new DOMException('stopped', 'AbortError')) : answer({}, 404), stop.signal);
+  assert.equal(stopped.unreadable, true, 'a stopped read is shown as not read, not as a model that cannot start');
+});
+
 test('the size and kind drop-downs', () => {
   const m = { bytes: 1.5 * 1024 ** 3, quant: 'q4f32_1' } as Found;
   assert.equal(passes(m, { size: 'any', kind: 'any' }), true);
