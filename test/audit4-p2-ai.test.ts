@@ -109,3 +109,38 @@ test('AI4-P2-5: a day with the clock two months fast does not delete this month\
   assert.equal(run(0), 1);
   assert.deepEqual(readdirSync(dir).sort(), [...names].sort());
 });
+
+test('AI4-P2-5: an AI question asked on the fast-clock day before that day\'s housekeeping does not delete this month\'s or last month\'s day logs', { skip: noPhp }, () => {
+  const data = tempDir('desktop-p2-ai-fastday-');
+  const dir = join(data, 'accounts', 'ai');
+  mkdirSync(join(data, 'logs'), { recursive: true });
+  mkdirSync(dir, { recursive: true });
+  const now = new Date();
+  const month = (shift: number) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + shift, 1)).toISOString().slice(0, 7);
+  const DAY = 86400;
+  const fast = Math.floor(Date.now() / 1000) + 62 * DAY;
+  const at = (n: string, t: number) => utimesSync(join(dir, n), t, t);
+  // This month's and last month's books and day logs, written with the clock right.
+  const real: string[] = [];
+  for (const m of [month(0), month(-1)]) for (const ext of ['json', 'log']) real.push(`a1b2c3d4e5f60718-cost-${m}.${ext}`);
+  for (const n of real) writeFileSync(join(dir, n), '{}');
+  // Housekeeping last ran yesterday, with the clock right.
+  writeFileSync(join(data, 'logs', '.pruned'), new Date(Date.now() - DAY * 1000).toISOString().slice(0, 10) + '\n');
+  // The clock jumps two months ahead; the day's first request is a question, booked in that month's files, and the
+  // day's housekeeping runs at the end of it.
+  const ahead = [`a1b2c3d4e5f60718-cost-${month(2)}.json`, `a1b2c3d4e5f60718-cost-${month(2)}.log`];
+  for (const n of ahead) {
+    writeFileSync(join(dir, n), '{}');
+    at(n, fast);
+  }
+  phpRun(['housekeeping'], `housekeeping_begin(getenv('D'), null, ${fast}); echo '1';`, { D: data });
+  for (const n of [...real, ...ahead]) assert.ok(existsSync(join(dir, n)), `${n} was deleted by the fast-clock day's housekeeping`);
+  // The same, asked of the cost clearing alone with the day of the last run.
+  const last = fast - 63 * DAY;
+  assert.equal(phpRun(['housekeeping'], `echo json_encode(housekeeping_prune_costs(getenv('C'), ${fast}, ${last}));`, { C: dir }), 0);
+  // Had two months really passed with no request at all, the clearing only waits for the next day's run: then the
+  // day logs of two months back and more go, and the books stay.
+  const next = fast + DAY;
+  assert.equal(phpRun(['housekeeping'], `echo json_encode(housekeeping_prune_costs(getenv('C'), ${next}, ${fast}));`, { C: dir }), 2);
+  assert.deepEqual(readdirSync(dir).sort(), [...real.filter(n => n.endsWith('.json')), ...ahead].sort());
+});

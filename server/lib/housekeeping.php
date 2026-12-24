@@ -13,6 +13,8 @@ const HOUSEKEEPING_LOG_WEEKS = 4;
 const HOUSEKEEPING_DAY_LOG_MONTHS = 2;
 const HOUSEKEEPING_BOOK_MONTHS = 13;
 const HOUSEKEEPING_DAMAGED_KEEP = 3;
+// More days than this since the last clearing and the clock may have jumped ahead (see housekeeping_prune_costs).
+const HOUSEKEEPING_JUMP_DAYS = 7;
 
 /**
  * For a request: PHP's errors go to today's log in <data>/logs, and once a day the old files are cleared after the
@@ -43,15 +45,19 @@ function housekeeping_begin(string $dataDir, ?string $webRoot, int $now): void
     }
     $logs = $dataDir . '/logs';
     $today = gmdate('Y-m-d', $now);
-    if (@file_get_contents($logs . '/.pruned') === $today . "\n" || @file_put_contents($logs . '/.pruned', $today . "\n", LOCK_EX) === false) {
+    $before = @file_get_contents($logs . '/.pruned');
+    if ($before === $today . "\n" || @file_put_contents($logs . '/.pruned', $today . "\n", LOCK_EX) === false) {
         return;
     }
-    register_shutdown_function(static function () use ($dataDir, $webRoot, $now): void {
+    // The day the clearing last ran, by the clock of then (none on the first run).
+    $lastRun = is_string($before) && preg_match('/^(\d{4})-(\d{2})-(\d{2})\n$/D', $before, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1])
+        ? gmmktime(0, 0, 0, (int) $m[2], (int) $m[3], (int) $m[1]) : null;
+    register_shutdown_function(static function () use ($dataDir, $webRoot, $now, $lastRun): void {
         // The answer is sent first where the server allows, so nobody waits on the clearing.
         if (function_exists('fastcgi_finish_request')) {
             @fastcgi_finish_request();
         }
-        housekeeping_run($dataDir, $webRoot, $now);
+        housekeeping_run($dataDir, $webRoot, $now, $lastRun);
     });
 }
 
@@ -67,12 +73,12 @@ function housekeeping_error_log(string $dataDir, int $now): ?string
     return ini_set('error_log', $path) === false ? null : $path;
 }
 
-/** The whole clearing. Anything that goes wrong is logged once and passed over. */
-function housekeeping_run(string $dataDir, ?string $webRoot, int $now): void
+/** The whole clearing ($lastRun: the day it last ran, or null). Anything that goes wrong is logged once and passed over. */
+function housekeeping_run(string $dataDir, ?string $webRoot, int $now, ?int $lastRun = null): void
 {
     try {
         housekeeping_prune_logs($dataDir . '/logs', $now);
-        housekeeping_prune_costs($dataDir . '/accounts/ai', $now);
+        housekeeping_prune_costs($dataDir . '/accounts/ai', $now, $lastRun);
         // Every folder the server sets damaged files aside in (data/users, people's own files, is not one of them).
         foreach (['', '/accounts', '/accounts/history', '/accounts/mail', '/accounts/ai', '/tomlin', '/models'] as $sub) {
             housekeeping_prune_damaged($dataDir . $sub);
@@ -154,9 +160,18 @@ function housekeeping_prune_logs(string $dir, int $now): int
     return housekeeping_delete($dir, housekeeping_logs_to_delete(housekeeping_names($dir), $now));
 }
 
-/** AI cost files past their keeping time, judged by the month in the name against this month (see below), not by the file's date. */
-function housekeeping_prune_costs(string $dir, int $now): int
+/**
+ * AI cost files past their keeping time, judged by the month in the name against this month (see below), not by the
+ * file's date. $lastRun: the day the clearing last ran (null when unknown). More than HOUSEKEEPING_JUMP_DAYS after it,
+ * nothing is deleted this time: the clock may have jumped ahead, and a question asked earlier that day (booked in the
+ * month the fast clock says) would make "this month" the fast one. A clock that was right is told by the next day's run,
+ * which then clears what is due, so files really that old wait one day at most.
+ */
+function housekeeping_prune_costs(string $dir, int $now, ?int $lastRun = null): int
 {
+    if ($lastRun !== null && gmmktime(0, 0, 0, (int) gmdate('n', $now), (int) gmdate('j', $now), (int) gmdate('Y', $now)) - $lastRun > HOUSEKEEPING_JUMP_DAYS * 86400) {
+        return 0;
+    }
     $files = [];
     $newest = 0;
     foreach (housekeeping_names($dir) as $name) {
