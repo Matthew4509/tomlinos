@@ -62,7 +62,7 @@ function mail_account(array $body): array
     $server = static function ($s, string $what): array {
         $s = is_array($s) ? $s : [];
         $host = strtolower(trim(body_str($s, 'host')));
-        $port = (int) ($s['port'] ?? 0);
+        $port = mail_int($s['port'] ?? 0);
         $security = body_str($s, 'security');
         if ($host === '' || $port < 1 || $port > 65535 || !in_array($security, ['ssl', 'starttls', 'none'], true)) {
             api_fail(400, "The $what server settings are not complete.");
@@ -79,9 +79,25 @@ function mail_account(array $body): array
     return ['imap' => $server($a['imap'] ?? null, 'incoming (IMAP)'), 'smtp' => $server($a['smtp'] ?? null, 'sending (SMTP)'), 'user' => $userName, 'password' => $password];
 }
 
+/**
+ * A whole number sent in the request (a message's number, a port): 0 for anything else, a fraction, text, or a number
+ * past any a mail server gives (1e30 read as a whole number is a PHP warning in the log, and another number).
+ */
+function mail_int(mixed $v): int
+{
+    if (is_int($v)) {
+        return $v;
+    }
+    if (is_float($v)) {
+        return is_finite($v) && floor($v) === $v && abs($v) <= 9007199254740992 ? (int) $v : 0;
+    }
+
+    return is_string($v) && preg_match('/^\s*-?\d{1,18}\s*$/D', $v) ? (int) trim($v) : 0;
+}
+
 function mail_uids(array $body): array
 {
-    $u = array_values(array_filter(array_map('intval', is_array($body['uids'] ?? null) ? $body['uids'] : []), static fn ($x) => $x > 0));
+    $u = array_values(array_filter(array_map('mail_int', is_array($body['uids'] ?? null) ? $body['uids'] : []), static fn ($x) => $x > 0));
     if (!$u || count($u) > 500) {
         api_fail(400, 'Choose between 1 and 500 messages.');
     }
@@ -156,7 +172,7 @@ try {
             } else {
                 $all = $imap->uids();
             }
-            $before = (int) ($body['before'] ?? 0);
+            $before = mail_int($body['before'] ?? 0);
             if ($before > 0) {
                 $all = array_values(array_filter($all, static fn ($u) => $u < $before));
             }
@@ -166,7 +182,7 @@ try {
         case 'message':
             $folder = mail_folder($body);
             $open()->select($folder);
-            $msgUid = (int) ($body['uid'] ?? 0);
+            $msgUid = mail_int($body['uid'] ?? 0);
             if ($msgUid < 1) {
                 api_fail(400, 'Which message?');
             }
@@ -227,7 +243,8 @@ function mail_search_literal(Imap $imap, string $words): array
 }
 
 /**
- * The message the compose window describes, built: [message, every address it goes to]. $draft: kept in Drafts, not
+ * The message the compose window describes, built: [message, every address it goes to, the Bcc lines' addresses for
+ * your own Sent copy (mail_sent_copy; none for a draft)]. $draft: kept in Drafts, not
  * sent, so an address not finished yet is kept as typed (control characters taken out) instead of refused, nobody
  * is needed yet, and the Bcc line is written into it (a sent message never names its Bcc).
  * `names` maps an address to the name typed with it ("Dee Example <dee@example.org>"), shown in the To and Cc lines.
@@ -301,7 +318,22 @@ function mail_compose(array $body, bool $draft): array
         'attachments' => $attachments,
     ]);
 
-    return [$message, $all];
+    return [$message, $all, $draft ? [] : $shown($bcc)];
+}
+
+/**
+ * The copy kept in your own Sent folder: the message as sent, with its Bcc line put back in, as Thunderbird and Outlook
+ * keep it, so you can see later who had a blind copy. Only your own copy names them; the message sent never does.
+ */
+function mail_sent_copy(string $message, array $bcc): string
+{
+    $end = strpos($message, "\r\n\r\n");
+    $at = strpos($message, "\r\nSubject: ");
+    if (!$bcc || $end === false || $at === false || $at > $end) {
+        return $message;
+    }
+
+    return substr($message, 0, $at) . "\r\nBcc: " . implode(",\r\n ", $bcc) . substr($message, $at);
 }
 
 /**
@@ -312,7 +344,7 @@ function mail_draft(array $body, callable $open): never
 {
     $folder = mail_folder($body);
     [$message] = mail_compose($body, true);
-    $old = (int) ($body['replace'] ?? 0);
+    $old = mail_int($body['replace'] ?? 0);
     $imap = $open();
     $given = $imap->append($folder, $message, '\\Seen \\Draft');
     [, $validity] = $imap->select($folder);
@@ -415,7 +447,7 @@ function mail_sent_once_path(string $root, string $uid, string $sendId): string
 function mail_send(string $root, string $uid, array $acct, array $body, callable $open): never
 {
     $from = trim(body_str($body, 'from'));
-    [$message, $all] = mail_compose($body, false);
+    [$message, $all, $bcc] = mail_compose($body, false);
     // The compose window's id for this message: a repeat (its answer was lost on the way back) is answered with what
     // the first one got, and never sent twice.
     $sendId = body_str($body, 'sendId');
@@ -514,7 +546,7 @@ function mail_send(string $root, string $uid, array $acct, array $body, callable
     $sent = body_str($body, 'sentFolder');
     if ($sent !== '' && empty($body['providerSavesSent'])) {
         try {
-            $open()->append($sent, $message);
+            $open()->append($sent, mail_sent_copy($message, $bcc));
             $result['copy'] = 'saved';
         } catch (Throwable $e) {
             $result['copy'] = 'failed: ' . ($e instanceof MailError ? $e->getMessage() : 'the server could not finish it.');
