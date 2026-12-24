@@ -3,6 +3,8 @@
 // show or edit pictures check this first and refuse with a reason.
 // Knows PNG, GIF, JPEG, WebP, BMP, ICO and AVIF; anything else answers null (the browser's own limits then apply).
 
+import { formatSize } from './format.ts';
+
 export interface ImageSize {
   width: number;
   height: number;
@@ -183,7 +185,7 @@ export function pictureTooBig(b: Uint8Array): string | null {
   const s = imageSize(b);
   if (!s) return null;
   if (s.width * s.height > MAX_PICTURE_PIXELS) {
-    return `This picture says it is ${s.width.toLocaleString()} × ${s.height.toLocaleString()} pixels, more than the ${MAX_PICTURE_PIXELS / 1e6} million this desktop opens (it would need over ${Math.round((s.width * s.height * 4) / 1e9)} GB of memory). It is safe where it is.`;
+    return `This picture says it is ${s.width.toLocaleString()} × ${s.height.toLocaleString()} pixels, more than the ${MAX_PICTURE_PIXELS / 1e6} million this desktop opens (it would need over ${formatSize(s.width * s.height * 4)} of memory). It is safe where it is.`;
   }
   return null;
 }

@@ -59,3 +59,11 @@ test('a small file declaring a huge picture is refused before decoding, a normal
   assert.equal(pictureTooBig(png(4000, 3000)), null);
   assert.equal(pictureTooBig(new TextEncoder().encode('x')), null, 'unknown kinds are left to the browser');
 });
+
+test('a real photo just over the limit says how much memory it needs, not "over 0 GB"', () => {
+  const said = pictureTooBig(png(8000, 7000))!;
+  assert.match(said, /8,000 × 7,000 pixels/);
+  assert.doesNotMatch(said, /over 0 GB/);
+  assert.match(said, /over 214 MB of memory/);
+  assert.match(pictureTooBig(png(60000, 60000))!, /over 13 GB of memory/);
+});
