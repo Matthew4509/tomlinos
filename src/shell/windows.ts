@@ -318,7 +318,8 @@ export class WindowManager {
   }
 
   showDesktop(): void {
-    const open = this.list().filter(w => w.state !== 'min' && !w.fixed);
+    // In stacking order, front last, so the second press brings back in front the window that was in front.
+    const open = this.stack().filter(w => w.state !== 'min' && !w.fixed);
     if (open.length) {
       this.hidden = open;
       for (const w of open) this.hide(w);
