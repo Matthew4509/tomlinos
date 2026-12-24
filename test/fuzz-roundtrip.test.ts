@@ -18,7 +18,7 @@ import { P } from '../src/apps/cad/geom.ts';
 import { parseIcs, writeIcs, type CalEvent, type Repeat } from '../src/core/ical.ts';
 import { parseVcf, writeVcf, type Contact } from '../src/core/vcard.ts';
 import { zipDeflate, zipStore } from '../src/core/zip.ts';
-import { readZip } from '../src/apps/archive/read.ts';
+import { readZip } from '../src/core/unzip.ts';
 
 // ---- Random content ---------------------------------------------------------------------------------------------------------
 

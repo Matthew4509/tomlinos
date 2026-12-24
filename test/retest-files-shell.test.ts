@@ -19,7 +19,7 @@ import { matchesAll, searchWords, snippetOf } from '../src/shell/search.ts';
 import { addToDesktop } from '../src/shell/appshortcut.ts';
 import { planUpload } from '../src/shell/transfer.ts';
 import { bookFileName } from '../src/apps/reader.ts';
-import { readZip, ArchiveError } from '../src/apps/archive/read.ts';
+import { readZip, ArchiveError } from '../src/core/unzip.ts';
 import { zipStore } from '../src/core/zip.ts';
 import type { Shell } from '../src/shell/types.ts';
 import type { CalEvent } from '../src/core/ical.ts';

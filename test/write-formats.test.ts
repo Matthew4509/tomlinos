@@ -6,7 +6,7 @@
 // Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readZip } from '../src/apps/archive/read.ts';
+import { readZip } from '../src/core/unzip.ts';
 import { parseXml } from '../src/core/xml.ts';
 import { zipDeflate } from '../src/core/zip.ts';
 import { readDocx, writeDocx } from '../src/apps/write/docx.ts';

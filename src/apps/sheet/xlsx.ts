@@ -1,5 +1,5 @@
 // Excel workbooks (.xlsx, and .xlsm without its macros): opening one into a Workbook, and saving a Workbook as one.
-// Our own code: the file is a zip of XML parts (Office Open XML, ECMA-376), read with archive/read.ts and xml.ts.
+// Our own code: the file is a zip of XML parts (Office Open XML, ECMA-376), read with core/unzip.ts and xml.ts.
 // What is kept: every sheet's values and formulas, number formats, bold/italic/underline, text and fill colours, borders,
 // alignment and wrapping, column widths and row heights, merged cells, frozen panes, hidden rows and columns, the
 // filter, and (xlsx-parts.ts) charts, conditional formatting, data validation and page setup. What this spreadsheet does
@@ -8,7 +8,7 @@
 // Formulas: Excel's newer functions are stored with a prefix (_xlfn.XLOOKUP); A1# is stored as _xlfn.ANCHORARRAY(A1);
 // a formula that works on lists is stored as a "dynamic array" formula, so Excel 365 fills the cells as it does here.
 import { zipDeflate, type ZipEntry } from '../../core/zip.ts';
-import { ArchiveError, readZip } from '../archive/read.ts';
+import { ArchiveError, readZip } from '../../core/unzip.ts';
 import { serialOf, setDateBase, shortDateCode, type DateOrder } from './dates.ts';
 import { FUNCTION_NAMES, parseFormula, worksOnLists } from './formula.ts';
 import { codeProblem, isDateCode } from './numfmt.ts';

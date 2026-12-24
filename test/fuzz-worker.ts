@@ -3,7 +3,7 @@
 // cap means an input that eats all memory or never returns fails one test by name, instead of killing the whole run.
 import { parentPort } from 'node:worker_threads';
 import { parseXml } from '../src/core/xml.ts';
-import { readArchive, readZip } from '../src/apps/archive/read.ts';
+import { readArchive, readZip } from '../src/core/unzip.ts';
 import { readDocx } from '../src/apps/write/docx.ts';
 import { readOdt } from '../src/apps/write/odt.ts';
 import { readRtf } from '../src/apps/write/rtf.ts';

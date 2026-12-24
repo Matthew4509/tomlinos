@@ -2,9 +2,9 @@
 // Nothing inside an archive is trusted: every stored name is split into parts and each part made safe, so "../x",
 // "/etc/x" or "C:\x" can only ever land inside the folder being extracted to. Unpacking stops at a size cap, so a
 // small file that claims to hold gigabytes ("zip bomb") is refused part-way instead of filling the store.
-import { crc32 } from '../../core/zip.ts';
-import { formatSize } from '../../core/format.ts';
-import { cleanName } from '../../fs/names.ts';
+import { crc32 } from './zip.ts';
+import { formatSize } from './format.ts';
+import { cleanName } from '../fs/names.ts';
 
 export class ArchiveError extends Error {}
 

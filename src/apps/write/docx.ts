@@ -1,13 +1,13 @@
 // Word documents (.docx) for Write: a writer that turns the editor's document into the parts Word, LibreOffice
 // and Google Docs read, and a reader that turns a .docx (ours or anyone's) back into the editor's document. A .docx is a
-// zip of XML parts; zip.ts packs it and archive/read.ts unpacks it, xml.ts reads and writes the XML. Our own code; no
+// zip of XML parts; zip.ts packs it and core/unzip.ts unpacks it, xml.ts reads and writes the XML. Our own code; no
 // browser needed except to keep the pictures (images.ts).
 //
 // Units: Word measures spacing, indents and the page in twentieths of a point ("twips"), type in half-points and
 // pictures in EMU (914,400 to the inch). The editor measures spacing in points and pictures in screen pixels.
 // The reader keeps what the editor can show and lists what it left out (text boxes, comments, footnotes...), so the
 // window can say so and ask before saving over the file.
-import { ArchiveError, readZip } from '../archive/read.ts';
+import { ArchiveError, readZip } from '../../core/unzip.ts';
 import { child, children, escapeAttr, escapeXml, parseXml, XML_HEAD, XmlProblem, type XmlEl } from '../../core/xml.ts';
 import { zipDeflate, type ZipEntry } from '../../core/zip.ts';
 import { addPicture, EXTENSION, picture, type Picture } from './images.ts';

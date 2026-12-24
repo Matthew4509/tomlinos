@@ -3,7 +3,7 @@
 // Run: node --test test/p2b-2-write.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readZip } from '../src/apps/archive/read.ts';
+import { readZip } from '../src/core/unzip.ts';
 import { keptLeftOut, readDocx, writeDocx } from '../src/apps/write/docx.ts';
 import { findAll, replaceAll } from '../src/apps/write/find.ts';
 import { addPicture } from '../src/apps/write/images.ts';

@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { zipDeflate } from '../src/core/zip.ts';
-import { readZip } from '../src/apps/archive/read.ts';
+import { readZip } from '../src/core/unzip.ts';
 import { readDocx, writeDocx } from '../src/apps/write/docx.ts';
 import { defaultPage, plainText, textLoses, type NodeJSON } from '../src/apps/write/model.ts';
 

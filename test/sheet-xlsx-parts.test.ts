@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { zipStore } from '../src/core/zip.ts';
-import { readZip } from '../src/apps/archive/read.ts';
+import { readZip } from '../src/core/unzip.ts';
 import { chartFromRange, type Chart } from '../src/apps/sheet/chart.ts';
 import { cfLook } from '../src/apps/sheet/condfmt.ts';
 import { defaultPage } from '../src/apps/sheet/print.ts';

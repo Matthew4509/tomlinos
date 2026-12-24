@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sheetFileProblem, Workbook } from '../src/apps/sheet/workbook.ts';
 import { saveXlsx } from '../src/apps/sheet/xlsx.ts';
-import { readZip } from '../src/apps/archive/read.ts';
+import { readZip } from '../src/core/unzip.ts';
 
 const root = join(import.meta.dirname, '..');
 const file = (names: string[]) => ({ format: 'tomlinos-sheet', version: 1, sheets: names.map(name => ({ name, cells: [[0, 0, 1, null, 0]] })) });

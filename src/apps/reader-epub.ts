@@ -2,7 +2,7 @@
 // pages, and each page's words are taken out paragraph by paragraph. Nothing in the book is run or shown as a page:
 // only its text is kept. Every page is parsed through the page's one Trusted Types policy (src/core/inert.ts) into a
 // document that is never shown, so nothing in it runs or loads.
-import { ArchiveError, readZip } from './archive/read.ts';
+import { ArchiveError, readZip } from '../core/unzip.ts';
 import { parseInert } from '../core/inert.ts';
 
 export interface PlainBook { title: string; author: string; text: string }

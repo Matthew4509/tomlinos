@@ -4,7 +4,7 @@
 // Run: node --test test/audit2-write.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readZip } from '../src/apps/archive/read.ts';
+import { readZip } from '../src/core/unzip.ts';
 import { zipDeflate } from '../src/core/zip.ts';
 import { parseXml } from '../src/core/xml.ts';
 import { readDocx, writeDocx, DocxProblem } from '../src/apps/write/docx.ts';

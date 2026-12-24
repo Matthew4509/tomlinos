@@ -12,7 +12,7 @@ import { MemoryStore } from '../src/store/memory-store.ts';
 import { collapseOps, StoreError, type StoreOp } from '../src/store/store.ts';
 import { RecycleBin } from '../src/shell/trash.ts';
 import { FileActions } from '../src/shell/actions.ts';
-import { readArchive } from '../src/apps/archive/read.ts';
+import { readArchive } from '../src/core/unzip.ts';
 import { extractFolderName } from '../src/apps/archive.ts';
 import type { Shell } from '../src/shell/types.ts';
 import { PHP, hasPhp } from './php-bin.ts';

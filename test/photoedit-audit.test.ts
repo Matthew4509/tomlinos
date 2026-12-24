@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { escapeAttr, parseXml, tag } from '../src/core/xml.ts';
 import { zipStore } from '../src/core/zip.ts';
-import { readZip } from '../src/apps/archive/read.ts';
+import { readZip } from '../src/core/unzip.ts';
 import { openOra, readStack, writeStack } from '../src/apps/photoedit/ora.ts';
 import { convolve3, BLUR, floodFill, mixPixel, type Pixels } from '../src/apps/photoedit/pixels.ts';
 import { boxWidths, ellipseMask, feather, flipMaskIn, rectMask, selectedOnly } from '../src/apps/photoedit/selection.ts';

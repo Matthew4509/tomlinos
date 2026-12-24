@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { zipDeflate } from '../src/core/zip.ts';
 import { readOdt } from '../src/apps/write/odt.ts';
 import { writeDocx } from '../src/apps/write/docx.ts';
-import { readZip } from '../src/apps/archive/read.ts';
+import { readZip } from '../src/core/unzip.ts';
 import { plainText } from '../src/apps/write/model.ts';
 
 const enc = new TextEncoder();

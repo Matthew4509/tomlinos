@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { crc32, deflateRawSync, gzipSync } from 'node:zlib';
-import { ArchiveError, readArchive } from '../src/apps/archive/read.ts';
+import { ArchiveError, readArchive } from '../src/core/unzip.ts';
 import { zipDeflate, zipStore } from '../src/core/zip.ts';
 
 interface Spec {

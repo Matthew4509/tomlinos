@@ -3,7 +3,7 @@
 // tables in Excel files. Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readZip } from '../src/apps/archive/read.ts';
+import { readZip } from '../src/core/unzip.ts';
 import { parseCellRef } from '../src/apps/sheet/refs.ts';
 import { keyOf, Workbook } from '../src/apps/sheet/workbook.ts';
 import { openXlsx, saveXlsx } from '../src/apps/sheet/xlsx.ts';

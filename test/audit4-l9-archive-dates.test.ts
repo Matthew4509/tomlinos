@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { FileSystem } from '../src/fs/fs.ts';
 import { MemoryStore } from '../src/store/memory-store.ts';
-import { readArchive } from '../src/apps/archive/read.ts';
+import { readArchive } from '../src/core/unzip.ts';
 import { zipStore } from '../src/core/zip.ts';
 
 const enc = (s: string) => new TextEncoder().encode(s);

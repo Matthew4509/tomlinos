@@ -5,7 +5,7 @@
 // Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readZip } from '../src/apps/archive/read.ts';
+import { readZip } from '../src/core/unzip.ts';
 import { readDocx, writeDocx, headingsOf } from '../src/apps/write/docx.ts';
 import { bodyBottom, NOTE_RULE, paginate, type Geometry, type Unit } from '../src/apps/write/layout.ts';
 import { contactsList, fieldsIn, fillFields, mergeAll, tableList, TEMPLATES } from '../src/apps/write/merge.ts';

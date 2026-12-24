@@ -2,7 +2,7 @@
 // paper), Paste Special, Format Painter, Clear formats; and names and LET as Excel files hold them. Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readZip } from '../src/apps/archive/read.ts';
+import { readZip } from '../src/core/unzip.ts';
 import { drawPage, planPages } from '../src/apps/sheet/print.ts';
 import { RecordPainter } from '../src/apps/sheet/paint.ts';
 import { PdfDocument } from '../src/apps/sheet/pdf.ts';

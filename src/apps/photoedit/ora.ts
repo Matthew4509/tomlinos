@@ -7,7 +7,7 @@
 // A file from outside is untrusted: entries, sizes and pixels are capped BEFORE anything is decoded.
 import { zipStore } from '../../core/zip.ts';
 import { child, escapeAttr, parseXml, XmlProblem, type XmlEl } from '../../core/xml.ts';
-import { ArchiveError, readZip, safeParts, type ArchiveEntry } from '../archive/read.ts';
+import { ArchiveError, readZip, safeParts, type ArchiveEntry } from '../../core/unzip.ts';
 import { imageSize, MAX_PICTURE_PIXELS } from '../../core/imagesize.ts';
 import { blendFromOra, blendInfo, LAYER_BUDGET, MAX_LAYERS, type BlendMode } from './layers.ts';
 

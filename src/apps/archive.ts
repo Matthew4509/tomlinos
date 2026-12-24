@@ -1,5 +1,5 @@
 // Archive opener: looks inside .zip, .gz, .tar and .tar.gz/.tgz files and extracts them into a new folder made in the
-// folder the person picks. Reading and the safety rules (names, size caps) are in archive/read.ts. Nothing inside is ever run.
+// folder the person picks. Reading and the safety rules (names, size caps) are in core/unzip.ts. Nothing inside is ever run.
 import { h, on } from '../core/dom.ts';
 import { formatSize, plural } from '../core/format.ts';
 import { baseName, joinPath, nameKey, parentPath, splitExtension, uniqueName } from '../fs/names.ts';
@@ -7,7 +7,7 @@ import { fileTypeOf } from '../shell/filetypes.ts';
 import { icon } from '../shell/icons.ts';
 import { pickFolder, type FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
-import { ArchiveError, ArchiveStopped, readArchive, type ArchiveEntry } from './archive/read.ts';
+import { ArchiveError, ArchiveStopped, readArchive, type ArchiveEntry } from '../core/unzip.ts';
 import { APPS } from './catalog.ts';
 import { openableViewer } from './viewer.ts';
 

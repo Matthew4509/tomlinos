@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { gzipSync, deflateRawSync } from 'node:zlib';
 import { randomBytes } from 'node:crypto';
 import { zipStore, zipDeflate, ZipLimitError } from '../src/core/zip.ts';
-import { readZip, readArchive, readTar, inflateRaw, ArchiveError, ArchiveStopped } from '../src/apps/archive/read.ts';
+import { readZip, readArchive, readTar, inflateRaw, ArchiveError, ArchiveStopped } from '../src/core/unzip.ts';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);

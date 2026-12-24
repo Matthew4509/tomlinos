@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { zipStore } from '../src/core/zip.ts';
-import { readZip } from '../src/apps/archive/read.ts';
+import { readZip } from '../src/core/unzip.ts';
 import { Workbook } from '../src/apps/sheet/workbook.ts';
 import { parseCellRef } from '../src/apps/sheet/refs.ts';
 import { fromExcelFormula, openXlsx, saveXlsx, toExcelFormula } from '../src/apps/sheet/xlsx.ts';

@@ -2,9 +2,9 @@
 // the Title, paragraphs with their alignment, spacing and indents, text formatting (from the file's styles and the
 // text's own), bullets and numbers inside each other, tables with joined and shaded cells, pictures, page breaks,
 // and the page's size, margins and header and footer. Read only: Write saves it as a Word document.
-// An .odt is a zip of XML parts like a .docx; zip.ts / archive/read.ts and xml.ts read it. No browser needed except to
+// An .odt is a zip of XML parts like a .docx; zip.ts / core/unzip.ts and xml.ts read it. No browser needed except to
 // keep the pictures (images.ts).
-import { ArchiveError, readZip } from '../archive/read.ts';
+import { ArchiveError, readZip } from '../../core/unzip.ts';
 import { child, children, parseXml, unescapeXml, XmlProblem, type XmlEl } from '../../core/xml.ts';
 import { addPicture } from './images.ts';
 import { fontPt, spacePt } from './docx.ts';

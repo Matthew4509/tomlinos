@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { zipDeflate } from '../src/core/zip.ts';
 import { headerChangeLoses, readDocx, writeDocx } from '../src/apps/write/docx.ts';
 import { readOdt } from '../src/apps/write/odt.ts';
-import { readZip } from '../src/apps/archive/read.ts';
+import { readZip } from '../src/core/unzip.ts';
 
 const enc = new TextEncoder();
 const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';

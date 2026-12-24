@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ArchiveError, readArchive, safeParts } from '../src/apps/archive/read.ts';
+import { ArchiveError, readArchive, safeParts } from '../src/core/unzip.ts';
 import { archiveStem } from '../src/apps/archive.ts';
 
 const fx = JSON.parse(readFileSync(new URL('./fixtures/archives.json', import.meta.url), 'utf8')) as Record<string, string>;
