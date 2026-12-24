@@ -38,11 +38,13 @@ export function helpMenu(shell: Shell, first: BarItem[] = []): BarMenu {
 }
 
 /** Undo, Redo, Cut, Copy and Select all for a plain text box, as its own keys do them (Paste stays Ctrl+V: a page may not read the clipboard unasked). */
-export function textBoxEdits(box: () => HTMLTextAreaElement | HTMLInputElement | null, enabled: () => boolean = () => true): BarItem[] {
+/** `own`, when given, is asked first for Undo and Redo (a change the box's own undo list does not hold); false leaves them to the box. */
+export function textBoxEdits(box: () => HTMLTextAreaElement | HTMLInputElement | null, enabled: () => boolean = () => true, own?: (way: 'undo' | 'redo') => boolean): BarItem[] {
   const run = (command: string) => () => {
     const el = box();
     if (!el) return;
     el.focus();
+    if ((command === 'undo' || command === 'redo') && own?.(command)) return;
     document.execCommand(command);
   };
   const chosen = () => {

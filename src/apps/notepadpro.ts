@@ -20,6 +20,12 @@ import { APPS } from './catalog.ts';
 import { createDocWindow, type DocWindow } from '../shell/docwindow.ts';
 import { classicBar } from '../shell/menubar.ts';
 import { helpMenu } from './classic-menus.ts';
+import { describeError } from '../shell/dialogs.ts';
+
+/** The file was not there (as against a read that failed). */
+class GoneError extends Error {}
+/** The bytes do not read as text. */
+class NotText extends Error {}
 
 const MAX_BYTES = 5 * 1024 * 1024;
 /** The kinds the Open and Save as windows offer. All files comes first: it edits code of every kind. */
@@ -552,14 +558,14 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     if (already) return activate(already);
     try {
       const entry = await shell.fs.stat(path);
-      if (!entry || entry.kind !== 'file') throw new Error('gone');
+      if (!entry || entry.kind !== 'file') throw new GoneError();
       if (entry.size > MAX_BYTES) {
         await shell.dialogs.alert('Too big to open', `“${entry.name}” is ${formatSize(entry.size)}. Light Code opens files up to ${formatSize(MAX_BYTES)}. It is safe where it is.`);
         return;
       }
       const bytes = await shell.fs.readFile(path);
       const file = readCodeFile(bytes);
-      if (!file) throw new TypeError('not text');
+      if (!file) throw new NotText();
       // Bytes that read as UTF-8 but may not be text (UTF-16 with no mark is UTF-8 full of NULs) are asked about first.
       if (file.odd && !(await shell.dialogs.confirm({ title: 'This may not be text', text: oddText(entry.name, file.odd), ok: 'Open anyway', cancel: 'Cancel' }))) return;
       // An untouched empty "new" tab is replaced, as in Notepad++.
@@ -567,9 +573,11 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       addDoc(file, path, entry.name, entry.id);
       if (spare) removeDoc(spare);
     } catch (error) {
-      await shell.dialogs.alert('Could not open that', error instanceof TypeError
+      await shell.dialogs.alert('Could not open that', error instanceof NotText
         ? `“${baseName(path)}” does not look like text, so it was not opened. It is safe where it is.`
-        : 'That file is not there any more. It may have been moved or deleted.');
+        : error instanceof GoneError
+          ? 'That file is not there any more. It may have been moved or deleted.'
+          : `“${baseName(path)}” could not be read just now, so it was not opened. It is safe where it is: try again in a moment. (${describeError(error)})`);
     }
   }
 
@@ -609,9 +617,15 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
         cancel: 'cancel',
       });
       if (answer === 'cancel') return;
-      if (answer === 'save' && !(await save())) return;
+      if (answer === 'save' && !(await d.file.save())) return;
+      // Typed while the save was on its way (shell/windows.ts does the same for a window): that text is not saved yet,
+      // so the tab stays open, still marked unsaved.
+      if (answer === 'save' && docs.includes(d) && isDirty(d)) {
+        await shell.dialogs.alert('Not closed', `“${d.name}” was saved, but what was typed while it was saving is not saved yet, so the tab was left open.`);
+        return;
+      }
     }
-    removeDoc(d);
+    if (docs.includes(d)) removeDoc(d);
   }
 
   function cycle(dir: 1 | -1) {

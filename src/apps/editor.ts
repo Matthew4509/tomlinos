@@ -18,12 +18,15 @@ import { createDocWindow } from '../shell/docwindow.ts';
 import { classicBar } from '../shell/menubar.ts';
 import { describeError } from '../shell/dialogs.ts';
 import { helpMenu, textBoxEdits } from './classic-menus.ts';
+import { lineBreaks, spanOf, TextHistory } from './notepad/history.ts';
 
 // One limit for opening and saving (the same as Light Code's), so Light Notes never saves a file it then refuses to open.
 /** The file was not there (as against a read that failed). */
 class GoneError extends Error {}
 
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
+/** Up to this many lines, a Replace all goes through the browser's own undo (fast enough, and it keeps the typing undone before it). */
+const NATIVE_UNDO_LINES = 200;
 /** What the Save as window offers; the path it gives back already ends in the chosen kind's extension. */
 const SAVE_TYPES: FileTypeChoice[] = [
   { label: 'Text document', ext: ['txt'] },
@@ -108,7 +111,7 @@ export const editorApp: AppDef = {
           { label: 'Close', icon: 'close', shortcut: 'Alt+Q', action: () => app.close() },
         ] },
         { label: 'Edit', items: () => [
-          ...textBoxEdits(() => area, can),
+          ...textBoxEdits(() => area, can, way => ownStep(way)),
           { separator: true },
           { label: 'Find...', icon: 'find', shortcut: 'Ctrl+F', enabled: can, action: () => openFind(false) },
           { label: 'Find next', shortcut: 'F3', enabled: () => usable && findInput.value !== '', action: () => find() },
@@ -295,6 +298,15 @@ export const editorApp: AppDef = {
       if (takeOver && blank()) app.close();
     }
 
+    /** Big changes the browser's own undo list does not hold (see replaceEvery); Ctrl+Z and Ctrl+Y ask it first. */
+    const history = new TextHistory();
+    const ownStep = (way: 'undo' | 'redo'): boolean => {
+      const patch = way === 'undo' ? history.undo(() => area.value) : history.redo(() => area.value);
+      if (!patch) return false;
+      area.setRangeText(patch.text, patch.start, patch.end);
+      select(patch.sel[0], patch.sel[1]);
+      return true;
+    };
     /** Puts text in place of the selection so Ctrl+Z can take it back (setting .value would wipe the undo list). */
     const typeOver = (start: number, end: number, text: string) => {
       area.focus();
@@ -388,8 +400,23 @@ export const editorApp: AppDef = {
       find();
     };
     const replaceEvery = () => {
-      const { text, count } = replaceAll(area.value, findInput.value, replaceInput.value, caseBox.checked);
-      if (count > 0) typeOver(0, area.value.length, text);
+      const before = area.value;
+      const { text, count } = replaceAll(before, findInput.value, replaceInput.value, caseBox.checked);
+      if (count > 0) {
+        // Only the part from the first match to the last is put in. Over a few lines the browser's own undo holds it;
+        // over many, the browser would take it in line by line (a 100 KB note froze for most of a minute), so it goes
+        // in at once and Light Notes' own undo holds it.
+        const span = spanOf(before, text);
+        const end = span.start + span.removed.length;
+        if (lineBreaks(span.removed) + lineBreaks(span.inserted) <= NATIVE_UNDO_LINES) typeOver(span.start, end, span.inserted);
+        else {
+          const selBefore: [number, number] = [area.selectionStart, area.selectionEnd];
+          area.focus();
+          area.setRangeText(span.inserted, span.start, end, 'end');
+          history.record(text, span, selBefore, [area.selectionStart, area.selectionEnd]);
+          refresh();
+        }
+      }
       findNote.textContent = count ? `Replaced ${count} match${count === 1 ? '' : 'es'}. Ctrl+Z undoes it.` : `Cannot find “${findInput.value}”.`;
     };
 
@@ -415,10 +442,23 @@ export const editorApp: AppDef = {
         event.preventDefault();
         typeOver(area.selectionStart, area.selectionEnd, '\t');
       }
+      const ctrl = (event.ctrlKey || event.metaKey) && !event.altKey;
+      const key = event.key.toLowerCase();
+      const way = ctrl && key === 'z' && !event.shiftKey ? 'undo' : ctrl && ((key === 'y' && !event.shiftKey) || (key === 'z' && event.shiftKey)) ? 'redo' : null;
+      if (way && ownStep(way)) event.preventDefault();
       leaving = event.key === 'Escape';
     }, app.signal);
     on(area, 'blur', () => (leaving = false), app.signal);
     on(area, 'input', refresh, app.signal);
+    // Typing or a paste after an undo ends what could be redone; the browser's own undo and redo do not.
+    on(area, 'input', (event: Event) => {
+      if (!(event as InputEvent).inputType?.startsWith('history')) history.dropRedo();
+    }, app.signal);
+    // Undo and Redo from the text box's own right-click menu.
+    on(area, 'beforeinput', (event: InputEvent) => {
+      const way = event.inputType === 'historyUndo' ? 'undo' : event.inputType === 'historyRedo' ? 'redo' : null;
+      if (way && ownStep(way)) event.preventDefault();
+    }, app.signal);
     for (const type of ['keyup', 'click', 'select'] as const) on(area, type, refresh, app.signal);
     on(nextBtn, 'click', () => find(), app.signal);
     on(prevBtn, 'click', () => find(true), app.signal);
