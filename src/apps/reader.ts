@@ -281,8 +281,10 @@ export const readerApp: AppDef = {
         const names = [...(await fs.list(BOOKS_FOLDER, true)).map(e => e.name), ...list.map(b => b.path.slice(BOOKS_FOLDER.length + 1))];
         path = joinPath(BOOKS_FOLDER, uniqueName(bookFileName(String(book.title ?? ''), String(book.author ?? '')), names));
       }
+      // The row is checked before the file is written: one the shelf would drop (no title) leaves no file behind.
+      const row: SavedBook | undefined = cleanShelf([{ ...book, id, saved: Date.now(), path }])[0];
+      if (!row) throw new Error('that book did not arrive whole');
       await fs.writeText(path, text);
-      const row: SavedBook = cleanShelf([{ ...book, id, saved: Date.now(), path }])[0];
       await changeShelf(now => [...now.filter(b => b.id !== id), row]);
     }
 
