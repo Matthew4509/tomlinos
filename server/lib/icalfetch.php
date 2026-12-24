@@ -17,6 +17,11 @@ require_once __DIR__ . '/mailnet.php';
 
 final class IcalFetchError extends RuntimeException
 {
+    /** $cut: the calendar came cut off part way (the page then keeps its last copy and says so). */
+    public function __construct(string $message, public readonly bool $cut = false)
+    {
+        parent::__construct($message);
+    }
 }
 
 const ICAL_MAX_BYTES = 4 * 1024 * 1024;
@@ -114,8 +119,10 @@ function ical_fetch(string $url): string
         throw new IcalFetchError('This server\'s PHP has no "curl" extension, which fetching a calendar needs. The owner ticks "curl" in the host\'s PHP extensions.');
     }
     $deadline = microtime(true) + ical_timeout();
+    $site = '';
     for ($hop = 0; $hop <= ICAL_MAX_REDIRECTS; $hop++) {
         [$url, $host, $port, $ip] = ical_target($url);
+        $site = $site === '' ? $host : $site;
         $left = (int) ceil($deadline - microtime(true));
         if ($left <= 0) {
             throw new IcalFetchError('The calendar\'s site took too long to answer. Try again later.');
@@ -143,10 +150,49 @@ function ical_fetch(string $url): string
                 ? 'That link opens a web page, not a calendar file. Use the calendar\'s iCal or ICS link (for Google Calendar, the "Secret address in iCal format").'
                 : 'What that link gives is not a calendar file (iCalendar).');
         }
+        if (!ical_whole($text)) {
+            throw new IcalFetchError('The calendar at ' . $site . ' could not be read whole just now (it came cut off part way). Try again later.', true);
+        }
 
         return $text;
     }
     throw new IcalFetchError('The calendar\'s site sent the request on too many times, so it stopped.');
+}
+
+/**
+ * Whether the calendar came whole: it ends with END:VCALENDAR (blank lines after it are fine) and every BEGIN has its
+ * own END. A feed cut off part way would read like an empty calendar, so it is refused, never passed on.
+ */
+function ical_whole(string $text): bool
+{
+    $open = [];
+    $lastEnd = '';
+    $unfolded = (string) preg_replace('/\r?\n[ \t]/', '', $text);
+    foreach (preg_split('/\r\n?|\n/', $unfolded) ?: [] as $line) {
+        if (!preg_match('/^(BEGIN|END):(.*)$/i', $line, $m)) {
+            if (trim($line) !== '') {
+                if (!$open) {
+                    return false;
+                }
+                $lastEnd = '';
+            }
+            continue;
+        }
+        $value = strtoupper(trim($m[2]));
+        if (strtoupper($m[1]) === 'BEGIN') {
+            if ($value === '' || (!$open && $value !== 'VCALENDAR')) {
+                return false;
+            }
+            $open[] = $value;
+            $lastEnd = '';
+        } elseif (array_pop($open) !== $value) {
+            return false;
+        } else {
+            $lastEnd = $value;
+        }
+    }
+
+    return !$open && $lastEnd === 'VCALENDAR';
 }
 
 /** The body as UTF-8 text: a byte-order mark dropped, UTF-16 turned to UTF-8, bytes that are not UTF-8 read as Latin-1. */

@@ -453,6 +453,32 @@ export function parseIcs(text: string): CalEvent[] {
 }
 
 /**
+ * Whether a calendar file came whole: it starts with BEGIN:VCALENDAR, ends with END:VCALENDAR (blank lines after it
+ * are fine), and every BEGIN has its own END. A feed cut off part way reads like an empty calendar to parseIcs, so a
+ * feed that is not whole is never taken in place of the last good copy.
+ */
+export function icsWhole(text: string): boolean {
+  const open: string[] = [];
+  let first = true;
+  let lastEnd = '';
+  for (const line of readLines(text)) {
+    const name = line.name;
+    const value = line.value.trim().toUpperCase();
+    if (first && name !== 'BEGIN') return false;
+    first = false;
+    lastEnd = '';
+    if (name === 'BEGIN') {
+      if (!value || (open.length === 0 && value !== 'VCALENDAR')) return false;
+      open.push(value);
+    } else if (name === 'END') {
+      if (open.pop() !== value) return false;
+      lastEnd = value;
+    } else if (open.length === 0) return false;
+  }
+  return open.length === 0 && lastEnd === 'VCALENDAR';
+}
+
+/**
  * The events, and what the file holds besides them: its own lines and parts (time zones, to-dos, the calendar's name)
  * and each event this calendar cannot read (a start it cannot make out), line for line.
  */

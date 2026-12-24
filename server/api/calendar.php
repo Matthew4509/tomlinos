@@ -1,6 +1,7 @@
 <?php
 // The Calendar's subscriptions (lib/icalfetch.php), for signed-in people only.
-//   POST ?op=fetch  {url}   the calendar file at that link, as {text}. Nothing is kept on the server.
+//   POST ?op=fetch  {url}   the calendar file at that link, as {text}. Nothing is kept on the server. A calendar that
+//                           came cut off part way is refused (422) with {cut: true}, so the page keeps its last copy.
 declare(strict_types=1);
 
 require __DIR__ . '/../lib/http.php';
@@ -36,6 +37,6 @@ if ($wait > 0) {
 try {
     $text = ical_fetch($url);
 } catch (IcalFetchError $e) {
-    api_fail(422, $e->getMessage());
+    api_fail(422, $e->getMessage(), $e->cut ? ['cut' => true] : []);
 }
 api_json(['text' => $text]);

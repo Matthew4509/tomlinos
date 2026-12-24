@@ -180,6 +180,15 @@ export function linkSite(url: string): string {
   }
 }
 
+/**
+ * The note for a calendar that came cut off part way (the server refused it, or the page found it not whole): on a
+ * refresh the last copy is kept; when adding, nothing is added.
+ */
+export function cutFeedNote(url: string, keptCopy: boolean): string {
+  const at = `The calendar at ${linkSite(url) || 'that link'} could not be read whole just now`;
+  return keptCopy ? `${at}, so the last copy is kept.` : `${at}, so it was not added. Try again in a while.`;
+}
+
 /** "Updated 5 minutes ago", "Not fetched yet". */
 export function fetchedLabel(s: Subscription, now: number): string {
   if (!s.fetched) return 'Not fetched yet';

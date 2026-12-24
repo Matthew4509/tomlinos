@@ -12,7 +12,8 @@ import { css, h, on } from '../core/dom.ts';
 import { FsError } from '../fs/errors.ts';
 import { baseName, uniqueName } from '../fs/names.ts';
 import { COUNTRIES, regionOf, schoolNote, schoolYears } from '../core/holidays.ts';
-import { CALENDAR_PATH, REMIND_CHOICES, addDays, addMonths, calendarName, dateKey, dayOfArg, eventsShownOn, importEvents, importSummary, isDate, isTime, monthCells, occursOn, parseIcs, repeatLabel, timeLabel, weekdayNames, writeIcs, type CalEvent, type ImportReport, type Repeat } from '../core/ical.ts';
+import { CALENDAR_PATH, REMIND_CHOICES, addDays, addMonths, calendarName, dateKey, dayOfArg, eventsShownOn, importEvents, icsWhole, importSummary, isDate, isTime, monthCells, occursOn, parseIcs, repeatLabel, timeLabel, weekdayNames, writeIcs, type CalEvent, type ImportReport, type Repeat } from '../core/ical.ts';
+import { AuthFailure } from '../net/fetchjson.ts';
 import { ServiceApi } from '../net/service.ts';
 import { writeChosen } from '../shell/docwindow.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
@@ -23,7 +24,7 @@ import { formBusy } from '../shell/formbusy.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { helpMenu } from './classic-menus.ts';
-import { COLOURS, MAX_SUBSCRIPTIONS, REFRESH_CHOICES, SETTINGS_PATH, SUBSCRIPTIONS_FOLDER, colourValue, fetchedLabel, holidayNotes, isDue, linkSite, normaliseLink, publicEvents, readSettings, schoolEvents, settingsDamaged, writeSettings, yearsAround, type CalendarSettings, type Subscription } from './calendar-sources.ts';
+import { COLOURS, MAX_SUBSCRIPTIONS, REFRESH_CHOICES, SETTINGS_PATH, SUBSCRIPTIONS_FOLDER, colourValue, cutFeedNote, fetchedLabel, holidayNotes, isDue, linkSite, normaliseLink, publicEvents, readSettings, schoolEvents, settingsDamaged, writeSettings, yearsAround, type CalendarSettings, type Subscription } from './calendar-sources.ts';
 
 export { CALENDAR_PATH };
 
@@ -577,6 +578,8 @@ export const calendarApp: AppDef = {
         await shell.dialogs.alert('Not a calendar file', `“${baseName(path)}” is not an iCalendar (.ics) file, so nothing was imported.`);
         return;
       }
+      // A file cut off part way still holds the events before the cut: the person says whether to take those.
+      if (!icsWhole(text) && !(await shell.dialogs.confirm({ title: 'This file looks cut off', text: `“${baseName(path)}” does not end as a whole calendar file should, so some events may be missing. Import the events it does hold?`, ok: 'Import', cancel: 'Cancel' }))) return;
       let report: ImportReport | null = null;
       try {
         events = await file.change(current => {
@@ -704,14 +707,19 @@ export const calendarApp: AppDef = {
       });
     }
 
-    /** Fetches a calendar by its link through the server: its text, or the reason in words. */
-    async function fetchLink(url: string): Promise<{ text: string } | { problem: string }> {
+    /**
+     * Fetches a calendar by its link through the server: its text, or the reason in words. A calendar that came cut off
+     * part way (the server says so, or the text is not whole) is never given as text, so it never replaces a last copy.
+     */
+    async function fetchLink(url: string, keptCopy: boolean): Promise<{ text: string } | { problem: string }> {
       if (!api) return { problem: 'Subscribing needs the desktop’s server.' };
       try {
         const got = await api.call<{ text: string }>('fetch', { body: { url } });
         if (typeof got.text !== 'string') return { problem: 'The server’s answer could not be read.' };
+        if (!icsWhole(got.text)) return { problem: cutFeedNote(url, keptCopy) };
         return { text: got.text };
       } catch (error) {
+        if (error instanceof AuthFailure && error.data.cut === true) return { problem: cutFeedNote(url, keptCopy) };
         return { problem: error instanceof Error ? error.message : 'The calendar could not be fetched.' };
       }
     }
@@ -722,7 +730,7 @@ export const calendarApp: AppDef = {
       if (!sub || refreshing.has(id) || !api || locked) return false;
       refreshing.add(id);
       drawList();
-      const got = await fetchLink(sub.url);
+      const got = await fetchLink(sub.url, true);
       let ok = false;
       if ('text' in got) {
         try {
@@ -826,7 +834,7 @@ export const calendarApp: AppDef = {
         return;
       }
       shell.toast('Fetching the calendar...');
-      const got = await fetchLink(url);
+      const got = await fetchLink(url, false);
       if ('problem' in got) {
         await shell.dialogs.alert('Could not add that calendar', got.problem);
         return addSubscription(values);
