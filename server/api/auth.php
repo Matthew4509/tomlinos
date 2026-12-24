@@ -155,7 +155,35 @@ function signed_in_answer(array $user, array $session): array
         $keys = ['state' => $keys['state'], 'stale' => $keys['stale']];
     }
 
-    return ['signedIn' => true, 'locked' => !empty($session['locked']), 'user' => auth_public_user($user), 'vaultKeys' => $keys, 'front' => auth_front($dataDir)];
+    $answer = ['signedIn' => true, 'locked' => !empty($session['locked']), 'user' => auth_public_user($user), 'vaultKeys' => $keys, 'front' => auth_front($dataDir)];
+
+    // While locked, how the lock screen looks (see lock_look), so a reloaded page draws it the same way.
+    return empty($session['locked']) ? $answer : $answer + (is_array($session['lockLook'] ?? null) ? $session['lockLook'] : ['look' => 'default']);
+}
+
+/**
+ * The lock screen's look as the page sends it when it locks (lock.look and lock.words in the person's settings,
+ * src/shell/session.ts). Kept with the lock: a locked page cannot read the person's files, so without it a reload showed
+ * TOMLIN OS and the person's name on a lock screen they had chosen to disguise. Only the known looks are taken, and for
+ * the custom one only its three words, as short plain text.
+ */
+function lock_look(array $body): array
+{
+    $look = $body['look'] ?? '';
+    if ($look === 'plain') {
+        return ['look' => 'plain'];
+    }
+    if ($look !== 'custom') {
+        return ['look' => 'default'];
+    }
+    $words = is_array($body['words'] ?? null) ? $body['words'] : [];
+    $kept = [];
+    foreach (['title' => 'Sign in', 'pass' => 'Password', 'button' => 'Continue'] as $key => $usual) {
+        $text = is_string($words[$key] ?? null) ? auth_cut(trim((string) preg_replace('/\s+/u', ' ', $words[$key])), 40) : '';
+        $kept[$key] = $text !== '' ? $text : $usual;
+    }
+
+    return ['look' => 'custom', 'lockWords' => $kept];
 }
 
 $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
@@ -400,8 +428,14 @@ try {
                 api_fail(401, 'You are signed out. Sign in again to carry on.', ['auth' => 'signin']);
             }
             [$token, $session, $user] = $current;
+            $look = lock_look(api_body());
             // Locking an already locked screen keeps its count of wrong tries, or re-locking would allow endless PIN guesses.
-            $session = auth_session_update($dataDir, $token, static fn (array $s): array => empty($s['locked']) ? ['locked' => true, 'fails' => 0] + $s : $s) ?? ['locked' => true] + $session;
+            $session = auth_session_update($dataDir, $token, static function (array $s) use ($look): array {
+                $s = empty($s['locked']) ? ['locked' => true, 'fails' => 0] + $s : $s;
+                $s['lockLook'] = $look;
+
+                return $s;
+            }) ?? ['locked' => true, 'lockLook' => $look] + $session;
             api_json(signed_in_answer($user, $session));
         }
 
@@ -452,7 +486,12 @@ try {
                 $left = AUTH_UNLOCK_TRIES - $session['fails'];
                 api_fail(403, ($pin !== '' ? 'That PIN is not right.' : 'That password' . (!empty($user['totp']['enabled']) ? ' or code' : '') . ' is not right.') . " $left " . ($left === 1 ? 'try' : 'tries') . ' left before you are signed out.', ['triesLeft' => $left]);
             }
-            $session = auth_session_update($dataDir, $token, static fn (array $s): array => ['locked' => false, 'fails' => 0] + $s);
+            $session = auth_session_update($dataDir, $token, static function (array $s): array {
+                $s = ['locked' => false, 'fails' => 0] + $s;
+                unset($s['lockLook']);
+
+                return $s;
+            });
             if ($session === null) {
                 api_fail(401, 'You are signed out. Sign in again to carry on.', ['auth' => 'signin']);
             }

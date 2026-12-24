@@ -186,7 +186,8 @@ export class LockScreen {
   private async lockServer(): Promise<'locked' | 'unreached' | 'ended'> {
     if (this.serverLocked) return 'locked';
     try {
-      await this.o.api!.lock();
+      const { look, words } = this.o.settings();
+      await this.o.api!.lock(look === 'custom' ? { look, words: { title: words.title, pass: words.pass, button: words.button } } : { look });
     } catch (error) {
       if (error instanceof AuthFailure && error.signedOut) {
         this.reset();

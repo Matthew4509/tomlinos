@@ -38,6 +38,18 @@ export interface AuthStatus {
   encrypt?: boolean;
   /** What the site shows anyone not signed in: the Reader (Sherlock Holmes, and Log in), or the sign-in. */
   front?: 'reader' | 'signin';
+  /** Only while locked: how the lock screen looks, as the page said when it locked (see LockLook). */
+  look?: LockLook['look'];
+  /** Only while locked with the custom look: its words. */
+  lockWords?: LockLook['words'];
+}
+/**
+ * How the lock screen looks (the person's lock.look and lock.words, src/shell/session.ts), given to the server when the
+ * page locks: a reloaded locked page cannot read the person's files, so the server says it back in the locked status.
+ */
+export interface LockLook {
+  look: 'default' | 'plain' | 'custom';
+  words?: { title: string; pass: string; button: string };
 }
 export interface WrapBody {
   salt: string;
@@ -88,7 +100,7 @@ export class AuthApi {
   setUnlockEmail = (password: string, code: string, email: string) => this.call<{ user: PublicUser }>('unlock-email', { password, code, email });
   code = (code: string) => this.call<AuthStatus>('code', { code });
   logout = () => this.call<AuthStatus>('logout', {});
-  lock = () => this.call<AuthStatus>('lock', {});
+  lock = (look?: LockLook) => this.call<AuthStatus>('lock', look ? { ...look } : {});
   unlockPin = (pin: string) => this.call<AuthStatus>('unlock', { pin });
   unlockPassword = (password: string, code: string) => this.call<AuthStatus>('unlock', { password, code });
   changePassword = (password: string, code: string, next: string, wrap: WrapBody | null) => this.call<{ endedOthers: number }>('password', { password, code, next, ...(wrap ?? {}) });

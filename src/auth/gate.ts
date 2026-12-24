@@ -331,7 +331,13 @@ export function unlockFirst(host: HTMLElement, api: AuthApi, status: AuthStatus)
     const screen = h('div', { class: 'gate lock-gate', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'gate-title' }, panel);
     host.append(screen);
     const plain = status.front !== 'signin';
-    document.title = plain ? 'Reader' : 'TOMLIN OS - Locked';
+    // With the sign-in front, the lock screen's own look, as the server kept it when the page locked: plain and custom
+    // give nothing away (no TOMLIN OS, no name), as on the lock screen itself (drawPrompt in src/auth/lock.ts).
+    const look = plain ? 'default' : status.look ?? 'default';
+    const words = look === 'custom' ? status.lockWords : undefined;
+    const disguised = look !== 'default';
+    if (!plain) screen.classList.add(`lock-look-${look}`);
+    document.title = plain ? 'Reader' : !disguised ? 'TOMLIN OS - Locked' : words ? words.title : 'Sign in';
     const finish = (next: AuthStatus) => {
       abort.abort();
       screen.remove();
@@ -341,21 +347,21 @@ export function unlockFirst(host: HTMLElement, api: AuthApi, status: AuthStatus)
     const draw = (usePassword: boolean, message: string) => {
       const withPin = user.pin && !usePassword;
       const problem = h('p', { class: 'gate-problem', role: 'alert' }, message);
-      const go = h('button', { type: 'submit', class: 'btn primary gate-go' }, plain ? 'Log in' : 'Unlock');
-      const other = h('button', { type: 'button', class: 'btn' }, withPin ? 'Use my password' : 'Use my PIN');
+      const go = h('button', { type: 'submit', class: 'btn primary gate-go' }, plain ? 'Log in' : !disguised ? 'Unlock' : words ? words.button : 'Continue');
+      const other = h('button', { type: 'button', class: 'btn' }, !disguised ? (withPin ? 'Use my password' : 'Use my PIN') : withPin ? 'Use my password instead' : 'Use my code');
       const out = h('button', { type: 'button', class: 'btn' }, 'Sign out');
       const form = h('form', { class: 'gate-form', novalidate: true });
       let attempt: () => Promise<AuthStatus>;
       if (withPin) {
         const pin = h('input', { type: 'password', class: 'field gate-input lock-pin', inputmode: 'numeric', autocomplete: 'off', maxlength: 4, 'aria-label': 'PIN' });
-        form.append(h('label', { class: 'gate-row' }, h('span', { class: 'gate-label' }, 'PIN'), pin));
+        form.append(h('label', { class: 'gate-row' }, h('span', { class: 'gate-label' }, !disguised ? 'PIN' : words ? words.pass : 'Code'), pin));
         on(pin, 'input', () => {
           pin.value = pin.value.replace(/\D/g, '').slice(0, 4);
           if (pin.value.length === 4) form.requestSubmit();
         }, signal);
         attempt = () => api.unlockPin(pin.value);
       } else {
-        const pass = passwordField({ label: 'Password', autocomplete: 'current-password', signal });
+        const pass = passwordField({ label: words ? words.pass : 'Password', autocomplete: 'current-password', signal });
         const code = h('input', { type: 'text', class: 'field gate-input', autocomplete: 'one-time-code', autocapitalize: 'off', spellcheck: 'false', maxlength: 20, 'aria-label': 'Two-step code' });
         form.append(pass.row);
         if (user.totp) form.append(h('label', { class: 'gate-row' }, h('span', { class: 'gate-label' }, 'Two-step code (or a recovery code)'), code));
@@ -372,10 +378,14 @@ export function unlockFirst(host: HTMLElement, api: AuthApi, status: AuthStatus)
       }, signal);
       on(other, 'click', () => draw(!!withPin, ''), signal);
       on(out, 'click', () => void api.logout().catch(() => undefined).then(() => finish({ signedIn: false })), signal);
+      const intro = plain
+        ? (withPin ? 'Type your PIN.' : 'Type your password.')
+        : !disguised ? `${user.display} is signed in. ${withPin ? 'Type your PIN to unlock.' : 'Type your password to unlock.'}`
+        : look === 'plain' ? `Enter your ${withPin ? 'code' : 'password'} to continue.` : '';
       panel.replaceChildren(
-        ...(plain ? [] : [brand()]),
-        h('h1', { id: 'gate-title' }, plain ? 'Log in' : 'Locked'),
-        h('p', { class: 'gate-intro' }, plain ? (withPin ? 'Type your PIN.' : 'Type your password.') : `${user.display} is signed in. ${withPin ? 'Type your PIN to unlock.' : 'Type your password to unlock.'}`),
+        ...(plain || disguised ? [] : [brand()]),
+        h('h1', { id: 'gate-title' }, plain ? 'Log in' : !disguised ? 'Locked' : words ? words.title : 'Session timed out'),
+        ...(intro ? [h('p', { class: 'gate-intro' }, intro)] : []),
         form,
       );
       form.querySelector<HTMLInputElement>('input')?.focus();
