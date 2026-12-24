@@ -285,7 +285,9 @@ export function inHerOwnWords(answer: string, name = DEFAULT_NAME): string {
   if (introduced && aboutHer.some(r => r.test(introduced[1]))) return introduced[2].trim();
   const sentences = text.match(/[^.!?\n]*(?:[.!?]+["')\]]*|\n|$)/g) ?? [text];
   let kept = sentences.filter(s => !aboutHer.some(r => r.test(s))).join('').replace(/^\s*[:\-–—]\s*/, '').trim();
-  const quoted = /^["“](.+)["”]$/s.exec(kept);
+  // Only a reply that is one quote from end to end: '"Tacos," she said, "are the best."' starts and ends with a quote
+  // mark too, and taking those two off would break both quotes.
+  const quoted = /^["“]([^"“”]+)["”]$/s.exec(kept);
   if (quoted) kept = quoted[1].trim();
   return kept || answer.trim();
 }

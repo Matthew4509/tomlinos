@@ -52,6 +52,13 @@ test('an aside in brackets, and talk about her rather than as her, are dropped',
   assert.equal(inHerOwnWords('(just this)'), '(just this)', 'when nothing else is left, the answer stays as it came');
 });
 
+test('quotes are taken off only when they wrap the whole reply, not when it starts and ends with two different quotes', () => {
+  assert.equal(inHerOwnWords('"Hi! Missed you."'), 'Hi! Missed you.');
+  assert.equal(inHerOwnWords('“Hi! Missed you.”'), 'Hi! Missed you.');
+  assert.equal(inHerOwnWords('"Tacos," she said, "are the best."'), '"Tacos," she said, "are the best."');
+  assert.equal(inHerOwnWords('"Home" is where the "heart" is'), '"Home" is where the "heart" is');
+});
+
 test('her story: found out a part at a time, under her name', () => {
   assert.deepEqual(storyParts(DEFAULT_STORY).map(p => p.title), ['Always', 'Family', 'Growing up', 'Home now', 'Food', 'Work', 'Birthday']);
   assert.match(storyFor(DEFAULT_STORY, 'hello', NOW), /everyone calls you Gemma/);
