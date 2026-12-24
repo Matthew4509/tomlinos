@@ -66,11 +66,20 @@ function dosTime(ms: number): { time: number; date: number } {
 
 /** Builds the zip. Throws a ZipLimitError if it would need the 64-bit zip format (4 GB, 65,535 entries, a name over 64 KB). */
 export function zipStore(entries: ZipEntry[]): Uint8Array<ArrayBuffer> {
+  return join(layout(stored(entries)));
+}
+
+/** As zipStore, as a Blob for a download: the parts are not first copied into one array (the browser can keep a Blob on disk). */
+export function zipBlob(entries: ZipEntry[]): Blob {
+  return new Blob(layout(stored(entries)) as BlobPart[], { type: 'application/octet-stream' });
+}
+
+function stored(entries: ZipEntry[]): Packed[] {
   checkItems(entries);
-  return build(entries.map(e => {
+  return entries.map(e => {
     const data = e.data ?? new Uint8Array(0);
     return { name: e.name, modified: e.modified, data, size: data.length, crc: crc32(data), method: 0 };
-  }));
+  });
 }
 
 async function deflate(data: Uint8Array): Promise<Uint8Array> {
@@ -90,7 +99,7 @@ export async function zipDeflate(entries: ZipEntry[]): Promise<Uint8Array<ArrayB
     }
     packed.push({ name: e.name, modified: e.modified, data: await deflate(data), size: data.length, crc: crc32(data), method: 8 });
   }
-  return build(packed);
+  return join(layout(packed));
 }
 
 interface Packed {
@@ -104,7 +113,8 @@ interface Packed {
   method: 0 | 8;
 }
 
-function build(entries: Packed[]): Uint8Array<ArrayBuffer> {
+/** The zip's parts in order: each file's header, name and bytes, then the folder at the end. */
+function layout(entries: Packed[]): Uint8Array[] {
   checkItems(entries);
   const parts: Uint8Array[] = [];
   const central: Uint8Array[] = [];
@@ -153,7 +163,10 @@ function build(entries: Packed[]): Uint8Array<ArrayBuffer> {
   end.setUint16(10, entries.length, true);
   end.setUint32(12, centralSize, true);
   end.setUint32(16, offset, true);
-  const all = [...parts, ...central, new Uint8Array(end.buffer)];
+  return [...parts, ...central, new Uint8Array(end.buffer)];
+}
+
+function join(all: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(new ArrayBuffer(all.reduce((n, p) => n + p.length, 0)));
   let at = 0;
   for (const p of all) {

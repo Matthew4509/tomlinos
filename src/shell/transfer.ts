@@ -4,7 +4,7 @@
 // size limit that says why, instead of the page running out of memory on a small device.
 import { h, on } from '../core/dom.ts';
 import { formatSize, plural } from '../core/format.ts';
-import { checkZipName, zipStore, ZipLimitError, type ZipEntry } from '../core/zip.ts';
+import { checkZipName, zipBlob, ZipLimitError, type ZipEntry } from '../core/zip.ts';
 import { cleanName, joinPath, nameKey, splitPath, uniqueNameAmong } from '../fs/names.ts';
 import { destinationReason } from './actions.ts';
 import { describeError } from './dialogs.ts';
@@ -369,7 +369,7 @@ export class Transfers {
         return;
       }
       const only = entries.length === 1 ? entries[0] : null;
-      this.save(only ? `${only.name}.zip` : 'TOMLIN OS download.zip', zipStore(zip));
+      this.save(only ? `${only.name}.zip` : 'TOMLIN OS download.zip', zipBlob(zip));
     } catch (error) {
       // A limit of the .zip format is told in its own plain words, not as an unexpected fault.
       if (error instanceof ZipLimitError) await this.shell.dialogs.alert('Could not download', error.message);
@@ -389,13 +389,15 @@ export class Transfers {
   }
 
   /** Hands bytes to the browser as a download. Always typed as raw bytes, so nothing is ever shown or run as a page. */
-  save(name: string, bytes: Uint8Array): void {
-    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/octet-stream' }));
+  save(name: string, bytes: Uint8Array | Blob): void {
+    // A Blob given is wrapped, not copied: only its type is set again.
+    const blob = new Blob([bytes as BlobPart], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
     const link = h('a', { href: url, download: name, class: 'visually-hidden', tabindex: -1 });
     document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    this.shell.toast(`Downloaded “${name}” (${formatSize(bytes.length)}).`);
+    this.shell.toast(`Downloaded “${name}” (${formatSize(blob.size)}).`);
   }
 }

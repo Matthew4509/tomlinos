@@ -69,3 +69,15 @@ test('upload plan: ten thousand files into a folder that holds their names alrea
   // The name set of the folder is made once, not again for every file (which took many seconds).
   assert.ok(took < 2000, `took ${Math.round(took)} ms`);
 });
+
+test('T-core-10: the download zip (a Blob of the parts) holds the same bytes as the zip written into one array', async () => {
+  const { zipBlob } = await import('../src/core/zip.ts');
+  const enc = new TextEncoder();
+  const entries = [
+    { name: 'Trip/', modified: Date.UTC(2024, 0, 2) },
+    { name: 'Trip/notes.txt', data: enc.encode('hello'), modified: Date.UTC(2024, 0, 2) },
+  ];
+  const blob = zipBlob(entries);
+  assert.equal(blob.type, 'application/octet-stream');
+  assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), zipStore(entries));
+});
