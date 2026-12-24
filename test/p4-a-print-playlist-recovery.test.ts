@@ -138,3 +138,9 @@ test('File Explorer: opening a folder forgets the old folder\'s chain before lea
   const show = src.slice(src.indexOf('async function show()'), src.indexOf('await view.refresh();', src.indexOf('async function show()')));
   assert.match(show, /chain = \[\];[\s\S]*learnChain\(path\)/, 'a rename above while the new chain is learnt follows the old folder');
 });
+
+test('Write: Cut and Copy from a button or the menu say so when the browser does not allow them, with the keys to use', () => {
+  const src = read('src/apps/write.ts');
+  assert.equal(src.match(/document\.execCommand\(/g)?.length, 1, 'one place cuts and copies');
+  assert.match(src, /if \(!document\.execCommand\(what\)\) shell\.toast\(`The browser did not allow \$\{what === 'cut' \? 'Cut' : 'Copy'\} from here\. Use \$\{what === 'cut' \? 'Ctrl\+X' : 'Ctrl\+C'\} instead\.`\)/);
+});

@@ -1956,17 +1956,20 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     return b;
   };
 
+  /**
+   * Cut or Copy from a button or the menu: the browser's own cut or copy, which runs the editor's clipboard path as
+   * Ctrl+X and Ctrl+C do. A browser that does not allow it from a click is said, with the keys that still work.
+   */
+  const cutOrCopy = (what: 'cut' | 'copy') => {
+    view.focus();
+    if (!document.execCommand(what)) shell.toast(`The browser did not allow ${what === 'cut' ? 'Cut' : 'Copy'} from here. Use ${what === 'cut' ? 'Ctrl+X' : 'Ctrl+C'} instead.`);
+  };
+
   // Home.
   const undoBtn = btn('↶', 'Undo (Ctrl+Z)', () => exec(pm.undo));
   const redoBtn = btn('↷', 'Redo (Ctrl+Y)', () => exec(pm.redo));
-  const cutBtn = btn('✂', 'Cut (Ctrl+X)', () => {
-    view.focus();
-    document.execCommand('cut');
-  });
-  const copyBtn = btn('⧉', 'Copy (Ctrl+C). Paste with Ctrl+V.', () => {
-    view.focus();
-    document.execCommand('copy');
-  });
+  const cutBtn = btn('✂', 'Cut (Ctrl+X)', () => cutOrCopy('cut'));
+  const copyBtn = btn('⧉', 'Copy (Ctrl+C). Paste with Ctrl+V.', () => cutOrCopy('copy'));
   const faceBox = h('select', { class: 'rb-select font-face', 'aria-label': 'Font', title: 'Font (typeface)' },
     h('option', { value: '' }, 'Style’s own'), ...['Calibri Light', ...FONT_FACES.map(f => f.name)].map(n => h('option', { value: n }, n)), h('option', { value: '?', hidden: true }));
   on(faceBox, 'change', () => {
@@ -2400,10 +2403,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   const inTableNow = () => pm.isInTable(st());
   const onPictureNow = () => !!pictureHere();
   const chosenText = () => !st().selection.empty;
-  const clip = (what: 'cut' | 'copy') => () => {
-    view.focus();
-    document.execCommand(what);
-  };
+  const clip = (what: 'cut' | 'copy') => () => cutOrCopy(what);
   const selectEverything = () => {
     view.dispatch(st().tr.setSelection(new pm.AllSelection(st().doc)));
     view.focus();
