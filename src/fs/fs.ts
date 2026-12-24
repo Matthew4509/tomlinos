@@ -251,6 +251,23 @@ function findEntry(folder: FolderRecord, name: string): Entry | undefined {
   return folder.entries.find(e => e.name === exact) ?? folder.entries.find(e => nameKey(e.name) === key);
 }
 
+/**
+ * findEntry for many names in one folder (writeFiles: thousands of new files): the folder is gone through once, not
+ * once per name, with the same rule (the very name first, then the same name in another case or Unicode form, the
+ * first such entry in the folder winning). `add` keeps it up to date as entries are pushed.
+ */
+function entryFinder(folder: FolderRecord): { find: (name: string) => Entry | undefined; add: (e: Entry) => void } {
+  const exact = new Map<string, Entry>();
+  const byKey = new Map<string, Entry>();
+  const add = (e: Entry) => {
+    if (!exact.has(e.name)) exact.set(e.name, e);
+    const key = nameKey(e.name);
+    if (!byKey.has(key)) byKey.set(key, e);
+  };
+  for (const e of folder.entries) add(e);
+  return { find: name => exact.get(name.normalize('NFC')) ?? byKey.get(nameKey(name)), add };
+}
+
 /** A date a caller asks a new file to keep (ms since 1970), or undefined if it is not one a file can have. */
 function keptDate(ms: number | undefined): number | undefined {
   return typeof ms === 'number' && Number.isFinite(ms) && ms > 0 && ms < 8.64e15 ? Math.round(ms) : undefined;
@@ -762,13 +779,15 @@ export class FileSystem {
       const folder = await c.folder(parentKey);
       const made: Entry[] = [];
       const now = Date.now();
+      const names = entryFinder(folder);
       for (const f of files) {
-        const old = findEntry(folder, f.name);
+        const old = names.find(f.name);
         if (old) throw new FsError(takenMessage(old, `There is already ${old.kind === 'folder' ? 'a folder' : 'a file'} called "${old.name}" here.`));
         const id = newKey();
         c.putBytes(id, f.data);
         const entry: Entry = { name: f.name, id, kind: 'file', size: f.data.length, modified: keptDate(f.modified) ?? now };
         folder.entries.push(entry);
+        names.add(entry);
         made.push({ ...entry });
       }
       c.saveFolder(parentKey, folder);
