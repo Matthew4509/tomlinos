@@ -130,3 +130,32 @@ test('T-shell-7: after a rename (Enter) the renamed item keeps the selection and
   assert.deepEqual(view.selectedPaths(), ['/Documents/c.txt']);
   assert.equal(focused(host), 'c.txt', 'the focus left the renamed item');
 });
+
+// ---- FolderView.focus() -------------------------------------------------------------------------------------------------
+// It was `item?.focus() ?? host.focus()`: focus() gives undefined, so the host was always focused last, and the
+// keyboard was never on the item that had the view's focus (Files after Escape in the address bar or search, the
+// desktop at start).
+
+test('focus() puts the keyboard on the item that has the view\'s focus, not on the view itself', async () => {
+  const { host, view } = await explorer();
+  press(host, itemNamed(host, 'b.txt'));
+  standInDocument.body.focus();
+  view.focus();
+  assert.equal(standInDocument.activeElement?.getAttribute('title'), 'b.txt', `the keyboard is on ${standInDocument.activeElement === (host as unknown) ? 'the view' : 'something else'}`);
+});
+
+test('focus() of an empty folder puts the keyboard on the view', async () => {
+  const fs = new FileSystem(new MemoryStore());
+  await fs.ensureFolder('/Empty');
+  const host = standInDocument.createElement('div');
+  standInDocument.body.append(host);
+  const shell = {
+    fs, session: { viewFor: () => ({ view: 'icons', sort: 'name', desc: false }), data: { icons: {} }, touch() {}, setView() {} },
+    changes: new Bus<string[]>(), clipboardChanged: new Bus<void>(), lockChanged: new Bus<boolean>(), clipboard: null, menus: { show() {} }, apps: () => [], actions: {},
+  };
+  const view = createFolderView({ shell: shell as never, host: host as unknown as HTMLElement, signal: new AbortController().signal, mode: 'explorer', path: () => '/Empty', label: 'Empty', onOpenFolder: () => {} });
+  await view.refresh();
+  standInDocument.body.focus();
+  view.focus();
+  assert.equal(standInDocument.activeElement, host);
+});

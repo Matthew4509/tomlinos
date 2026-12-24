@@ -911,7 +911,13 @@ export function createFolderView(o: ViewOptions): FolderView {
 
   return {
     refresh,
-    focus: () => (focusKey ? els.get(focusKey) : null)?.focus({ preventScroll: true }) ?? host.focus({ preventScroll: true }),
+    // The item that has the view's focus, or the view itself when there is none (an empty folder). Not `?.focus() ??`:
+    // focus() gives undefined, so that always ended on the view and the keyboard was never on the item.
+    focus: () => {
+      const el = focusKey ? els.get(focusKey) : undefined;
+      if (el) el.focus({ preventScroll: true });
+      else host.focus({ preventScroll: true });
+    },
     selectedPaths: () => realSelected().map(i => i.path),
     commands: {
       chosen: () => selected.size,
