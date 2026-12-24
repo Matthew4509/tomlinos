@@ -108,8 +108,9 @@ export function bindDesktopKeys(shell: Shell, signal: AbortSignal, notices: () =
       finishSwitch(false);
       return;
     }
-    // Ctrl+P (Cmd+P on a Mac) would print this page of the browser. The office printers answer instead.
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'p' && shell.hasApp('printer')) {
+    // Ctrl+P (Cmd+P on a Mac) would print this page of the browser. The office printers answer instead, unless the front
+    // window has its own Print on Ctrl+P (PDF Viewer, Write, Spreadsheet, CAD) and has already answered it: one answer.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'p' && shell.hasApp('printer') && !event.defaultPrevented) {
       event.preventDefault();
       void printFront(shell);
       return;
