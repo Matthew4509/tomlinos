@@ -1,5 +1,5 @@
 // Decision on the file key's public id (ACC4-P0-1 follow-up): wherever a new wrap of the file key is kept (turning
-// encryption on, a password change, a new recovery key, a re-wrap with the recovery key), the key's id is required. A page
+// encryption on, a password change or reset, a new recovery key, a re-wrap with the recovery key), the key's id is required. A page
 // cached from before the ids came sends none: it is told "Reload this page, then try again." and nothing changes.
 // Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AuthApi, type PublicUser } from '../src/auth/api.ts';
 import { FilesVault } from '../src/auth/files.ts';
-import { newFileKey, newRecoveryKey, recoveryParts, unwrapWithPassword, wrapWithPassword, wrapWithRecovery } from '../src/auth/vault.ts';
+import { keyId, newFileKey, newRecoveryKey, recoveryParts, unwrapWithPassword, unwrapWithRecovery, wrapWithPassword, wrapWithRecovery } from '../src/auth/vault.ts';
 import { EncryptedStore } from '../src/store/encrypted-store.ts';
 import { ServerStore } from '../src/store/server-store.ts';
 import { PHP, hasPhp, portFree } from './php-bin.ts';
@@ -140,4 +140,34 @@ test('with encryption on: a password change, a new recovery key and a re-wrap wi
   const again = device();
   await again.signIn(p.name, p.password);
   assert.ok(again.vault.encrypted);
+});
+
+test('with encryption on: a password reset ("Forgot your password?") without the key id is refused with "Reload this page" and changes nothing', { skip: noPhp }, async () => {
+  const p = await newPerson();
+  const d = device();
+  await d.signIn(p.name, p.password);
+  const recovery = await d.run(() => d.vault.turnOn(p.password, ''));
+  await d.run(() => d.vault.finish(() => {}));
+  const before = JSON.stringify(record(p.name));
+
+  // Another browser, signed out: the recovery key starts the reset, and the page wraps the key for the new password.
+  const r = device();
+  const parts = await recoveryParts(recovery);
+  const started = await r.run(() => r.api.recoverStart(p.name, parts.auth, ''));
+  const fileKey = await unwrapWithRecovery(started.vaultKeys!.wrapRk!, parts.kek, true);
+  const next = randomUUID();
+  const wrap = await wrapWithPassword(fileKey, next);
+  await assert.rejects(r.run(() => r.api.recoverFinish(next, wrap)), RELOAD);
+  assert.equal(JSON.stringify(record(p.name)), before, 'the record changed (password, wraps or key id)');
+  // The old password still signs in and opens the files; the new one does not.
+  const again = device();
+  await again.signIn(p.name, p.password);
+  assert.ok(again.vault.encrypted);
+  await assert.rejects(device().signIn(p.name, next));
+  // The same reset, from a page that names the key, goes through (the refusal did not end it).
+  const id = await keyId(fileKey);
+  const done = await r.run(() => r.api.recoverFinish(next, { ...wrap, keyId: id }));
+  assert.equal(done.signedIn, true);
+  assert.equal(record(p.name).vault.keyId, JSON.parse(before).vault.keyId);
+  assert.notEqual(record(p.name).hash, JSON.parse(before).hash);
 });
