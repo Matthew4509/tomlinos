@@ -139,3 +139,13 @@ test('find refuses a test it does not know, rather than printing everything as i
   assert.ok(folders.includes('~/Documents') && !folders.some(l => l.endsWith('.txt')), folders.join(' | '));
   assert.deepEqual(await run('find ~ -name "*.txt" -name "old*"'), ['~/Documents/old.txt'], 'two tests: both hold');
 });
+
+test('T-terminal-2: clear is a command of the engine, so it works with others on one line', async () => {
+  const { sh } = await desktop();
+  assert.deepEqual(await sh.run('clear'), [{ text: '', kind: 'clear' }]);
+  const lines = await sh.run('echo before; clear; echo after');
+  const kinds = lines.map(l => l.kind ?? l.text);
+  assert.deepEqual(kinds, ['before', 'clear', 'after'], 'the window clears at the control line and shows what follows');
+  assert.ok(!lines.some(l => /command not found/.test(l.text)));
+  assert.equal((await sh.run('clear && echo ok')).at(-1)?.text, 'ok');
+});

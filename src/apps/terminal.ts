@@ -74,6 +74,12 @@ export const terminalApp: AppDef = {
     // Only the last rows that fit the scrollback are drawn, added in one batch, and the oldest rows go in one step:
     // a cat of 30,000 lines used to add every row to the page and then take the extras off one at a time.
     const print = (lines: Line[]) => {
+      // The clear command's control line: the screen is cleared there, and only what comes after it is shown.
+      const cleared = lines.map(l => l.kind).lastIndexOf('clear');
+      if (cleared >= 0) {
+        output.replaceChildren();
+        lines = lines.slice(cleared + 1);
+      }
       const room = MAX_LINES - 1;
       const skipped = Math.max(0, lines.length - room);
       const batch = document.createDocumentFragment();
@@ -113,11 +119,6 @@ export const terminalApp: AppDef = {
       echo(text);
       input.value = '';
       recall = -1;
-      if (!term.waiting && text.trim() === 'clear') {
-        output.replaceChildren();
-        term.history.push('clear');
-        return;
-      }
       busy = true;
       input.disabled = true; // a long grep -r shows as busy, and nothing typed meanwhile is lost
       try {

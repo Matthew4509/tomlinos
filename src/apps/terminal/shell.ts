@@ -11,7 +11,8 @@ import { copyReason, destinationReason } from '../../shell/actions.ts';
 
 export interface Line {
   text: string;
-  kind?: 'err' | 'dim' | 'dir' | 'ok';
+  /** 'clear': not a line to show but a control line, where the window clears its screen (the clear command). */
+  kind?: 'err' | 'dim' | 'dir' | 'ok' | 'clear';
 }
 
 /** Where the shell is standing: the person's desktop, or the pretend training machine. */
@@ -667,6 +668,8 @@ export class TerminalShell {
         return [{ text: new Date().toString() }];
       case 'whoami':
         return [{ text: this.machine.user }];
+      case 'clear':
+        return [{ text: '', kind: 'clear' }];
       case 'hostname':
         return [{ text: this.machine.host }];
       case 'uname':
