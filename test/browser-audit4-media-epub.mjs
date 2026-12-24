@@ -139,7 +139,8 @@ async function open(name, wait = 30000) {
   let text = '';
   while (Date.now() - t0 < wait) {
     text = (await F.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ');
-    if (/From your files|Could not open that book/.test(text)) break;
+    // "From your files" shows above the book while it is still "Opening...": wait for the words (or the refusal).
+    if (/Could not open that book/.test(text) || (/From your files/.test(text) && !/Opening\.\.\./.test(text))) break;
     await page.waitForTimeout(300);
   }
   return text;
