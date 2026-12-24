@@ -86,3 +86,13 @@ test('T-shell-13: an upload step whose progress is not known shows a moving bar,
   assert.equal(jobs.list()[0].detail, '1 of 1: saving film.mp4...');
   job.end();
 });
+
+test('T-shell-21: Ctrl+Alt+F asks File Explorer for its search box by an argument, not by reaching into its window', async () => {
+  const { readFileSync } = await import('node:fs');
+  const keys = readFileSync('src/shell/keys.ts', 'utf8');
+  assert.match(keys, /openApp\('explorer', 'search:\/'\)/);
+  assert.doesNotMatch(keys, /body\.querySelector/);
+  const explorer = readFileSync('src/apps/explorer.ts', 'utf8');
+  assert.match(explorer, /const SEARCH = 'search:';/);
+  assert.match(explorer, /app\.onReopen\(again => again\.startsWith\(SEARCH\) && findBox\(\)\)/);
+});

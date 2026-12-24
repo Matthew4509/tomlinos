@@ -45,7 +45,8 @@ export interface AppHandle {
   onSave?(save: () => Promise<boolean>): void;
   /** Runs first when the window starts to close, before any question: to finish something part-made so it counts. */
   onClosing?(prepare: () => void): void;
-  /** A single-window app opened again with an argument while open: `listener` gets it (to go to a page, a book...). */
+  /** The app opened again with an argument while open (any argument for a single-window app, the same one for others):
+   *  `listener` gets it (to go to a page, a book, the search box...). */
   onReopen(listener: (arg: string) => void): void;
 }
 

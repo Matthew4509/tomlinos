@@ -21,7 +21,10 @@ export const explorerApp: AppDef = {
   ...APPS.explorer,
   async launch(app, arg) {
     const shell = app.shell;
-    let path = joinPath(arg ?? '/');
+    // "search:<folder>" (Ctrl+Alt+F) opens the folder with the search box ready to type in.
+    const SEARCH = 'search:';
+    const searchFirst = arg?.startsWith(SEARCH) ?? false;
+    let path = joinPath((searchFirst ? arg!.slice(SEARCH.length) : arg) ?? '/');
     const back: string[] = [];
     const forward: string[] = [];
 
@@ -538,7 +541,9 @@ export const explorerApp: AppDef = {
         else if (event.key === 'ArrowUp') up();
       }
     }, app.signal);
+    app.onReopen(again => again.startsWith(SEARCH) && findBox());
 
     await show();
+    if (searchFirst) findBox();
   },
 };

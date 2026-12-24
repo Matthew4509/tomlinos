@@ -196,8 +196,9 @@ export class DesktopShell implements Shell {
     const existing = this.windows.find(key);
     if (existing) {
       this.windows.focus(existing);
-      // Focusing alone would drop where the caller asked to go ("Chat › Agents", "Settings › AI", a book).
-      if (app.single && arg !== undefined) existing.reopen?.(arg);
+      // Focusing alone would drop where the caller asked to go ("Chat › Agents", "Settings › AI", a book, Explorer's
+      // search box).
+      if (arg !== undefined) existing.reopen?.(arg);
       return;
     }
     const win = this.windows.create({ key, appId: id, title: app.title, icon: app.icon, size: app.size, minSize: app.minSize });

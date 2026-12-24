@@ -127,10 +127,7 @@ export function bindDesktopKeys(shell: Shell, signal: AbortSignal, notices: () =
       void shell.openApp('explorer', '/');
     } else if (key === 'f') {
       event.preventDefault();
-      void shell.openApp('explorer', '/').then(() => {
-        const box = shell.windows.front()?.body.querySelector<HTMLInputElement>('input.search');
-        box?.focus();
-      });
+      void shell.openApp('explorer', 'search:/');
     } else if (key === 't') {
       event.preventDefault();
       void shell.openApp('terminal');
