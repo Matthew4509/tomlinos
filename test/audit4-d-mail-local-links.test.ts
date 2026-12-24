@@ -33,7 +33,7 @@ test('PIM4-P2-5: the check is the link files\' own, not a second one: everything
   }
   const safe = readFileSync('src/apps/mail/safehtml.ts', 'utf8');
   assert.match(safe, /import \{ isLocalAddress, webAddress \} from '\.\.\/link\.ts';/);
-  assert.match(readFileSync('src/apps/link.ts', 'utf8'), /export function isLocalAddress\(url: URL\): boolean \{\n {2}if \(isThisDesktop\(url\)\) return true;/);
+  assert.match(readFileSync('src/apps/link.ts', 'utf8'), /export function isLocalAddress\(url: URL\): boolean \{\r?\n {2}if \(isThisDesktop\(url\)\) return true;/);
 });
 
 test('PIM4-P2-5: the words say why in plain words, and Mail shows such links (HTML and plain text) as words with "Copy link"', () => {
