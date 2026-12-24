@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { MAX_COLS, MAX_ROWS, parseCellRef } from '../src/apps/sheet/refs.ts';
 import { cleanPivot } from '../src/apps/sheet/pivot.ts';
 import { Workbook } from '../src/apps/sheet/workbook.ts';
+import { fieldItems } from '../src/apps/sheet/pivot.ts';
 
 const put = (wb: Workbook, cells: Record<string, string>, s = 0) => {
   for (const [a, v] of Object.entries(cells)) {
@@ -203,4 +204,17 @@ test('shares of the grand total over a few thousand rows are worked out quickly 
   assert.ok(ms < 5000, `took ${ms} ms`);
   // The bottom right cell, the grand total of all, is all of it.
   assert.equal(wb.display(1, 9, 3002), '100.00%');
+});
+
+test('a 1904 workbook\'s PivotTable lists its own years in Choose items, whichever workbook was worked on last', () => {
+  const mac = new Workbook();
+  mac.date1904 = true;
+  mac.dateOrder = 'dmy';
+  put(mac, { A1: 'Date', B1: 'Amount', A2: '5/01/2026', B2: '1', A3: '20/06/2027', B3: '2' });
+  const data = mac.pivotData(0, 'Sheet1!$A$1:$B$3');
+  // Another window, counting from 1900, works out its figures in between.
+  const other = new Workbook();
+  put(other, { A1: '1/01/2020' });
+  other.display(0, 0, 0);
+  assert.deepEqual(fieldItems(data, 0, 'years'), ['2026', '2027']);
 });

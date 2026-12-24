@@ -1626,7 +1626,7 @@ export class Workbook {
       const st = this.styleOf(this.sheets[at.s].cells.get(keyOf(r.c0 + i, r.r0 + 1)));
       return st?.fmt ? { fmt: st.fmt, code: st.code, dec: st.dec } : undefined;
     });
-    return { fields, rows, formats };
+    return { fields, rows, formats, date1904: this.date1904 };
   }
 
   /**

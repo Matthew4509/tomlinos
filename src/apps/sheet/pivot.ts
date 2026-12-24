@@ -2,7 +2,7 @@
 // column labels, and sums (counts, averages...) of others where they meet. The report is written into cells (as Excel
 // writes it), and worked out again by Refresh, or whenever its fields change. Our own code, after Excel's compact layout.
 import { CellError, clean, type CellStyle, type Value } from './values.ts';
-import { partsOf } from './dates.ts';
+import { partsOf, setDateBase } from './dates.ts';
 import { MAX_COLS, MAX_ROWS } from './refs.ts';
 
 export interface Range {
@@ -84,7 +84,18 @@ export interface PivotData {
   fields: string[];
   rows: Value[][];
   formats: Array<CellStyle | undefined>;
+  /**
+   * The workbook counts its days from 1904 (its dates' serials are read in that count when grouped by month or
+   * year). Carried with the data, so the items listed later (Choose items) are of this workbook whichever one was
+   * worked on last; absent, the count in use is kept.
+   */
+  date1904?: boolean;
 }
+
+/** Reads the data's dates in its own workbook's count. */
+const useDatesOf = (data: PivotData) => {
+  if (data.date1904 !== undefined) setDateBase(data.date1904);
+};
 
 const BLANK = '(blank)';
 
@@ -177,6 +188,7 @@ function tree(data: PivotData, rowIdx: number[], fields: number[], p: Pivot, dep
 
 /** Every distinct item of a field (as its ▾ list or a report filter offers them), in order. */
 export function fieldItems(data: PivotData, field: number, group?: DateGroup): string[] {
+  useDatesOf(data);
   const seen = new Map<string, { sort: [number, number | string]; text: string }>();
   for (const row of data.rows) {
     const it = itemOf(row[field], group);
@@ -192,6 +204,7 @@ export function fieldItems(data: PivotData, field: number, group?: DateGroup): s
  * column item and value field, and a grand total column.
  */
 export function buildReport(p: Pivot, data: PivotData): Report {
+  useDatesOf(data);
   const out: OutCell[] = [];
   const { col: c0, row: r00 } = p.at;
   // No fields yet: a note where the report will be, as Excel shows an empty PivotTable.
