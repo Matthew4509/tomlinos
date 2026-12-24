@@ -141,6 +141,8 @@ interface CardKeep {
 }
 
 const FAVOURITE = 'X-TOMLINOS-FAVOURITE';
+/** Apple's mark on a birthday given without a year: the made-up year written in its place. */
+const APPLE_OMIT = 'X-APPLE-OMIT-YEAR';
 const DESCRIPTION = 'X-TOMLINOS-DESCRIPTION';
 const FIELD_OF: Record<string, Field> = {
   FN: 'name', N: 'name', ORG: 'org', TITLE: 'title', [DESCRIPTION]: 'description', CATEGORIES: 'groups', [FAVOURITE]: 'favourite',
@@ -240,10 +242,16 @@ export function parseVcf(text: string): Contact[] {
   return readVcf(text).contacts;
 }
 
-/** The cards, and the lines of each card that never reached its END:VCARD (a damaged or cut-off file), which a save keeps. */
-function readVcf(text: string): { contacts: Contact[]; unread: string[][] } {
+/**
+ * The cards; the lines of each card that never reached its END:VCARD (a damaged or cut-off file); and the group cards
+ * (Apple's X-ADDRESSBOOKSERVER-KIND:group, vCard 4.0's KIND:group), which are not people and are not listed. A save
+ * keeps the last two as they were.
+ */
+function readVcf(text: string): { contacts: Contact[]; unread: string[][]; groups: string[][] } {
   const out: Contact[] = [];
   const unread: string[][] = [];
+  const groups: string[][] = [];
+  let group = false;
   const seen = new Map<string, number>();
   const ids = uniqueIds();
   let cur: Contact | null = null;
@@ -270,8 +278,10 @@ function readVcf(text: string): { contacts: Contact[]; unread: string[][] } {
       keep = { uid: '', version: '', lines: [], raw: {}, was: {} as Record<Field, string>, listed: { phones: [], emails: [] }, unlisted: { phones: [], emails: [] } };
       raw = [];
       nameFromN = '';
+      group = false;
     } else if (line.name === 'END' && line.value.toUpperCase() === 'VCARD') {
-      if (cur && keep) {
+      if (cur && keep && group) groups.push(['BEGIN:VCARD', ...raw, line.raw]);
+      else if (cur && keep) {
         if (!cur.name) cur.name = nameFromN || cur.org || cur.emails[0] || cur.phones[0] || '(no name)';
         // No UID in the file: one worked out from the card itself, the same each time the file is read.
         keep.uid ||= idFromText(raw.join('\n'), seen);
@@ -313,17 +323,21 @@ function readVcf(text: string): { contacts: Contact[]; unread: string[][] } {
         cur.address = keep.adr.filter(Boolean).join(', ').slice(0, 500);
       }
       else if (line.name === 'BDAY') {
-        const m = /^(\d{4})-?(\d{2})-?(\d{2})/.exec(value);
+        const m = /^(\d{4})-?(\d{2})-?(\d{2})/.exec(value.trim());
         // A vCard 4.0 birthday without a year (--0415 or --04-15) is kept as --04-15.
         const noYear = /^--(\d{2})-?(\d{2})(?!\d)/.exec(value.trim());
-        if (m) cur.birthday = `${m[1]}-${m[2]}-${m[3]}`;
+        // Apple Contacts writes one as a made-up year it names beside it (X-APPLE-OMIT-YEAR=1604:1604-04-15).
+        const omitted = !!m && line.params[APPLE_OMIT]?.trim() === m[1];
+        if (omitted) cur.birthday = `--${m![2]}-${m![3]}`;
+        else if (m) cur.birthday = `${m[1]}-${m[2]}-${m[3]}`;
         else if (noYear) cur.birthday = `--${noYear[1]}-${noYear[2]}`;
       } else if (line.name === 'NOTE') cur.notes = v.slice(0, 20000);
       else if (!field) keep.lines.push(line.raw);
+      if ((line.name === 'KIND' || line.name === 'X-ADDRESSBOOKSERVER-KIND') && value.trim().toLowerCase() === 'group') group = true;
     }
   }
   if (cur) unread.push(['BEGIN:VCARD', ...raw]);
-  return { contacts: out, unread };
+  return { contacts: out, unread, groups };
 }
 
 /**
@@ -354,11 +368,16 @@ export function writeVcf(contacts: Contact[], previous?: string | null): string 
     out.push(...(kept('emails') ?? listLines(c, 'emails', 'EMAIL', fresh, fold)));
     // Only the first address is shown here: a changed one replaces it, and any others stay.
     out.push(...(kept('address') ?? [...(c.address ? [fresh('ADR', adrParts(c.address, k?.adr))] : []), ...(k?.raw.address?.slice(1).map(fold) ?? [])]));
-    out.push(...(kept('birthday') ?? (c.birthday ? [`BDAY:${c.birthday}`] : [])));
+    // A day and month only, on a card that wrote its birthday the Apple way: written that way again.
+    const apple = !!k?.raw.birthday?.some(raw => new RegExp(`^(?:[\\w-]+\\.)?BDAY;[^:]*${APPLE_OMIT}=`, 'i').test(raw));
+    const noYear = /^--(\d{2})-(\d{2})$/.exec(c.birthday);
+    out.push(...(kept('birthday') ?? (noYear && apple ? [`BDAY;${APPLE_OMIT}=1604:1604-${noYear[1]}-${noYear[2]}`] : c.birthday ? [`BDAY:${c.birthday}`] : [])));
     out.push(...(kept('notes') ?? (c.notes ? [fresh('NOTE', [c.notes])] : [])));
     for (const raw of k?.lines ?? []) out.push(fold(raw));
     out.push('END:VCARD');
   }
-  for (const fragment of typeof previous === 'string' ? readVcf(previous).unread : []) out.push(...fragment.map(foldLine));
+  const before = typeof previous === 'string' ? readVcf(previous) : null;
+  for (const card of before?.groups ?? []) out.push(...card.map(foldLine));
+  for (const fragment of before?.unread ?? []) out.push(...fragment.map(foldLine));
   return out.join('\r\n') + (out.length ? '\r\n' : '');
 }
