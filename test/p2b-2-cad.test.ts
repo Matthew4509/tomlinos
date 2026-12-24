@@ -3,7 +3,7 @@
 // Run: node --test test/p2b-2-cad.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readPrintSettings, viewAfterUndo } from '../src/apps/cad.ts';
+import { readPrintSettings, trimUndo, UNDO_ITEMS, UNDO_LEAST, UNDO_STEPS, viewAfterUndo } from '../src/apps/cad.ts';
 
 test('Undo of a units change gives back the view the units had', () => {
   const before = { cx: 150, cy: 100, scale: 2 };
@@ -21,4 +21,21 @@ test('a kept CAD print setting with paper "toString" goes back to the usual pape
   const usual = readPrintSettings(null).paper;
   assert.equal(readPrintSettings({ paper: 'toString' }).paper, usual);
   assert.equal(readPrintSettings({ paper: 'constructor' }).paper, usual);
+});
+
+test('Undo keeps 300 steps of a small drawing, and fewer of a big one so it cannot hold hundreds of megabytes', () => {
+  const small = Array.from({ length: 320 }, () => ({ ents: new Array(10) }));
+  trimUndo(small);
+  assert.equal(small.length, UNDO_STEPS);
+  const items = new Array(100_000);
+  const big = Array.from({ length: 300 }, () => ({ ents: items }));
+  trimUndo(big);
+  assert.equal(big.length, UNDO_ITEMS / 100_000, 'twenty steps of a hundred thousand items');
+  const huge = Array.from({ length: 50 }, () => ({ ents: new Array(400_000) }));
+  trimUndo(huge);
+  assert.equal(huge.length, UNDO_LEAST, 'however big, the last twenty steps stay');
+  // The newest steps are the ones kept.
+  const marked = Array.from({ length: 301 }, (_, i) => ({ ents: [i] }));
+  trimUndo(marked);
+  assert.deepEqual(marked[0].ents, [1]);
 });

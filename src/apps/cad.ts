@@ -152,6 +152,23 @@ export function viewAfterUndo(_now: View, unitsNow: Units, s: { units: Units; vi
   return s.units !== unitsNow && s.view ? { ...s.view } : null;
 }
 
+/** Undo keeps at most this many steps (fewer for a big drawing). */
+export const UNDO_STEPS = 300;
+/** The item places all the kept steps may hold between them (each step keeps the whole list of items). */
+export const UNDO_ITEMS = 2_000_000;
+/** However big the drawing, this many steps are kept. */
+export const UNDO_LEAST = 20;
+
+/**
+ * Drops the oldest steps beyond the limits: more than UNDO_STEPS, or (past the first UNDO_LEAST) more items held
+ * between them than UNDO_ITEMS, so undo for a drawing of a hundred thousand items keeps twenty steps, not three hundred.
+ */
+export function trimUndo(stack: Array<{ ents: unknown[] }>): void {
+  let held = 0;
+  for (const s of stack) held += s.ents.length;
+  while (stack.length > UNDO_STEPS || (stack.length > UNDO_LEAST && held > UNDO_ITEMS)) held -= stack.shift()!.ents.length;
+}
+
 export const cadApp: AppDef = {
   ...APPS.cad,
   async launch(app, arg) {
@@ -313,19 +330,25 @@ export const cadApp: AppDef = {
 
     const layerMap = () => new Map(drawing.layers.map(l => [l.name, l]));
     const layerOf = (name: string) => drawing.layers.find(l => l.name === name);
+    /**
+     * A list worked out from the items and layers, kept until either changes: the items list is replaced on every
+     * change, but a layer is switched on, off or locked in place, so those count too. Not to be changed by callers.
+     */
+    const keptUntilChanged = (work: (m: Map<string, Layer>) => Ent[]) => {
+      let was: { ents: Ent[]; layers: string; out: Ent[] } | null = null;
+      return (): Ent[] => {
+        const layers = JSON.stringify(drawing.layers.map(l => [l.name, l.on, l.locked]));
+        if (!was || was.ents !== drawing.ents || was.layers !== layers) was = { ents: drawing.ents, layers, out: work(layerMap()) };
+        return was.out;
+      };
+    };
     /** Items that can be picked and chosen: on layers that are on and not locked. */
-    const live = () => {
-      const m = layerMap();
-      return drawing.ents.filter(e => {
-        const l = m.get(e.layer);
-        return !!l && l.on && !l.locked;
-      });
-    };
+    const live = keptUntilChanged(m => drawing.ents.filter(e => {
+      const l = m.get(e.layer);
+      return !!l && l.on && !l.locked;
+    }));
     /** Items on layers that are showing, locked or not: what snaps, trim and extend see. */
-    const shown = () => {
-      const m = layerMap();
-      return drawing.ents.filter(e => m.get(e.layer)?.on);
-    };
+    const shown = keptUntilChanged(m => drawing.ents.filter(e => m.get(e.layer)?.on));
     const unitWord = () => (drawing.units === 'mm' ? 'mm' : 'in');
     const f = (v: number) => fmt(v, drawing.units);
 
@@ -335,7 +358,7 @@ export const cadApp: AppDef = {
     const lookOf = (layers: Layer[], current: string, photo: Photo | null) => JSON.stringify([layers.map(l => [l.name, l.on, l.locked]), current, photo ? [photo.on, photo.opacity] : null]);
     function commit(apply: () => void): void {
       undoStack.push(snap());
-      if (undoStack.length > 300) undoStack.shift();
+      trimUndo(undoStack);
       redoStack = [];
       apply();
       version = ++stamp;
