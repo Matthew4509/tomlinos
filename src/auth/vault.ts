@@ -35,7 +35,12 @@ const OLD_MAGIC = new Uint8Array([0x00, 0x41, 0x4c, 0x4e, 0x45, 0x4e, 0x43, 0x01
 export const PBKDF2_ROUNDS = 600_000;
 const text = new TextEncoder();
 
-export const toB64 = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes));
+/** Base64, built in pieces: one String.fromCharCode call per byte of a large input would throw (too many arguments). */
+export const toB64 = (bytes: Uint8Array): string => {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
 export const fromB64 = (s: string): Uint8Array => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const hex = (bytes: Uint8Array): string => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 
