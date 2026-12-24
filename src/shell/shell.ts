@@ -220,6 +220,8 @@ export class DesktopShell implements Shell {
       setWidth: w => this.windows.setWidth(win, w),
       close: () => void this.windows.close(win),
       setDirty: dirty => {
+        // Apps call this on every keystroke: the taskbar is redrawn only when the mark really changes.
+        if (win.dirty === dirty) return;
         win.dirty = dirty;
         this.windows.changed.emit();
       },
