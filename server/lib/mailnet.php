@@ -66,6 +66,21 @@ function mail_public_ip(string $ip): bool
     return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE | MAIL_GLOBAL_ONLY) !== false;
 }
 
+/** The addresses a name has: IPv4 first, then IPv6 (a mail or calendar host may have only IPv6 ones). */
+function mail_lookup(string $host): array
+{
+    $ips = gethostbynamel($host) ?: [];
+    if (function_exists('dns_get_record')) {
+        foreach (@dns_get_record($host, DNS_AAAA) ?: [] as $r) {
+            if (!empty($r['ipv6'])) {
+                $ips[] = (string) $r['ipv6'];
+            }
+        }
+    }
+
+    return array_values(array_unique($ips));
+}
+
 /** A public address for $host, or a refusal. Returns [ip, allowedPlain]. */
 function mail_resolve(string $host, int $port, string $security): array
 {
@@ -77,7 +92,7 @@ function mail_resolve(string $host, int $port, string $security): array
     if (!preg_match('/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i', $host) && !filter_var($host, FILTER_VALIDATE_IP)) {
         throw new MailError("“{$host}” is not a server name.");
     }
-    $ips = filter_var($host, FILTER_VALIDATE_IP) ? [$host] : (gethostbynamel($host) ?: []);
+    $ips = filter_var($host, FILTER_VALIDATE_IP) ? [$host] : mail_lookup($host);
     if (!$ips) {
         throw new MailError("The mail server “{$host}” could not be found. Check the name.");
     }

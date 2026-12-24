@@ -97,16 +97,8 @@ function ical_lookup(string $host): array
             return [$ip];
         }
     }
-    $ips = gethostbynamel($host) ?: [];
-    if (function_exists('dns_get_record')) {
-        foreach (@dns_get_record($host, DNS_AAAA) ?: [] as $r) {
-            if (!empty($r['ipv6'])) {
-                $ips[] = (string) $r['ipv6'];
-            }
-        }
-    }
 
-    return array_values(array_unique($ips));
+    return mail_lookup($host);
 }
 
 /**

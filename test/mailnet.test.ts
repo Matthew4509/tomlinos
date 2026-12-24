@@ -72,6 +72,16 @@ test('IPv6: only global addresses, and an IPv4 address carried inside one is jud
   });
 });
 
+test('a mail server name is looked up for IPv6 addresses too, by the same lookup Calendar uses', { skip: !has && 'no PHP' }, () => {
+  assert.ok((php(`echo json_encode(mail_lookup('localhost'));`) as string[]).includes('127.0.0.1'));
+  const mail = readFileSync(join(root, 'server/lib/mailnet.php'), 'utf8');
+  const resolve = mail.slice(mail.indexOf('function mail_resolve('), mail.indexOf('final class MailLine'));
+  assert.match(resolve, /mail_lookup\(\$host\)/);
+  assert.doesNotMatch(resolve, /gethostbyname/, 'an IPv4-only lookup would call an IPv6-only mail server "not found"');
+  assert.match(mail.slice(mail.indexOf('function mail_lookup('), mail.indexOf('function mail_resolve(')), /DNS_AAAA/);
+  assert.match(readFileSync(join(root, 'server/lib/icalfetch.php'), 'utf8'), /return mail_lookup\(\$host\);/);
+});
+
 test('a listed own-network host is allowed, and plain only with mail_allow_plain', { skip: !has && 'no PHP' }, () => {
   const run = (plain: string) => php(`try { mail_resolve('127.0.0.1', 3143, 'none'); echo json_encode('allowed'); } catch (MailError $e) { echo json_encode($e->getMessage()); }`, { DESKTOP_MAIL_ALLOW_HOSTS: '127.0.0.1:3143', DESKTOP_MAIL_ALLOW_PLAIN: plain });
   assert.equal(run('1'), 'allowed');
