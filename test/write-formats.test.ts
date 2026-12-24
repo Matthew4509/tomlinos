@@ -10,6 +10,7 @@ import { readZip } from '../src/core/unzip.ts';
 import { parseXml } from '../src/core/xml.ts';
 import { zipDeflate } from '../src/core/zip.ts';
 import { readDocx, writeDocx } from '../src/apps/write/docx.ts';
+import { mixedChildren } from '../src/apps/write/odt.ts';
 import { addPicture, picture } from '../src/apps/write/images.ts';
 import { findAll, replaceAll } from '../src/apps/write/find.ts';
 import { markdownLoses, readMarkdown, writeMarkdown } from '../src/apps/write/markdown.ts';
@@ -421,4 +422,12 @@ test('Markdown: a code block closes at its own fence, not at the letter s', () =
   assert.equal(paras, 3);
   const longer = JSON.stringify(readMarkdown('````\n```\nstill code\n````\ntail'));
   assert.ok(longer.includes('still code') && longer.includes('tail'));
+});
+
+test('ODT: an element\'s text and children come back in their order, the text unescaped (body and header alike)', () => {
+  const src = '<text:p>One <text:span>two</text:span> &amp; <text:s/>three</text:p>';
+  const p = parseXml(src);
+  const parts = mixedChildren(src, p).map(x => (typeof x === 'string' ? x : `<${x.name}>`));
+  assert.deepEqual(parts, ['One ', '<span>', ' & ', '<s>', 'three']);
+  assert.deepEqual(mixedChildren(src, { name: 'p', attrs: {}, kids: [], text: '' }), [], 'no place in the source: its children');
 });

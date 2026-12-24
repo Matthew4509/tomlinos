@@ -62,6 +62,24 @@ const attr = (el: XmlEl | undefined, name: string): string | undefined => {
   return el.attrs[name] ?? el.attrs[local];
 };
 
+/**
+ * An element's children and the text between them, in order, read back from `src`, the XML it was parsed from (the
+ * parsed tree keeps the children but not the text between them). One without its place in `src` gives its children.
+ */
+export function mixedChildren(src: string, el: XmlEl): Array<string | XmlEl> {
+  if (el.start === undefined || el.end === undefined) return el.kids;
+  const out: Array<string | XmlEl> = [];
+  let at = src.indexOf('>', el.start) + 1;
+  for (const k of el.kids) {
+    if (k.start! > at) out.push(unescapeXml(src.slice(at, k.start)));
+    out.push(k);
+    at = k.end!;
+  }
+  const close = src.lastIndexOf('<', el.end - 1);
+  if (close > at) out.push(unescapeXml(src.slice(at, close)));
+  return out;
+}
+
 /** A list's first number as the editor takes it (1 to 10,000), else `fallback`. */
 const listNumber = (value: string | number | undefined, fallback: number): number => {
   const n = Math.floor(Number(value));
@@ -270,20 +288,7 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
   };
 
   const src = sources.get(content) ?? '';
-  /** An element's children and the text between them, in order. */
-  const mixed = (el: XmlEl): Array<string | XmlEl> => {
-    const out: Array<string | XmlEl> = [];
-    if (el.start === undefined || el.end === undefined) return el.kids;
-    let at = src.indexOf('>', el.start) + 1;
-    for (const k of el.kids) {
-      if (k.start! > at) out.push(unescapeXml(src.slice(at, k.start)));
-      out.push(k);
-      at = k.end!;
-    }
-    const close = src.lastIndexOf('<', el.end - 1);
-    if (close > at) out.push(unescapeXml(src.slice(at, close)));
-    return out;
-  };
+  const mixed = (el: XmlEl) => mixedChildren(src, el);
 
   const inline = async (el: XmlEl, look: TextLook, style: StyleId, into: NodeJSON[]): Promise<void> => {
     if (++spanDepth > MAX_NESTING) throw new OdtProblem(`This document's text is nested more than ${MAX_NESTING} levels deep, which Write does not open. The file may be damaged.`);
@@ -643,19 +648,7 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
     return segs.length === 1 ? { l: '', c: segs[0], r: '' } : { l: segs[0], c: segs[1] ?? '', r: segs.slice(2).join(' ') };
   };
   const stylesSrc = stylesPart ? sources.get(stylesPart) ?? '' : '';
-  const mixedOf = (el: XmlEl): Array<string | XmlEl> => {
-    if (el.start === undefined || el.end === undefined) return el.kids;
-    const out: Array<string | XmlEl> = [];
-    let at = stylesSrc.indexOf('>', el.start) + 1;
-    for (const k of el.kids) {
-      if (k.start! > at) out.push(unescapeXml(stylesSrc.slice(at, k.start)));
-      out.push(k);
-      at = k.end!;
-    }
-    const close = stylesSrc.lastIndexOf('<', el.end - 1);
-    if (close > at) out.push(unescapeXml(stylesSrc.slice(at, close)));
-    return out;
-  };
+  const mixedOf = (el: XmlEl) => mixedChildren(stylesSrc, el);
   page.header = line(child(master, 'header'), 'header');
   page.footer = line(child(master, 'footer'), 'footer');
   return { doc: { type: 'doc', content: blocks.length ? blocks : [{ type: 'paragraph' }] }, page: cleanPage(page), dropped: [...dropped] };
