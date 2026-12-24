@@ -43,6 +43,8 @@ export interface WrapBody {
   salt: string;
   iter: number;
   wrapPw: string;
+  /** The public id of the file key wrapped (see keyId in vault.ts): the server takes only the current key's. */
+  keyId?: string;
 }
 export interface SessionRow {
   id: string;
@@ -90,10 +92,13 @@ export class AuthApi {
   unlockPin = (pin: string) => this.call<AuthStatus>('unlock', { pin });
   unlockPassword = (password: string, code: string) => this.call<AuthStatus>('unlock', { password, code });
   changePassword = (password: string, code: string, next: string, wrap: WrapBody | null) => this.call<{ endedOthers: number }>('password', { password, code, next, ...(wrap ?? {}) });
-  recoveryKey = (password: string, code: string, rkAuth: string, wrapRk: string | null) => this.call<{ user: PublicUser }>('recovery-key', { password, code, rkAuth, ...(wrapRk ? { wrapRk } : {}) });
+  recoveryKey = (password: string, code: string, rkAuth: string, wrapRk: string | null, keyId?: string) =>
+    this.call<{ user: PublicUser }>('recovery-key', { password, code, rkAuth, ...(wrapRk ? { wrapRk } : {}), ...(keyId ? { keyId } : {}) });
   vault = (state: VaultState, extra: Record<string, unknown> = {}) => this.call<{ user: PublicUser; vaultKeys: VaultKeys | null }>('vault', { state, ...extra });
   vaultRewrap = (rkAuth: string, wrap: WrapBody) => this.call<{ user: PublicUser; vaultKeys: VaultKeys | null }>('vault-rewrap', { rkAuth, ...wrap });
-  vaultAbandon = (password: string, code: string) => this.call<{ user: PublicUser }>('vault-abandon', { confirm: 'start again', password, code });
+  /** `keyId`: the id of the key whose files this page was shown as locked (the server sets aside only the current key's). */
+  vaultAbandon = (password: string, code: string, keyId?: string | null) =>
+    this.call<{ user: PublicUser }>('vault-abandon', { confirm: 'start again', password, code, ...(keyId ? { keyId } : {}) });
   recoverStart = (name: string, rkAuth: string, code: string) => this.call<{ vaultKeys: VaultKeys | null }>('recover-start', { name, rkAuth, code });
   recoverFinish = (password: string, wrap: WrapBody | null) => this.call<AuthStatus>('recover-finish', { password, ...(wrap ?? {}) });
   setPin = (password: string, code: string, pin: string | null) => this.call<{ user: PublicUser }>('pin', { password, code, pin });

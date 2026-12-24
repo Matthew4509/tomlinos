@@ -38,11 +38,12 @@ final class StoreConflict extends RuntimeException
 
 /**
  * A save from a page that still thinks the files are not encrypted (or still are), after encryption was switched on or
- * off in another window or on another device. Nothing was written: the page catches up, then saves again.
+ * off in another window or on another device. Nothing was written: the page catches up, then saves again. $oldKey: the
+ * page sealed with a file key that is no longer the account's (encryption was turned off and on again elsewhere).
  */
 final class StoreVaultChanged extends RuntimeException
 {
-    public function __construct()
+    public function __construct(public readonly bool $oldKey = false)
     {
         parent::__construct('encryption changed');
     }

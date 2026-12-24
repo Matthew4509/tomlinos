@@ -24,6 +24,8 @@ export interface VaultKeys {
   wrapPw: string;
   wrapRk: string;
   stale: boolean;
+  /** The current file key's public name (see keyId); null for a key made before ids were kept. */
+  keyId?: string | null;
 }
 
 /** "\0MYIENC\x01": the start of every sealed record. */
@@ -89,6 +91,29 @@ export async function wrapWithRecovery(fileKey: CryptoKey, kek: CryptoKey): Prom
 
 export async function unwrapWithRecovery(wrapRk: string, kek: CryptoKey, extractable = false): Promise<CryptoKey> {
   return crypto.subtle.unwrapKey('raw', fromB64(wrapRk) as BufferSource, kek, 'AES-KW', { name: 'AES-GCM', length: 256 }, extractable, ['encrypt', 'decrypt']);
+}
+
+/** What the key id seals: the record key it is sealed under starts with a NUL, which no record key does. */
+const KEY_ID_NAME = text.encode('\0tomlinos file key id');
+const keyIds = new WeakMap<CryptoKey, Promise<string>>();
+
+/**
+ * A public name for a file key, the same for every copy of it (locked down or not), so the server can tell which key is
+ * the account's current one and refuse a save or a wrap made from an older one (a tab or device left open while
+ * encryption was turned off and on again elsewhere). It is the SHA-256 of an empty seal under a name no record has and a
+ * fixed nonce: nothing about the key can be worked out from it, and it opens or makes no record.
+ */
+export function keyId(fileKey: CryptoKey): Promise<string> {
+  let id = keyIds.get(fileKey);
+  if (!id) {
+    id = (async () => {
+      const tag = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: new Uint8Array(12), additionalData: KEY_ID_NAME }, fileKey, new Uint8Array(0));
+      return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', tag))).slice(0, 32);
+    })();
+    keyIds.set(fileKey, id);
+    id.catch(() => keyIds.delete(fileKey));
+  }
+  return id;
 }
 
 /** An extractable file key as a non-extractable one, for daily use and for keeping in this browser. */

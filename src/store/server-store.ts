@@ -137,12 +137,18 @@ export class ServerStore implements Store {
   /**
    * `sealed`: whether this page sealed what it sends (the encrypting store says). The server refuses the commit if the
    * account's encryption has moved on since this page last heard (switched in another window or on another device).
+   * `keyId`: with sealed records, the public id of the file key they were sealed with; the server takes only the
+   * account's current key (encryption may have been turned off and on again elsewhere, with a new key).
    */
-  async commit(ops: StoreOp[], sealed?: boolean): Promise<Record<string, string>> {
+  async commit(ops: StoreOp[], sealed?: boolean, keyId?: string): Promise<Record<string, string>> {
     if (!ops.length) return {};
     const res = await this.send(`${this.api}?op=commit`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream', ...(sealed === undefined ? {} : { 'X-Store-Sealed': sealed ? '1' : '0' }) },
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        ...(sealed === undefined ? {} : { 'X-Store-Sealed': sealed ? '1' : '0' }),
+        ...(keyId === undefined ? {} : { 'X-Store-Key': keyId }),
+      },
       body: encodeCommit(ops) as BodyInit,
     });
     if (res.status === 409) {

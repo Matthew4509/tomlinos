@@ -89,6 +89,20 @@ function refuse_while_stale(array $user): void
 }
 
 /**
+ * Inside update_user, before a new wrap of the file key is kept: refused unless it was made from the account's current
+ * key (auth_key_current), so a tab or device left open with an older key cannot replace the wraps that open the files.
+ * Gives the key's id to keep with the wrap (an account with none yet gets it here).
+ */
+function vault_key_checked(array $u, ?string $keyId): array
+{
+    if (!auth_key_current($u, $keyId)) {
+        api_fail(409, AUTH_KEY_STALE, ['vault' => true]);
+    }
+
+    return $keyId !== null ? ['keyId' => $keyId] : [];
+}
+
+/**
  * Changes one person's record under the lock. $fn gets the record and returns it changed. With a $proof (from
  * confirm_identity without spending), the two-step or recovery code is used up in the same write, on $proofUser's record
  * (the person's own unless named): a change that is refused keeps the code, and a code used meanwhile refuses the change.
@@ -442,11 +456,12 @@ try {
                 api_fail(400, $problem);
             }
             $keys = auth_vault_for_owner($user) ? auth_vault_keys($body) : null;
+            $keyId = $keys ? auth_key_id($body['keyId'] ?? null) : null;
             $hash = auth_hash_password($next);
-            update_user($dataDir, $user['id'], static function (array $u) use ($hash, $keys): array {
+            update_user($dataDir, $user['id'], static function (array $u) use ($hash, $keys, $keyId): array {
                 $u['hash'] = $hash;
                 if ($keys) {
-                    $u['vault'] = array_merge($u['vault'], $keys, ['stale' => false]);
+                    $u['vault'] = array_merge($u['vault'], $keys, ['stale' => false], vault_key_checked($u, $keyId));
                 }
 
                 return $u;
@@ -557,11 +572,12 @@ try {
             $proof = confirm_identity($dataDir, $user, $body, false);
             $hash = auth_rkey_hash($dataDir, body_str($body, 'rkAuth'));
             $wrapRk = auth_vault_for_owner($user) ? auth_wrap_rk($body) : null;
-            $user = update_user($dataDir, $user['id'], static function (array $u) use ($hash, $wrapRk): array {
+            $keyId = $wrapRk !== null ? auth_key_id($body['keyId'] ?? null) : null;
+            $user = update_user($dataDir, $user['id'], static function (array $u) use ($hash, $wrapRk, $keyId): array {
                 $u['rkey'] = $hash;
                 $u['rkeyMade'] = time();
                 if ($wrapRk !== null) {
-                    $u['vault']['wrapRk'] = $wrapRk;
+                    $u['vault'] = array_merge($u['vault'], ['wrapRk' => $wrapRk], vault_key_checked($u, $keyId));
                 }
 
                 return $u;
@@ -598,8 +614,10 @@ try {
             }
             $vault = $user['vault'] ?? null;
             $rkey = null;
+            $keyId = auth_key_id($body['keyId'] ?? null);
             if ($from === 'off') {
-                $vault = auth_vault_keys($body) + ['wrapRk' => auth_wrap_rk($body), 'stale' => false];
+                // The new key's public id is kept with its wraps (an older page sends none: then nothing is checked).
+                $vault = auth_vault_keys($body) + ['wrapRk' => auth_wrap_rk($body), 'stale' => false] + ($keyId !== null ? ['keyId' => $keyId] : []);
                 $rkey = auth_rkey_hash($dataDir, body_str($body, 'rkAuth'));
             }
             // Under the store's lock: no save is part-way through while the state changes, so every later save is checked
@@ -608,7 +626,7 @@ try {
             $id = $user['id'];
             // Files the person's page found are plain though they start with the seal marker (store_count_unconverted).
             $plain = $to === 'off' && is_array($body['plainLookalikes'] ?? null) ? array_filter($body['plainLookalikes'], 'is_string') : [];
-            [$wrong, $user] = store_locked(auth_user_store($dataDir, $id), static function () use ($dataDir, $id, $to, $vault, $rkey, $plain, $proof): array {
+            [$wrong, $user] = store_locked(auth_user_store($dataDir, $id), static function () use ($dataDir, $id, $to, $vault, $rkey, $plain, $proof, $keyId): array {
                 if ($to === 'on' || $to === 'off') {
                     $wrong = store_count_unconverted(auth_user_store($dataDir, $id), $to === 'on', $plain);
                     if ($wrong > 0) {
@@ -616,7 +634,13 @@ try {
                     }
                 }
 
-                return [0, update_user($dataDir, $id, static function (array $u) use ($to, $vault, $rkey): array {
+                return [0, update_user($dataDir, $id, static function (array $u) use ($to, $vault, $rkey, $keyId): array {
+                    // Starting to decrypt, or going back to encrypting part-way through, only from the current key: a page
+                    // with an older one could not open the files it would be decrypting. (Read again here, under the lock:
+                    // a turn-on from another page that got in first is not written over either.)
+                    if (($to === 'migrating-off' || $to === 'migrating-on') && !auth_key_current($u, $keyId)) {
+                        api_fail(409, AUTH_KEY_STALE, ['vault' => true]);
+                    }
                     $u['vault'] = $to === 'off' ? null : ['state' => $to] + $vault;
                     if ($rkey !== null) {
                         $u['rkey'] = $rkey;
@@ -657,8 +681,9 @@ try {
             auth_throttle_refund($dataDir, $ip);
             auth_throttle_clear($dataDir, $user['name']);
             $keys = auth_vault_keys($body);
-            $user = update_user($dataDir, $user['id'], static function (array $u) use ($keys): array {
-                $u['vault'] = array_merge($u['vault'], $keys, ['stale' => false]);
+            $keyId = auth_key_id($body['keyId'] ?? null);
+            $user = update_user($dataDir, $user['id'], static function (array $u) use ($keys, $keyId): array {
+                $u['vault'] = array_merge($u['vault'], $keys, ['stale' => false], vault_key_checked($u, $keyId));
 
                 return $u;
             });
@@ -682,8 +707,17 @@ try {
             if (count(glob(auth_user_store($dataDir, $user['id']) . '/locked-*', GLOB_ONLYDIR) ?: []) >= 3) {
                 api_fail(409, 'Three sets of locked files are already kept aside. Ask the owner to clear old ones from the server first.');
             }
+            // The page names the key whose files it was shown as locked (its public id): a tab or device left open while
+            // encryption was turned off and on again elsewhere must not set aside the files of the new key.
+            $keyId = auth_key_id($body['keyId'] ?? null);
             // The code is used up before the files move, so one code cannot set them aside twice.
-            update_user($dataDir, $user['id'], static fn (array $u): array => $u, $proof);
+            update_user($dataDir, $user['id'], static function (array $u) use ($keyId): array {
+                if (!auth_key_current($u, $keyId)) {
+                    api_fail(409, 'Encryption of your files was turned off and on again in another window or on another device since this page last heard, so nothing was set aside. Reload the page, then see whether your files open.', ['vault' => true]);
+                }
+
+                return $u;
+            }, $proof);
             $store = auth_user_store($dataDir, $user['id']);
             $aside = $store . '/locked-' . date('Ymd-His');
             // Under the store's lock, so a save part-way through finishes before (and never lands half in) the files set aside.
@@ -759,9 +793,10 @@ try {
                 api_fail(400, $problem);
             }
             $keys = auth_vault_for_owner($user) ? auth_vault_keys($body) : null;
+            $keyId = $keys ? auth_key_id($body['keyId'] ?? null) : null;
             $hash = auth_hash_password($next);
             $codeProof = is_array($session['proof'] ?? null) ? $session['proof'] : [];
-            $user = update_user($dataDir, $user['id'], static function (array $u) use ($hash, $keys, $codeProof, $dataDir, $token): array {
+            $user = update_user($dataDir, $user['id'], static function (array $u) use ($hash, $keys, $keyId, $codeProof, $dataDir, $token): array {
                 // The two-step or recovery code from recover-start is used up in this same write: a code that opened
                 // two resets changes the password once.
                 $spent = auth_proof_spend($u, $codeProof);
@@ -772,7 +807,7 @@ try {
                 $u = $spent;
                 $u['hash'] = $hash;
                 if ($keys) {
-                    $u['vault'] = array_merge($u['vault'], $keys, ['stale' => false]);
+                    $u['vault'] = array_merge($u['vault'], $keys, ['stale' => false], vault_key_checked($u, $keyId));
                 }
 
                 return $u;

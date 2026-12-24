@@ -1010,6 +1010,42 @@ function auth_wrap_rk(array $body): string
     return $v;
 }
 
+/** Said when a save or a wrap was made from a file key that is no longer the account's (see auth_key_current). */
+const AUTH_KEY_STALE = 'Encryption of your files was turned off and on again in another window or on another device, so this page still has the old file key, and nothing was saved or changed. Reload the page (sign in again if asked), then try again.';
+
+/**
+ * The public id of the file key a page made a wrap or a seal with (src/auth/vault.ts keyId), or null when none was sent.
+ * It names the key without giving anything of it away, so it is kept in the clear beside the wraps.
+ */
+function auth_key_id(mixed $v): ?string
+{
+    if ($v === null) {
+        return null;
+    }
+    if (!is_string($v) || !preg_match('/^[0-9a-f]{32}$/D', $v)) {
+        throw new InvalidArgumentException('the file key id is not the right shape');
+    }
+
+    return $v;
+}
+
+/**
+ * Whether a wrap or a sealed save made from the key named $claimed may be taken for this person: only one made from the
+ * current file key, whose id was kept when encryption was turned on. A tab or device left open while encryption was
+ * turned off and on again elsewhere still has the old key, and anything it sealed or wrapped would open nowhere else.
+ * A key turned on before ids were kept (or by an older page) has none: then anything is taken, as before, and the id is
+ * kept from the next password change, recovery key or re-wrap that names one, or the next turn-on.
+ */
+function auth_key_current(array $user, ?string $claimed): bool
+{
+    $have = $user['vault']['keyId'] ?? null;
+    if (!is_string($have) || $have === '') {
+        return true;
+    }
+
+    return is_string($claimed) && hash_equals($have, $claimed);
+}
+
 /** What the signed-in person's own page needs to open their files. Never sent for anyone else. */
 function auth_vault_for_owner(array $user): ?array
 {
@@ -1018,7 +1054,7 @@ function auth_vault_for_owner(array $user): ?array
         return null;
     }
 
-    return ['state' => $v['state'], 'salt' => $v['salt'], 'iter' => $v['iter'], 'wrapPw' => $v['wrapPw'], 'wrapRk' => $v['wrapRk'], 'stale' => !empty($v['stale'])];
+    return ['state' => $v['state'], 'salt' => $v['salt'], 'iter' => $v['iter'], 'wrapPw' => $v['wrapPw'], 'wrapRk' => $v['wrapRk'], 'stale' => !empty($v['stale']), 'keyId' => is_string($v['keyId'] ?? null) ? $v['keyId'] : null];
 }
 
 // ---- The current request's session (used by both the accounts API and the file store) ------------------------------

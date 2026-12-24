@@ -5,12 +5,15 @@
 //
 // Once encryption is fully on, a record that arrives NOT sealed is refused: it can only have been put there by someone
 // other than this person's browser.
-import { isSealed, seal, unseal, type VaultState } from '../auth/vault.ts';
+import { isSealed, keyId, seal, unseal, type VaultState } from '../auth/vault.ts';
 import type { ServerStore } from './server-store.ts';
 import { StoreConflict, StoreError, type Store, type StoreOp, type StoreRecord } from './store.ts';
 
 const BATCH_BYTES = 8 * 1024 * 1024;
 const BATCH_RECORDS = 50;
+/** Said when this page's file key is not the account's current one (and when the server refuses a save for that). */
+export const OLD_KEY =
+  'Encryption of your files was turned off and on again in another window or on another device, so this page still has the old file key, and nothing was saved or changed. Reload the page (sign in again if asked), then try again.';
 
 /** SHA-256 of some bytes, in hex: how a page names exact bytes to the server. */
 async function fingerprint(data: Uint8Array): Promise<string> {
@@ -23,6 +26,14 @@ export class EncryptedStore implements Store {
   /** The file key, or null while encryption is off (or before it is opened). */
   fileKey: CryptoKey | null = null;
   state: VaultState = 'off';
+  /**
+   * The public id of the account's current file key, as the server last said (null: not known, a key made before ids
+   * were kept). A key with another id is an old one: encryption was turned off and on again elsewhere since this page
+   * opened it. Nothing is sealed with it, and the server refuses it too.
+   */
+  keyId: string | null = null;
+  /** Set when this page's key was dropped as an old one: the person is then told why, and to reload. */
+  keyDropped = false;
   /**
    * After migrate() while turning off: the records that start with the seal marker though this page has just decrypted
    * them (record key => SHA-256 of their bytes). They are plain files whose own words start so, and the server, which
@@ -48,8 +59,57 @@ export class EncryptedStore implements Store {
   }
 
   private needKey(): CryptoKey {
-    if (!this.fileKey) throw new StoreError('Your files are encrypted, and this page does not have their key. Sign out and sign in again to open them.');
+    if (!this.fileKey) throw new StoreError(this.keyDropped ? OLD_KEY : 'Your files are encrypted, and this page does not have their key. Sign out and sign in again to open them.');
     return this.fileKey;
+  }
+
+  /** Whether a key is the account's current one, as far as this page knows (any key, while no id is known). */
+  async current(fileKey: CryptoKey): Promise<boolean> {
+    return !this.keyId || (await keyId(fileKey)) === this.keyId;
+  }
+
+  /**
+   * The key to seal with now: the account's current one, after catching up once if this page's is older. Null when,
+   * caught up, the files are not being sealed any more (turned off elsewhere).
+   */
+  private async sealingKey(): Promise<CryptoKey | null> {
+    let fileKey = this.needKey();
+    if (!(await this.current(fileKey)) && this.recheck) {
+      await this.recheck();
+      if (!this.sealing) return null;
+      fileKey = this.needKey();
+    }
+    if (!(await this.current(fileKey))) throw new StoreError(OLD_KEY);
+    return fileKey;
+  }
+
+  /**
+   * Opens a sealed record. One that does not open with this page's key is not called tampering at once: encryption may
+   * have been turned off and on again in another window or on another device, so this page holds the old key. The page
+   * catches up once (which takes the new key if this browser kept it) and tries again; an old key is said to be one.
+   */
+  private async open(key: string, data: Uint8Array): Promise<Uint8Array | null> {
+    try {
+      return await unseal(this.needKey(), key, data);
+    } catch (error) {
+      if (error instanceof StoreError) throw error;
+    }
+    const tried = this.fileKey;
+    if (this.recheck) {
+      await this.recheck();
+      // Turned off meanwhile: a record that starts with the seal marker is a plain file that happens to start so.
+      if (this.state === 'off') return null;
+      const now = this.needKey();
+      if (now !== tried) {
+        try {
+          return await unseal(now, key, data);
+        } catch {
+          // Falls through to the words below.
+        }
+      }
+    }
+    if (this.fileKey && !(await this.current(this.fileKey))) throw new StoreError(OLD_KEY);
+    throw new StoreError('A file could not be opened: it does not match your file key, so it was changed or moved on the server. It was not shown. Tell the owner of this desktop.');
   }
 
   async get(key: string): Promise<StoreRecord | null> {
@@ -61,12 +121,8 @@ export class EncryptedStore implements Store {
       // Encryption is off (and the server, asked just now, agrees): a plain file that happens to start with the seal
       // marker is just that, a plain file.
       if (this.state === 'off') return record;
-      try {
-        return { version: record.version, data: await unseal(this.needKey(), key, record.data) };
-      } catch (error) {
-        if (error instanceof StoreError) throw error;
-        throw new StoreError('A file could not be opened: it does not match your file key, so it was changed or moved on the server. It was not shown. Tell the owner of this desktop.');
-      }
+      const data = await this.open(key, record.data);
+      return data === null ? record : { version: record.version, data };
     }
     if (this.state === 'on') {
       // Encryption may have been turned off elsewhere since this page heard: catch up once before calling it tampering.
@@ -82,10 +138,11 @@ export class EncryptedStore implements Store {
     // Sealing with no key: this page caught up to an encryption switch before the key reached it. Catch up once more.
     if (!this.fileKey && this.recheck) await this.recheck();
     if (!this.sealing) return this.inner.commit(ops, false);
-    const fileKey = this.needKey();
+    const fileKey = await this.sealingKey();
+    if (!fileKey) return this.inner.commit(ops, false);
     const sealed: StoreOp[] = [];
     for (const o of ops) sealed.push(o.op === 'put' ? { ...o, data: await seal(fileKey, o.key, o.data) } : o);
-    return this.inner.commit(sealed, true);
+    return this.inner.commit(sealed, true, await keyId(fileKey));
   }
 
   /**
@@ -95,13 +152,17 @@ export class EncryptedStore implements Store {
   async migrate(progress: (done: number, total: number) => void, signal?: AbortSignal): Promise<void> {
     const keys = await this.inner.keys();
     const want = this.sealing;
+    // Sealing: with the account's current key only, named to the server with every batch.
+    const sealWith = want ? await this.sealingKey() : null;
+    if (want && !sealWith) throw new StoreError('Encryption of your files was switched off in another window or on another device meanwhile. Reload My account to see where things stand.');
+    const id = sealWith ? await keyId(sealWith) : undefined;
     this.plainLookalikes = {};
     let done = 0;
     let batch: Array<{ key: string; version: string; data: Uint8Array }> = [];
     let bytes = 0;
 
     const convert = async (key: string, data: Uint8Array): Promise<Uint8Array> => {
-      if (want) return seal(this.needKey(), key, data);
+      if (sealWith) return seal(sealWith, key, data);
       const plain = await unseal(this.needKey(), key, data);
       if (isSealed(plain)) {
         this.plainLookalikes[key] = await fingerprint(plain);
@@ -114,11 +175,11 @@ export class EncryptedStore implements Store {
       const ops: StoreOp[] = [];
       for (const r of batch) ops.push({ op: 'put', key: r.key, expect: r.version, data: await convert(r.key, r.data) });
       try {
-        await this.inner.commit(ops, want);
+        await this.inner.commit(ops, want, id);
       } catch (error) {
         if (!(error instanceof StoreConflict)) throw error;
         // Someone changed one of these meanwhile: redo them one at a time from what is there now.
-        for (const r of batch) await this.one(r.key, want, convert);
+        for (const r of batch) await this.one(r.key, want, convert, id);
       }
       done += batch.length;
       progress(done, keys.length);
@@ -163,12 +224,12 @@ export class EncryptedStore implements Store {
     }
   }
 
-  private async one(key: string, want: boolean, convert: (key: string, data: Uint8Array) => Promise<Uint8Array>): Promise<void> {
+  private async one(key: string, want: boolean, convert: (key: string, data: Uint8Array) => Promise<Uint8Array>, id: string | undefined): Promise<void> {
     for (let attempt = 0; attempt < 5; attempt++) {
       const r = await this.inner.get(key);
       if (!r || (await this.converted(key, r.data, want))) return;
       try {
-        await this.inner.commit([{ op: 'put', key, expect: r.version, data: await convert(key, r.data) }], want);
+        await this.inner.commit([{ op: 'put', key, expect: r.version, data: await convert(key, r.data) }], want, id);
         return;
       } catch (error) {
         if (!(error instanceof StoreConflict)) throw error;

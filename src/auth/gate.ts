@@ -10,7 +10,7 @@ import { icon, iconDefs } from '../shell/icons.ts';
 import { AuthFailure, type AuthApi, type AuthStatus, type PublicUser } from './api.ts';
 import type { FilesVault } from './files.ts';
 import { passwordVerdict, suggestPassword } from './password.ts';
-import { recoveryParts, unwrapWithRecovery, wrapWithPassword } from './vault.ts';
+import { keyId, recoveryParts, unwrapWithRecovery, wrapWithPassword } from './vault.ts';
 
 /** The icons' shared gradients: the desktop adds them when it starts, but these screens can come first. */
 function brand(): HTMLElement {
@@ -267,7 +267,7 @@ export function signIn(host: HTMLElement, api: AuthApi, start: AuthStatus, note 
             const fileKey = await unwrapWithRecovery(started.vaultKeys.wrapRk, parts.kek, true).catch(() => {
               throw new Error('That recovery key proves who you are but does not open your files. Ask the owner of this desktop for help.');
             });
-            wrap = await wrapWithPassword(fileKey, pass.input.value);
+            wrap = { ...(await wrapWithPassword(fileKey, pass.input.value)), keyId: await keyId(fileKey) };
           }
           const status = await api.recoverFinish(pass.input.value, wrap);
           done({ ...status, password: pass.input.value });

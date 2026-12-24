@@ -60,13 +60,21 @@ try {
         // The page says whether it sealed what it sends (X-Store-Sealed). Checked under the store lock against the account's
         // encryption as it is now: a page left behind by a switch made elsewhere is refused, and while encryption is on (or
         // turning on) nothing plain is taken at all, so no file can be left readable on the server.
+        // While sealing, the page also names the file key it sealed with (X-Store-Key, the key's public id): only the
+        // account's current key is taken, so a tab or device left open while encryption was turned off and on again
+        // elsewhere cannot store files that open nowhere else (auth_key_current).
         $claim = $_SERVER['HTTP_X_STORE_SEALED'] ?? null;
+        $claimKey = $_SERVER['HTTP_X_STORE_KEY'] ?? null;
         $userId = $user['id'];
-        $check = static function (array $final) use ($root, $userId, $claim): void {
-            $state = (string) (auth_users($root)[$userId]['vault']['state'] ?? 'off');
+        $check = static function (array $final) use ($root, $userId, $claim, $claimKey): void {
+            $now = auth_users($root)[$userId] ?? [];
+            $state = (string) ($now['vault']['state'] ?? 'off');
             $sealing = store_sealing($state);
             if ($claim !== null && ($claim === '1') !== $sealing) {
                 throw new StoreVaultChanged();
+            }
+            if ($sealing && !auth_key_current($now, $claimKey)) {
+                throw new StoreVaultChanged(true);
             }
             if ($sealing) {
                 foreach ($final as $o) {
@@ -83,7 +91,10 @@ try {
     api_fail(405, 'The file store only reads records and commits changes.');
 } catch (StoreConflict $conflict) {
     api_fail(409, 'Another window or device changed these files first.', ['keys' => $conflict->keys]);
-} catch (StoreVaultChanged) {
+} catch (StoreVaultChanged $changed) {
+    if ($changed->oldKey) {
+        api_fail(409, AUTH_KEY_STALE, ['vault' => true]);
+    }
     api_fail(409, 'Encryption of your files was switched on or off in another window or on another device, so this was not saved. This page is catching up now: save again in a moment.', ['vault' => true]);
 } catch (StoreFileLimit $many) {
     api_fail(507, sprintf('You have %s files and folders, the most this desktop keeps for one person (%s). Empty the Recycle Bin or delete files you no longer need, then try again.', number_format($many->count), number_format($many->max)), ['quota' => true]);

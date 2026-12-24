@@ -5,9 +5,13 @@ import { Bus } from '../core/bus.ts';
 import type { EncryptedStore } from '../store/encrypted-store.ts';
 import { AuthFailure, type AuthApi, type PublicUser, type WrapBody } from './api.ts';
 import {
-  forgetKeyOf, forgetKeys, keepKey, lockDown, markTurningOff, newFileKey, newRecoveryKey, recoveryParts, restoreKey, turningOffHere, unwrapWithPassword, unwrapWithRecovery,
-  wrapWithPassword, wrapWithRecovery, type VaultKeys,
+  forgetKeyOf, forgetKeys, keepKey, keyId, lockDown, markTurningOff, newFileKey, newRecoveryKey, recoveryParts, restoreKey, turningOffHere, unwrapWithPassword,
+  unwrapWithRecovery, wrapWithPassword, wrapWithRecovery, type VaultKeys,
 } from './vault.ts';
+
+// Every new wrap of the file key, and every start of a move, names the key it was made from (its public id, keyId in
+// vault.ts): the server takes it only from the account's current key, so a tab or device left open while encryption was
+// turned off and on again elsewhere can never replace the wraps that open the files.
 
 export class FilesVault {
   keys: VaultKeys | null = null;
@@ -32,6 +36,7 @@ export class FilesVault {
   apply(keys: VaultKeys | null | undefined): void {
     this.keys = keys ?? null;
     this.store.state = this.keys?.state ?? 'off';
+    this.store.keyId = this.keys?.keyId ?? null;
     if (!this.keys) this.store.fileKey = null;
     this.changed.emit();
   }
@@ -52,7 +57,18 @@ export class FilesVault {
   private async use(fileKey: CryptoKey): Promise<void> {
     const daily = await lockDown(fileKey);
     this.store.fileKey = daily;
+    this.store.keyDropped = false;
     await keepKey(this.user().id, daily);
+  }
+
+  /** The public id of the key this page holds, to name it to the server (nothing when it holds none). */
+  private async heldKeyId(): Promise<{ keyId?: string }> {
+    return this.store.fileKey ? { keyId: await keyId(this.store.fileKey) } : {};
+  }
+
+  /** Whether a key is the account's current file key (any key, for one made before ids were kept). */
+  private current(fileKey: CryptoKey): Promise<boolean> {
+    return this.store.current(fileKey);
   }
 
   /** Whether this browser still holds this person's file key (kept when their files were last opened here). */
@@ -75,10 +91,18 @@ export class FilesVault {
         // Not opened by this password (reset elsewhere): fall through.
       }
     }
+    // The key this browser kept, only if it is still the account's: kept before encryption was turned off and on again
+    // elsewhere, it is an old key, and the password is asked as on a device that never had one.
     const kept = await restoreKey(this.user().id);
-    if (kept) {
+    if (kept && (await this.current(kept))) {
       this.store.fileKey = kept;
+      this.store.keyDropped = false;
       return true;
+    }
+    // The key this page already holds, likewise: an old one is dropped, so nothing more is sealed with it.
+    if (this.store.fileKey && !(await this.current(this.store.fileKey))) {
+      this.store.fileKey = null;
+      this.store.keyDropped = true;
     }
     return false;
   }
@@ -102,7 +126,7 @@ export class FilesVault {
     } catch {
       throw new Error('That recovery key does not open your files. Check it letter by letter (dashes and capitals do not matter).');
     }
-    const r = await this.api.vaultRewrap(parts.auth, await wrapWithPassword(fileKey, password));
+    const r = await this.api.vaultRewrap(parts.auth, { ...(await wrapWithPassword(fileKey, password)), keyId: await keyId(fileKey) });
     this.setUser(r.user);
     this.apply(r.vaultKeys);
     await this.use(fileKey);
@@ -113,13 +137,15 @@ export class FilesVault {
     const key = newRecoveryKey();
     const parts = await recoveryParts(key);
     let wrapRk: string | null = null;
+    let id: string | undefined;
     if (this.keys) {
       const fileKey = await unwrapWithPassword(this.keys, password, true).catch(() => {
         throw new Error('That password is not right, so nothing was changed.');
       });
       wrapRk = await wrapWithRecovery(fileKey, parts.kek);
+      id = await keyId(fileKey);
     }
-    const r = await this.api.recoveryKey(password, code, parts.auth, wrapRk);
+    const r = await this.api.recoveryKey(password, code, parts.auth, wrapRk, id);
     this.setUser(r.user);
     return key;
   }
@@ -139,7 +165,7 @@ export class FilesVault {
     await this.use(fileKey);
     let r: { user: PublicUser; vaultKeys: VaultKeys | null };
     try {
-      r = await this.api.vault('migrating-on', { password, code, ...wrap, wrapRk, rkAuth: parts.auth });
+      r = await this.api.vault('migrating-on', { password, code, ...wrap, wrapRk, rkAuth: parts.auth, keyId: await keyId(fileKey) });
     } catch (error) {
       this.store.fileKey = null;
       await forgetKeys();
@@ -158,7 +184,7 @@ export class FilesVault {
     await markTurningOff(this.user().id, true);
     let r: { user: PublicUser; vaultKeys: VaultKeys | null };
     try {
-      r = await this.api.vault('migrating-off', { password, code });
+      r = await this.api.vault('migrating-off', { password, code, ...(await this.heldKeyId()) });
     } catch (error) {
       await markTurningOff(this.user().id, false);
       throw error;
@@ -176,7 +202,7 @@ export class FilesVault {
   async keepEncrypted(password: string, code: string): Promise<void> {
     if (this.keys?.state !== 'migrating-off') return;
     if (!this.open) throw new Error('Open your files first (sign in again with your password).');
-    const r = await this.api.vault('migrating-on', { password, code });
+    const r = await this.api.vault('migrating-on', { password, code, ...(await this.heldKeyId()) });
     await markTurningOff(this.user().id, false);
     this.setUser(r.user);
     this.apply(r.vaultKeys);
@@ -227,12 +253,12 @@ export class FilesVault {
     const fileKey = await unwrapWithPassword(this.keys, current, true).catch(() => {
       throw new Error('That password is not right, so nothing was changed.');
     });
-    return wrapWithPassword(fileKey, next);
+    return { ...(await wrapWithPassword(fileKey, next)), keyId: await keyId(fileKey) };
   }
 
   /** No password and no recovery key: set the locked files aside on the server (kept, not deleted) and start empty. */
   async abandon(password: string, code = ''): Promise<void> {
-    const r = await this.api.vaultAbandon(password, code);
+    const r = await this.api.vaultAbandon(password, code, this.keys?.keyId);
     this.setUser(r.user);
     this.apply(null);
     await forgetKeys();
