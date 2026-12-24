@@ -907,7 +907,8 @@ await step('a filter on a big photo runs in its worker: the desktop keeps going,
     // The stroke goes on the new picture only once it is there: a blur of a blank picture changes nothing, and is no step.
     await W().locator('.pe-status', { hasText: '4000 × 3000 pixels' }).waitFor();
     await tool('Brush');
-    await dragPic([20, 75], [180, 75]);
+    // Across the picture: at fit-to-window a short stroke is only a few pixels on screen.
+    await dragPic([200, 1500], [3800, 1500], { steps: 6 });
     const undo0 = await W().getByRole('button', { name: 'Undo' }).getAttribute('title');
     ok(undo0.startsWith('Undo Brush'), `the stroke is on the picture: ${undo0}`);
     await menu('Filters', 'Gaussian blur...');
