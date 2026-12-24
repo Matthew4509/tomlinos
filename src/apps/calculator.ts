@@ -17,7 +17,7 @@ import { classicBar } from '../shell/menubar.ts';
 import { helpMenu } from './classic-menus.ts';
 import {
   Calculator, cellId, cellName, cellText, describe, emptySheet, evaluate, isSumCell, OPS, opTitle, chainAdd, chainBack, chainPrompt, chainShown, parseNumber,
-  parseSheet, show, sumProblem,
+  isRounded, parseSheet, show, sumProblem,
   type Col, type Op, type RowId, type SheetData, type Sum,
 } from './calculator/model.ts';
 
@@ -84,8 +84,13 @@ export const calculatorApp: AppDef = {
     function paint() {
       display.textContent = building?.chain ? chainShown(building.sum, building.chain, data.rows)
         : building ? describe(building.sum, data.rows, building.op) || 'Click a cell' : calc.display;
+      // A result rounded to fit is marked so (drawn by the style sheet, so the display's text is only the number),
+      // with its full value in the tip; → cell writes it whole.
+      const rounded = !building && calc.rounded;
+      display.classList.toggle('rounded', rounded);
+      display.title = rounded ? `Rounded to fit. The full number is ${cellText(calc.value)}; → cell writes it whole.` : '';
       // A long number gets a smaller size rather than losing digits off the edge.
-      display.classList.toggle('long', !building && (display.textContent ?? '').length > 13);
+      display.classList.toggle('long', !building && (display.textContent ?? '').length + (rounded ? 2 : 0) > 13);
       history.textContent = building?.chain ? `Making ${cellName(building.target, data.rows)}:  Enter saves, Esc stops`
         : building ? `Making ${cellName(building.target, data.rows)}:  = saves, Esc stops` : calc.history;
       display.classList.toggle('building', !!building);
@@ -106,11 +111,16 @@ export const calculatorApp: AppDef = {
         const box = el.querySelector('.calc-sum')!;
         if (typeof v === 'string') {
           box.textContent = v;
+          box.classList.remove('rounded');
           el.title = v;
           el.classList.add('problem');
         } else {
           box.textContent = v === undefined ? '' : show(v);
-          el.title = data.sums[id] ? `${cellName(id, data.rows)} = ${describe(data.sums[id], data.rows)}` : `${cellName(id, data.rows)}: click, then press = on the calculator to make a sum`;
+          // A result rounded to fit is marked so (by the style sheet), with its full value in the tip.
+          const rounded = v !== undefined && isRounded(v);
+          box.classList.toggle('rounded', rounded);
+          el.title = (data.sums[id] ? `${cellName(id, data.rows)} = ${describe(data.sums[id], data.rows)}` : `${cellName(id, data.rows)}: click, then press = on the calculator to make a sum`)
+            + (rounded ? ` (rounded to fit; the full number is ${cellText(v)})` : '');
           el.classList.remove('problem');
         }
       }

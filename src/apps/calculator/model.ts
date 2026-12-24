@@ -13,11 +13,18 @@ export const OPS: Op[] = ['+', '−', '×', '÷'];
 export class CalcError extends Error {}
 export const DIV_ZERO = "Can't divide by 0";
 export const TOO_BIG = 'Too big';
+export const TOO_SMALL = 'Too small';
 const LOOP = 'Goes round in a loop';
 
 /** A result that does not fit in a number is an error, as ÷ 0 is, not a value that carries on as NaN. */
 function finite(n: number): number {
   if (!Number.isFinite(n)) throw new CalcError(TOO_BIG);
+  return n;
+}
+
+/** A product or quotient of two numbers that are not 0 is never 0: one too small for a number is said, not shown as 0. */
+function notLost(n: number, a: number, b: number): number {
+  if (n === 0 && a !== 0 && b !== 0 && Number.isFinite(b)) throw new CalcError(TOO_SMALL);
   return n;
 }
 
@@ -54,10 +61,10 @@ export function apply(a: number, op: Op, b: number): number {
   switch (op) {
     case '+': return decimal(a + b, Math.max(places(a), places(b)));
     case '−': return decimal(a - b, Math.max(places(a), places(b)));
-    case '×': return decimal(a * b, places(a) + places(b));
+    case '×': return notLost(decimal(a * b, places(a) + places(b)), a, b);
     case '÷':
       if (b === 0) throw new CalcError(DIV_ZERO);
-      return a / b;
+      return notLost(a / b, a, b);
   }
 }
 
@@ -80,17 +87,26 @@ export function run(values: number[], ops: Op[]): number {
  * Up to 15 significant digits (every digit the keypad takes, and as many as a number holds for sure) with at most 12
  * decimal places, no trailing zeros, no "-0"; very large or small numbers in e-notation. Fewer digits would round a
  * typed 15-digit number and carry the rounded value on into the next sum; more decimal places would show the binary
- * rounding noise a fraction carries (0.1 + 0.2).
+ * rounding noise a fraction carries (0.1 + 0.2). A number that is whole in 15 significant digits (a typed
+ * 0.123456789012345) is shown whole, past 12 places, when it fits the display; `isRounded` says when the text is not
+ * the whole number.
  */
 export function show(n: number): string {
   if (!Number.isFinite(n)) return TOO_BIG;
   if (Object.is(n, -0) || n === 0) return '0';
   const abs = Math.abs(n);
   if (abs >= 1e15 || abs < 1e-9) return n.toExponential(8).replace(/\.?0+e/, 'e');
+  const shortest = String(n);
+  if (shortest.length <= 18 && !shortest.includes('e') && shortest.replace(/^-?[0.]*|\./g, '').length <= 15) return shortest;
   const full = String(parseFloat(n.toPrecision(15)));
   const dot = full.indexOf('.');
   const decimals = dot < 0 || full.includes('e') ? 0 : full.length - dot - 1;
   return decimals > 12 ? String(parseFloat(n.toFixed(12))) : full;
+}
+
+/** The text `show` gives for a number is not the whole number (a third, a 16-digit cell): the display says so. */
+export function isRounded(n: number): boolean {
+  return Number.isFinite(n) && Number(show(n)) !== n;
 }
 
 /**
@@ -133,6 +149,10 @@ export class Calculator {
   }
   get value(): number {
     return this.exact ?? Number(this.entry);
+  }
+  /** The display shows a result rounded (its full value is kept behind it, and → cell writes it whole). */
+  get rounded(): boolean {
+    return !this.error && this.exact !== null && isRounded(this.exact);
   }
   private result(n: number): void {
     this.entry = show(finite(n));
