@@ -14,6 +14,7 @@ import { codeFileBytes, codeFileSize, encodingLabel, readCodeFile, savedEndings,
 import type { FoundMatch } from './notepadpro/regexjob.ts';
 import { RegexRunner, SupersededError, TOO_SLOW, TooSlowError } from './notepadpro/regexguard.ts';
 import { probeOf, searchGuard } from './notepadpro/searchguard.ts';
+import { codeTabKey } from './notepadpro/tabkey.ts';
 import { langById, langFor, LANGS, type Bundle } from './notepadpro/languages.ts';
 import { renderMarkdown, toDom, type MarkdownParser } from './notepadpro/markdown.ts';
 import { APPS } from './catalog.ts';
@@ -184,6 +185,8 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     return out;
   };
 
+  // Tab puts the indent at the caret (a selection over several lines is indented line by line); Shift+Tab takes it away.
+  const tabKey = codeTabKey(cm);
   const fontTheme = (z: number) => cm.EditorView.theme({ '&': { fontSize: `${(14 * z) / 100}px` } });
 
   // ---- The window ----
@@ -389,7 +392,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       cm.syntaxHighlighting(cm.defaultHighlightStyle, { fallback: true }), cm.bracketMatching(), cm.closeBrackets(),
       cm.rectangularSelection(), cm.crosshairCursor(), cm.highlightActiveLine(), cm.highlightSelectionMatches(),
       cm.search({ top: true }), marks, markDecos,
-      cm.keymap.of([...cm.closeBracketsKeymap, ...cm.defaultKeymap, ...cm.searchKeymap, ...cm.historyKeymap, ...cm.foldKeymap, cm.indentWithTab]),
+      cm.keymap.of([...cm.closeBracketsKeymap, ...cm.defaultKeymap, ...cm.searchKeymap, ...cm.historyKeymap, ...cm.foldKeymap, tabKey]),
       langBox.of(langById(lang).make(cm)),
       wrapBox.of(wrap ? cm.EditorView.lineWrapping : []),
       spaceBox.of(spaces ? cm.highlightWhitespace() : []),
