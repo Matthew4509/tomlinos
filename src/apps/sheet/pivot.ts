@@ -271,19 +271,31 @@ export function buildReport(p: Pivot, data: PivotData): Report {
   }
 
   // The figures: a value field summed over the rows that are in both a row item and a column.
+  // Each column's rows as a set, made once (not once for every cell in the column).
+  const sets = new Map<number[], Set<number>>();
+  const setOf = (rows: number[]) => {
+    let set = sets.get(rows);
+    if (!set) sets.set(rows, (set = new Set(rows)));
+    return set;
+  };
   const cellValue = (rows: number[], c: Col): Value => {
     const v = values[c.value];
     if (!v) return null;
-    const set = c.rows ? new Set(c.rows) : null;
+    const set = c.rows ? setOf(c.rows) : null;
     const these = set ? rows.filter(i => set.has(i)) : rows;
     if (!these.length) return null;
     return aggregate(these.map(i => data.rows[i][v.field]), v.agg);
   };
   // Shares need the totals they are shares of.
   const grand = columns.map(c => cellValue(keepRows, { ...c, rows: c.total ? null : c.rows }));
+  // The grand total of each value field, worked out once (not once for every cell shown as a share of it).
+  const grands = new Map<number, Value>();
   const grandFor = (vi: number) => {
+    if (grands.has(vi)) return grands.get(vi)!;
     const v = values[vi];
-    return v ? aggregate(keepRows.map(i => data.rows[i][v.field]), v.agg) : null;
+    const got = v ? aggregate(keepRows.map(i => data.rows[i][v.field]), v.agg) : null;
+    grands.set(vi, got);
+    return got;
   };
   const show = (val: Value, rows: number[], c: Col, j: number): { v: Value; pct: boolean } => {
     const v = values[c.value];

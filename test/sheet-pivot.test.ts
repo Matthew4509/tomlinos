@@ -184,3 +184,23 @@ test('a saved pivot may sit anywhere the sheet has cells, and no further', () =>
   assert.ok(saved(0, 0, [MAX_COLS - 1]), 'a field in the last column');
   assert.equal(saved(0, 0, [MAX_COLS]), null, 'a field past any column a source can have');
 });
+
+test('shares of the grand total over a few thousand rows are worked out quickly and still add up', () => {
+  const wb = new Workbook();
+  wb.setInput(0, 0, 0, 'Item');
+  wb.setInput(0, 1, 0, 'Shop');
+  wb.setInput(0, 2, 0, 'Amount');
+  for (let i = 1; i <= 3000; i++) {
+    wb.setInput(0, 0, i, `Item ${i}`);
+    wb.setInput(0, 1, i, `Shop ${i % 8}`);
+    wb.setInput(0, 2, i, String(i % 7 + 1));
+  }
+  wb.addSheet();
+  const p = wb.addPivot(1, 'Sheet1!$A$1:$C$3001', { col: 0, row: 0 });
+  const t0 = performance.now();
+  wb.setPivot(1, p, { rows: [0], cols: [1], values: [{ field: 2, agg: 'sum', show: 'pctTotal' }] });
+  const ms = performance.now() - t0;
+  assert.ok(ms < 5000, `took ${ms} ms`);
+  // The bottom right cell, the grand total of all, is all of it.
+  assert.equal(wb.display(1, 9, 3002), '100.00%');
+});
