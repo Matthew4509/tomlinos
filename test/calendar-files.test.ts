@@ -56,7 +56,9 @@ test('a time or repeat changed here is written fresh, and only that', () => {
   const [e] = parseIcs(GOOGLE);
   const out = writeIcs([{ ...e, start: '08:00', end: '08:30', repeat: 'monthly' }]);
   assert.ok(!out.includes('T140000Z') && !out.includes('INTERVAL=2'));
-  assert.ok(out.includes(`DTSTART:${e.date.replace(/-/g, '')}T080000`));
+  // Written in this computer's zone (or in UTC when it has none to name), and read back as the time set.
+  assert.match(out, new RegExp(`DTSTART(;TZID=[^:\r]+:${e.date.replace(/-/g, '')}T080000|:\\d{8}T\\d{6}Z)\r\n`));
+  assert.equal(parseIcs(out)[0].start, '08:00');
   assert.ok(out.includes('RRULE:FREQ=MONTHLY'));
   assert.ok(out.includes('LOCATION:Room 4'));
 });
@@ -280,7 +282,8 @@ test('an event past midnight reads with its end day, saves, and shows on both da
   // Unchanged: the file's own lines. A new start: the end stays on its own day.
   assert.ok(writeIcs([{ ...e, title: 'Shift' }]).includes('DTEND:20261202T010000'));
   const moved = writeIcs([{ ...e, start: '21:00' }]);
-  assert.ok(moved.includes('DTSTART:20261201T210000') && moved.includes('DTEND:20261202T010000'), moved);
+  assert.match(moved, /DTSTART(;TZID=[^:\r]+:20261201T210000|:\d{8}T\d{6}Z)\r\n/);
+  assert.match(moved, /DTEND(;TZID=[^:\r]+:20261202T010000|:\d{8}T\d{6}Z)\r\n/);
   const [back] = parseIcs(moved);
   assert.deepEqual([back.start, back.end, back.endDate], ['21:00', '01:00', '2026-12-02']);
   // Ending on the stroke of midnight is not a showing on the next day.

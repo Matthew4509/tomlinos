@@ -1,6 +1,8 @@
 // Calendar events read from and written to an .ics file, so the calendar can be downloaded into (or copied from)
-// any other calendar program. Times are "floating": 09:30 means 09:30 wherever the person is, as on a paper diary.
-// A time the file gives in UTC or in a named time zone is shown as this computer's local time. What a file from
+// any other calendar program. A time set here is written in this computer's time zone (named, with the zone described
+// in the file), or in UTC, so it keeps its moment on another device or after this one's zone changes; an all-day event
+// is a date. A time the file gives in UTC or in a named time zone is shown as this computer's local time; a "floating"
+// time (no zone, as older files and this calendar's own older saves have) means that clock time wherever the person is. What a file from
 // elsewhere holds that this calendar does not edit (places, alarms, guests, a repeat rule richer than ours) is kept
 // and written back as it was.
 import { copiesInOrder, escapeValue, foldLine, idFromText, readLines, type ContentLine, type Copy, unescapeValue, uniqueIds, writeLine } from './lines.ts';
@@ -387,6 +389,97 @@ function parseStamp(line: ContentLine, zones?: (id: string) => ZoneRules | undef
 
 const stamp = (date: string, time: string) => date.replace(/-/g, '') + (time ? `T${time.replace(':', '')}00` : '');
 
+/** How this calendar writes a time it sets itself: in this computer's zone by its world name (with a VTIMEZONE that
+ *  describes it, as the standard asks), or in UTC when the zone has no name, is UTC itself, or cannot be described. */
+type HereZone = { id: string; lines: string[] } | null;
+
+/** "+0100" for 60 minutes. */
+const offsetText = (n: number) => `${n < 0 ? '-' : '+'}${String(Math.floor(Math.abs(n) / 60)).padStart(2, '0')}${String(Math.abs(n) % 60).padStart(2, '0')}`;
+
+/** A zone's offset from UTC (minutes) at a moment. */
+function offsetAt(f: Intl.DateTimeFormat, at: number): number {
+  const p = Object.fromEntries(f.formatToParts(at).map(x => [x.type, x.value]));
+  const shown = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour) % 24, Number(p.minute));
+  return Math.round((shown - Math.floor(at / 60000) * 60000) / 60000);
+}
+
+/**
+ * This computer's zone as a VTIMEZONE, from the changes of clock this browser knows for the given year: none (one
+ * offset all year), or two that come back each year on a numbered weekday of a month (as most zones keep them). A zone
+ * with another pattern is null, and times are then written in UTC; so is UTC itself.
+ */
+function hereZone(year: number): HereZone {
+  let id = '';
+  try {
+    id = Intl.DateTimeFormat().resolvedOptions().timeZone ?? '';
+  } catch {
+    return null;
+  }
+  // A world name has only letters, digits, /, _, + and -: nothing a file line would need quoting for.
+  if (!/^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/.test(id) || !knownZone(id)) return null;
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: id, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const changes: Array<{ at: number; from: number; to: number }> = [];
+  let prev = offsetAt(f, Date.UTC(year, 0, 1));
+  for (let day = 1; day <= 366 && changes.length < 3; day++) {
+    const t = Date.UTC(year, 0, 1 + day);
+    const now = offsetAt(f, t);
+    if (now === prev) continue;
+    // The minute the clock changed, between the two days.
+    let [lo, hi] = [Date.UTC(year, 0, day), t];
+    while (hi - lo > 60000) {
+      const mid = lo + Math.floor((hi - lo) / 120000) * 60000;
+      if (offsetAt(f, mid) === prev) lo = mid;
+      else hi = mid;
+    }
+    changes.push({ at: hi, from: prev, to: now });
+    prev = now;
+  }
+  if (!changes.length) {
+    if (prev === 0) return null;
+    return { id, lines: ['BEGIN:VTIMEZONE', `TZID:${id}`, 'BEGIN:STANDARD', `TZOFFSETFROM:${offsetText(prev)}`, `TZOFFSETTO:${offsetText(prev)}`, 'DTSTART:19700101T000000', 'END:STANDARD', 'END:VTIMEZONE'] };
+  }
+  if (changes.length !== 2) return null;
+  const lines = ['BEGIN:VTIMEZONE', `TZID:${id}`];
+  const daylight = Math.max(changes[0].to, changes[1].to);
+  for (const c of changes) {
+    // The wall-clock time it changed at, on the clock before the change, as a yearly rule on a numbered weekday.
+    const wall = new Date(c.at + c.from * 60000);
+    const [mo, d, weekday] = [wall.getUTCMonth() + 1, wall.getUTCDate(), wall.getUTCDay()];
+    const nth = d + 7 > daysIn(year, mo) ? -1 : Math.ceil(d / 7);
+    const rule: ZonePart = { to: c.to, at: [1970, mo, 1, wall.getUTCHours(), wall.getUTCMinutes()], yearly: true, month: mo, nth, weekday, monthDay: 0, until: Infinity };
+    const first = new Date(partStarts(rule, 1970) ?? Date.UTC(1970, mo - 1, 1));
+    const kind = c.to === daylight ? 'DAYLIGHT' : 'STANDARD';
+    lines.push(`BEGIN:${kind}`, `TZOFFSETFROM:${offsetText(c.from)}`, `TZOFFSETTO:${offsetText(c.to)}`,
+      `DTSTART:${first.toISOString().slice(0, 19).replace(/[-:]/g, '')}`, `RRULE:FREQ=YEARLY;BYMONTH=${mo};BYDAY=${nth}${WEEKDAYS[weekday]}`, `END:${kind}`);
+  }
+  lines.push('END:VTIMEZONE');
+  return { id, lines };
+}
+
+/** A time this calendar sets itself (a local date and HH:MM), as a file line: in this computer's zone, or in UTC. */
+function zonedLine(name: string, date: string, time: string, here: HereZone): string {
+  if (here) return `${name};TZID=${here.id}:${stamp(date, time)}`;
+  const [y, m, d] = date.split('-').map(Number);
+  const [h, mi] = time.split(':').map(Number);
+  return `${name}:${new Date(y, m - 1, d, h, mi).toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`;
+}
+
+/** A kept EXDATE or RDATE line with floating times (as the file wrote them beside a floating start), written in the zone
+ *  the event's start is now written in, so the skipped or added days still meet its showings. */
+function zonedDays(raw: string, here: HereZone): string {
+  const m = /^(EXDATE|RDATE)((?:;[^:]*)?):(.*)$/i.exec(raw);
+  if (!m || /TZID=|VALUE=(DATE|PERIOD)\b/i.test(m[2])) return raw;
+  const values = m[3].split(',');
+  if (!values.every(v => /^\d{8}T\d{6}$/.test(v.trim()))) return raw;
+  if (here) return `${m[1]}${m[2]};TZID=${here.id}:${m[3]}`;
+  const utc = values.map(v => {
+    const s = v.trim();
+    const t = new Date(Number(s.slice(0, 4)), Number(s.slice(4, 6)) - 1, Number(s.slice(6, 8)), Number(s.slice(9, 11)), Number(s.slice(11, 13)), Number(s.slice(13, 15)));
+    return `${t.toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`;
+  });
+  return `${m[1]}${m[2]}:${utc.join(',')}`;
+}
+
 /**
  * An event's end from what its file says (a DTEND, or a DURATION: how long, as P2D or PT3H), as a time and the day it
  * falls on when later than the start's. A file's all-day end is the day after the last, so one day back here.
@@ -655,6 +748,13 @@ export function writeIcs(events: CalEvent[], previous?: string | null): string {
       for (const raw of z.lines) out.push(foldLine(raw));
     }
   }
+  // A time set here is written with its zone, so another device (or this one after its zone changes) shows the same
+  // moment; the zone is described once in the file. An all-day event stays a date.
+  const here = events.some(e => e.start && !timeKeptOf(e)) ? hereZone(new Date().getFullYear()) : null;
+  if (here && !zones.has(here.id)) {
+    zones.add(here.id);
+    for (const raw of here.lines) out.push(foldLine(raw));
+  }
   for (const raw of before?.unread.flat() ?? []) out.push(foldLine(raw));
   for (const e of copiesInOrder(events)) {
     const k = e.keep;
@@ -664,11 +764,14 @@ export function writeIcs(events: CalEvent[], previous?: string | null): string {
     if (timeKept) {
       for (const raw of k!.time) out.push(foldLine(raw));
     } else {
-      out.push(e.start ? `DTSTART:${stamp(e.date, e.start)}` : `DTSTART;VALUE=DATE:${stamp(e.date, '')}`);
-      if (e.start && e.end) out.push(`DTEND:${stamp(endDay || e.date, e.end)}`);
+      out.push(e.start ? zonedLine('DTSTART', e.date, e.start, here) : `DTSTART;VALUE=DATE:${stamp(e.date, '')}`);
+      if (e.start && e.end) out.push(zonedLine('DTEND', endDay || e.date, e.end, here));
       // In a file an all-day end is the day after the last.
       else if (!e.start && endDay) out.push(`DTEND;VALUE=DATE:${stamp(addDays(endDay, 1), '')}`);
     }
+    // A start in a zone or in UTC (the file's own, or one written here) has its UNTIL in UTC, as the standard asks.
+    const dtstart = timeKept ? k!.time.find(raw => /^DTSTART[;:]/i.test(raw)) : undefined;
+    const utc = timeKept ? !!dtstart && (/TZID=/i.test(dtstart.slice(0, dtstart.indexOf(':'))) || /Z\s*$/i.test(dtstart)) : !!e.start;
     const count = e.repeat !== 'none' && e.count && e.count >= 1 ? Math.floor(e.count) : 0;
     const until = e.repeat !== 'none' && e.until && isDate(e.until) ? e.until : '';
     if (k && k.rule.length && k.was.repeat === e.repeat) {
@@ -682,8 +785,6 @@ export function writeIcs(events: CalEvent[], previous?: string | null): string {
       } else if (e.repeat !== 'none') {
         // Only the end changed (Stop repeating), or the start moved: the file's own rule keeps its other parts (which
         // weekdays, every 2 weeks).
-        const dtstart = timeKept ? k.time.find(raw => /^DTSTART[;:]/i.test(raw)) : undefined;
-        const utc = !!dtstart && (/TZID=/i.test(dtstart.slice(0, dtstart.indexOf(':'))) || /Z\s*$/i.test(dtstart));
         let parts = ruleValue(k.rule[0]).split(';').filter(p => p && (sameEnd || !/^(COUNT|UNTIL)=/i.test(p)));
         if (moved) parts = partsMoved(parts, ruleDay, e.date);
         // An unchanged end keeps the file's own COUNT or UNTIL.
@@ -693,7 +794,7 @@ export function writeIcs(events: CalEvent[], previous?: string | null): string {
         for (const raw of k.rule.slice(1)) out.push(foldLine(raw));
       }
     } else if (e.repeat !== 'none') {
-      out.push(`RRULE:FREQ=${e.repeat.toUpperCase()}${count ? `;COUNT=${count}` : until ? `;UNTIL=${untilStamp(until, !!e.start, false)}` : ''}`);
+      out.push(`RRULE:FREQ=${e.repeat.toUpperCase()}${count ? `;COUNT=${count}` : until ? `;UNTIL=${untilStamp(until, !!e.start, utc)}` : ''}`);
     }
     if (e.notes) out.push(writeLine('DESCRIPTION', escapeValue(e.notes)));
     const where = (e.where ?? '').trim();
@@ -702,7 +803,9 @@ export function writeIcs(events: CalEvent[], previous?: string | null): string {
     } else if (where) out.push(writeLine('LOCATION', escapeValue(where)));
     if (e.remind >= 0) out.push(`X-TOMLINOS-REMIND:${e.remind}`);
     if (e.project && PROJECT_ID.test(e.project)) out.push(`X-TOMLINOS-PROJECT:${e.project}`);
-    for (const raw of k?.lines ?? []) out.push(foldLine(raw));
+    // Skipped or added days the file wrote floating beside a floating start follow the start into its zone.
+    const floatingStart = !!k && !timeKept && !!e.start && k.time.some(raw => /^DTSTART(?![^:]*TZID=)[^:]*:\d{8}T\d{6}\s*$/i.test(raw));
+    for (const raw of k?.lines ?? []) out.push(foldLine(floatingStart ? zonedDays(raw, here) : raw));
     out.push('END:VEVENT');
   }
   out.push('END:VCALENDAR');

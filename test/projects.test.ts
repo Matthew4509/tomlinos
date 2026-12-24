@@ -11,7 +11,8 @@ import {
 } from '../src/apps/projects/data.ts';
 
 const ev = (fields: Partial<CalEvent>): CalEvent => ({ uid: 'u1', title: 'T', date: '2026-10-16', start: '09:00', end: '', notes: '', repeat: 'none', remind: 0, ...fields });
-const lines = (ics: string, name: string) => ics.split('\r\n').filter(l => l.startsWith(name + ':') || l.startsWith(name + ';'));
+// An event's lines of one name (not those of the time zone the file describes).
+const lines = (ics: string, name: string) => ics.split('BEGIN:VEVENT').slice(1).join('').split('\r\n').filter(l => l.startsWith(name + ':') || l.startsWith(name + ';'));
 const roundTrip = (e: CalEvent) => parseIcs(writeIcs([e]))[0];
 
 test('daily, run for N days, until, where and project are written once each and read back', () => {
@@ -29,7 +30,9 @@ test('daily, run for N days, until, where and project are written once each and 
   assert.equal(writeIcs([back]), ics);
   const u = roundTrip(ev({ repeat: 'daily', until: '2026-10-20' }));
   assert.equal(u.until, '2026-10-20');
-  assert.deepEqual(lines(writeIcs([u]), 'RRULE'), ['RRULE:FREQ=DAILY;UNTIL=20261020T235959']);
+  // A timed start is written in a zone, so the last day's end is in UTC.
+  const end = new Date(2026, 9, 20, 23, 59, 59).toISOString().slice(0, 19).replace(/[-:]/g, '');
+  assert.deepEqual(lines(writeIcs([u]), 'RRULE'), [`RRULE:FREQ=DAILY;UNTIL=${end}Z`]);
   const allDay = writeIcs([ev({ start: '', repeat: 'weekly', until: '2026-12-01' })]);
   assert.deepEqual(lines(allDay, 'RRULE'), ['RRULE:FREQ=WEEKLY;UNTIL=20261201']);
 });
