@@ -1,15 +1,16 @@
 // Archive Opener, L9 (MED4-P1-2): Extract gave every file today's date, not the one the archive stores for it, because
 // the batch write (fs.writeFiles) had no date field. Now writeFiles takes an optional `modified` per file and Extract
 // passes the archive's date; a file with no stored date (or a date no file can have) still gets the time of writing.
-// The extract itself needs a browser: the dated.zip step (MED4-P1-2) of browser-audit4-l9-media.mjs checks it end to end.
+// Extract itself (src/apps/archive/extract.ts) runs here on a memory file system; the dated.zip step (MED4-P1-2) of
+// browser-audit4-l9-media.mjs checks it end to end in the window.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { FileSystem } from '../src/fs/fs.ts';
 import { MemoryStore } from '../src/store/memory-store.ts';
 import { readArchive } from '../src/core/unzip.ts';
 import { zipStore } from '../src/core/zip.ts';
+import { extractEntries, extractRun } from '../src/apps/archive/extract.ts';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const year2001 = new Date(2001, 1, 3, 12, 0, 0).getTime();
@@ -34,9 +35,14 @@ test('L9 MED4-P1-2: writeFiles keeps the date given for each file, and gives the
   }
 });
 
-test('L9 MED4-P1-2: Extract passes the date the archive stores to writeFiles', () => {
-  const src = readFileSync(new URL('../src/apps/archive.ts', import.meta.url), 'utf8');
-  assert.match(src, /batch\.push\(\{ name: fileName, data: bytes, modified: e\.modified \}\)/);
+test('L9 MED4-P1-2: Extract passes the date the archive stores to writeFiles', async () => {
+  const fs = new FileSystem(new MemoryStore());
+  await fs.ensureFolder('/Documents');
+  const zip = zipStore([{ name: 'old.txt', data: enc('from 2001'), modified: year2001 }, { name: 'docs/new.txt', data: enc('a later one'), modified: year2001 + 86_400_000 }]);
+  const pick = await readArchive(zip, 'dated.zip');
+  const run = extractRun(pick);
+  assert.equal(await extractEntries(fs, pick, '/Documents', 'dated', run, { stopped: () => false, aborted: () => false }), 'done');
+  assert.equal((await fs.list('/Documents/dated')).find(e => e.name === 'old.txt')?.modified, year2001);
 });
 
 test('L9 MED4-P1-2: the archive reader gives the stored dates (zip, and a plain .gz from its header)', async () => {

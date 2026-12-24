@@ -9,16 +9,10 @@ import { pickFolder, type FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { ArchiveError, ArchiveStopped, readArchive, type ArchiveEntry } from '../core/unzip.ts';
 import { APPS } from './catalog.ts';
+import { MAX_DEPTH, extractEntries, extractRun } from './archive/extract.ts';
 import { openableViewer } from './viewer.ts';
 
-/** Folders inside folders an extract makes, at most: a deeper entry is left out (and said), not a near-endless walk. */
-const MAX_DEPTH = 64;
-
 const MAX_ARCHIVE_BYTES = 300 * 1024 * 1024;
-
-/** Extract all writes the files of one folder this many at a time (or this many bytes), one save per batch. */
-const BATCH_FILES = 500;
-const BATCH_BYTES = 4 * 1024 * 1024;
 
 interface Row {
   name: string;
@@ -267,102 +261,22 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
     stopped = false;
     stopBtn.hidden = false;
     stopBtn.disabled = false;
-    let done = 0;
-    // Files looked at so far (written, waiting in a batch, or left out), for "Extracting 12 of 300".
-    let reached = 0;
-    let deep = 0;
-    // What could not come out (locked, damaged), and what came out under another name, all said once at the end.
-    const skipped: string[] = [];
-    const renamed: string[] = [];
-    // The names given out in each folder (files and folders alike): two entries whose names come to the same one there
-    // ("a.txt" and "A.TXT", "q?.txt" and "q_.txt", "café" written two ways, a file "x" and a folder "x/") get " (2)"
-    // rather than one writing over the other or the extract stopping.
-    const given = new Map<string, string[]>();
-    // Each folder in the archive (by its folded path) -> the name it was given on disk.
-    const folderNames = new Map<string, string>();
-    const fileCount = pick.filter(p => !p.folder).length;
+    const run = extractRun(pick);
+    const { fileCount } = run;
     // Listed in the Task Manager while it runs, with the same Stop as the button here.
     const job = shell.jobs.start(`Extracting ${archiveName}`, { stop: stopExtract });
     try {
-      const target = (await shell.fs.mkdir(joinPath(folder, name))).name;
-      const root = joinPath(folder, target);
-      const giveName = (dir: string[], wanted: string, isFolder: boolean, shownAs: string): string => {
-        const names = given.get(keyOf(dir)) ?? [];
-        const got = uniqueName(wanted, names, isFolder);
-        names.push(got);
-        given.set(keyOf(dir), names);
-        if (got !== wanted) renamed.push(`${shownAs} came out as “${got}”`);
-        return got;
-      };
-      /** Makes the folders of `parts` (as named on disk) and returns their names on disk. */
-      const ensure = async (parts: string[]): Promise<string[]> => {
-        const real: string[] = [];
-        for (let i = 0; i < parts.length; i++) {
-          const key = keyOf(parts.slice(0, i + 1));
-          let got = folderNames.get(key);
-          if (got === undefined) {
-            got = giveName(real, parts[i], true, `the folder “${parts.slice(0, i + 1).join('/')}/”`);
-            await shell.fs.ensureFolder(joinPath(root, ...real, got));
-            folderNames.set(key, got);
-          }
-          real.push(got);
-        }
-        return real;
-      };
-      // Files of one folder are written in batches, one save each, so the folder's list is sent once per batch, not once
-      // per file (which grew with the square of the count: thousands of files took hours). A batch is all or nothing.
-      let batch: Array<{ name: string; data: Uint8Array; modified?: number }> = [];
-      let batchDir = '';
-      let batchBytes = 0;
-      const flush = async () => {
-        if (!batch.length) return;
-        const files = batch;
-        batch = [];
-        batchBytes = 0;
-        await shell.fs.writeFiles(batchDir, files);
-        done += files.length;
-      };
-      for (const e of pick) {
-        if (app.signal.aborted) return;
-        if (stopped) break;
-        if (e.parts.length > MAX_DEPTH) {
-          deep++;
-          continue;
-        }
-        if (e.folder) {
-          await ensure(e.parts);
-          continue;
-        }
-        const shownAs = e.parts.join('/');
-        status.textContent = `Extracting ${++reached} of ${fileCount}: ${shownAs}`;
-        job.update(`${reached} of ${fileCount}: ${shownAs}`, fileCount ? (reached - 1) / fileCount : null);
-        if (e.locked) {
-          skipped.push(`“${shownAs}” is locked with a password`);
-          continue;
-        }
-        let bytes: Uint8Array;
-        try {
-          bytes = await e.read();
-        } catch (error) {
-          // A damaged or unreadable file is left out and named; the rest still come out.
-          if (!(error instanceof ArchiveError)) throw error;
-          skipped.push(error.message);
-          continue;
-        }
-        if (app.signal.aborted) return;
-        const dir = await ensure(e.parts.slice(0, -1));
-        const fileName = giveName(dir, e.parts[e.parts.length - 1], false, `“${shownAs}”`);
-        const dirPath = joinPath(root, ...dir);
-        if (batch.length && batchDir !== dirPath) await flush();
-        batchDir = dirPath;
-        // Each file keeps the date the archive stores for it (today's only when it stores none).
-        batch.push({ name: fileName, data: bytes, modified: e.modified });
-        batchBytes += bytes.length;
-        if (batch.length >= BATCH_FILES || batchBytes >= BATCH_BYTES) await flush();
-        if (stopped) break;
-      }
-      await flush();
-      if (stopped) {
+      const how = await extractEntries(shell.fs, pick, folder, name, run, {
+        stopped: () => stopped,
+        aborted: () => app.signal.aborted,
+        reaching: (n, shownAs) => {
+          status.textContent = `Extracting ${n} of ${fileCount}: ${shownAs}`;
+          job.update(`${n} of ${fileCount}: ${shownAs}`, fileCount ? (n - 1) / fileCount : null);
+        },
+      });
+      if (how === 'aborted') return;
+      const { done, deep, skipped, renamed, target, root } = run;
+      if (how === 'stopped') {
         status.textContent = `Stopped after ${plural(done, 'file')}, put in “${target}”.`;
         shell.toast(`Stopped: ${plural(done, 'file')} of ${fileCount} were extracted into “${target}”.`, { label: 'Open folder', run: () => void shell.openPath(root) });
         return;
@@ -380,6 +294,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
         await shell.dialogs.alert(`Extracted ${plural(done, 'file')} into “${target}”`, parts.join('\n\n'));
       }
     } catch (error) {
+      const { done } = run;
       status.textContent = `Stopped after ${plural(done, 'file')}.`;
       if (error instanceof ArchiveError) await shell.dialogs.alert('Could not extract everything', `${error.message} ${plural(done, 'file')} before it were extracted.`);
       else await shell.report('Could not extract', error);
