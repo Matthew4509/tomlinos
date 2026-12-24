@@ -409,19 +409,25 @@ export class DesktopShell implements Shell {
       css(this.wallpaperEl, { 'background-color': wp.value });
       return;
     }
-    let gone = false;
+    // True once the picture is known to be unusable for good (gone, a folder, not a picture, too big); a read that
+    // failed leaves it false.
+    let unusable = false;
     try {
       const entry = await this.fs.stat(wp.path);
-      gone = entry === null;
       const mime = entry ? PICTURE_MIME[wp.path.slice(wp.path.lastIndexOf('.') + 1).toLowerCase()] : undefined;
-      if (!entry || entry.kind !== 'file' || !mime) throw new Error('missing');
+      if (!entry || entry.kind !== 'file' || !mime) {
+        unusable = true;
+        throw new Error('missing');
+      }
       if (entry.size > MAX_WALLPAPER_BYTES) {
+        unusable = true;
         this.toast('That picture is too big to use as a background (over 25 MB).');
         throw new Error('big');
       }
       const bytes = await this.fs.readFile(wp.path);
       if (mine !== this.wallpaperGeneration) return;
       if (pictureTooBig(bytes)) {
+        unusable = true;
         this.toast('That picture has too many pixels to use as a background.');
         throw new Error('big');
       }
@@ -432,10 +438,10 @@ export class DesktopShell implements Shell {
     } catch {
       if (mine !== this.wallpaperGeneration) return;
       release();
-      // The colour becomes the saved choice only when the picture is really not there any more, so later loads stop
-      // trying it. A read that failed (the server out of reach for a moment) shows the colour for now and keeps the
-      // person's picture: the next load shows it again.
-      if (gone && this.session.data.wallpaper === wp) this.session.data.wallpaper = { kind: 'colour', value: DEFAULT_COLOUR };
+      // The colour becomes the saved choice only when the picture can never be used (not there any more, say), so later
+      // loads stop trying it. A read that failed (the server out of reach for a moment) shows the colour for now and
+      // keeps the person's picture: the next load shows it again.
+      if (unusable && this.session.data.wallpaper === wp) this.session.data.wallpaper = { kind: 'colour', value: DEFAULT_COLOUR };
       css(this.wallpaperEl, { 'background-color': DEFAULT_COLOUR });
       this.toast('The background picture could not be used, so the plain colour is showing.');
     }

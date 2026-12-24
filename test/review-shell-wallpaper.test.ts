@@ -79,3 +79,11 @@ test('T-shell-1: a picture that is really gone is replaced by the plain colour a
   await session.flush();
   assert.deepEqual(await savedWallpaper(fs), { kind: 'colour', value: DEFAULT_COLOUR });
 });
+
+test('T-shell-1: a picture that can never be used (a folder now has its name) is replaced by the plain colour too', async () => {
+  const { shell, session, fs, style } = await bareDesktop(false);
+  await fs.ensureFolder(PICTURE);
+  await shell.applyWallpaper();
+  assert.equal(style['background-color'], DEFAULT_COLOUR);
+  assert.deepEqual(session.data.wallpaper, { kind: 'colour', value: DEFAULT_COLOUR }, 'it would be tried, and the person told, at every start');
+});
