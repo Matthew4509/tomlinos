@@ -68,7 +68,12 @@ export function parseOtpauth(uri: string): { secret: string; issuer: string; acc
   }
   if (url.protocol !== 'otpauth:' || url.hostname !== 'totp') return null;
   const secret = url.searchParams.get('secret') ?? '';
-  const label = decodeURIComponent(url.pathname.replace(/^\//, ''));
+  let label: string;
+  try {
+    label = decodeURIComponent(url.pathname.replace(/^\//, ''));
+  } catch {
+    return null; // a stray % in the name
+  }
   const [issuerPart, account] = label.includes(':') ? label.split(':', 2) : ['', label];
   if (!secret) return null;
   return { secret, issuer: url.searchParams.get('issuer') ?? issuerPart, account };
