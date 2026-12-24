@@ -16,6 +16,8 @@
 // Sources: each state's education department ("school term dates") and government ("public holidays") pages; for the
 // UK, https://www.gov.uk/bank-holidays.json.
 
+import { addDays, dayKey, weekdayOf } from './dates.ts';
+
 export type Country = 'AU' | 'GB';
 
 export interface Region {
@@ -66,21 +68,10 @@ export interface Holiday {
 
 // ---- Days ----------------------------------------------------------------------------------------------------------
 
-const pad = (n: number) => String(n).padStart(2, '0');
-const key = (y: number, m: number, d: number) => {
-  const t = new Date(Date.UTC(y, m - 1, d));
-  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
-};
-const parts = (day: string) => day.split('-').map(Number) as [number, number, number];
-/** 0 = Sunday. */
-const weekday = (day: string) => {
-  const [y, m, d] = parts(day);
-  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-};
-const plus = (day: string, n: number) => {
-  const [y, m, d] = parts(day);
-  return key(y, m, d + n);
-};
+// From dates.ts, under the short names used below: key(y, m, d), plus(day, n), weekday(day) (0 = Sunday).
+const key = dayKey;
+const plus = addDays;
+const weekday = weekdayOf;
 
 /** Easter Sunday in the Gregorian calendar (the "anonymous" rule, right for every year from 1583). */
 export function easterSunday(year: number): string {

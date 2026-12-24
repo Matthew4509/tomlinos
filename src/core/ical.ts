@@ -5,6 +5,7 @@
 // time (no zone, as older files and this calendar's own older saves have) means that clock time wherever the person is. What a file from
 // elsewhere holds that this calendar does not edit (places, alarms, guests, a repeat rule richer than ours) is kept
 // and written back as it was.
+import { addDays, clockOf, dateKey, daysBetween, daysIn, weekdayOf } from './dates.ts';
 import { copiesInOrder, escapeValue, foldLine, idFromText, readLines, type ContentLine, type Copy, unescapeValue, uniqueIds, writeLine } from './lines.ts';
 
 /** Where the Calendar keeps its events (read by the Calendar and by the reminders). */
@@ -197,9 +198,8 @@ export function isDate(value: string): boolean {
 }
 export const isTime = (value: string): boolean => TIME.test(value);
 
-export function dateKey(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
+// The day helpers live in dates.ts; dateKey and addDays are offered from here as well, as before.
+export { addDays, dateKey };
 
 /** The time zone names Outlook writes (Windows' own, which browsers do not know), with the world name for each. */
 const WINDOWS_ZONES: Record<string, string> = {
@@ -498,7 +498,7 @@ function endOf(date: string, start: string, end: { date: string; time: string } 
     if (start) {
       const [h, mi] = start.split(':').map(Number);
       const t = new Date(y, mo - 1, d, h, mi + minutes);
-      [time, day] = [`${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`, dateKey(t)];
+      [time, day] = [clockOf(t), dateKey(t)];
     } else day = dateKey(new Date(y, mo - 1, d + Math.ceil(minutes / 1440) - 1));
   }
   return day > date && isDate(day) ? { end: time, endDate: day } : { end: isDate(day) ? time : '' };
@@ -821,20 +821,6 @@ function timeKeptOf(e: CalEvent): boolean {
   return !!k && k.time.length > 0 && k.was.date === e.date && k.was.start === e.start && k.was.end === e.end && k.was.endDate === endDayOf(e);
 }
 
-/** Days between two YYYY-MM-DD days (b - a). */
-function daysBetween(a: string, b: string): number {
-  const [y, m, d] = a.split('-').map(Number);
-  const [Y, M, D] = b.split('-').map(Number);
-  return Math.round((Date.UTC(Y, M - 1, D) - Date.UTC(y, m - 1, d)) / 86400000);
-}
-
-/** The weekday of a YYYY-MM-DD day, 0 = Sunday. */
-function weekdayOf(day: string): number {
-  const [y, m, d] = day.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-}
-
-const clockOf = (t: Date) => `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
 
 /** A rule's parts once its start has moved from `from` to `to`: one weekday (BYDAY), a month day (BYMONTHDAY) or month
  *  (BYMONTH) that named the old start's follows the new one; a weekday that is just the start's own is dropped. */
@@ -869,7 +855,6 @@ function ruleNow(e: CalEvent): { shape?: EventKeep['shape']; zone?: EventKeep['z
   return { shape, zone, untilAt };
 }
 
-const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 
 /**
  * Which showing of a repeat first on `first` this day is (0 = its first day), counting its repeats but not its limits;
@@ -1224,11 +1209,6 @@ export function addMonths(year: number, month: number, n: number): [number, numb
   return [d.getFullYear(), d.getMonth()];
 }
 
-/** A YYYY-MM-DD day moved by n days. */
-export function addDays(day: string, n: number): string {
-  const [y, m, d] = day.split('-').map(Number);
-  return dateKey(new Date(y, m - 1, d + n));
-}
 
 /** The time zones (VTIMEZONE parts) among a calendar's own lines, each with its TZID and its lines. */
 function zoneBlocks(lines: string[]): Array<{ id: string; lines: string[] }> {
