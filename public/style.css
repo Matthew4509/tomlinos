@@ -1908,6 +1908,8 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .compose-atts:empty { display: none; }
 .mail-att { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 12px; background: #f4f3ee; padding: 3px 10px; font-size: 12px; cursor: pointer; }
 .mail-blocked { font-size: 12px; color: var(--ink-soft); background: #fff8dc; border: 1px solid #ecd98b; padding: 4px 8px; border-radius: 4px; }
+.mail-local-link { text-decoration: underline dotted; cursor: pointer; }
+.mail-local-address { word-break: break-all; }
 .mail-text { margin-top: 12px; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mail-text.html { white-space: normal; }
 .mail-text table { border-collapse: collapse; max-width: 100%; }

@@ -50,6 +50,23 @@ export function isThisDesktop(url: URL): boolean {
   return typeof location !== 'undefined' && url.host.toLowerCase() === location.host.toLowerCase();
 }
 
+/**
+ * An address on this computer or the home or office network: this desktop (isThisDesktop), or 10.x, 172.16-31.x,
+ * 192.168.x, 169.254.x or a .local name. A crafted link to one can poke a router page or a local service, so Mail
+ * never opens such a link from an email.
+ */
+export function isLocalAddress(url: URL): boolean {
+  if (isThisDesktop(url)) return true;
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (host === 'local' || host.endsWith('.local')) return true;
+  // An IPv4 address, also written inside IPv6 (the browser writes [::ffff:192.168.1.1] as [::ffff:c0a8:101]).
+  const v4 = /^(?:::ffff:)?(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
+  const mapped = /^::ffff:([0-9a-f]{1,4}):[0-9a-f]{1,4}$/.exec(host);
+  if (!v4 && !mapped) return false;
+  const [a, b] = v4 ? [Number(v4[1]), Number(v4[2])] : [parseInt(mapped![1], 16) >> 8, parseInt(mapped![1], 16) & 255];
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+}
+
 export function openInNewTab(url: URL): void {
   // noopener: the new tab gets no handle back to the desktop; noreferrer: the site is not told where it came from.
   window.open(url.href, '_blank', 'noopener,noreferrer');

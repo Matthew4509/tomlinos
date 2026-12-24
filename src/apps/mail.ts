@@ -18,7 +18,7 @@ import type { AppDef, AppHandle } from '../shell/types.ts';
 import { fromBase64, loadAccount, MailClient, PRESETS, rememberChoice, rememberForNow, saveAccount, forgetAccount, type FolderRow, type MailAccount, type Security } from './mail/account.ts';
 import { composeApp, openCompose, stageDraft, type Draft } from './mail/compose.ts';
 import { fromMailto, parseMessage, quoteForReply, replySubject, showAddress, summary, type Message } from './mail/mime.ts';
-import { htmlToText, safeHtml } from './mail/safehtml.ts';
+import { htmlToText, localLink, localLinkElement, LOCAL_LINK_WORDS, safeHtml } from './mail/safehtml.ts';
 import { APPS } from './catalog.ts';
 import { CONTACTS_PATH } from './contacts.ts';
 import { parseVcf } from '../core/vcard.ts';
@@ -430,8 +430,28 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
         toggle.textContent = plain ? 'Show formatted' : 'Show plain text';
       }, app.signal);
     }
+    // A link to this computer or the local network is not opened: it says why, and offers to copy the address.
+    const refuseLocal = (e: Event): boolean => {
+      const el = e.target instanceof Element ? e.target.closest('[data-local-link]') : null;
+      if (!el) return false;
+      e.preventDefault();
+      const href = el.getAttribute('data-local-link') ?? '';
+      void app.shell.dialogs.ask({
+        title: 'Link not opened',
+        body: h('div', {}, h('p', { class: 'dialog-text' }, LOCAL_LINK_WORDS), h('p', { class: 'dialog-text mail-local-address' }, href)),
+        buttons: [{ label: 'Copy link', value: true }, { label: 'Close', value: false, primary: true }],
+        cancel: false,
+      }).then(copy => {
+        if (copy) void navigator.clipboard.writeText(href).then(() => app.shell.toast('Link copied.'), () => app.shell.toast('The browser did not allow copying. Select the address and press Ctrl+C.'));
+      });
+      return true;
+    };
+    on(body, 'keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') refuseLocal(e);
+    }, app.signal);
     // A mail address in the message writes a new message here, instead of being handed to the browser.
     on(body, 'click', (e: MouseEvent) => {
+      if (refuseLocal(e)) return;
       const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
       const href = a?.getAttribute('href') ?? '';
       if (!/^mailto:/i.test(href)) return;
@@ -921,7 +941,9 @@ function linkify(text: string): Node[] {
   let at = 0;
   for (const m of text.matchAll(re)) {
     if (m.index! > at) out.push(document.createTextNode(text.slice(at, m.index)));
-    const a = h('a', { href: m[0], target: '_blank', rel: 'noopener noreferrer' }, m[0]);
+    // A link to this computer or the local network is shown as words only (see localLink).
+    const a = localLink(m[0]) ? localLinkElement(document, m[0]) : h('a', { href: m[0], target: '_blank', rel: 'noopener noreferrer' });
+    a.textContent = m[0];
     out.push(a);
     at = m.index! + m[0].length;
   }

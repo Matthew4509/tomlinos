@@ -5,6 +5,7 @@
 // inside the mail (cid:, or written into the message itself as data:) are shown from their own bytes, through a blob:
 // address the caller makes; nothing is fetched.
 import { parseInert } from '../../core/inert.ts';
+import { isLocalAddress, webAddress } from '../link.ts';
 
 const KEEP = new Set([
   'a', 'abbr', 'b', 'blockquote', 'br', 'caption', 'cite', 'code', 'dd', 'del', 'div', 'dl', 'dt', 'em', 'font', 'h1', 'h2',
@@ -18,6 +19,29 @@ const DROP = new Set(['script', 'style', 'noscript', 'template', 'iframe', 'fram
 export function safeLink(href: string | null): string | null {
   const h = (href ?? '').trim();
   return /^(https?:\/\/|mailto:)[^\s"'<>]*$/i.test(h) ? h : null;
+}
+
+/** The words Mail shows for a link it does not open. */
+export const LOCAL_LINK_WORDS = 'A link in an email to this computer or your home network is not opened, to keep them safe.';
+
+/**
+ * A web link to this desktop or the local network (the link files' check, isLocalAddress). Mail shows it as words that
+ * cannot be opened: clicking it says why and offers "Copy link".
+ */
+export function localLink(href: string): boolean {
+  const url = webAddress(href);
+  return url !== null && isLocalAddress(url);
+}
+
+/** A link Mail does not open, shown as words with its address kept for "Copy link" (never as an href). */
+export function localLinkElement(doc: Document, href: string): HTMLElement {
+  const out = doc.createElement('span');
+  out.className = 'mail-local-link';
+  out.setAttribute('data-local-link', href);
+  out.setAttribute('role', 'link');
+  out.setAttribute('tabindex', '0');
+  out.setAttribute('title', `Not opened: ${href}`);
+  return out;
 }
 
 export interface SafeResult {
@@ -109,9 +133,12 @@ export function safeHtml(html: string, doc: Document, inline: Map<string, string
         copy(el, to, depth + 1);
         continue;
       }
-      const href = tag === 'a' ? safeLink(el.getAttribute('href')) : null;
+      const linked = tag === 'a' ? safeLink(el.getAttribute('href')) : null;
+      // A link to this desktop or the local network is kept as words only, never opened (see localLink).
+      const local = linked !== null && localLink(linked);
+      const href = local ? null : linked;
       // A link to anything but a web or mail address is shown as its words only.
-      const out = doc.createElement(tag === 'font' || tag === 'center' || (tag === 'a' && !href) ? 'span' : tag);
+      const out = local && linked ? localLinkElement(doc, linked) : doc.createElement(tag === 'font' || tag === 'center' || (tag === 'a' && !href) ? 'span' : tag);
       if (tag === 'a') {
         if (href) {
           out.setAttribute('href', href);
