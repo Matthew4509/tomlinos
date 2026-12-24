@@ -112,6 +112,22 @@ async function showPictures(app: AppHandle, arg: string | undefined, setDelete: 
   let fitted = true;
   let url: string | null = null;
   let generation = 0;
+  /** The next picture's bytes, read while this one is looked at, so stepping on shows it at once. `id` is the file's
+   *  store key, which a save changes, so a picture saved meanwhile is read again. */
+  let ahead: { path: string; read: Promise<{ id: string; bytes: Uint8Array } | null> } | null = null;
+  let direction = 1;
+  const readAhead = () => {
+    const name = names[index + direction];
+    ahead = null;
+    if (name === undefined || !mediaTypeOf(name)) return;
+    const path = joinPath(folder, name);
+    const read = (async () => {
+      const entry = await shell.fs.stat(path);
+      if (!entry || entry.kind !== 'file' || entry.size > MAX_IMAGE_BYTES) return null;
+      return { id: entry.id, bytes: await shell.fs.readFile(path) };
+    })().catch(() => null);
+    ahead = { path, read };
+  };
 
   const prev = h('button', { type: 'button', class: 'tool', 'aria-label': 'Previous picture', title: 'Previous (left arrow)' }, '←');
   const next = h('button', { type: 'button', class: 'tool', 'aria-label': 'Next picture', title: 'Next (right arrow)' }, '→');
@@ -146,7 +162,9 @@ async function showPictures(app: AppHandle, arg: string | undefined, setDelete: 
       if (entry.size > MAX_IMAGE_BYTES) throw new Error(`This picture is ${formatSize(entry.size)}. Pictures up to ${formatSize(MAX_IMAGE_BYTES)} open here.`);
       const type = mediaTypeOf(name);
       if (!type) throw new Error('This kind of picture cannot be shown.');
-      const bytes = await shell.fs.readFile(path);
+      const early = ahead?.path === path ? await ahead.read : null;
+      if (mine !== generation) return;
+      const bytes = early?.id === entry.id ? early.bytes : await shell.fs.readFile(path);
       if (mine !== generation) return;
       const tooBig = pictureTooBig(bytes);
       if (tooBig) throw new Error(tooBig);
@@ -167,6 +185,7 @@ async function showPictures(app: AppHandle, arg: string | undefined, setDelete: 
       // A drawing without its own width and height is drawn to fit whatever room it gets.
       const size = img.naturalWidth && img.naturalHeight ? `${img.naturalWidth} × ${img.naturalHeight} pixels` : 'Drawing with no fixed size';
       status.textContent = `${size}, ${formatSize(entry.size)}`;
+      readAhead();
     } catch (error) {
       if (mine !== generation) return;
       css(img, { display: 'none' });
@@ -177,6 +196,7 @@ async function showPictures(app: AppHandle, arg: string | undefined, setDelete: 
     if (!names.length) return;
     const to = Math.max(0, Math.min(names.length - 1, index + d));
     if (to !== index) {
+      direction = to > index ? 1 : -1;
       index = to;
       void show();
     }

@@ -153,11 +153,14 @@ async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promis
   const type = mediaTypeOf(name);
   if (!type) return message('This kind of file cannot be played.');
   app.setIcon(kind.icon);
-  app.root.append(h('p', { class: 'app-message' }, 'Loading...'));
+  const loading = h('p', { class: 'app-message' }, 'Loading...');
+  app.root.append(loading);
   try {
     const entry = await shell.fs.stat(arg);
     if (!entry || entry.kind !== 'file') return message('That file is not there any more. It may have been moved or deleted.');
     if (entry.size > MAX_MEDIA_BYTES) return message(`This file is ${formatSize(entry.size)}. The player opens files up to ${formatSize(MAX_MEDIA_BYTES)}. You can download it from File Explorer.`);
+    // The whole file is read before it can play (an encrypted file can only be read whole): its size says why a big one takes a while.
+    loading.textContent = `Loading ${formatSize(entry.size)}...`;
     const bytes = await shell.fs.readFile(arg);
     if (signal.aborted) return;
     const url = blobUrl(bytes, type);
