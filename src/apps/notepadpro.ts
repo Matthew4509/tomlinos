@@ -19,7 +19,7 @@ import { codeTabKey } from './notepadpro/tabkey.ts';
 import { CODE_COPIES } from './notepad/recovery.ts';
 import { createRecovery, type Recovery } from '../shell/recovery.ts';
 import { langById, langFor, LANGS, type Bundle } from './notepadpro/languages.ts';
-import { renderMarkdown, toDom, type MarkdownParser } from './notepadpro/markdown.ts';
+import { changedBlocks, layoutMarkdown, parseInSlices, toDom, type MarkdownParser } from './notepadpro/markdown.ts';
 import { APPS } from './catalog.ts';
 import { createDocWindow, type DocWindow } from '../shell/docwindow.ts';
 import { classicBar } from '../shell/menubar.ts';
@@ -266,7 +266,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   };
   const togglePreview = () => {
     preview = !preview;
-    renderPreview();
+    void renderPreview();
   };
   const bar = classicBar({
     menus: [
@@ -436,16 +436,64 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   };
 
   // ---- Markdown preview ----
+  // The preview is drawn block by block (markdown.ts, layoutMarkdown). After a change only the blocks that differ are
+  // drawn again; the rest keep their elements. A long text (PREVIEW_SLICED) is parsed in 8 ms steps and drawn in 30 ms
+  // steps, giving the page back in between, so a key typed in a 2 MB file is not held up by the whole preview; a newer
+  // change stops the run under way. A short text is drawn at once, as before.
+  const PREVIEW_SLICED = 200_000;
   let mdParser: MarkdownParser | null = null;
   let previewTimer = 0;
-  function renderPreview() {
+  /** What the preview shows: each block's key and its elements, in order (always as the pane now is). */
+  let shownBlocks: { key: string; nodes: Node[] }[] = [];
+  let shownRefs = '';
+  let previewRun = 0;
+  app.signal.addEventListener('abort', () => {
+    clearTimeout(previewTimer);
+    previewRun++;
+  }, { once: true });
+  async function renderPreview(): Promise<void> {
+    const run = ++previewRun;
     const show = !!active && active.lang === 'markdown' && preview;
     previewPane.hidden = !show;
     if (!show) return;
     mdParser ??= cm.markdownParser.configure(cm.GFM) as MarkdownParser;
+    const text = view.state.doc.toString();
+    const sliced = text.length > PREVIEW_SLICED;
+    const stale = () => run !== previewRun || app.signal.aborted;
+    const tree = sliced ? await parseInSlices(mdParser, text, stale) : mdParser.parse(text);
+    if (!tree || stale()) return;
+    const laid = layoutMarkdown(text, tree);
+    // With other "[name]: address" lines every link may read differently, so every block is drawn again.
+    const old = laid.refs === shownRefs ? shownBlocks.map(b => b.key) : [];
+    if (laid.refs !== shownRefs) {
+      previewPane.replaceChildren();
+      shownBlocks = [];
+      shownRefs = laid.refs;
+    }
+    const { start, oldEnd, newEnd } = changedBlocks(old, laid.keys);
     const scroll = previewPane.scrollTop;
-    previewPane.replaceChildren(toDom(renderMarkdown(view.state.doc.toString(), mdParser), document));
-    previewPane.scrollTop = scroll;
+    for (const b of shownBlocks.splice(start, oldEnd - start)) for (const n of b.nodes) n.parentNode?.removeChild(n);
+    /** The element the new blocks go in front of: the first of the blocks kept after them. */
+    const before = shownBlocks.slice(start).find(b => b.nodes.length)?.nodes[0] ?? null;
+    let at = start;
+    while (at < newEnd) {
+      const end = performance.now() + 30;
+      const frag = document.createDocumentFragment();
+      const made: { key: string; nodes: Node[] }[] = [];
+      while (at < newEnd && (!sliced || performance.now() < end)) {
+        const part = toDom(laid.render(at), document);
+        made.push({ key: laid.keys[at], nodes: [...part.childNodes] });
+        frag.appendChild(part);
+        at++;
+      }
+      previewPane.insertBefore(frag, before);
+      shownBlocks.splice(start + (at - start - made.length), 0, ...made);
+      if (previewPane.scrollTop < scroll) previewPane.scrollTop = scroll;
+      if (at < newEnd) {
+        await new Promise(r => setTimeout(r, 0));
+        if (stale()) return;
+      }
+    }
   }
 
   /** The size each tab's status bar shows, and the wait before a long text's new size is worked out. */
@@ -495,7 +543,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     langSelect.value = d.lang;
     if (changed && d.lang === 'markdown' && preview) {
       clearTimeout(previewTimer);
-      previewTimer = window.setTimeout(renderPreview, 150);
+      previewTimer = window.setTimeout(() => void renderPreview(), 150);
     }
   }
 
@@ -558,7 +606,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     }
     d.tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     refresh();
-    renderPreview();
+    void renderPreview();
     view.focus();
     bar.refresh();
   }
@@ -799,7 +847,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     active.lang = id;
     view.dispatch({ effects: langBox.reconfigure(langById(id).make(cm)) });
     refresh();
-    renderPreview();
+    void renderPreview();
   }
 
   // ---- Bookmarks ----
@@ -949,7 +997,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       skipped ? `${plural(skipped, 'tab')} changed while replacing and ${skipped === 1 ? 'was' : 'were'} left alone: press Replace again.` : '',
     ].filter(Boolean).join(' ');
     refresh(true);
-    renderPreview();
+    void renderPreview();
   }
 
   // ---- Wiring ----

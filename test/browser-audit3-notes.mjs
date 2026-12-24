@@ -425,6 +425,7 @@ await info('NOT3-P1-8: Light Code, a 4.9 MB file opens within 5 s and a key in i
   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => r())));
   const arrowMs = Date.now() - t1;
   await closeAll();
+  console.log(`       NOT3-P1-8: open ${openMs} ms, keydown ${Math.round(keyMs)} ms, arrow ${arrowMs} ms`);
   ok(openMs < 5000 + 600 && keyMs < 50 && arrowMs < 120, `open ${openMs} ms, keydown ${Math.round(keyMs)} ms, arrow ${arrowMs} ms`);
 }, 120000);
 
@@ -458,7 +459,14 @@ await info('NOT3-P1-9: Light Code, typing in a 2 MB Markdown file with the previ
     on = false;
     return worst;
   });
+  // The preview still follows the typing (it is drawn again only where the text changed): the two letters show, and
+  // no paragraph is lost or drawn twice.
+  const t0 = Date.now();
+  await until(async () => (await LC().locator('.npp-preview > p', { hasText: 'ab' }).count()) === 1, 'the typing in the preview', 20000);
+  await until(async () => (await LC().locator('.npp-preview > p').count()) === n, `all ${n} paragraphs in the preview`, 60000);
+  console.log(`       NOT3-P1-9: the whole preview was drawn ${Date.now() - t0} ms after the last letter`);
   await closeAll();
+  console.log(`       NOT3-P1-9: longest frame gap while typing ${Math.round(worst)} ms`);
   ok(worst < 300, `the page froze for ${Math.round(worst)} ms after a key (the whole preview is rebuilt)`);
 }, 120000);
 
@@ -540,6 +548,7 @@ await info('NOT3-P1-11: Light Code at 375 px wide: no sideways scroll, the toolb
   });
   await page.setViewportSize({ width: 1280, height: 800 });
   await closeAll();
+  console.log('       NOT3-P1-11: ' + JSON.stringify(m));
   ok(m.docW <= 376 && m.winRight <= 376 && m.edH >= 120 && m.edW >= 200, JSON.stringify(m));
 });
 

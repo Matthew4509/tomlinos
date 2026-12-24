@@ -20,6 +20,24 @@ interface Tree {
 }
 export interface MarkdownParser {
   parse(text: string): Tree;
+  /** A parse done a step at a time (Lezer's PartialParse): advance() gives the tree once it is done. */
+  startParse(text: string): { advance(): Tree | null };
+}
+
+/**
+ * Parses a step at a time, giving the page back (`pause`) every `budget` ms, so a long text never holds the page for
+ * the whole parse. Null when `stale` says a newer text has come meanwhile.
+ */
+export async function parseInSlices(parser: MarkdownParser, text: string, stale: () => boolean, budget = 8, pause = () => new Promise<void>(r => setTimeout(r, 0))): Promise<Tree | null> {
+  const run = parser.startParse(text);
+  for (;;) {
+    const end = performance.now() + budget;
+    let tree: Tree | null = null;
+    while (!(tree = run.advance()) && performance.now() < end);
+    if (tree) return tree;
+    await pause();
+    if (stale()) return null;
+  }
 }
 
 const MARKS = new Set(['HeaderMark', 'EmphasisMark', 'CodeMark', 'LinkMark', 'QuoteMark', 'ListMark', 'StrikethroughMark', 'TableDelimiter', 'CodeInfo', 'LinkTitle', 'LinkLabel']);
@@ -54,6 +72,30 @@ function children(node: SyntaxNode): SyntaxNode[] {
 }
 
 export function renderMarkdown(text: string, parser: MarkdownParser): MdNode[] {
+  const laid = layoutMarkdown(text, parser.parse(text));
+  return laid.keys.flatMap((_, i) => laid.render(i));
+}
+
+/** The preview as its top-level blocks: each drawn on its own, so a change redraws only the blocks it touched. */
+export interface MdLayout {
+  /** The "[name]: address" lines as one string: when it changes, every block may read differently. */
+  refs: string;
+  /** Each top-level block's kind and text: a block with the same key (and the same refs) draws the same. */
+  keys: string[];
+  /** The elements for block `i`. */
+  render(i: number): MdNode[];
+}
+
+/** The blocks that differ between two lists of keys: old[start..oldEnd) is replaced by new[start..newEnd). */
+export function changedBlocks(old: readonly string[], now: readonly string[]): { start: number; oldEnd: number; newEnd: number } {
+  let start = 0;
+  while (start < old.length && start < now.length && old[start] === now[start]) start++;
+  let tail = 0;
+  while (tail < old.length - start && tail < now.length - start && old[old.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+  return { start, oldEnd: old.length - tail, newEnd: now.length - tail };
+}
+
+export function layoutMarkdown(text: string, tree: Tree): MdLayout {
   const src = text;
   const slice = (from: number, to: number) => src.slice(from, to);
 
@@ -170,7 +212,7 @@ export function renderMarkdown(text: string, parser: MarkdownParser): MdNode[] {
     return { tag: 'tr', kids: children(r).filter(c => c.name === 'TableCell').map(c => ({ tag: cell, kids: trimEnds(inline(c)) })) };
   }
 
-  const top = parser.parse(src).topNode;
+  const top = tree.topNode;
   // The "[name]: address" lines, wherever they are (in a quote or a list too); the first one for a name counts.
   const refs = new Map<string, string>();
   const collect = (node: SyntaxNode): void => {
@@ -185,7 +227,13 @@ export function renderMarkdown(text: string, parser: MarkdownParser): MdNode[] {
     }
   };
   collect(top);
-  return one(top);
+  // The top node is the Document: its blocks are drawn one by one.
+  const parts = top.name === 'Document' ? children(top) : [top];
+  return {
+    refs: JSON.stringify([...refs]),
+    keys: parts.map(n => `${n.name}\u0000${slice(n.from, n.to)}`),
+    render: i => one(parts[i]),
+  };
 }
 
 /** A reference's name as links look it up: no brackets, any case, runs of spaces as one. */
