@@ -5,6 +5,7 @@
 // button list. Projects are kept in Documents/Projects.json; what is booked is ordinary calendar events.
 import { css, h, on } from '../core/dom.ts';
 import { CALENDAR_PATH, REMIND_CHOICES, addDays, dateKey, dayArg, dayLabel, isTime, parseIcs, repeatLabel, repeatsAfter, stopRepeating, timeLabel, writeIcs, type CalEvent } from '../core/ical.ts';
+import { serialQueue } from '../core/serial.ts';
 import { parseVcf } from '../core/vcard.ts';
 import { FsError } from '../fs/errors.ts';
 import { formBusy } from '../shell/formbusy.ts';
@@ -232,13 +233,11 @@ export const projectsApp: AppDef = {
     }
 
     /** The last change to the projects still being saved: the next waits for it, so each is made on top of the one before. */
-    let saving: Promise<unknown> = Promise.resolve();
+    const saving = serialQueue();
     /** Saves one change to the projects; false (after saying why) when it could not be saved. */
     async function changeProjects(apply: (list: Project[]) => Project[]): Promise<boolean> {
-      const run = saving.then(() => file.change(apply));
-      saving = run.catch(() => {});
       try {
-        projects = await run;
+        projects = await saving(() => file.change(apply));
         return true;
       } catch (error) {
         // The edit form asks the person what to keep (askClash).

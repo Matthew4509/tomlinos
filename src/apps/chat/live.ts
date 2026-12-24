@@ -3,6 +3,7 @@
 // the chat so far. One object per
 // signed-in desktop, so a message added in one view shows in the others, and the thread's file is written from this
 // one copy only (two copies saving in turn would each overwrite the other's newest messages).
+import { serialQueue } from '../../core/serial.ts';
 import type { FileSystem } from '../../fs/fs.ts';
 import { listThreads, openThread, saveThread, type AgentThread, type AgentTurn } from './agents.ts';
 
@@ -64,7 +65,7 @@ export class LiveChat {
   readonly labels = new WeakMap<AgentTurn, string>();
   private files = new WeakMap<AgentThread, string>();
   private watchers = new Set<(change: LiveChange) => void>();
-  private saving: Promise<unknown> = Promise.resolve();
+  private readonly saving = serialQueue();
   /** Nothing has been opened on this desktop yet, not even an empty New chat. */
   private fresh = true;
   private starting: Promise<void> | null = null;
@@ -136,7 +137,7 @@ export class LiveChat {
    * second save writes the file its first save named instead of starting a second file.
    */
   keep(fs: FileSystem, thread: AgentThread = this.thread): Promise<string> {
-    const run = this.saving.then(async () => {
+    return this.saving(async () => {
       // Another tab or window that kept this thread in between is merged in (saveThread): every view shows its messages.
       const before = thread.turns.slice();
       const name = await saveThread(fs, thread, this.files.get(thread) ?? null);
@@ -144,7 +145,5 @@ export class LiveChat {
       if (thread === this.thread && (before.length !== thread.turns.length || before.some((t, i) => t !== thread.turns[i]))) this.tell('thread');
       return name;
     });
-    this.saving = run.catch(() => undefined);
-    return run;
   }
 }

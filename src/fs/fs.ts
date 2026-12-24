@@ -13,6 +13,7 @@
 //
 // Saving over a file writes its bytes to a NEW record and deletes the old one in the same commit. That way the
 // folder record changes too, so two devices saving the same file are caught like any other clash.
+import { serialQueue } from '../core/serial.ts';
 import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath, uniqueName, uniqueNameAmong } from './names.ts';
 import { FileChanged, FolderDamaged, FsError, RecordMissing } from './errors.ts';
 import { isStoreKey, newKey, ROOT_KEY, StoreConflict, StoreError, type Store, type StoreOp, type StoreRecord } from '../store/store.ts';
@@ -656,12 +657,10 @@ export class FileSystem {
   private async change<T>(plan: (c: Change) => Promise<{ result: T; changed: string[] }>): Promise<T> {
     // Changes made from this window run one after another, so two of our own saves never collide with each other
     // (only another window or device can cause a clash).
-    const run = this.queue.then(() => this.attempt(plan));
-    this.queue = run.then(() => undefined, () => undefined);
-    return run;
+    return this.queue(() => this.attempt(plan));
   }
 
-  private queue: Promise<void> = Promise.resolve();
+  private readonly queue = serialQueue();
 
   private async attempt<T>(plan: (c: Change) => Promise<{ result: T; changed: string[] }>): Promise<T> {
     for (let attempt = 1; ; attempt++) {

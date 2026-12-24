@@ -7,6 +7,7 @@
 // on another device can tell a copy still in use (a fresh note) from one left behind, and offers only the latter.
 // The Windows program (shell.native) has no hidden folders yet, so it keeps no copies.
 import { h, on } from '../core/dom.ts';
+import { serialQueue } from '../core/serial.ts';
 import type { Entry } from '../fs/fs.ts';
 import type { Shell } from './types.ts';
 
@@ -120,7 +121,7 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
    *  removing a file that is not there stops the whole remove: only what is there is removed. */
   let noteOn = false;
   let keptToken: unknown = Symbol('none');
-  let keeping: Promise<void> | null = null;
+  const keeping = serialQueue();
   /** When this window last wrote its copy's note. */
   let noted = 0;
   /** Copies that could not be written, one after another; said once (a toast) when it keeps happening. */
@@ -201,11 +202,7 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
 
   /** One copy at a time: a second call while one is being written waits for it, then looks again. */
   function keep(): Promise<void> {
-    const run = (keeping ?? Promise.resolve()).then(keepNow);
-    keeping = run.finally(() => {
-      if (keeping === run) keeping = null;
-    });
-    return run;
+    return keeping(keepNow);
   }
 
   async function adopt(path: string): Promise<RecoveryNote> {

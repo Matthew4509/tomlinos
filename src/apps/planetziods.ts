@@ -5,6 +5,7 @@
 // Two rule sets: Classic, and Trade & Trust (resources, trade routes, trust, alliances; see planetziods/engine.ts).
 import { h, on } from '../core/dom.ts';
 import { plural } from '../core/format.ts';
+import { serialQueue } from '../core/serial.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import {
   acceptOffer, allied, bestSwap, canDefend, cancelRoute, computerMoves, endTurn, guestsOf, loadGame, mined, newGame, orderProblem, proposeAlliance,
@@ -40,7 +41,7 @@ interface Store {
   /** The screen showing now (menu or match): ended, with all its listeners, when another is shown or the window closes. */
   screen: AbortController | null;
   /** The save under way, so saves run one after another. */
-  saving: Promise<unknown>;
+  saving: ReturnType<typeof serialQueue>;
 }
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -75,9 +76,7 @@ async function keepCopy(app: AppHandle, text: string, kind: string): Promise<str
  */
 function saveGame(app: AppHandle, store: Store, g: Game): Promise<string> {
   // One save at a time: a second one started meanwhile (Menu during End turn) would find the first one's copy and stop.
-  const run = store.saving.then(() => saveNow(app, store, g));
-  store.saving = run.catch(() => undefined);
-  return run;
+  return store.saving(() => saveNow(app, store, g));
 }
 
 async function saveNow(app: AppHandle, store: Store, g: Game): Promise<string> {
@@ -122,7 +121,7 @@ export const planetziodsApp: AppDef = {
   ...APPS.planetziods,
   async launch(app) {
     app.root.classList.add('pz');
-    const store: Store = { id: '', keepFirst: null, hold: null, told: false, screen: null, saving: Promise.resolve() };
+    const store: Store = { id: '', keepFirst: null, hold: null, told: false, screen: null, saving: serialQueue() };
     let saved: Game | null = null;
     let note = '';
     try {
