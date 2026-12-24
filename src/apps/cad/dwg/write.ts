@@ -573,13 +573,14 @@ export function writeDwg(d: Drawing, o: DwgWriteOptions): DwgWritten {
     d2.TV(new Uint8Array(0));
     d2.TV(new Uint8Array(0));
     // DIMSCALE DIMASZ DIMEXO DIMDLI DIMEXE DIMRND DIMDLE DIMTP DIMTM
-    for (const v of metric ? [1, 2.5, 0.625, 3.75, 1.25, 0, 0, 0, 0] : [1, 0.18, 0.0625, 0.38, 0.18, 0, 0, 0, 0]) d2.BD(v);
+    // The arrow and text sizes are the drawing's own, as in the header variables below.
+    for (const v of metric ? [1, d.style.arrow, 0.625, 3.75, 1.25, 0, 0, 0, 0] : [1, d.style.arrow, 0.0625, 0.38, 0.18, 0, 0, 0, 0]) d2.BD(v);
     // DIMTOL DIMLIM DIMTIH DIMTOH DIMSE1 DIMSE2
     for (const v of metric ? [0, 0, 0, 0, 0, 0] : [0, 0, 1, 1, 0, 0]) d2.B(v);
     // DIMTAD DIMZIN DIMAZIN
     for (const v of metric ? [1, 8, 0] : [0, 0, 0]) d2.BS(v);
     // DIMTXT DIMCEN DIMTSZ DIMALTF DIMLFAC DIMTVP DIMTFAC DIMGAP DIMALTRND
-    for (const v of metric ? [2.5, 2.5, 0, 25.4, 1, 0, 1, 0.625, 0] : [0.18, 0.09, 0, 25.4, 1, 0, 1, 0.09, 0]) d2.BD(v);
+    for (const v of metric ? [d.style.dimH, 2.5, 0, 25.4, 1, 0, 1, 0.625, 0] : [d.style.dimH, 0.09, 0, 25.4, 1, 0, 1, 0.09, 0]) d2.BD(v);
     d2.B(0);
     d2.BS(metric ? 3 : 2);
     for (const v of metric ? [1, 0, 0, 0] : [0, 0, 0, 0]) d2.B(v);

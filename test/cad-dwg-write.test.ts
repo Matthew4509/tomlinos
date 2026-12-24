@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { BitReader, crc16, crc32, pageChecksum } from '../src/apps/cad/dwg/bits.ts';
 import { readParts, unmaskHeader18 } from '../src/apps/cad/dwg/container.ts';
 import { compress18, decompress18 } from '../src/apps/cad/dwg/lz77.ts';
-import { readObjectMap } from '../src/apps/cad/dwg/objects.ts';
+import { entryName, readClasses, readObject, readObjectMap } from '../src/apps/cad/dwg/objects.ts';
 import { readHeader } from '../src/apps/cad/dwg/header.ts';
 import { decoderFor } from '../src/apps/cad/dwg/bits.ts';
 import { dwgName, writeDwg } from '../src/apps/cad/dwg/write.ts';
@@ -136,4 +136,27 @@ test('text as lines writes no TEXT items, and letters beyond Windows\' Western s
   assert.ok(!asLines.some(l => l.startsWith('TEXT ')) && asLines.some(l => l.startsWith('LINE ') || l.startsWith('LWPOLYLINE ')));
   d.ents[0] = { ...d.ents[0], text: 'Ωmega' } as typeof d.ents[0];
   assert.match(dumpDwg(writeDwg(d, { textAsLines: false, construction: false, hidden: false }).bytes).join('\n'), /"\\U\+03A9mega"/);
+});
+
+test('the Standard dimension style carries the drawing\'s own arrow and dimension text sizes, as the header does', () => {
+  for (const units of ['mm', 'inch'] as const) {
+    const d = newDrawing(units);
+    d.style = { ...d.style, arrow: 4.25, dimH: 3.5 };
+    const p = readParts(writeDwg(d, { textAsLines: false, construction: false, hidden: false }).bytes);
+    const text = decoderFor(p.codePage);
+    const header = readHeader(p.header, p.ver, p.maint, text);
+    assert.equal(header.get('DIMASZ'), 4.25);
+    assert.equal(header.get('DIMTXT'), 3.5);
+    const classes = readClasses(p.classes, p.ver, p.maint, text);
+    const style = readObjectMap(p.handles).map(([, off]) => readObject(p.objects, off, p.ver, text, classes)).find(o => o.name === 'DIMSTYLE')!;
+    assert.equal(entryName(style), 'Standard');
+    style.r.TV();
+    style.r.TV();
+    const first = [style.r.BD(), style.r.BD()]; // DIMSCALE DIMASZ
+    assert.equal(first[1], 4.25, `${units}: DIMASZ in the style`);
+    for (let i = 0; i < 7; i++) style.r.BD();
+    for (let i = 0; i < 6; i++) style.r.B();
+    for (let i = 0; i < 3; i++) style.r.BS();
+    assert.equal(style.r.BD(), 3.5, `${units}: DIMTXT in the style`);
+  }
 });
