@@ -227,13 +227,16 @@ try {
                     api_fail(403, 'That set-up code is not right. It is in the file tomlinos/data/accounts/SETUP-CODE.txt on your server (open it with cPanel File Manager), and looks like abcd-efgh-ijkl.');
                 }
             }
-            $user = auth_locked($dataDir, static function () use ($dataDir, $name, $display, $password): array {
+            // Hashed before the accounts lock is taken (it is slow on purpose), as for a password change: every sign-in
+            // waits on that lock.
+            $hash = auth_hash_password($password);
+            $user = auth_locked($dataDir, static function () use ($dataDir, $name, $display, $hash): array {
                 $users = auth_users($dataDir);
                 if ($users) {
                     api_fail(409, 'This desktop already has an owner. Sign in instead.');
                 }
                 $id = auth_new_user_id();
-                $user = ['id' => $id, 'name' => $name, 'display' => auth_cut($display !== '' ? $display : $name, 60), 'hash' => auth_hash_password($password), 'admin' => true, 'created' => time(), 'totp' => null, 'recovery' => [], 'pin' => null];
+                $user = ['id' => $id, 'name' => $name, 'display' => auth_cut($display !== '' ? $display : $name, 60), 'hash' => $hash, 'admin' => true, 'created' => time(), 'totp' => null, 'recovery' => [], 'pin' => null];
                 $users[$id] = $user;
                 auth_save_users($dataDir, $users);
 
@@ -323,7 +326,8 @@ try {
                 auth_throttle_clear($dataDir, $name);
             }
             if (auth_password_needs_rehash($user['hash'])) {
-                update_user($dataDir, $user['id'], static fn (array $u): array => ['hash' => auth_hash_password($password)] + $u);
+                $hash = auth_hash_password($password);
+                update_user($dataDir, $user['id'], static fn (array $u): array => ['hash' => $hash] + $u);
             }
             $token = auth_session_create($dataDir, $user['id'], $two ? '2fa' : 'full');
             set_session_cookie($token, $days);
@@ -1038,7 +1042,8 @@ try {
             $proof = confirm_identity($dataDir, $me, $body, false);
             $display = trim(body_str($body, 'display'));
             $meId = $me['id'];
-            $user = auth_locked($dataDir, static function () use ($dataDir, $name, $display, $password, $proof, $meId): array {
+            $hash = auth_hash_password($password);
+            $user = auth_locked($dataDir, static function () use ($dataDir, $name, $display, $hash, $proof, $meId): array {
                 $users = auth_users($dataDir);
                 if (auth_find_user($users, $name)) {
                     api_fail(409, "There is already someone called \"$name\" here. Choose another user name.");
@@ -1053,7 +1058,7 @@ try {
                 }
                 $users[$meId] = $spent;
                 $id = auth_new_user_id();
-                $users[$id] = ['id' => $id, 'name' => $name, 'display' => auth_cut($display !== '' ? $display : $name, 60), 'hash' => auth_hash_password($password), 'admin' => false, 'created' => time(), 'totp' => null, 'recovery' => [], 'pin' => null];
+                $users[$id] = ['id' => $id, 'name' => $name, 'display' => auth_cut($display !== '' ? $display : $name, 60), 'hash' => $hash, 'admin' => false, 'created' => time(), 'totp' => null, 'recovery' => [], 'pin' => null];
                 auth_save_users($dataDir, $users);
 
                 return $users[$id];
@@ -1120,8 +1125,9 @@ try {
                 if ($target && ($problem = auth_password_problem($password, $target['name']))) {
                     api_fail(400, $problem);
                 }
-                $user = update_user($dataDir, $id, static function (array $u) use ($password): array {
-                    $u['hash'] = auth_hash_password($password);
+                $hash = auth_hash_password($password);
+                $user = update_user($dataDir, $id, static function (array $u) use ($hash): array {
+                    $u['hash'] = $hash;
                     if (($u['vault']['state'] ?? 'off') !== 'off') {
                         $u['vault']['stale'] = true;
                     }
