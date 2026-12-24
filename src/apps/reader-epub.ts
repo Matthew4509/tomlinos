@@ -90,8 +90,6 @@ function pageText(doc: Document): string {
   return out.join('\n\n');
 }
 
-const parseXml = parseInert;
-
 /**
  * The book's title, author and words. A reason it cannot be read is in plain words; a fault inside the browser is kept
  * for the console and the person is told only that the book could not be read.
@@ -118,10 +116,10 @@ async function readBook(bytes: Uint8Array, fallbackTitle: string): Promise<Plain
   };
   const container = await decode('META-INF/container.xml');
   if (!container) throw new BookError('This is not an EPUB book (it has no META-INF/container.xml).');
-  const opfPath = parseXml(container, 'application/xml').querySelector('rootfile')?.getAttribute('full-path') ?? '';
+  const opfPath = parseInert(container, 'application/xml').querySelector('rootfile')?.getAttribute('full-path') ?? '';
   const opfText = await decode(opfPath);
   if (!opfText) throw new BookError('This EPUB book has no list of its pages.');
-  const opf = parseXml(opfText, 'application/xml');
+  const opf = parseInert(opfText, 'application/xml');
   const meta = (name: string) => opf.getElementsByTagNameNS('*', name)[0]?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
   const manifest = new Map<string, string>();
   for (const item of Array.from(opf.getElementsByTagNameNS('*', 'item'))) {
@@ -140,8 +138,8 @@ async function readBook(bytes: Uint8Array, fallbackTitle: string): Promise<Plain
     const path = manifest.get(ref.getAttribute('idref') ?? '');
     const page = path ? await decode(path) : null;
     if (!page) continue;
-    let doc = parseXml(page, 'application/xhtml+xml');
-    if (doc.getElementsByTagName('parsererror').length) doc = parseXml(page, 'text/html');
+    let doc = parseInert(page, 'application/xhtml+xml');
+    if (doc.getElementsByTagName('parsererror').length) doc = parseInert(page, 'text/html');
     const text = pageText(doc);
     if (!text) continue;
     pages.push(text);
