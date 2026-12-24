@@ -10,7 +10,7 @@ use serde::Serialize;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
@@ -69,6 +69,9 @@ fn words(err: &io::Error, path: &Path, doing: &str) -> String {
 /// name), made a whole path before the program changes its current folder (see main).
 static LAUNCH: OnceLock<Option<PathBuf>> = OnceLock::new();
 
+/// Saves made by this program so far: each save's temporary file is named with its own number.
+static SAVE_COUNT: AtomicU64 = AtomicU64::new(0);
+
 fn find_launch_file() -> Option<PathBuf> {
     std::env::args_os().skip(1).map(PathBuf::from).find(|p| p.is_file()).and_then(|p| fs::canonicalize(&p).ok().or(Some(p)))
 }
@@ -125,7 +128,8 @@ fn write_file(path: String, data: String, replacing: Option<String>, must_be_new
         }
     }
     let dir = p.parent().ok_or_else(|| format!("“{}” is not a place a file can be saved.", p.display()))?;
-    let temp = dir.join(format!(".{}.saving-{}.tmp", name_of(&p), std::process::id()));
+    // The process id and a number of this save's own: two saves of one file from this program never share a temp file.
+    let temp = dir.join(format!(".{}.saving-{}-{}.tmp", name_of(&p), std::process::id(), SAVE_COUNT.fetch_add(1, Ordering::Relaxed)));
     if let Err(e) = fs::write(&temp, &bytes) {
         let _ = fs::remove_file(&temp);
         return Err(words(&e, &p, "save"));
