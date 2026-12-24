@@ -105,7 +105,13 @@ function or_price(mixed $v): float
 function or_models(string $dataDir, bool $fresh = false): array
 {
     $cache = ai_dir($dataDir) . '/openrouter-models.json';
-    $kept = auth_read_json($cache, []);
+    // The kept list is only a copy of OpenRouter's public one: one that cannot be read just now (or is damaged) is
+    // read again from OpenRouter, never a stop for every OpenRouter question.
+    try {
+        $kept = auth_read_json($cache, []);
+    } catch (Throwable) {
+        $kept = [];
+    }
     // A list kept before the fees were read carries none, so it is read again rather than trusted.
     if (is_array($kept['models'] ?? null) && $kept['models'] && !array_key_exists('call', $kept['models'][0])) {
         $kept = [];
@@ -144,7 +150,13 @@ function or_models(string $dataDir, bool $fresh = false): array
         $models[] = ['id' => $id, 'name' => (function_exists('mb_substr') ? mb_substr($name !== '' ? $name : $id, 0, 120) : substr($name !== '' ? $name : $id, 0, 120)), 'in' => $in, 'out' => $out, 'context' => max(0, (int) ($m['context_length'] ?? 0))] + $fees;
     }
     usort($models, static fn ($a, $b) => strcasecmp($a['name'], $b['name']));
-    auth_write_json($cache, ['at' => time(), 'models' => $models]);
+    // A list that cannot be kept (a full disk, the file held by another program) is still used: it is read again from
+    // OpenRouter next time.
+    try {
+        auth_write_json($cache, ['at' => time(), 'models' => $models]);
+    } catch (Throwable $e) {
+        error_log('TOMLIN OS: OpenRouter\'s model list could not be kept (' . $e->getMessage() . ')');
+    }
 
     return $models;
 }

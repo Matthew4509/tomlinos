@@ -45,6 +45,19 @@ const AI_MAX_CAP_CENTS = 100000;
  * cap be passed again and again.
  */
 const AI_RESERVE_TTL = 900;
+
+/**
+ * Whether a set-aside belongs to a request that died without booking: made AI_RESERVE_TTL or more ago, or dated that far
+ * ahead of now, where no running request can be (the clock ran fast when it was made, then was put right). Either way
+ * it stays counted at the most its request could have cost, and is shown in the month's spending as unbooked: dated
+ * ahead and never counted as died, it blocked questions for days while the spending shown was $0 (AI4-P1-8).
+ */
+function ai_reserve_died(array $r, int $now): bool
+{
+    $at = (int) ($r['at'] ?? 0);
+
+    return $now - $at >= AI_RESERVE_TTL || $at - $now >= AI_RESERVE_TTL;
+}
 /**
  * The most any cost figure is taken as, in millionths of a dollar (about 4.6 million million dollars): far past any cap,
  * and two of them still add up without passing the largest whole number. A cost worked out past it is held at it, so
@@ -308,7 +321,7 @@ function ai_ledger_rebuild(string $bookPath): ?array
         return null;
     }
     foreach ($l['reserved'] as $id => $r) {
-        if (time() - $r['at'] >= AI_RESERVE_TTL) {
+        if (ai_reserve_died($r, time())) {
             $l['reserved'][$id]['unbooked'] = true;
         }
     }
@@ -355,6 +368,13 @@ function ai_ledger_read(string $dataDir, string $userId, string $month, string $
         }
     }
     $reserved = is_array($l['reserved'] ?? null) ? $l['reserved'] : [];
+    // One that died is counted as unbooked from the moment it can be told, not only once a later question marks it.
+    $now = time();
+    foreach ($reserved as $id => $r) {
+        if (is_array($r) && empty($r['unbooked']) && ai_reserve_died($r, $now)) {
+            $reserved[$id]['unbooked'] = true;
+        }
+    }
     $unbooked = ai_micro_of(array_sum(array_map(static fn (array $r): int => !empty($r['unbooked']) ? ai_micro_of($r['m']) : 0, $reserved)));
 
     return ['spent' => ai_micro_of($l['spent']), 'unbooked' => $unbooked, 'reserved' => $reserved, 'log' => array_values(array_filter(is_array($l['log'] ?? null) ? $l['log'] : [], 'is_array'))];
@@ -434,7 +454,7 @@ function ai_reserve(string $dataDir, string $userId, int $capCents, int $worstMi
         $l = ai_ledger_read($dataDir, $userId, $month, $book);
         // A set-aside past its time was never booked: its request died. It stays counted (see AI_RESERVE_TTL).
         foreach ($l['reserved'] as $id => $r) {
-            if ($now - (int) ($r['at'] ?? 0) >= AI_RESERVE_TTL) {
+            if (ai_reserve_died($r, $now)) {
                 $l['reserved'][$id]['unbooked'] = true;
             }
         }
@@ -442,7 +462,7 @@ function ai_reserve(string $dataDir, string $userId, int $capCents, int $worstMi
         // A request set aside in the last minutes of last month is booked into THIS month when it ends: counted here
         // too, or two requests straddling midnight on the last day could both land in the new month over its cap.
         foreach (ai_ledger_read($dataDir, $userId, ai_month_before($now), $book)['reserved'] as $r) {
-            if (empty($r['unbooked']) && $now - (int) ($r['at'] ?? 0) < AI_RESERVE_TTL) {
+            if (empty($r['unbooked']) && !ai_reserve_died($r, $now)) {
                 $held += (int) ($r['m'] ?? 0);
             }
         }
