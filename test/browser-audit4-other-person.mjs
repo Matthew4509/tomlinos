@@ -56,6 +56,20 @@ page.on('response', r => r.url().includes('/api/store.php?op=commit') && r.statu
 // Every request the server refused because the tab was opened for someone else.
 const refused = [];
 page.on('response', r => r.headers()['x-desktop-refused'] === 'other-person' && refused.push(Date.now()));
+// The owner's tab's requests still going (the online ping aside), so a step can wait until the tab has gone quiet.
+let going = 0;
+let lastDone = Date.now();
+const counted = r => r.url().includes('/api/') && !r.url().includes('/api/books.php?path=ping');
+page.on('request', r => counted(r) && going++);
+for (const ended of ['requestfinished', 'requestfailed']) page.on(ended, r => counted(r) && (going--, (lastDone = Date.now())));
+/** Waits until the owner's tab has had no request going for a second (a sign-in reads the person's files again). */
+async function quiet() {
+  const until = Date.now() + 15000;
+  while (going > 0 || Date.now() - lastDone < 1000) {
+    ok(Date.now() < until, `the owner's tab never went quiet (${going} requests still going)`);
+    await page.waitForTimeout(100);
+  }
+}
 
 /** The browser's session becomes `name`'s, as another tab's Sign out then Sign in does (no page of theirs loaded). */
 async function sessionBecomes(name, password) {
@@ -75,6 +89,9 @@ async function ownerBack() {
   await page.locator('.gate input[type=password]').first().fill(PASS);
   await page.locator('.gate-go').click();
   await page.locator('.gate').waitFor({ state: 'detached', timeout: 15000 });
+  // The next step changes the session under this tab: a read of the owner's files still going then would be answered
+  // "signed out" and stop the tab for that, not for what the step is checking.
+  await quiet();
 }
 
 console.log('Other person in another tab, against ' + BASE);
