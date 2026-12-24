@@ -568,7 +568,10 @@ await step('Settings: bin limits are checked, and a file over the limit asks bef
     document.getElementById('desktop').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true }));
   }, name);
   const f = page.locator('#desktop .item', { hasText: name.replace('.bin', '') });
-  await f.waitFor({ timeout: 60000 });
+  // PHP's own test server takes in a request body slowly, more so the bigger it is (about 2.5 s for 13 MB, 10 s for
+  // 26 MB, 35 to 40 s for 51 MB here, and twice that on a busy PC); the store's own work on the file is a fraction of a
+  // second. So the wait is long.
+  await f.waitFor({ timeout: 180000 });
   await f.click();
   await page.keyboard.press('Delete');
   const dialog = page.locator('.dialog');
