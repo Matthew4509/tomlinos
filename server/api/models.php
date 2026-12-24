@@ -18,6 +18,7 @@ require __DIR__ . '/../lib/outbound.php';
 require __DIR__ . '/../lib/models.php';
 
 api_headers();
+api_answer_faults('Saving or listing AI models');
 api_guard();
 
 $config = api_config();

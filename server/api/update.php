@@ -12,6 +12,7 @@ require __DIR__ . '/../lib/outbound.php';
 require __DIR__ . '/../lib/updater.php';
 
 api_headers();
+api_answer_faults('System update');
 api_guard(true);
 
 $config = api_config();

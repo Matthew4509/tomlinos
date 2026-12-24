@@ -10,6 +10,7 @@ require __DIR__ . '/../lib/outbound.php';
 require __DIR__ . '/../lib/icalfetch.php';
 
 api_headers();
+api_answer_faults('Fetching the calendar');
 api_guard();
 
 $config = api_config();

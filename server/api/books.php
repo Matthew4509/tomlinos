@@ -13,6 +13,7 @@ require __DIR__ . '/../lib/outbound.php';
 require __DIR__ . '/../lib/gutenberg.php';
 
 api_headers();
+api_answer_faults('The Reader\'s library');
 api_guard();
 
 $config = api_config();

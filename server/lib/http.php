@@ -65,6 +65,27 @@ function api_fail(int $status, string $message, array $extra = []): never
 }
 
 /**
+ * The front door's catch-all, for a request script with none of its own: whatever the script leaves unanswered is said
+ * in words, never as an empty 500 (PHP shows no errors to the page). A file held just now (a virus scanner, a backup)
+ * is a 503 "try again" with a Retry-After, as the other scripts say it; anything else a 500 naming $what. Call it right
+ * after api_headers(). The script's own answers and refusals are untouched.
+ */
+function api_answer_faults(string $what): void
+{
+    set_exception_handler(static function (Throwable $error) use ($what): void {
+        error_log(basename((string) ($_SERVER['SCRIPT_NAME'] ?? 'api')) . ': ' . $error::class . ': ' . $error->getMessage());
+        if (headers_sent()) {
+            return;
+        }
+        if ($error instanceof JsonFileUnreadable) {
+            header('Retry-After: 5');
+            api_fail(503, 'The server could not read its files just now. Try again in a moment.');
+        }
+        api_fail(500, "$what could not finish (the reason is in the server error log). Try again.");
+    });
+}
+
+/**
  * A query parameter as text, or '' when it is missing or is not text (?op[]=x makes it a list, which turned into the
  * word "Array" with a warning in the error log).
  */
