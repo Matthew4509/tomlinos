@@ -7,7 +7,8 @@ import { h, on } from '../core/dom.ts';
 import { baseName, cleanName, joinPath, splitExtension, uniqueName } from '../fs/names.ts';
 import { extensionOf } from '../shell/filetypes.ts';
 import type { AppDef } from '../shell/types.ts';
-import { changeFile } from '../shell/jsonfile.ts';
+import type { FileSystem } from '../fs/fs.ts';
+import { jsonFile, UNCHANGED } from '../shell/jsonfile.ts';
 import { APPS } from './catalog.ts';
 
 export const BOOKS_FOLDER = '/Documents/Books';
@@ -69,6 +70,113 @@ export async function removeShelfBook(id: number, o: {
   return 'removed';
 }
 
+/** A book whose place is kept: a Gutenberg book (pg-<n>) or a book opened from the files (pg-file-<key>, fileBookKey). */
+export const PLACE_ID = /^pg-(?:\d{1,7}|file-[0-9a-f]{8})$/;
+
+export type Places = Record<string, { chapter: number; ratio: number }>;
+
+/** Only places that make sense, or null for JSON that is not a places file (a list, a number). */
+export function cleanPlaces(raw: unknown): Places | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out: Places = {};
+  for (const [id, p] of Object.entries(raw as Record<string, unknown>)) {
+    const place = (p ?? {}) as { chapter?: unknown; ratio?: unknown };
+    const chapter = Number(place.chapter);
+    const ratio = Number(place.ratio);
+    if (PLACE_ID.test(id) && Number.isInteger(chapter) && chapter >= 0 && ratio >= 0 && ratio <= 1) out[id] = { chapter, ratio };
+  }
+  return out;
+}
+
+/** The whole objects ("{...}") that can still be read from a damaged index's text, in order. */
+function wholeObjects(text: string): unknown[] {
+  const found: unknown[] = [];
+  for (let at = text.indexOf('{'); at >= 0; ) {
+    let next = -1;
+    // An object ends at one of the next few "}" (a title may hold one); the first that reads as a whole object is it.
+    for (let end = text.indexOf('}', at), tries = 0; end >= 0 && tries < 20; end = text.indexOf('}', end + 1), tries++) {
+      try {
+        found.push(JSON.parse(text.slice(at, end + 1)));
+        next = end + 1;
+        break;
+      } catch {
+        // Not the end of this object yet.
+      }
+    }
+    at = text.indexOf('{', next >= 0 ? next : at + 1);
+  }
+  return found;
+}
+
+/** The books that can still be read from a damaged My books list (cut short, or with a byte mark in front). */
+function mendShelf(text: string): SavedBook[] | null {
+  const books = cleanShelf(wholeObjects(text));
+  return books.length ? books : null;
+}
+
+/** The places that can still be read from a damaged places file. */
+function mendPlaces(text: string): Places | null {
+  const out: Places = {};
+  for (const m of text.matchAll(/"(pg-[0-9a-z-]{1,20})"\s*:\s*(\{[^{}]*\})/g)) {
+    try {
+      Object.assign(out, cleanPlaces({ [m[1]]: JSON.parse(m[2]) }));
+    } catch {
+      // Not a whole place.
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** The id a book opened from the files keeps its place under: eight hex digits made from where the file is. */
+export function fileBookKey(path: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < path.length; i++) hash = Math.imul(hash ^ path.charCodeAt(i), 0x01000193);
+  return `file-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+interface Index<T> {
+  /** Strict: throws when the file is there and cannot be read just now. A damaged one is first kept aside (see below). */
+  read(): Promise<T>;
+  /** Reads strictly, applies one change and writes it over the copy just read (another window's change is kept). */
+  change(apply: (now: T) => T | typeof UNCHANGED): Promise<T>;
+}
+
+/**
+ * My books (/System/reader-books.json) and the reading places (/System/reader-places.json). An index that cannot be read
+ * just now (the server busy, offline) is never taken as empty and never written over: the read or change fails and can
+ * be tried again. A damaged one (cut short, not JSON, the wrong shape, empty) is kept beside it under another name, what
+ * can still be read of it is written in its place, and `tell` says so once, with where the old copy is.
+ */
+export function readerIndexes(fs: FileSystem, tell: (message: string) => void): { shelf: Index<SavedBook[]>; places: Index<Places> } {
+  const index = <T>(path: string, what: string, clean: (raw: unknown) => T | null, empty: () => T, mend: (text: string) => T | null, after: string): Index<T> => {
+    let damaged = 0;
+    const file = jsonFile<T>(fs, path, clean, empty, {
+      mend,
+      onDamaged: keptAs => {
+        damaged++;
+        tell(`${what} was damaged. The old copy is kept as ${keptAs}. ${after}`);
+      },
+    });
+    const plainly = (doing: string) => (error: unknown): never => {
+      throw new Error(`${what} could not be ${doing} just now (${error instanceof Error ? error.message : String(error)}), so nothing was changed. Try again.`);
+    };
+    return {
+      // A read that finds the file damaged mends it there and then (kept aside, then written afresh), so it is said once.
+      read: () => {
+        const before = damaged;
+        return file.change(now => (damaged !== before ? now : UNCHANGED)).catch(plainly('read'));
+      },
+      change: apply => file.change(apply).catch(plainly('saved')),
+    };
+  };
+  return {
+    shelf: index<SavedBook[]>(SHELF_PATH, 'The list of My books', raw => (Array.isArray(raw) ? cleanShelf(raw) : null), () => [], mendShelf,
+      'Books that could still be read stay on the list; the book files in Documents › Books were not touched.'),
+    places: index<Places>(PLACES_PATH, 'The list of reading places', cleanPlaces, () => ({}), mendPlaces,
+      'Places that could still be read are kept; other books open at their start.'),
+  };
+}
+
 /**
  * Changes to the hidden indexes, one after another: each reads the index, changes it and writes it back, so two at
  * once (two saves, a save and a removal, or two Reader windows) would each write over what the other added.
@@ -124,65 +232,37 @@ export const readerApp: AppDef = {
       if (query) frame.src = `reader/index.html${query}`;
     });
 
+    // The hidden indexes: one that cannot be read just now is never written over, and a damaged one is kept aside under
+    // another name and the person told where (readerIndexes).
+    const indexes = readerIndexes(fs, message => shell.toast(message));
+    const readShelf = indexes.shelf.read;
+    const changeShelf = indexes.shelf.change;
+    const readPlaces = indexes.places.read;
+
     /**
-     * A hidden index's contents, or undefined when there is no such file yet. Any other failure (the store did not
-     * answer, the file cannot be read or is not JSON) is thrown, so nothing is written over an index that is there.
+     * The file the window was opened with, as a book: its title, author and plain text, and `key`, the id its place is
+     * kept under (one per file, so each file book keeps its own place).
      */
-    async function readIndex(path: string, what: string): Promise<unknown> {
-      if (!(await fs.stat(path))) return undefined;
-      let text: string;
-      try {
-        text = await fs.readText(path);
-      } catch (error) {
-        throw new Error(`${what} could not be read just now (${error instanceof Error ? error.message : String(error)}), so nothing was changed. Try again.`);
-      }
-      try {
-        return JSON.parse(text);
-      } catch {
-        throw new Error(`${what} (${path}) is damaged, so it was left as it is and nothing was changed.`);
-      }
-    }
-    /** The file the window was opened with, as a book: its title, author and plain text. */
-    async function readBookFile(): Promise<{ title: string; author: string; text: string }> {
+    async function readBookFile(): Promise<{ title: string; author: string; text: string; key: string }> {
       if (!filePath) throw new Error('no file was opened');
       const entry = await fs.stat(filePath);
       if (!entry || entry.kind !== 'file') throw new Error('that file is not there any more');
       if (entry.size > MAX_FILE_BYTES) throw new Error('that file is too big for the Reader');
+      const key = fileBookKey(filePath);
       const name = baseName(filePath);
       const title = splitExtension(name)[0];
       if (extensionOf(name) === 'epub') {
         const { epubToText } = await import('./reader-epub.ts');
-        return epubToText(await fs.readFile(filePath), title);
+        return { ...(await epubToText(await fs.readFile(filePath), title)), key };
       }
       // A saved book is named "Title - Author.txt".
       const cut = title.lastIndexOf(' - ');
-      return cut > 0 ? { title: title.slice(0, cut), author: title.slice(cut + 3), text: await fs.readText(filePath) } : { title, author: '', text: await fs.readText(filePath) };
+      const text = await fs.readText(filePath);
+      return cut > 0 ? { title: title.slice(0, cut), author: title.slice(cut + 3), text, key } : { title, author: '', text, key };
     }
 
-    async function readShelf(): Promise<SavedBook[]> {
-      return cleanShelf(await readIndex(SHELF_PATH, 'The list of My books'));
-    }
-    /**
-     * Reads an index again, applies one change and writes it over the copy just read, so another Reader window's book
-     * or place saved in between is kept (the change is redone on top of it). A damaged index is left alone (readIndex).
-     */
-    function changeIndex<T>(path: string, read: () => Promise<T>, apply: (now: T) => T, indent?: number): Promise<T> {
-      return changeFile(fs, path, async () => {
-        const id = (await fs.stat(path))?.id ?? '';
-        const next = apply(await read());
-        return { id, text: JSON.stringify(next, null, indent), result: next };
-      }, { hidden: true });
-    }
-    const changeShelf = (apply: (list: SavedBook[]) => SavedBook[]) => changeIndex(SHELF_PATH, readShelf, apply, 1);
-
-    /** Books (pg-<n>) whose kept place could not be read when they were last opened in this window. */
+    /** Books whose kept place could not be read when they were last opened in this window. */
     const placeUnread = new Set<string>();
-    async function readPlaces(): Promise<Record<string, { chapter: number; ratio: number }>> {
-      const raw = await readIndex(PLACES_PATH, 'The reading places');
-      if (raw === undefined) return {};
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`The reading places (${PLACES_PATH}) are damaged, so they were left as they are.`);
-      return raw as Record<string, { chapter: number; ratio: number }>;
-    }
 
     async function save(book: Record<string, unknown>): Promise<void> {
       const id = Number(book.id);
@@ -236,7 +316,7 @@ export const readerApp: AppDef = {
         }).catch(fail);
       } else if (d.type === 'reader-place-get' || d.type === 'reader-place-set') {
         const id = String(d.id ?? '');
-        if (!/^pg-\d{1,7}$/.test(id)) return fail(new Error('not a book'));
+        if (!PLACE_ID.test(id)) return fail(new Error('not a book'));
         if (d.type === 'reader-place-get') {
           readPlaces().then(all => {
             placeUnread.delete(id);
@@ -256,10 +336,10 @@ export const readerApp: AppDef = {
           // The place could not be read when this book was opened, so the Reader started it from the beginning: a
           // place kept for it is left as it is (until the book is opened again and its place read), not replaced.
           let kept = true;
-          await changeIndex(PLACES_PATH, readPlaces, all => {
+          await indexes.places.change(all => {
             if (placeUnread.has(id) && all[id]) {
               kept = false;
-              return all;
+              return UNCHANGED;
             }
             delete all[id];
             all[id] = { chapter, ratio };

@@ -444,7 +444,7 @@ async function start() {
     ui.home.replaceChildren(h('p', { class: 'r-note', text: 'Opening the book...' }));
     try {
       const b = await shelf.file();
-      await openBook({ id: 'file', title: b.title, author: b.author, about: 'From your files.' }, b.text);
+      await openBook({ id: b.key ?? 'file', title: b.title, author: b.author, about: 'From your files.' }, b.text);
     } catch (e) {
       ui.home.replaceChildren(h('p', { class: 'r-note', text: `Could not open that book: ${e.message}` }));
     }
