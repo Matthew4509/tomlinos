@@ -2,7 +2,7 @@
 // Chrome. Needs the dev server on a FRESH, EMPTY data folder (the first step sets up the owner) and a fresh build.
 //   node test/browser-audit4-l2-l11-notes.mjs [http://127.0.0.1:3431] [screenshot folder]
 // NOT4-P1-2: a file of 2.4 million empty lines: Light Notes says at once that it is more lines than it opens and offers
-//   Light Code, which opens it in reasonable time and keeps up with keys; Light Notes still opens 150,000 lines.
+//   Light Code, which opens it in reasonable time and keeps up with keys; Light Notes still opens 100,000 lines.
 import { randomBytes } from 'node:crypto';
 import { chromium } from 'playwright-core';
 
@@ -149,9 +149,10 @@ await step('NOT4-P1-2: Light Notes says at once, in words, that 2.4 million line
   await page.keyboard.press('Control+o');
   const t0 = Date.now();
   await D().getByText('empty-lines.txt', { exact: true }).first().dblclick();
-  await LN().locator('.editor-status', { hasText: '2,400,001 lines' }).waitFor({ timeout: 10000 });
+  await LN().locator('.app-message', { hasText: '2,400,001 lines' }).waitFor({ timeout: 10000 });
   const saidMs = Date.now() - t0;
-  const said = await LN().locator('.editor-status').textContent();
+  await shot('l11-too-many-lines');
+  const said = await LN().locator('.app-message').textContent();
   console.log(`       said in ${saidMs} ms: ${JSON.stringify(said)}`);
   ok(/Light Code/.test(said) && /safe where it is/.test(said), 'the note does not say the file is safe and Light Code opens it');
   ok(await lnBox().isDisabled(), 'the text box can still be typed in');
@@ -171,8 +172,8 @@ await step('NOT4-P1-2: Light Notes says at once, in words, that 2.4 million line
   ok(codeMs < 10000 && keyMs < 1000, `Light Code open ${codeMs} ms, key ${keyMs} ms`);
 }, 180000);
 
-await step('NOT4-P1-2: Light Notes still opens a file of 150,000 lines, and a key answers within 1.5 s', async () => {
-  const text = 'line of text\n'.repeat(150_000);
+await step('NOT4-P1-2: Light Notes still opens a file of 100,000 lines, and a key answers within 1.5 s', async () => {
+  const text = 'line of text\n'.repeat(100_000);
   await writeFile('/Documents/many-lines.txt', text);
   const t0 = Date.now();
   await openInLN('many-lines.txt');

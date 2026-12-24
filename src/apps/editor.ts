@@ -231,6 +231,7 @@ export const editorApp: AppDef = {
         on(open, 'click', () => void shell.openApp('notepadpro', there).then(() => app.close()), app.signal);
         area.hidden = true;
         area.after(h('div', { class: 'app-message', role: 'alert' }, h('p', {}, refused), h('p', {}, open)));
+        status.textContent = 'Not opened: more lines than Light Notes opens.';
       }
       // The keys (Ctrl+O, Alt+N) still reach the window: its inside takes the focus the disabled box cannot, also when clicked.
       app.root.tabIndex = -1;

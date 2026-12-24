@@ -490,6 +490,8 @@ body.is-dragging .win-body { pointer-events: none; }
 .viewer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .editor-text { flex: 1; min-height: 60px; width: 100%; resize: none; border: 0; padding: 8px; font: 14px/1.4 ui-monospace, Consolas, "Courier New", monospace; color: var(--ink); background: #fff; outline: none; }
 .editor-status { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+/* A file Light Notes did not open: the note takes the text box's place. */
+.editor > .app-message { flex: 1; }
 .tool-gap { width: 8px; flex: none; }
 .find-bar { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--face); border-bottom: 1px solid var(--line); }
 .find-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
