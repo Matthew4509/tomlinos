@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PHP, extFlags, hasPhp } from './php-bin.ts';
@@ -192,6 +192,30 @@ test('an update with no version file is refused before anything is unpacked', { 
     const r = run(install(zipOf({ 'public_html/index.html': 'x' }, f.base)), f.priv, f.web);
     assert.match(r.out, /^ERR The update is missing its version file/);
     assert.equal(readFileSync(join(f.web, 'index.html'), 'utf8'), 'old page');
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});
+
+// A link to a folder (a symlink; on Windows a junction, which needs no special right) inside a folder the updater
+// deletes (its backup, its unpacked files) is removed itself: followed, it would empty the folder it points at, which
+// may be people's data.
+test('deleting the updater\'s own folders removes a link to a folder, never what it points at', { skip: noPhp }, () => {
+  const f = folders();
+  try {
+    const theirs = join(f.base, 'their-data');
+    mkdirSync(join(theirs, 'photos'), { recursive: true });
+    writeFileSync(join(theirs, 'photos', 'cat.jpg'), 'precious');
+    const backup = join(f.priv, 'update', 'backup');
+    mkdirSync(join(backup, 'lib'), { recursive: true });
+    writeFileSync(join(backup, 'lib', 'a.php'), 'old a');
+    symlinkSync(theirs, join(backup, 'data'), 'junction');
+    symlinkSync(theirs, join(f.priv, 'update', 'stage'), 'junction');
+    const r = run(`update_rmdir($priv . '/update/backup'); update_rmdir($priv . '/update/stage'); echo 'done';`, f.priv, f.web);
+    assert.equal(r.out, 'done');
+    assert.equal(readFileSync(join(theirs, 'photos', 'cat.jpg'), 'utf8'), 'precious', 'the linked folder keeps its files');
+    assert.equal(existsSync(backup), false, 'the backup is deleted, the link inside it too');
+    assert.equal(existsSync(join(f.priv, 'update', 'stage')), false, 'a folder that is itself a link: the link is taken away');
   } finally {
     rmSync(f.base, { recursive: true, force: true });
   }

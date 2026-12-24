@@ -670,8 +670,18 @@ function update_backup_version(?string $priv = null): ?string
     return is_array($m) ? (string) ($m['version'] ?? '') : null;
 }
 
+/**
+ * Deletes a folder of the updater's own (a backup, unpacked files) and everything in it. A link to a folder in it is
+ * removed itself, never followed: is_dir() follows it, and emptying it would empty the folder it points at, which may
+ * be people's data.
+ */
 function update_rmdir(string $dir): void
 {
+    if (update_is_link($dir)) {
+        @unlink($dir) || @rmdir($dir);
+
+        return;
+    }
     if (!is_dir($dir)) {
         return;
     }
@@ -680,7 +690,30 @@ function update_rmdir(string $dir): void
             continue;
         }
         $p = $dir . '/' . $n;
-        is_dir($p) ? update_rmdir($p) : @unlink($p);
+        if (update_is_link($p)) {
+            // A link to a folder is taken away with rmdir on Windows, with unlink elsewhere.
+            @unlink($p) || @rmdir($p);
+        } else {
+            is_dir($p) ? update_rmdir($p) : @unlink($p);
+        }
     }
     @rmdir($dir);
+}
+
+/**
+ * A symlink, or on Windows also a junction, which is_link() does not report there: such a path resolves to somewhere
+ * other than its own place in its folder.
+ */
+function update_is_link(string $path): bool
+{
+    if (is_link($path)) {
+        return true;
+    }
+    if (PHP_OS_FAMILY !== 'Windows') {
+        return false;
+    }
+    $real = realpath($path);
+    $parent = realpath(dirname($path));
+
+    return $real !== false && $parent !== false && strcasecmp($real, rtrim($parent, '\\/') . '\\' . basename($path)) !== 0;
 }
