@@ -93,6 +93,24 @@ const files = {
   'notpdf.pdf': Buffer.from('just some text, not a PDF at all\n'),
 };
 files['cutoff.pdf'] = files['three.pdf'].subarray(0, Math.floor(files['three.pdf'].length * 0.6));
+// A page made to take long to draw: one large grey picture (3000 x 3000, a few kilobytes packed) drawn through 80
+// "form" pieces, each with resources of its own, so it is unpacked again for each one, with no pause between them.
+// Drawn on the page, this held the whole desktop still until the page's 10 second budget ran out.
+files['slow.pdf'] = (() => {
+  const objs = {
+    1: '<< /Type /Catalog /Pages 2 0 R >>',
+    2: '<< /Type /Pages /Kids [4 0 R] /Count 1 /MediaBox [0 0 612 792] >>',
+    9: ['<< /Type /XObject /Subtype /Image /Width 3000 /Height 3000 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length LEN >>', deflateSync(Buffer.alloc(3000 * 3000, 128))],
+  };
+  const names = [];
+  for (let i = 0; i < 80; i++) {
+    objs[100 + i] = ['<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject << /I 9 0 R >> >> /Length LEN >>', Buffer.from('/I Do')];
+    names.push(`/F${i} ${100 + i} 0 R`);
+  }
+  objs[4] = `<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Resources << /XObject << ${names.join(' ')} >> >> >>`;
+  objs[5] = ['<< /Length LEN >>', Buffer.from('q 612 0 0 792 0 0 cm ' + names.map(n => n.split(' ')[0] + ' Do').join(' ') + ' Q')];
+  return pdf(objs);
+})();
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -423,6 +441,33 @@ await step('Ctrl+P prints a turned page on turned paper', async () => {
   eq([p.pages[0].w, p.pages[0].h], ['792pt', '612pt'], 'turned page size');
   ok(/size:\s*792pt 612pt/.test(p.rules), `turned paper: ${p.rules}`);
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+});
+
+await step('FAULT (P2, fixed): a page made to take long to draw does not freeze the desktop (it is drawn in a worker)', async () => {
+  const w = await documents();
+  await w.locator('.item', { hasText: 'slow' }).first().dblclick();
+  // How long the desktop takes to answer, looked at every 50 ms until the viewer has finished with the page.
+  const t0 = Date.now();
+  let worst = 0;
+  for (;;) {
+    const a = Date.now();
+    const done = await page.evaluate(() => {
+      const v = [...document.querySelectorAll('.win')].filter(el => el.querySelector('.pdf')).at(-1);
+      const s = v?.querySelector('.statusbar')?.textContent ?? '';
+      return !!v && (!!v.querySelector('.app-message[role=alert]') || (/^Page|could not|took too long/.test(s) && !/Drawing/.test(s)));
+    });
+    worst = Math.max(worst, Date.now() - a);
+    if (done) break;
+    if (Date.now() - t0 > 60000) throw new Error(`not drawn after 60 s (longest wait for the desktop ${worst} ms)`);
+    await page.waitForTimeout(50);
+  }
+  const v = viewer();
+  console.log(`       (drawn in ${Date.now() - t0} ms; the desktop answered within ${worst} ms throughout; status "${await status(v)}")`);
+  ok(worst < 1500, `the desktop stood still for ${worst} ms while the page was drawn`);
+  // The page is still a working window: the next key is answered.
+  await v.locator('.pdf-stage').click();
+  await page.keyboard.press('Control+f');
+  await v.getByLabel('Find in the PDF').waitFor({ timeout: 5000 });
 });
 
 await browser.close();
