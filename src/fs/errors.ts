@@ -31,3 +31,17 @@ export class FolderDamaged extends FsError {
     this.key = key;
   }
 }
+
+/**
+ * A file's entry is in its folder but the record holding its bytes is gone (a damaged store: store-check calls it
+ * "missing"), or was replaced between the look and the read. Not a read that failed for now: the store answered that
+ * there is nothing at that key. A small file the desktop keeps for itself may then be written again over that entry.
+ */
+export class RecordMissing extends FsError {
+  readonly key: string;
+  constructor(key: string, name: string) {
+    super(`"${name}" is not there any more. It may have been deleted in another window.`);
+    this.name = 'RecordMissing';
+    this.key = key;
+  }
+}

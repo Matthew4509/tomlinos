@@ -14,7 +14,7 @@
 // Saving over a file writes its bytes to a NEW record and deletes the old one in the same commit. That way the
 // folder record changes too, so two devices saving the same file are caught like any other clash.
 import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath, uniqueName } from './names.ts';
-import { FileChanged, FolderDamaged, FsError } from './errors.ts';
+import { FileChanged, FolderDamaged, FsError, RecordMissing } from './errors.ts';
 import { isStoreKey, newKey, ROOT_KEY, StoreConflict, type Store, type StoreOp, type StoreRecord } from '../store/store.ts';
 
 export interface Entry {
@@ -36,7 +36,7 @@ interface FolderRecord {
 }
 
 
-export { FileChanged, FolderDamaged, FsError };
+export { FileChanged, FolderDamaged, FsError, RecordMissing };
 
 /**
  * A save meant to replace the copy the person opened found nothing at that path: the file was deleted, or moved
@@ -532,7 +532,7 @@ export class FileSystem {
 
   async readRecord(key: string, name: string): Promise<Uint8Array> {
     const record = await this.store.get(key);
-    if (!record) throw new FsError(`"${name}" is not there any more. It may have been deleted in another window.`);
+    if (!record) throw new RecordMissing(key, name);
     return record.data;
   }
 

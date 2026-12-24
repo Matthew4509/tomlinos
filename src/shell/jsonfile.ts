@@ -3,7 +3,7 @@
 // is read again and the change redone, so neither undoes the other. A file that is there but cannot be read just now is
 // never taken as empty, and a damaged one is kept beside it under another name before anything is written over it.
 import type { FileSystem } from '../fs/fs.ts';
-import { FileChanged, FsError } from '../fs/fs.ts';
+import { FileChanged, FsError, RecordMissing } from '../fs/fs.ts';
 import { baseName, parentPath } from '../fs/names.ts';
 
 const TRIES = 5;
@@ -44,6 +44,19 @@ export async function changeFile<R>(
     } catch (error) {
       if (attempt >= TRIES || !(await lostRace(fs, path, id, error))) throw error;
     }
+  }
+}
+
+/**
+ * The file's text, or null when its entry (`id`, as just looked at) is there but the record holding its bytes is gone.
+ * A read that failed for now, or an entry changed since the look, throws as before.
+ */
+export async function readOrMissing(fs: FileSystem, path: string, id: string): Promise<string | null> {
+  try {
+    return await fs.readText(path);
+  } catch (error) {
+    if (error instanceof RecordMissing && error.key === id) return null;
+    throw error;
   }
 }
 
@@ -93,14 +106,17 @@ export function jsonFile<T>(fs: FileSystem, path: string, clean: (raw: unknown) 
     const entry = await fs.stat(path);
     if (!entry) return { value: empty(), id: '' };
     if (entry.kind !== 'file') throw new FsError(`“${entry.name}” is a folder, not a file.`);
-    let text: string;
+    let text: string | null;
     try {
-      text = await fs.readText(path);
+      text = await readOrMissing(fs, path, entry.id);
     } catch (error) {
       // Gone between the look and the read: there is no file. Anything else is "cannot read now", never empty.
       if (error instanceof FsError && (await fs.stat(path)) === null) return { value: empty(), id: '' };
       throw error;
     }
+    // Its entry there but its record gone (store-check "missing"): nothing is left to keep or mend, so the file starts
+    // again from the empty value, written over that entry, instead of every change failing until a repair.
+    if (text === null) return { value: empty(), id: entry.id };
     const value = cleanOrNull(text);
     if (value !== null) return { value, id: entry.id };
     if (setAside && options.setAside !== false) {

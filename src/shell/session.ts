@@ -3,7 +3,7 @@
 // way in, so a damaged or hand-edited file falls back to defaults field by field instead of breaking the desktop.
 // Nothing here lists files the person has opened: window prefs are per app, and a folder's view prefs are capped.
 import { FsError, type FileSystem } from '../fs/fs.ts';
-import { changeFile } from './jsonfile.ts';
+import { changeFile, readOrMissing } from './jsonfile.ts';
 
 export type Wallpaper = { kind: 'colour'; value: string } | { kind: 'picture'; path: string };
 /** The colour scheme: Xfce (Greybird, as Debian's Xfce ships it; the default), the blue original, olive green, silver or dark. */
@@ -392,8 +392,10 @@ export class Session {
       const entry = await this.fs.stat(SESSION_PATH);
       let theirs: SessionData = defaultSession();
       const unknown: Record<string, unknown> = {};
-      if (entry) {
-        const text = await this.fs.readText(SESSION_PATH);
+      // Its entry there but its record gone (store-check "missing"): nothing is left to keep, so the settings are
+      // written again over that entry, from the defaults, instead of every save failing until a repair.
+      const text = entry ? await readOrMissing(this.fs, SESSION_PATH, entry.id) : null;
+      if (text !== null) {
         let raw: unknown;
         try {
           raw = JSON.parse(text);
