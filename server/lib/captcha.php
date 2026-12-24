@@ -42,8 +42,6 @@ function captcha_svg(string $answer): string
         $scale = random_int(170, 215) / 100;
         $y = random_int(12, 22);
         $skew = tan(deg2rad(random_int(-12, 12)));
-        $colour = sprintf('#%02x%02x%02x', random_int(20, 90), random_int(20, 90), random_int(40, 110));
-        $width = random_int(10, 14) / 10;
         // As the transform translate(x y) rotate(angle 5 8) skewX(skew) scale(scale) would draw it.
         $place = static function (array $p) use ($x, $y, $angle, $scale, $skew): array {
             $px = $p[0] * $scale;
@@ -56,7 +54,7 @@ function captcha_svg(string $answer): string
         };
         foreach (captcha_strokes(CAPTCHA_GLYPHS[$digit]) as $stroke) {
             foreach (captcha_cut(array_map($place, $stroke)) as $piece) {
-                $parts[] = captcha_line($piece, $colour, $width);
+                $parts[] = captcha_line($piece, captcha_ink(), random_int(8, 14) / 10);
             }
         }
         $x += random_int(30, 36);
@@ -64,11 +62,20 @@ function captcha_svg(string $answer): string
     // Stray lines across the digits, so the strokes cannot simply be read off one by one.
     for ($i = 0; $i < 6; $i++) {
         $stray = captcha_points([random_int(0, 40), random_int(5, 65)], [random_int(40, 90), random_int(0, 70)], [random_int(100, 160), random_int(0, 70)], [random_int(160, 200), random_int(5, 65)], 12);
-        $parts[] = captcha_line($stray, '#8a93a6', random_int(8, 14) / 10);
+        $parts[] = captcha_line($stray, captcha_ink(), random_int(8, 14) / 10);
     }
     shuffle($parts);
 
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 70" width="200" height="70"><rect width="200" height="70" fill="#f4f1e8"/>' . implode('', $parts) . '</svg>';
+}
+
+/**
+ * One piece's colour: every piece, of a digit or a stray line, gets its own from the same range of dark inks, so the
+ * pieces cannot be sorted into digits (or told from the stray lines) by colour or width without looking at the picture.
+ */
+function captcha_ink(): string
+{
+    return sprintf('#%02x%02x%02x', random_int(20, 110), random_int(20, 110), random_int(40, 130));
 }
 
 /**
