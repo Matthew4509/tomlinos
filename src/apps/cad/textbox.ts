@@ -409,7 +409,7 @@ export function readBox(v: unknown): TextBox | null | string {
     const top = four(w.top);
     const bottom = four(w.bottom);
     if (!top || !bottom) return 'a bent text box in it has damaged curves';
-    const preset = typeof w.preset === 'string' && w.preset in WARP_NAMES ? (w.preset as WarpPreset) : 'custom';
+    const preset = typeof w.preset === 'string' && Object.hasOwn(WARP_NAMES, w.preset) ? (w.preset as WarpPreset) : 'custom';
     box.warp = { preset, strength: clampStrength(typeof w.strength === 'number' ? w.strength : 0), top, bottom };
   }
   return box;

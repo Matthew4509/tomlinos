@@ -680,7 +680,7 @@ export function readTcad(text: string): { drawing: Drawing; skipped: number; dam
             break;
           }
           case 'dim': {
-            const kind = typeof r.kind === 'string' && r.kind in DIM_NAMES ? (r.kind as DimShape['kind']) : null;
+            const kind = typeof r.kind === 'string' && Object.hasOwn(DIM_NAMES, r.kind) ? (r.kind as DimShape['kind']) : null;
             if (!kind) {
               skipped++;
               break;

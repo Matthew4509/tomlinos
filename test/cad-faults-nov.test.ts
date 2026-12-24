@@ -9,6 +9,7 @@ import { areaOf } from '../src/apps/cad/modify.ts';
 import { readDxf, writeDxf } from '../src/apps/cad/dxf.ts';
 import { TOOLS, type ToolCtx } from '../src/apps/cad/tools.ts';
 import { defaultStyle, type DimShape } from '../src/apps/cad/notes.ts';
+import { readBox } from '../src/apps/cad/textbox.ts';
 
 const enc = (lines: string[]) => new TextEncoder().encode(lines.join('\r\n') + '\r\n');
 
@@ -86,4 +87,25 @@ test('R3-S2: a circle through three points far from the origin is still the circ
   const pts = [P(1e9, 1e9), P(1e9 + 10, 1e9), P(1e9, 1e9 + 10)];
   const cc = circumcircle(pts[0], pts[1], pts[2])!;
   assert.ok(pts.every(p => Math.abs(dist(p, cc.c) - cc.r) < 1e-5));
+});
+
+test('a dimension kind that is only an inherited word (constructor, toString) is left out, not opened to crash the paint', () => {
+  for (const word of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+    const d = newDrawing('mm');
+    d.ents.push({ id: 1, layer: 'Dimensions', type: 'dim', kind: 'linear', pts: [P(0, 0), P(60, 0), P(30, 20)], dir: 0, h: 3.5, arrow: 2.5, dp: 2, text: '' } as never);
+    const file = JSON.parse(writeTcad(d)) as { items: Array<Record<string, unknown>> };
+    file.items[0].kind = word;
+    const back = readTcad(JSON.stringify(file));
+    assert.equal(back.drawing.ents.length, 0, word);
+    assert.equal(back.skipped, 1, word);
+  }
+});
+
+test('a bent text box whose preset is only an inherited word opens as a custom bend', () => {
+  const curve = [P(0, 0), P(1, 0), P(2, 0), P(3, 0)];
+  for (const word of ['constructor', 'toString', 'hasOwnProperty']) {
+    const box = readBox({ w: 10, h: 5, warp: { preset: word, strength: 0, top: curve, bottom: curve } });
+    assert.ok(box && typeof box === 'object', word);
+    assert.equal(box.warp!.preset, 'custom', word);
+  }
 });
