@@ -2,7 +2,8 @@
 // Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { detectEol, fileBytes, fileSize, findNext, hasBom, lineCol, lineStart, replaceAll, toBox, toFile } from '../src/apps/notepad/text.ts';
+import { readFileSync } from 'node:fs';
+import { MAX_TEXT_BYTES, detectEol, fileBytes, fileSize, findNext, hasBom, lineCol, lineStart, replaceAll, toBox, toFile } from '../src/apps/notepad/text.ts';
 
 test('a Windows file keeps its CRLF endings through the text box', () => {
   const file = 'one\r\ntwo\r\nthree';
@@ -51,5 +52,14 @@ test('N-P1-2: the quick size count agrees with the saved bytes (no full encode a
   const samples = ['', 'plain', 'a\nb\nc', 'café', '€ and 😀 and 中文', 'lone \ud800 half', 'end half \udc00', '😀'.repeat(3) + '\n'];
   for (const text of samples) for (const eol of ['\n', '\r\n', '\r'] as const) for (const bom of [false, true]) {
     assert.equal(fileSize(text, eol, bom), fileBytes(text, eol, bom).length, JSON.stringify({ text, eol, bom }));
+  }
+});
+
+test('Light Notes and Light Code share one size limit, kept here, so neither saves a file the other refuses to open', () => {
+  assert.equal(MAX_TEXT_BYTES, 5 * 1024 * 1024);
+  for (const app of ['editor.ts', 'notepadpro.ts']) {
+    const source = readFileSync(new URL(`../src/apps/${app}`, import.meta.url), 'utf8');
+    assert.ok(!/1024 \* 1024/.test(source), `${app} has no size limit of its own`);
+    assert.ok(!/class GoneError|const EOL_SHORT/.test(source), `${app} has no copy of GoneError or EOL_SHORT`);
   }
 });

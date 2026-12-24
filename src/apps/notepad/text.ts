@@ -5,6 +5,14 @@
 export type Eol = '\r\n' | '\n' | '\r';
 
 export const EOL_NAMES: Record<Eol, string> = { '\r\n': 'Windows (CRLF)', '\n': 'Unix (LF)', '\r': 'Old Mac (CR)' };
+/** The short names, as the status bar and the Line endings menu show them. */
+export const EOL_SHORT: Record<Eol, string> = { '\r\n': 'CRLF', '\n': 'LF', '\r': 'CR' };
+
+/** The largest file Light Notes and Light Code open and save: one limit, so neither saves a file it then refuses to open. */
+export const MAX_TEXT_BYTES = 5 * 1024 * 1024;
+
+/** The file was not there (as against a read that failed). */
+export class GoneError extends Error {}
 
 /** The ending most of the file's lines use; a file with none gets `fallback`. */
 export function detectEol(text: string, fallback: Eol = '\r\n'): Eol {

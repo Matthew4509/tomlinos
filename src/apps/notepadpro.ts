@@ -9,7 +9,7 @@ import { formatSize, plural } from '../core/format.ts';
 import { baseName, parentPath } from '../fs/names.ts';
 import { pickFile, pickFolder, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
-import { cannotHold, ENCODING_NAMES, EOL_NAMES, type Encoding, type Eol } from './notepad/text.ts';
+import { cannotHold, ENCODING_NAMES, EOL_NAMES, EOL_SHORT, GoneError, MAX_TEXT_BYTES, type Encoding, type Eol } from './notepad/text.ts';
 import { findInFolder, makePattern, type FileHits, type FindOptions, type Hit } from './notepadpro/findfiles.ts';
 import { codeFileBytes, codeFileSize, encodingLabel, readCodeFile, savedEndings, writtenEncoding, type CodeFile, type Mixed } from './notepadpro/filetext.ts';
 import type { FoundMatch } from './notepadpro/regexjob.ts';
@@ -26,12 +26,9 @@ import { classicBar } from '../shell/menubar.ts';
 import { helpMenu } from './classic-menus.ts';
 import { describeError } from '../shell/dialogs.ts';
 
-/** The file was not there (as against a read that failed). */
-class GoneError extends Error {}
 /** The bytes do not read as text. */
 class NotText extends Error {}
 
-const MAX_BYTES = 5 * 1024 * 1024;
 /** The kinds the Open and Save as windows offer. All files comes first: it edits code of every kind. */
 const CODE_TYPES: FileTypeChoice[] = [
   { label: 'All files', ext: [] },
@@ -58,7 +55,6 @@ export function loadCodeMirror(): Promise<Bundle> {
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const EOL_SHORT: Record<Eol, string> = { '\r\n': 'CRLF', '\n': 'LF', '\r': 'CR' };
 
 /** The size last worked out for a text (texts never change: a change makes a new one), and how it was to be saved. */
 const sizes = new WeakMap<object, { how: string; size: number }>();
@@ -633,7 +629,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       token: () => (d === active ? view.state.doc : d.state.doc),
       snapshot: () => snapshot(d).bytes,
       note: () => ({ label: d.name, path: d.path }),
-      canKeep: () => savedSize(d === active ? view.state.doc : d.state.doc, d) <= MAX_BYTES,
+      canKeep: () => savedSize(d === active ? view.state.doc : d.state.doc, d) <= MAX_TEXT_BYTES,
     });
     d.file = createDocWindow(shell, {
       // Taken when a save starts, from this tab: typing (or switching tabs) while it is on its way does not count as saved.
@@ -673,8 +669,8 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     try {
       const entry = await shell.fs.stat(path);
       if (!entry || entry.kind !== 'file') throw new GoneError();
-      if (entry.size > MAX_BYTES) {
-        await shell.dialogs.alert('Too big to open', `“${entry.name}” is ${formatSize(entry.size)}. Light Code opens files up to ${formatSize(MAX_BYTES)}. It is safe where it is.`);
+      if (entry.size > MAX_TEXT_BYTES) {
+        await shell.dialogs.alert('Too big to open', `“${entry.name}” is ${formatSize(entry.size)}. Light Code opens files up to ${formatSize(MAX_TEXT_BYTES)}. It is safe where it is.`);
         return;
       }
       const bytes = await shell.fs.readFile(path);
@@ -800,8 +796,8 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   };
   /** Says so, before anything is written, when the file would be more than Light Code opens. */
   const tooBig = async (bytes: number) => {
-    if (bytes <= MAX_BYTES) return false;
-    await shell.dialogs.alert('Too big to save', `This text would make a file of ${formatSize(bytes)}. Light Code saves and opens files up to ${formatSize(MAX_BYTES)}, so it was not saved. The text is still here: make it shorter, or split it into more than one file.`);
+    if (bytes <= MAX_TEXT_BYTES) return false;
+    await shell.dialogs.alert('Too big to save', `This text would make a file of ${formatSize(bytes)}. Light Code saves and opens files up to ${formatSize(MAX_TEXT_BYTES)}, so it was not saved. The text is still here: make it shorter, or split it into more than one file.`);
     return true;
   };
   /** A file opened after "may not be text": its first save asks before writing it back. */

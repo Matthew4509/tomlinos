@@ -11,7 +11,7 @@ import { baseName, parentPath } from '../fs/names.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef } from '../shell/types.ts';
 import {
-  cannotHold, decodeFile, detectEol, encodedSize, encodeFile, ENCODING_NAMES, EOL_NAMES, fileSize, findNext, keptEndings, lineCol, lineEndings, lineStart,
+  cannotHold, decodeFile, detectEol, encodedSize, encodeFile, ENCODING_NAMES, EOL_NAMES, EOL_SHORT, fileSize, GoneError, MAX_TEXT_BYTES, findNext, keptEndings, lineCol, lineEndings, lineStart,
   MAX_BOX_LINES, boxLines, replaceAll, sameMatch, toBox, toFile, tooManyLines, withEndings, type Encoding, type Eol,
 } from './notepad/text.ts';
 import { APPS } from './catalog.ts';
@@ -23,11 +23,6 @@ import { lineBreaks, spanOf, TextHistory } from './notepad/history.ts';
 import { NOTES_COPIES } from './notepad/recovery.ts';
 import { createRecovery } from '../shell/recovery.ts';
 
-// One limit for opening and saving (the same as Light Code's), so Light Notes never saves a file it then refuses to open.
-/** The file was not there (as against a read that failed). */
-class GoneError extends Error {}
-
-const MAX_TEXT_BYTES = 5 * 1024 * 1024;
 /** Up to this many lines, a Replace all goes through the browser's own undo (fast enough, and it keeps the typing undone before it). */
 const NATIVE_UNDO_LINES = 200;
 /** What the Save as window offers; the path it gives back already ends in the chosen kind's extension. */
@@ -41,7 +36,6 @@ const SAVE_TYPES: FileTypeChoice[] = [
 // Open starts on All files: Light Notes opens any text, .json, .ini, .ics and files with no ending among them.
 const OPEN_TYPES: FileTypeChoice[] = [{ label: 'All files', ext: [] }, { label: 'Text files', ext: ['txt', 'md', 'log', 'csv'] }, ...SAVE_TYPES.slice(0, -1)];
 const ZOOMS = [50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
-const EOL_SHORT: Record<Eol, string> = { '\r\n': 'CRLF', '\n': 'LF', '\r': 'CR' };
 
 export const editorApp: AppDef = {
   ...APPS.editor,
