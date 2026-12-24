@@ -1442,6 +1442,16 @@ export function readDxf(bytes: Uint8Array): DxfRead {
         out.push({ shape, layer });
         total++;
       };
+      // Made invisible in the program that made the file (group 60): left out and counted, never drawn or sent to a
+      // cutter, where a hidden line drawn would be a real cut.
+      if (num(r, 60, 0) === 1 && r.type !== 'SEQEND' && r.type !== 'VERTEX') {
+        counted(leftOut, 'hidden item (made invisible in the program that made the file)');
+        if (r.type === 'POLYLINE') {
+          while (n < recs.length && recs[n].type === 'VERTEX') n++;
+          if (recs[n]?.type === 'SEQEND') n++;
+        }
+        continue;
+      }
       const f = facing(r);
       if (!f && ['ARC', 'CIRCLE', 'LWPOLYLINE', 'POLYLINE', 'TEXT', 'MTEXT', 'INSERT', 'ELLIPSE'].includes(r.type)) {
         counted(leftOut, 'item tilted out of the flat drawing plane');

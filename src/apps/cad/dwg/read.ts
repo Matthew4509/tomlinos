@@ -191,6 +191,8 @@ function readFrom(parts: DwgParts, label: string): DwgRead {
       if (o.colour === -1) tag(420, '0');
       const lt = o.ltypeFlags === 3 ? ltypes.get(o.ltype) : o.ltypeFlags === 2 ? 'Continuous' : undefined;
       if (lt && !/^(BYLAYER|BYBLOCK)$/i.test(lt)) tag(6, clean(lt));
+      // Made invisible in the program that made it: the DXF reader leaves it out and counts it.
+      if (o.invisible) tag(60, 1);
     };
     const ext = (e: P3) => {
       if (e[0] !== 0 || e[1] !== 0 || e[2] !== 1) {
