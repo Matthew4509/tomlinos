@@ -71,6 +71,8 @@ fake.boxes.Drafts = { validity: 9, next: 1, msgs: [] };
 add('Drafts', msg(['From: ' + MAIL_USER, 'To: zed@example.org', 'Subject: Draft with a picture', 'MIME-Version: 1.0', 'Content-Type: multipart/related; boundary="R1"'],
   ['--R1', 'Content-Type: text/html; charset=utf-8', '', '<p>Here is the <b>plan</b>:</p><img src="cid:plan1@x" alt="plan"><p>More words.</p>', '--R1', 'Content-Type: image/png', 'Content-ID: <plan1@x>', 'Content-Disposition: inline', 'Content-Transfer-Encoding: base64', '',
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', '--R1--'].join('\r\n')), true, ['\\Draft']);
+// A plain draft, for opening by a double-click (MAIL-NEW-1).
+add('Drafts', msg(['From: ' + MAIL_USER, 'To: kit@example.org', 'Subject: Double-click draft', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8'], 'Words of the draft.'), true, ['\\Draft']);
 // HTML that tries every way to run, load from the web, or reach the desktop page.
 add('INBOX', msg(['From: Promo <promo@shop.example>', 'To: ' + MAIL_USER, 'Subject: Hostile layout', 'MIME-Version: 1.0', 'Content-Type: text/html; charset=utf-8'], [
   '<html><head><base href="https://base.tracker.invalid/"><meta http-equiv="refresh" content="0;url=https://refresh.tracker.invalid/">',
@@ -306,6 +308,25 @@ await lesser('MAI3-P1-5: carrying on with an HTML draft that holds a picture kee
   ok(copies.length >= 1, 'a copy is in Drafts');
   const last = copies[copies.length - 1].raw;
   ok(/image\/png/i.test(last), `the saved draft has no picture any more (${copies.length} cop${copies.length === 1 ? 'y' : 'ies'} left in Drafts; the formatting is gone too)`);
+});
+
+await step('MAIL-NEW-1: double-clicking a draft in Drafts opens it in a compose window to carry on writing it', async () => {
+  const w = mailWin();
+  await w.locator('.mail-folder', { hasText: 'Drafts' }).click();
+  const row = w.locator('.mail-row', { hasText: 'Double-click draft' }).first();
+  await row.waitFor({ timeout: 20000 });
+  const before = await composeWin().count();
+  await row.dblclick();
+  try {
+    await waitFor(async () => (await composeWin().count()) > before, 15000);
+    const c = composeWin().last();
+    await c.locator('.compose-text').waitFor({ timeout: 10000 });
+    eq(await c.getByLabel('Subject').inputValue(), 'Double-click draft', 'the subject');
+    ok((await c.locator('.compose-text').inputValue()).includes('Words of the draft.'), 'the draft\'s words');
+    ok((await c.getByLabel('To').inputValue()).includes('kit@example.org'), 'the draft\'s address');
+  } finally {
+    await closeCompose();
+  }
 });
 
 // ---- Rule 2: sent once ----

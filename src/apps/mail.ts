@@ -478,7 +478,25 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     }
   }
 
-  async function openMessage(uid: number) {
+  /** The message being opened just now (a click on a row), so a double-click can wait for it rather than ask again. */
+  let opening: { uid: number; done: Promise<void> } | null = null;
+  function openMessage(uid: number): Promise<void> {
+    const done = readMessage(uid);
+    opening = { uid, done };
+    return done;
+  }
+
+  /**
+   * A draft double-clicked in Drafts opens in a compose window to carry on writing it, as other mail programs do (the
+   * same as Continue writing). The first click has already started opening it: that is waited for.
+   */
+  async function carryOnWithDraft(uid: number) {
+    if (folder?.use !== 'drafts') return;
+    await (opening?.uid === uid ? opening.done : openMessage(uid));
+    if (open?.uid === uid && selected === uid && open.folder === folders.find(f => f.use === 'drafts')?.raw) compose('draft');
+  }
+
+  async function readMessage(uid: number) {
     if (!folder || !(await leaveCompose())) return;
     selected = uid;
     paintList();
@@ -779,6 +797,13 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     if (folder?.use === 'inbox' && now > before) shell.notify('New mail', `${plural(now - before, 'new message')} in ${acct.email}.`, { label: 'Open Mail', run: () => void shell.openApp('mail') });
   }
 
+  // The second click of a double-click, watched on the list itself: the first click paints the rows again, so the
+  // second lands on a new element, and the browser sends no "dblclick" for two clicks on two elements.
+  on(list, 'click', (e: MouseEvent) => {
+    const row = e.detail === 2 && e.target instanceof Element ? e.target.closest<HTMLElement>('.mail-row') : null;
+    const uid = Number(row?.dataset.uid);
+    if (uid > 0) void carryOnWithDraft(uid);
+  }, app.signal);
   on(newBtn, 'click', () => compose('new'), app.signal);
   on(replyBtn, 'click', () => compose('reply'), app.signal);
   on(replyAllBtn, 'click', () => compose('all'), app.signal);
@@ -826,6 +851,11 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     if (ctrl && k === 'f' && !fwdBtn.disabled) return act(() => compose('forward'));
     if (ctrl && k === 'u') return act(() => void toggleRead());
     if (e.key === 'Delete' && selected !== null) return act(() => void del());
+    // Enter on a draft in the list carries on writing it, as a double-click does.
+    if (e.key === 'Enter' && e.target instanceof HTMLElement && !(e.target instanceof HTMLButtonElement) && list.contains(e.target) && selected !== null && folder?.use === 'drafts') {
+      const uid = selected;
+      return act(() => void carryOnWithDraft(uid));
+    }
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length) {
       const i = rows.findIndex(r => r.uid === selected);
       const next = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
