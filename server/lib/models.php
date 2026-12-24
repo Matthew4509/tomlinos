@@ -306,9 +306,7 @@ function models_fetch_piece(string $modelsDir, string $id, array $file): array
     if (is_file($target)) {
         // Already there (from an earlier save, a copy, a hand edit): kept only if it is the pinned bytes.
         if ((int) filesize($target) === (int) $file['size'] && hash_equals((string) $file['sha256'], (string) hash_file('sha256', $target))) {
-            // Checked once: its time now says so, so later requests of this save do not hash it again.
-            @touch($target);
-
+            // Checked once: the plan notes it (models_save_step), so later requests of this save do not hash it again.
             return ['have' => (int) filesize($target), 'done' => true];
         }
         if (!@unlink($target)) {
@@ -350,19 +348,29 @@ function models_fetch_piece(string $modelsDir, string $id, array $file): array
  * caller must keep it.
  */
 /**
- * A planned file finished during this save: there, and written (or checked against its pin) since the plan was made.
- * One older than the plan (left from before, copied in, edited by hand) is checked by models_fetch_piece first.
+ * A planned file finished during this save: checked against its pin by this save (the plan notes its size and time
+ * then), and not changed since. Any other file there (left from before, copied in during the save, edited by hand) is
+ * checked by models_fetch_piece first: a newer time alone proves nothing.
  */
 function models_finished(string $modelsDir, string $id, array $file, array $plan): bool
 {
     $target = models_target($modelsDir, $id, $file);
     clearstatcache(true, $target);
 
-    return is_file($target) && (int) filemtime($target) > (int) ($plan['made'] ?? 0);
+    return is_array($file['checked'] ?? null) && is_file($target) && $file['checked'] === models_file_stamp($target);
+}
+
+/** A file's size and time, as models_finished compares them. */
+function models_file_stamp(string $target): array
+{
+    clearstatcache(true, $target);
+
+    return [(int) @filesize($target), (int) @filemtime($target)];
 }
 
 function models_save_step(string $modelsDir, string $id, array &$plan): array
 {
+    $changed = false;
     foreach ($plan['files'] as $i => $f) {
         if (models_finished($modelsDir, $id, $f, $plan)) {
             continue; // finished (and checked against its pin) during this save
@@ -379,16 +387,19 @@ function models_save_step(string $modelsDir, string $id, array &$plan): array
             return ['done' => false, 'changed' => true];
         }
         if (!$r['done']) {
-            return ['done' => false, 'changed' => false];
+            return ['done' => false, 'changed' => $changed];
         }
+        // Checked against its pin just now: the plan notes it, so later requests of this save pass it by.
+        $plan['files'][$i]['checked'] = models_file_stamp(models_target($modelsDir, $id, $f));
+        $changed = true;
         // A finished file: carry on with the next in the same request only when it is small, else answer so the page
         // can show progress and no request runs long.
         if ((int) $f['size'] > 4 * 1024 * 1024 && array_filter($plan['files'], static fn ($g) => !models_finished($modelsDir, $id, $g, $plan))) {
-            return ['done' => false, 'changed' => false];
+            return ['done' => false, 'changed' => true];
         }
     }
 
-    return ['done' => true, 'changed' => false];
+    return ['done' => true, 'changed' => $changed];
 }
 
 /**
