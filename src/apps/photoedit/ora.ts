@@ -70,6 +70,8 @@ export interface OraLayer {
   text?: TextSpec;
   /** Paths of this editor's mask parts: the mask itself (grey), and the layer before masking. */
   mask?: { mask: string; unmasked: string };
+  /** This layer is a meme's bars: how they were made, as saved (checked on reading by meme.ts readSavedBars). */
+  bars?: unknown;
 }
 
 export interface OraStack {
@@ -91,6 +93,7 @@ export function writeStack(s: OraStack): string {
     if (l.locked) attrs.push(['edit-locked', 'true']);
     if (l.text) attrs.push(['tomlinos:text', JSON.stringify(l.text)]);
     if (l.mask) attrs.push(['tomlinos:mask', l.mask.mask], ['tomlinos:unmasked', l.mask.unmasked]);
+    if (l.bars) attrs.push(['tomlinos:bars', JSON.stringify(l.bars)]);
     return `  <layer ${attrs.map(([k, v]) => `${k}="${escapeAttr(v)}"`).join(' ')}/>`;
   });
   return `<?xml version="1.0" encoding="UTF-8"?>\n<image version="0.0.5" w="${s.width}" h="${s.height}" xmlns:tomlinos="${NS}">\n <stack>\n${layers.join('\n')}\n </stack>\n</image>\n`;
@@ -187,6 +190,14 @@ export function readStack(xml: string): StackRead {
         if (text) layer.text = text;
         const mask = el.attrs['tomlinos:mask'], unmasked = el.attrs['tomlinos:unmasked'];
         if (mask && unmasked) layer.mask = { mask: mask.slice(0, 500), unmasked: unmasked.slice(0, 500) };
+        const bars = el.attrs['tomlinos:bars'];
+        if (bars && bars.length <= 1000) {
+          try {
+            layer.bars = JSON.parse(bars);
+          } catch {
+            // Not bars this editor wrote: the layer is plain pixels.
+          }
+        }
         layers.push(layer);
       } else if (el.name === 'text' || el.name === 'filter') {
         notes.add('A text or filter element in the stack was left out (only picture layers are read).');

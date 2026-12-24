@@ -36,7 +36,7 @@ import { autoOutline, FONT_FAMILIES } from './photoedit/text.ts';
 import { adjust, ADJUST_TITLES, type AdjustKind } from './photoedit/adjust-ui.ts';
 import { FILTER_TITLES, runFilterWindow, type FilterKind } from './photoedit/filter-ui.ts';
 import { layersPanel } from './photoedit/layers-ui.ts';
-import { carryBars, memePanel, readBars, type BarsSettings } from './photoedit/meme.ts';
+import { barsOn, carryBars, keepBarsOn, memePanel, readBars, readSavedBars, savedBars, type BarsSettings } from './photoedit/meme.ts';
 
 const MAX_FILE = 60 * 1024 * 1024;
 /** Beyond this many pixels a picture is refused (about 200 MB once decoded, for one layer). */
@@ -550,6 +550,9 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
         if (l.x < 0 || l.y < 0 || l.x + img.width > w || l.y + img.height > hgt) notes.push(`Part of “${l.name}” reaches past the edge of the picture: that part was cut off.`);
         closeImage(img);
       }
+      // A meme's bars saved for this size are bars again, so choosing bars once more changes them, not adds a pair.
+      const bars = readSavedBars(l.bars, w, hgt);
+      if (bars) keepBarsOn(layer.canvas, bars);
       layers.push(layer);
     }
     if (!(await still())) return null;
@@ -674,6 +677,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
         name: l.name, src: `data/layer${top.length - 1 - i}.png`, x: 0, y: 0, opacity: l.opacity, visible: l.visible, locked: l.locked, mode: l.mode,
         ...(l.text ? { text: l.text } : {}),
         ...(l.mask ? { mask: { mask: `data/layer${top.length - 1 - i}-mask.png`, unmasked: `data/layer${top.length - 1 - i}-unmasked.png` } } : {}),
+        ...(barsOn(l.canvas) ? { bars: savedBars(barsOn(l.canvas)!, doc.width, doc.height) } : {}),
       }));
       // Every picture is started before the first wait: a canvas is copied when its file is asked for, so an edit, New
       // or Open while the files are being made cannot put two different pictures into one save.

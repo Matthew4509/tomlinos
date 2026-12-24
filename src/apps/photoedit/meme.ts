@@ -152,7 +152,7 @@ export interface MemeContext {
   onClose(): void;
 }
 
-interface BarsInfo {
+export interface BarsInfo {
   settings: BarsSettings;
   top: number;
   bottom: number;
@@ -164,6 +164,33 @@ interface BarsInfo {
  * canvas back, and the bars with it.
  */
 const barsInfo = new WeakMap<HTMLCanvasElement, BarsInfo>();
+
+/** The bars drawn on this canvas, with how, if it holds them. */
+export const barsOn = (canvas: HTMLCanvasElement): BarsInfo | undefined => barsInfo.get(canvas);
+
+/** The bars as an .ora keeps them: with the picture's size then, as their heights hold only for that size. */
+export const savedBars = (b: BarsInfo, width: number, height: number) => ({ ...b.settings, top: b.top, bottom: b.bottom, w: width, h: height });
+
+/**
+ * Bars read back from an .ora (`savedBars`), when they still hold: saved for a picture of this very size, with heights
+ * that fit it and match where they were said to be. Otherwise null, and the layer is plain pixels, as after a resize.
+ */
+export function readSavedBars(raw: unknown, width: number, height: number): BarsInfo | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (r.w !== width || r.h !== height) return null;
+  const top = r.top, bottom = r.bottom;
+  if (!Number.isInteger(top) || !Number.isInteger(bottom) || (top as number) < 0 || (bottom as number) < 0 || (top as number) + (bottom as number) > height) return null;
+  const settings = readBars(raw);
+  if (settings.where === 'none' || r.where !== settings.where) return null;
+  if (((settings.where === 'top' || settings.where === 'both') !== (top as number) > 0) || ((settings.where === 'bottom' || settings.where === 'both') !== (bottom as number) > 0)) return null;
+  return { settings, top: top as number, bottom: bottom as number };
+}
+
+/** Bars read back from an .ora (readSavedBars) are bars again on the layer's canvas. */
+export function keepBarsOn(canvas: HTMLCanvasElement, b: BarsInfo): void {
+  barsInfo.set(canvas, { settings: { ...b.settings }, top: b.top, bottom: b.bottom });
+}
 
 /** A resize (or a left-to-right flip, `sy` 1) of the canvas `from` into `to`: bars on it stay bars, their heights
  *  scaled by `sy`. */

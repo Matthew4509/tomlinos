@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { autoOutline, fitSize, layoutText, outlineWidth, sizedText, wrapWords } from '../src/apps/photoedit/text.ts';
 import { readStack, writeStack, type OraStack, type TextSpec } from '../src/apps/photoedit/ora.ts';
-import { barHeights, barRects, boxHandleAt, dockRect, dragBoxRect, newBox, placeBox, readBars } from '../src/apps/photoedit/meme.ts';
+import { barHeights, barRects, boxHandleAt, dockRect, dragBoxRect, newBox, placeBox, readBars, readSavedBars, savedBars } from '../src/apps/photoedit/meme.ts';
 
 /** Every letter 10 px wide at size 100 (so 1 px each at size 10). */
 const m100 = (s: string) => s.length * 10;
@@ -109,4 +109,25 @@ test('a box\'s squares: corners and edges stretch it, inside moves it, never sma
   assert.deepEqual(dragBoxRect(r, 'se', 30, 20), { x: 100, y: 100, w: 230, h: 100 });
   assert.deepEqual(dragBoxRect(r, 'nw', 30, 20), { x: 130, y: 120, w: 170, h: 60 });
   assert.deepEqual(dragBoxRect(r, 'w', 500, 0), { x: 284, y: 100, w: 16, h: 80 });
+});
+
+test('meme bars are saved in the .ora with the picture size, and read back as bars only while that size holds', () => {
+  const bars = { settings: { where: 'both' as const, colour: '#ffffff', percent: 12, extend: true }, top: 60, bottom: 60 };
+  const saved = savedBars(bars, 800, 620);
+  const stack: OraStack = { width: 800, height: 620, layers: [
+    { name: 'Meme bars', src: 'data/layer0.png', x: 0, y: 0, opacity: 1, visible: true, locked: false, mode: 'normal', bars: saved },
+  ] };
+  const back = readStack(writeStack(stack)).stack.layers[0];
+  assert.deepEqual(readSavedBars(back.bars, 800, 620), bars, 'the same bars, so choosing bars again changes them instead of adding a pair');
+  assert.equal(readSavedBars(back.bars, 800, 700), null, 'the picture is another size now: plain pixels');
+  assert.equal(readSavedBars({ ...saved, top: 0 }, 800, 620), null, 'a top bar said to be there with no height');
+  assert.equal(readSavedBars({ ...saved, where: 'none' }, 800, 620), null);
+  assert.equal(readSavedBars({ ...saved, top: 400, bottom: 400 }, 800, 620), null, 'taller than the picture');
+  assert.equal(readSavedBars({ ...saved, top: 1.5 }, 800, 620), null);
+  assert.equal(readSavedBars('bars', 800, 620), null);
+  // A layer with no bars, or bars that are not JSON, reads as a plain layer.
+  const plain = readStack(writeStack({ ...stack, layers: [{ ...stack.layers[0], bars: undefined }] })).stack.layers[0];
+  assert.equal(plain.bars, undefined);
+  const broken = readStack(writeStack(stack).replace(/tomlinos:bars="[^"]*"/, 'tomlinos:bars="{oops"')).stack.layers[0];
+  assert.equal(broken.bars, undefined);
 });
