@@ -3,7 +3,8 @@
 // TEXT(), and the 1900 leap-year day Excel counts. No browser needed. Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Workbook } from '../src/apps/sheet/workbook.ts';
+import { DATE_FUNCTIONS, DATE_TIME_FUNCTIONS, TIME_FUNCTIONS, Workbook } from '../src/apps/sheet/workbook.ts';
+import { FN_HELP } from '../src/apps/sheet/fn-help.ts';
 import { parseCellRef } from '../src/apps/sheet/refs.ts';
 import { codeProblem, formatCode } from '../src/apps/sheet/numfmt.ts';
 import { formatGeneral } from '../src/apps/sheet/values.ts';
@@ -249,4 +250,15 @@ test('General inside a format code is the same General as a plain cell: the larg
   for (const code of ['General', '"Total: "General', 'General;-General']) assert.ok(!/Infinity/.test(formatCode(most, code).text), code);
   assert.equal(formatCode(most, '"Total: "General').text, `Total: ${formatGeneral(most)}`);
   assert.equal(formatCode(0.1 + 0.2, 'General').text, '0.3');
+});
+
+test('every date and time function is either shown as a date or time when it leads a new formula, or is known to give a plain number', () => {
+  // These give a count, a part of a date or a fraction, so they stay General.
+  const NUMBERS = ['DATEDIF', 'DAY', 'DAYS', 'DAYS360', 'HOUR', 'ISOWEEKNUM', 'MINUTE', 'MONTH', 'NETWORKDAYS', 'NETWORKDAYS.INTL', 'SECOND', 'WEEKDAY', 'WEEKNUM', 'YEAR', 'YEARFRAC'];
+  const formatted = [...DATE_FUNCTIONS, ...DATE_TIME_FUNCTIONS, ...TIME_FUNCTIONS];
+  for (const f of [...FN_HELP.values()].filter(h => h.category === 'Date and time').map(h => h.name)) {
+    assert.ok(formatted.includes(f) !== NUMBERS.includes(f), `${f}: say whether its answer is a date or time (workbook.ts) or a number (here)`);
+  }
+  assert.equal(calc('=WORKDAY.INTL(DATE(2026,12,24),1)'), '25/12/2026', 'a working day later, shown as a date');
+  assert.equal(calc('=WORKDAY(DATE(2026,12,24),1)'), '25/12/2026');
 });

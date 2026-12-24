@@ -27,6 +27,10 @@ export const FILE_FORMAT = 'tomlinos-sheet';
 /** Spreadsheets saved before the desktop's rename carry this tag; they still open, and are saved with the new one. */
 const OLD_FILE_FORMAT = 'myiaos-sheet';
 export const MAX_CELLS = 400_000;
+/** Functions whose answer is a date, a date and time, or a time: a new formula they lead takes on that format (autoFormat). */
+export const DATE_FUNCTIONS: readonly string[] = ['DATE', 'TODAY', 'EDATE', 'EOMONTH', 'DATEVALUE', 'WORKDAY', 'WORKDAY.INTL'];
+export const DATE_TIME_FUNCTIONS: readonly string[] = ['NOW'];
+export const TIME_FUNCTIONS: readonly string[] = ['TIME', 'TIMEVALUE'];
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 /** Why a file of this many bytes is not saved (it would be more than the spreadsheet opens), or null when it fits. */
@@ -1014,9 +1018,9 @@ export class Workbook {
     const tree = this.parsed(f);
     if (tree instanceof CellError) return null;
     const lead = leadingFunction(tree);
-    if (lead && ['DATE', 'TODAY', 'EDATE', 'EOMONTH', 'DATEVALUE', 'WORKDAY'].includes(lead)) return { fmt: 'custom', code: shortDateCode(this.dateOrder) };
-    if (lead === 'NOW') return { fmt: 'custom', code: `${shortDateCode(this.dateOrder)} h:mm` };
-    if (lead === 'TIME' || lead === 'TIMEVALUE') return { fmt: 'custom', code: 'h:mm AM/PM' };
+    if (lead && DATE_FUNCTIONS.includes(lead)) return { fmt: 'custom', code: shortDateCode(this.dateOrder) };
+    if (lead && DATE_TIME_FUNCTIONS.includes(lead)) return { fmt: 'custom', code: `${shortDateCode(this.dateOrder)} h:mm` };
+    if (lead && TIME_FUNCTIONS.includes(lead)) return { fmt: 'custom', code: 'h:mm AM/PM' };
     if (lead && !['MIN', 'MAX'].includes(lead)) return null;
     if (givesList(tree) && lead === null) return null;
     let toks;
