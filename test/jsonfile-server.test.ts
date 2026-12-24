@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { PHP, hasPhp } from './php-bin.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -120,6 +121,32 @@ test('updates: an operation note that cannot be read just now stops the update, 
     assert.match(php(d, `update_operation("$dir/update");`, ['updater']), /^RuntimeException: The update folder could not be read just now/);
     mkdirSync(join(d, 'update', 'release-seen.json'));
     assert.match(php(d, `update_release_seen($dir);`, ['updater']), /^RuntimeException: The update folder could not be read just now/);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('the Reader\'s compressed book list is written whole, and sent plain when it cannot be written', { skip: noPhp }, () => {
+  const d = folder();
+  try {
+    const list = JSON.stringify({ books: [{ id: 1, title: 'A book' }] });
+    mkdirSync(join(d, 'books'));
+    writeFileSync(join(d, 'books', 'gutenberg.json'), list);
+    const index = `$_SERVER['HTTP_ACCEPT_ENCODING'] = 'gzip'; gutenberg_serve('index', "$dir/books", "$dir/cache");`;
+    php(d, index, ['gutenberg']);
+    assert.equal(gunzipSync(readFileSync(join(d, 'cache', 'gutenberg.json.gz'))).toString('utf8'), list);
+    assert.deepEqual(readdirSync(join(d, 'cache')), ['gutenberg.json.gz'], 'only the finished copy is left');
+    // A copy that cannot be put in place (here a folder in its way): the list goes out uncompressed, never a broken copy.
+    const e = folder();
+    mkdirSync(join(e, 'books'));
+    writeFileSync(join(e, 'books', 'gutenberg.json'), list);
+    mkdirSync(join(e, 'cache', 'gutenberg.json.gz'), { recursive: true });
+    try {
+      assert.equal(php(e, index, ['gutenberg']), list);
+      assert.deepEqual(readdirSync(join(e, 'cache')).filter(n => n.endsWith('.tmp')), [], 'a temporary copy was left');
+    } finally {
+      rmSync(e, { recursive: true, force: true });
+    }
   } finally {
     rmSync(d, { recursive: true, force: true });
   }

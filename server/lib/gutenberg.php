@@ -62,10 +62,17 @@ function gutenberg_serve(string $rest, string $booksDir, string $cacheDir): bool
             mkdir($cacheDir, 0775, true);
         }
         $gz = $cacheDir . '/gutenberg.json.gz';
+        $zipped = true;
         if (!is_file($gz) || filemtime($gz) < filemtime($file)) {
-            file_put_contents($gz, gzencode((string) file_get_contents($file), 6));
+            // Whole or not at all, as for a book: another request reading it at that moment, or a write cut off, must
+            // never find half a list (books.php mends a copy damaged before this was so). Not written: sent plain.
+            try {
+                file_write_atomic($gz, (string) gzencode((string) file_get_contents($file), 6));
+            } catch (RuntimeException) {
+                $zipped = false;
+            }
         }
-        if (str_contains($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '', 'gzip')) {
+        if ($zipped && str_contains($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '', 'gzip')) {
             header('Content-Encoding: gzip');
             header('Content-Length: ' . filesize($gz));
             readfile($gz);
