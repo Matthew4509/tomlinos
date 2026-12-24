@@ -7,7 +7,7 @@ import {
 } from './geom.ts';
 import { endsOf, outlineOf, shapeBox, type Ent, type Shape } from './model.ts';
 import { lineWidth } from './font.ts';
-import { arcFootRadius, arcInside, distToText, readable, type TextShape } from './notes.ts';
+import { arcFootRadius, arcInside, distToText, readable, textPickBox, type TextShape } from './notes.ts';
 import { boxToWorld, flipWarpAcross, flipWarpUp } from './textbox.ts';
 
 /** Applies a point change to every point of a shape that is a point (not a length or a direction). */
@@ -150,12 +150,12 @@ export function scaleShape<S extends Shape>(s: S, c: Pt, k: number): S {
 
 /** How far q is from the item. */
 /**
- * The items within reach of q. The box kept for each item rules out most of them at once; text is always measured, as
- * it is judged by its rectangle, which can be wider than its strokes.
+ * The items within reach of q. The box kept for each item rules out most of them at once; for text that is the box
+ * round the rectangle it is picked by, which can be wider than its strokes.
  */
 export function itemsNear<E extends Shape>(ents: E[], q: Pt, reach: number): E[] {
   return ents.filter(e => {
-    const b = e.type === 'text' ? null : shapeBox(e);
+    const b = e.type === 'text' ? textPickBox(e) : shapeBox(e);
     if (b && (q.x < b.x0 - reach || q.x > b.x1 + reach || q.y < b.y0 - reach || q.y > b.y1 + reach)) return false;
     return distToShape(e, q) <= reach;
   });

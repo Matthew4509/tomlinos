@@ -2,8 +2,8 @@
 // arrowheads and number), the number a dimension shows, and the box round a text for picking it. They are notes on
 // the drawing, not part of the shape: snaps, trim, extend and offset leave them alone.
 import { DESCENT, lineWidth, letterAdvances, letterStrokes, textStrokes, LINE_SPACING, type Align } from './font.ts';
-import { P, TAU, add, angleOf, dirOf, dist, dot, mid, mul, normAngle, perp, polar, rotatePt, sub, trimZeros, unit, type Piece, type Pt } from './geom.ts';
-import { boxStrokes, distToBoxText, envelopeAt, isFlat, naturalBox, subdivide, type TextBox, type Warp } from './textbox.ts';
+import { P, TAU, add, angleOf, boxOf, dirOf, dist, dot, mid, mul, normAngle, perp, polar, rotatePt, sub, trimZeros, unit, type Box, type Piece, type Pt } from './geom.ts';
+import { boxStrokes, distToBoxText, envelopeAt, envelopeOutline, isFlat, naturalBox, subdivide, type TextBox, type Warp } from './textbox.ts';
 
 export type DimKind = 'linear' | 'aligned' | 'radius' | 'diameter' | 'angle' | 'leader';
 
@@ -173,6 +173,31 @@ export function distToText(t: TextShape, q: Pt): number {
   const w = Math.max(...lines.map(l => lineWidth(l, t.h)));
   const x0 = t.align === 'left' ? 0 : t.align === 'centre' ? -w / 2 : -w;
   return distToBox(rotatePt(q, t.p, -t.angle), t.p, x0, x0 + w, -(lines.length - 1) * LINE_SPACING * t.h - DESCENT * t.h, t.h);
+}
+
+const pickBoxes = new WeakMap<TextShape, Box | null>();
+
+/**
+ * The box round the area a text is picked by (what `distToText` measures to), worked out once per text: a pointer
+ * further than the reach outside it cannot pick the text, so the letters need not be laid out on every move.
+ */
+export function textPickBox(t: TextShape): Box | null {
+  let box = pickBoxes.get(t);
+  if (box !== undefined) return box;
+  const corners = (o: Pt, angle: number, x0: number, x1: number, y0: number, y1: number) =>
+    [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)].map(c => rotatePt(add(o, c), o, angle));
+  let pts: Pt[];
+  if (t.box && !t.arc) pts = envelopeOutline(t);
+  else if (t.arc) pts = arcLetters(t).flatMap(l => corners(l.at, l.angle, 0, lineWidth(l.ch, t.h), -DESCENT * t.h, t.h));
+  else {
+    const lines = t.text.split('\n');
+    const w = Math.max(...lines.map(l => lineWidth(l, t.h)));
+    const x0 = t.align === 'left' ? 0 : t.align === 'centre' ? -w / 2 : -w;
+    pts = corners(t.p, t.angle, x0, x0 + w, -(lines.length - 1) * LINE_SPACING * t.h - DESCENT * t.h, t.h);
+  }
+  box = boxOf(pts);
+  pickBoxes.set(t, box);
+  return box;
 }
 
 function distToBox(q: Pt, o: Pt, x0: number, x1: number, y0: number, y1: number): number {

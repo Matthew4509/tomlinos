@@ -3,9 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { P, dist, type Pt } from '../src/apps/cad/geom.ts';
-import { mirrorShape, moveShape, rotateShape, scaleShape, distToShape } from '../src/apps/cad/edit.ts';
+import { itemsNear, mirrorShape, moveShape, rotateShape, scaleShape, distToShape } from '../src/apps/cad/edit.ts';
 import { newDrawing, readTcad, shapeBox, writeTcad, type Ent } from '../src/apps/cad/model.ts';
-import { textShapeStrokes, type TextShape } from '../src/apps/cad/notes.ts';
+import { textPickBox, textShapeStrokes, type TextShape } from '../src/apps/cad/notes.ts';
 import {
   WARP_PRESETS, asBox, boxAsText, dragGrip, envelopeAt, fitHeight, flipWarpUp, isFlat, presetWarp, recognise,
 } from '../src/apps/cad/textbox.ts';
@@ -104,4 +104,27 @@ test('the box and its bend survive a .tcad, and move, rotate, mirror and scale k
   const box = shapeBox(m)!;
   near((box.x0 + box.x1) / 2, -60, 1);
   assert.equal(distToShape(t, P(60, 15)), 0);
+});
+
+test('picking text: the kept box round its picking area never leaves out a text the pointer is within reach of', () => {
+  const texts: TextShape[] = [
+    { type: 'text', p: P(0, 0), text: 'TWO\nLINES', h: 5, angle: 0.7, align: 'centre' },
+    { type: 'text', p: P(30, -10), text: 'RIGHT', h: 4, angle: 2.5, align: 'right' },
+    { type: 'text', p: P(0, 40), text: 'ROUND THE TOP', h: 4, angle: 0, align: 'centre', arc: { c: P(0, 0), r: 40, cw: true } },
+    { type: 'text', p: P(0, -40), text: 'UNDER', h: 4, angle: 0, align: 'left', arc: { c: P(0, 0), r: 40, cw: false, side: 'out' } },
+    { ...boxText(), angle: 0.4, box: { w: 100, h: 20, warp: presetWarp('wave', 60) } },
+    { ...boxText(), p: P(-60, 20), box: { w: 60, h: 30, warp: presetWarp('flag', -35) } },
+  ];
+  const ents = texts.map((t, i) => ({ ...t, id: i + 1, layer: 'Text' }) as Ent);
+  let hits = 0;
+  for (let x = -90; x <= 120; x += 1.7) {
+    for (let y = -60; y <= 70; y += 1.3) {
+      const q = P(x, y);
+      const want = ents.filter(e => distToShape(e, q) <= 1.5).map(e => e.id);
+      assert.deepEqual(itemsNear(ents, q, 1.5).map(e => e.id), want, `at ${x},${y}`);
+      hits += want.length;
+    }
+  }
+  assert.ok(hits > 500, `the points land on texts often enough to mean something (${hits})`);
+  for (const t of texts) assert.ok(textPickBox(t), 'each text has a box to rule it out by');
 });
