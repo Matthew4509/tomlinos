@@ -116,6 +116,13 @@ test('each family is asked its own way: Qwen thinking off, Gemma with the instru
   assert.equal(turnsFor([{ role: 'system', content: 'S' }, { role: 'user', content: 'U' }], chatStyle('Qwen3.5-0.8B-q4f32_1-MLC')).length, 2, 'Qwen keeps its system turn');
 });
 
+test('T-chat-ai-7: a built-in model carries its family as data; an added one is still known by its name', async () => {
+  const { BUILT_IN_MODELS } = await import('../src/apps/assistant/engine.ts');
+  for (const m of BUILT_IN_MODELS) assert.ok(['qwen3', 'gemma'].includes(m.style), m.id);
+  assert.equal(chatStyle('gemma-2-2b-it-q4f32_1-MLC'), chatStyle('my-gemma-finetune'), 'an added Gemma is asked the Gemma way');
+  assert.equal(chatStyle('some-llama-MLC').systemInFirstMessage, false, 'an unknown family gets the plain way');
+});
+
 test('a saved-models list that could not be read is not mistaken for an empty one before a save (F08)', async () => {
   const { readMyModels } = await import('../src/apps/assistant/hfsearch.ts');
   const unreachable = { stat: async () => ({ kind: 'file', id: 'k', name: 'my-models.json', size: 10, modified: 0 }), readText: async () => { throw new TypeError('network down'); } } as never;

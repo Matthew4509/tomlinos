@@ -31,9 +31,9 @@ export interface ChatTurn {
  * add others from Hugging Face for themselves (assistant/hfsearch.ts).
  */
 export const BUILT_IN_MODELS = [
-  { id: 'Qwen3.5-0.8B-q4f32_1-MLC', name: 'Qwen 3.5 0.8B', maker: 'Qwen team, Alibaba Cloud', licence: 'Apache-2.0', note: 'the quickest and smallest; fine for short jobs' },
-  { id: 'gemma-2-2b-it-q4f32_1-MLC', name: 'Gemma 2 2B', maker: 'Google', licence: 'Gemma Terms of Use', note: 'the middle size; slower, needs more graphics memory' },
-  { id: 'Qwen3.5-4B-q4f32_1-MLC', name: 'Qwen 3.5 4B', maker: 'Qwen team, Alibaba Cloud', licence: 'Apache-2.0', note: 'the best answers of the three and the slowest; needs the most graphics memory' },
+  { id: 'Qwen3.5-0.8B-q4f32_1-MLC', name: 'Qwen 3.5 0.8B', maker: 'Qwen team, Alibaba Cloud', licence: 'Apache-2.0', note: 'the quickest and smallest; fine for short jobs', style: 'qwen3' },
+  { id: 'gemma-2-2b-it-q4f32_1-MLC', name: 'Gemma 2 2B', maker: 'Google', licence: 'Gemma Terms of Use', note: 'the middle size; slower, needs more graphics memory', style: 'gemma' },
+  { id: 'Qwen3.5-4B-q4f32_1-MLC', name: 'Qwen 3.5 4B', maker: 'Qwen team, Alibaba Cloud', licence: 'Apache-2.0', note: 'the best answers of the three and the slowest; needs the most graphics memory', style: 'qwen3' },
 ] as const;
 export const DEFAULT_MODEL = BUILT_IN_MODELS[0].id;
 export const MODEL_NAME = BUILT_IN_MODELS[0].name;
@@ -62,7 +62,8 @@ export function modelLabel(id: string): string {
 }
 
 /**
- * How each family of model is asked, from its id (added models are named after the model they are built on).
+ * How each family of model is asked. A built-in model names its family (`style` in BUILT_IN_MODELS); an added one is
+ * known by its id, as added models are named after the model they are built on.
  * - Qwen 3 and 3.5: thinking off (it otherwise writes its reasoning first, hidden from the person, and on a small chip
  *   that ate the whole allowance: one test waited 91 s and got "No answer"); sampling as the Qwen team advise for
  *   answers without thinking (temperature 0.7, top_p 0.8, presence penalty 1.5 "to reduce endless repetitions": one test
@@ -76,10 +77,17 @@ export interface ChatStyle {
   sampling: Record<string, unknown>;
   systemInFirstMessage: boolean;
 }
+const STYLES = {
+  qwen3: { sampling: { temperature: 0.7, top_p: 0.8, presence_penalty: 1.5, extra_body: { enable_thinking: false } }, systemInFirstMessage: false },
+  gemma: { sampling: { temperature: 0.8, top_p: 0.95, presence_penalty: 0.5 }, systemInFirstMessage: true },
+  plain: { sampling: { temperature: 0.7, top_p: 0.9, presence_penalty: 0.5 }, systemInFirstMessage: false },
+} satisfies Record<string, ChatStyle>;
 export function chatStyle(id: string): ChatStyle {
-  if (/qwen3/i.test(id)) return { sampling: { temperature: 0.7, top_p: 0.8, presence_penalty: 1.5, extra_body: { enable_thinking: false } }, systemInFirstMessage: false };
-  if (/gemma/i.test(id)) return { sampling: { temperature: 0.8, top_p: 0.95, presence_penalty: 0.5 }, systemInFirstMessage: true };
-  return { sampling: { temperature: 0.7, top_p: 0.9, presence_penalty: 0.5 }, systemInFirstMessage: false };
+  const builtIn = BUILT_IN_MODELS.find(m => m.id === id);
+  if (builtIn) return STYLES[builtIn.style];
+  if (/qwen3/i.test(id)) return STYLES.qwen3;
+  if (/gemma/i.test(id)) return STYLES.gemma;
+  return STYLES.plain;
 }
 
 /** The turns as `style` needs them: for a model with no system role, the system text leads the first message. */
