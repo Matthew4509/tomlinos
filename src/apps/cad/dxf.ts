@@ -1044,14 +1044,20 @@ interface Rec {
 }
 
 const get = (r: Rec, code: number): string | undefined => r.tags.find(t => t[0] === code)?.[1];
+/**
+ * A DXF number as written (12, -0.5, 1.5E+3), or NaN. JavaScript's Number() would also take 0x10 as 16, 0b1 and 0o7,
+ * "Infinity", and an empty value as 0: none of those is a number in a DXF, so an item holding one is left out, not drawn
+ * in the wrong place.
+ */
+export const dxfNumber = (v: string): number => (/^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\s*$/.test(v) ? Number(v) : NaN);
 const num = (r: Rec, code: number, dflt = 0): number => {
   const v = get(r, code);
-  const n = v === undefined ? NaN : Number(v);
+  const n = v === undefined ? NaN : dxfNumber(v);
   return Number.isFinite(n) ? n : dflt;
 };
-const nums = (r: Rec, code: number): number[] => r.tags.filter(t => t[0] === code).map(t => Number(t[1])).filter(Number.isFinite);
-/** Whether a coordinate, size or angle (group codes 10 to 59) in the record is written but is not a usable number. */
-const notANumber = (r: Rec): boolean => r.tags.some(([code, v]) => code >= 10 && code <= 59 && v.trim() !== '' && !Number.isFinite(Number(v)));
+const nums = (r: Rec, code: number): number[] => r.tags.filter(t => t[0] === code).map(t => dxfNumber(t[1])).filter(Number.isFinite);
+/** Whether a coordinate, size or angle (group codes 10 to 59) in the record is written but is not a usable number (an empty one included). */
+const notANumber = (r: Rec): boolean => r.tags.some(([code, v]) => code >= 10 && code <= 59 && !Number.isFinite(dxfNumber(v)));
 const ptOf = (r: Rec, x: number, dflt = P(0, 0)): Pt => (get(r, x) === undefined ? dflt : P(num(r, x), num(r, x + 10)));
 
 /** A name with AutoCAD's \U+XXXX codes (how a file older than 2007 holds letters beyond its code page) as the letters. */

@@ -298,17 +298,27 @@ export const MAX_PRESETS = 10;
 /** The name a preset gets when none is typed: Preset 1000 x 500. */
 export const presetName = (w: number, h: number, u: Units): string => `Preset ${fmt(w, u)} x ${fmt(h, u)}`;
 
+/** Whether a preset has the name it gets when none is typed (Preset 1000 x 500), not one of the person's own. */
+const unnamed = (q: WorkpiecePreset): boolean => q.name === presetName(q.w, q.h, q.units);
+
 /**
- * The presets with one more kept, each in its place: a preset of the same name, or else of the same size, is replaced
- * where it is; a new one goes last, and past the tenth the oldest (the first) goes.
+ * The presets with one more kept, each in its place, and the one let go to make room (or null). A preset of the same
+ * name is replaced where it is. One of the same size is replaced only when it has no name of its own (Preset 1000 x
+ * 500), and a new one with no name of its own is not kept twice beside a named one of that size: a named preset is
+ * never replaced by another of another name. A new one goes last, and past the tenth the oldest (the first) goes.
  */
-export function keepPreset(list: WorkpiecePreset[], p: WorkpiecePreset): WorkpiecePreset[] {
+export function addPreset(list: WorkpiecePreset[], p: WorkpiecePreset): { list: WorkpiecePreset[]; dropped: WorkpiecePreset | null } {
   const same = (q: WorkpiecePreset) => q.units === p.units && Math.abs(q.w - p.w) < 1e-9 && Math.abs(q.h - p.h) < 1e-9;
   const byName = list.findIndex(q => q.name === p.name);
-  const at = byName >= 0 ? byName : list.findIndex(same);
-  if (at >= 0) return list.map((q, i) => (i === at ? p : q));
-  return [...list, p].slice(-MAX_PRESETS);
+  const at = byName >= 0 ? byName : list.findIndex(q => same(q) && unnamed(q));
+  if (at >= 0) return { list: list.map((q, i) => (i === at ? p : q)), dropped: null };
+  if (unnamed(p) && list.some(same)) return { list, dropped: null };
+  const all = [...list, p];
+  return { list: all.slice(-MAX_PRESETS), dropped: all.length > MAX_PRESETS ? all[0] : null };
 }
+
+/** The presets with one more kept (addPreset, without the one let go). */
+export const keepPreset = (list: WorkpiecePreset[], p: WorkpiecePreset): WorkpiecePreset[] => addPreset(list, p).list;
 
 /** The presets with the one at `at` changed in its place (any other of the same name goes). */
 export function changePreset(list: WorkpiecePreset[], at: number, p: WorkpiecePreset): WorkpiecePreset[] {
@@ -527,10 +537,11 @@ const pt = (v: unknown): Pt => {
 };
 
 /**
- * Reads a .tcad file: the drawing; how many items were of a kind this version does not know (left out); and how many
- * were damaged (a number missing or impossible: left out, the rest opened), with the first reason.
+ * Reads a .tcad file: the drawing; how many items were of a kind this version does not know (left out); how many
+ * were damaged (a number missing or impossible: left out, the rest opened), with the first reason; and a line for each
+ * layer shown under another name (its name was another's apart from spaces).
  */
-export function readTcad(text: string): { drawing: Drawing; skipped: number; damaged: number; why: string | null } {
+export function readTcad(text: string): { drawing: Drawing; skipped: number; damaged: number; why: string | null; renamed: string[] } {
   let data: unknown;
   try {
     data = JSON.parse(text);
@@ -543,11 +554,23 @@ export function readTcad(text: string): { drawing: Drawing; skipped: number; dam
   const o = data as Record<string, unknown>;
   const units: Units = o.units === 'inch' ? 'inch' : 'mm';
   const layers: Layer[] = [];
+  /** A layer's name as the file writes it, and the name it has here (another when two differ only by spaces). */
+  const layerOf = new Map<string, string>();
+  const renamed: string[] = [];
   if (!Array.isArray(o.layers) || o.layers.length > MAX_LAYERS) throw new CadProblem('Its list of layers is missing or too long.');
   for (const l of o.layers) {
     const r = (l ?? {}) as Record<string, unknown>;
-    const name = typeof r.name === 'string' ? r.name.trim().slice(0, 64) : '';
-    if (!name || layers.some(x => x.name === name)) continue;
+    const written = typeof r.name === 'string' ? r.name : '';
+    let name = written.trim().slice(0, 64);
+    if (!name || layerOf.has(written)) continue;
+    if (layers.some(x => x.name === name)) {
+      // Two layers whose names differ only by spaces at their ends (a file edited by hand): the second is kept under a
+      // name of its own, with its own look and items, and the person is told, rather than joined to the first.
+      const stem = name;
+      for (let n = 2; layers.some(x => x.name === name); n++) name = `${stem.slice(0, 64 - ` (${n})`.length)} (${n})`;
+      renamed.push(`The layer “${written}” is shown as “${name}”: its name was the same as another layer's apart from spaces.`);
+    }
+    layerOf.set(written, name);
     const colour = typeof r.colour === 'string' && /^#[0-9a-f]{6}$/i.test(r.colour) ? r.colour.toLowerCase() : '#ffffff';
     const lineType = typeof r.lineType === 'string' && Object.hasOwn(LINE_TYPES, r.lineType) ? (r.lineType as LineType) : 'continuous';
     layers.push({ name, colour, on: r.on !== false, locked: r.locked === true, lineType });
@@ -575,7 +598,7 @@ export function readTcad(text: string): { drawing: Drawing; skipped: number; dam
     for (const raw of o.items) {
       const r = (raw ?? {}) as Record<string, unknown>;
       try {
-        const wanted = typeof r.layer === 'string' ? r.layer.trim().slice(0, 64) : '';
+        const wanted = typeof r.layer === 'string' ? (layerOf.get(r.layer) ?? r.layer.trim().slice(0, 64)) : '';
         const layer = layers.some(l => l.name === wanted) ? wanted : layers[0].name;
         let s: Shape | null = null;
         switch (r.type) {
@@ -675,7 +698,8 @@ export function readTcad(text: string): { drawing: Drawing; skipped: number; dam
     if (error instanceof CadProblem) throw new CadProblem(`This drawing cannot be opened: ${error.message}.`);
     throw error;
   }
-  const current = typeof o.current === 'string' && layers.some(l => l.name === o.current) ? o.current : layers[0].name;
+  const currentName = typeof o.current === 'string' ? (layerOf.get(o.current) ?? o.current) : '';
+  const current = layers.some(l => l.name === currentName) ? currentName : layers[0].name;
   const style = defaultStyle(units === 'inch');
   if (o.style && typeof o.style === 'object') {
     const st = o.style as Record<string, unknown>;
@@ -685,7 +709,7 @@ export function readTcad(text: string): { drawing: Drawing; skipped: number; dam
     }
     if (typeof st.dp === 'number' && Number.isInteger(st.dp) && st.dp >= 0 && st.dp <= 8) style.dp = st.dp;
   }
-  return { drawing: { units, layers, current, ents, style, photo: readPhoto(o.photo), workpiece: readWorkpiece(o.workpiece) }, skipped, damaged, why };
+  return { drawing: { units, layers, current, ents, style, photo: readPhoto(o.photo), workpiece: readWorkpiece(o.workpiece) }, skipped, damaged, why, renamed };
 }
 
 export const centreOfBox = (b: Box): Pt => P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);

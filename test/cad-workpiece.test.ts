@@ -63,16 +63,20 @@ test('a preset with no name typed is called Preset width x height', () => {
 
 const p = (name: string, w: number, h = 500, units: 'mm' | 'inch' = 'mm'): WorkpiecePreset => ({ name, w, h, units });
 
-test('presets keep their places: a new one goes last; the same name or the same size is replaced where it is; ten at most', () => {
+test('presets keep their places: a new one goes last; the same name, or the same size with no name of its own, is replaced where it is; ten at most', () => {
   let list = keepPreset([], p('Table A', 1000));
-  list = keepPreset(list, p('Sheet', 2440, 1220));
-  assert.deepEqual(list.map(q => q.name), ['Table A', 'Sheet']);
+  list = keepPreset(list, p(presetName(2440, 1220, 'mm'), 2440, 1220));
+  assert.deepEqual(list.map(q => q.name), ['Table A', 'Preset 2440 x 1220']);
   // The same name with a new size: that preset changes, in its place.
   list = keepPreset(list, p('Table A', 1200));
-  assert.deepEqual(list.map(q => [q.name, q.w]), [['Table A', 1200], ['Sheet', 2440]]);
-  // The same size under a new name: renamed in its place, not kept twice.
+  assert.deepEqual(list.map(q => [q.name, q.w]), [['Table A', 1200], ['Preset 2440 x 1220', 2440]]);
+  // The same size under a name of its own, where the one kept has none: named in its place, not kept twice.
   list = keepPreset(list, p('Big sheet', 2440, 1220));
   assert.deepEqual(list.map(q => q.name), ['Table A', 'Big sheet']);
+  // Another name for a named one of the same size is another preset (audit 4, CAD4-P2-3).
+  list = keepPreset(list, p('Plywood', 2440, 1220));
+  assert.deepEqual(list.map(q => q.name), ['Table A', 'Big sheet', 'Plywood']);
+  list = list.filter(q => q.name !== 'Plywood');
   // The same numbers in inches are another preset.
   list = keepPreset(list, p('Inch', 1200, 500, 'inch'));
   assert.equal(list.length, 3);

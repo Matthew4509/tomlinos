@@ -22,7 +22,7 @@ import { cadIcon, type CadIcon } from './cad/icons.ts';
 import { ICON_STYLES, ICON_STYLE_NAMES, WORKSHOP_FOR_DESKTOP, readIconStyle, workshopIcon, type DesktopIcon, type IconStyle } from './cad/workshop-icons.ts';
 import { decimalComma, parseNumber, parsePoint, parseSize } from './cad/input.ts';
 import {
-  COLOUR_NAMES, CONSTRUCTION, DIMENSIONS, TEXT, isNote, CadProblem, LAYER_COLOURS, LINE_TYPES, TYPE_NAMES, changePreset, colourName, describe, fitWorkpiece, hasOwnLayers, keepPreset, outsideWorkpiece, presetName, readPresets, readWorkpiece, MAX_PRESETS, MAX_WORKPIECE, type WorkpiecePreset, type LineType, type Workpiece, fmt, newDrawing, readTcad, tooBigToSave, writeTcad, type Drawing, type Ent, type Layer, type Shape, type Units,
+  COLOUR_NAMES, CONSTRUCTION, DIMENSIONS, TEXT, isNote, CadProblem, LAYER_COLOURS, LINE_TYPES, TYPE_NAMES, addPreset, changePreset, colourName, describe, fitWorkpiece, hasOwnLayers, outsideWorkpiece, presetName, readPresets, readWorkpiece, MAX_PRESETS, MAX_WORKPIECE, type WorkpiecePreset, type LineType, type Workpiece, fmt, newDrawing, readTcad, tooBigToSave, writeTcad, type Drawing, type Ent, type Layer, type Shape, type Units,
 } from './cad/model.ts';
 import { SNAP_NAMES, SNAP_ORDER, findSnaps, type Snap, type SnapMode } from './cad/snap.ts';
 import { PARTS_FOLDER, PART_EXT, layerFor, partList, partNameProblem, placePart, readPart, unitFactor, writePart, type Part } from './cad/parts.ts';
@@ -215,6 +215,8 @@ export const cadApp: AppDef = {
     let recovered = false;
     /** What was left out when the drawing opened (it then opens as a copy). */
     let leftOutOnOpen = '';
+    /** Layers shown under another name than the file gives them (said once the drawing is open). */
+    let renamedOnOpen: string[] = [];
     if (arg) {
       try {
         const entry = await shell.fs.stat(arg);
@@ -234,6 +236,7 @@ export const cadApp: AppDef = {
           const text = new TextDecoder().decode(raw);
           const read = readTcad(text);
           drawing = read.drawing;
+          renamedOnOpen = read.renamed;
           let from: { path?: unknown; label?: unknown } = {};
           try {
             from = ((JSON.parse(text) as Record<string, unknown>).recovery ?? {}) as typeof from;
@@ -247,6 +250,7 @@ export const cadApp: AppDef = {
         } else {
         const read = readTcad(new TextDecoder().decode(raw));
         drawing = read.drawing;
+        renamedOnOpen = read.renamed;
         path = arg;
         label = baseName(arg);
         loadedId = entry.id;
@@ -2028,8 +2032,10 @@ export const cadApp: AppDef = {
     async function newWorkpiece(): Promise<void> {
       const answer = await workpieceForm('New workpiece', { name: '', wp: drawing.workpiece ?? (drawing.units === 'mm' ? { w: 1000, h: 1000 } : { w: 40, h: 40 }) }, false);
       if (!answer || 'del' in answer) return;
-      settings.workpiecePresets = keepPreset(settings.workpiecePresets, { ...answer.wp, name: answer.name, units: drawing.units });
+      const kept = addPreset(settings.workpiecePresets, { ...answer.wp, name: answer.name, units: drawing.units });
+      settings.workpiecePresets = kept.list;
       setWorkpiece(answer.wp, answer.name);
+      if (kept.dropped) say(`The preset ${kept.dropped.name} was let go to make room: ${MAX_PRESETS} are kept at most.`);
     }
     /** CAD > Workpiece > a preset: the drawing goes on it. */
     function usePreset(at: number): void {
@@ -3282,6 +3288,10 @@ export const cadApp: AppDef = {
       }
       if (dxfReport.leftOut || dxfReport.changed || big) void shell.dialogs.alert(`Opened ${label}`, [...dxfReport.lines, ...(big ? [`It cannot be saved as a CAD Draft drawing as it is, and no recovery copies are kept of it. ${big}`] : [])].join('\n\n'));
     } else say(path ? `Opened ${label}.` : 'A new drawing, in millimetres. Choose a tool, or type one such as line.');
+    if (renamedOnOpen.length) {
+      for (const line of renamedOnOpen) say(line);
+      if (!leftOutOnOpen) void shell.dialogs.alert(`Opened ${label}`, renamedOnOpen.join('\n\n'));
+    }
     if (switchedForLayers) say('This drawing has layers, switching to advanced layout.');
     canvas.focus({ preventScroll: true });
     paint();
