@@ -122,6 +122,8 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   /** A recovered picture's old name and folder, offered when it is saved (it has no file of its own yet). */
   let recoveredName: string | null = null;
   let recoveredFolder: string | null = null;
+  /** True while an Adjust or Filter window is open: its preview is drawn on the layer itself, not yet applied. */
+  let previewing = false;
   // A copy of unsaved work every two minutes, offered back if the page stops before it is saved. The copy is
   // OpenRaster (.ora), so the layers come back too.
   const recovery = createRecovery(shell, app.signal, {
@@ -131,6 +133,8 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     token: () => edits,
     snapshot: () => encode('ora'),
     note: () => ({ label: path ? baseName(path) : recoveredName ?? 'Untitled.png', path }),
+    // Not while a preview is on the layer: the copy would hold a change never applied, with no undo step for it.
+    canKeep: () => !previewing,
   });
   let zoom = 1;
   let tool: Tool = 'brush';
@@ -2317,9 +2321,14 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     if (!editable(doc.active, true)) return;
     const mark = doc.history.pushes;
     const layer = doc.active;
-    await adjust(shell, doc, kind, () => {
-      if (layer.text) editable(layer);
-    });
+    previewing = true;
+    try {
+      await adjust(shell, doc, kind, () => {
+        if (layer.text) editable(layer);
+      });
+    } finally {
+      previewing = false;
+    }
     doc.history.squash(mark, ADJUST_TITLES[kind]);
     refresh();
   };
@@ -2328,9 +2337,14 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     if (!editable(doc.active, true)) return;
     const mark = doc.history.pushes;
     const layer = doc.active;
-    await runFilterWindow(shell, doc, kind, () => {
-      if (layer.text) editable(layer);
-    });
+    previewing = true;
+    try {
+      await runFilterWindow(shell, doc, kind, () => {
+        if (layer.text) editable(layer);
+      });
+    } finally {
+      previewing = false;
+    }
     doc.history.squash(mark, FILTER_TITLES[kind]);
     refresh();
   };
