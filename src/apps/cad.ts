@@ -850,8 +850,11 @@ export const cadApp: AppDef = {
       const name = target ?? (await chooseLayer('Move to a layer', `Put the ${sel.length} chosen item${sel.length === 1 ? '' : 's'} on this layer.`, 'Move them'));
       if (name === null) return;
       if (layerOf(name)?.locked) return problem(`${name} is locked: unlock it first (Layer menu, the layer, Unlock).`);
-      ctx.change(sel.map(e => ({ id: e.id, shape: e })), []);
-      commitLayerOf(sel.map(e => e.id), name);
+      // One undo step that changes only which layer (the tools' change door keeps each item's layer on purpose).
+      const ids = new Set(sel.map(e => e.id));
+      commit(() => {
+        drawing.ents = drawing.ents.map(e => (ids.has(e.id) ? { ...e, layer: name } : e));
+      });
       // Out of sight, they stop being chosen (Delete would otherwise act on what cannot be seen).
       if (!layerOf(name)?.on) {
         for (const e of sel) selected.delete(e.id);
@@ -859,12 +862,6 @@ export const cadApp: AppDef = {
         paint();
       }
       say(`${sel.length} item${sel.length === 1 ? '' : 's'} moved to ${name}.`);
-    }
-    /** Puts items on a layer (the shape change above was the undo step; this changes only which layer). */
-    function commitLayerOf(ids: number[], name: string): void {
-      const set = new Set(ids);
-      drawing.ents = drawing.ents.map(e => (set.has(e.id) ? { ...e, layer: name } : e));
-      afterChange();
     }
     function information(): void {
       const byType = new Map<string, number>();
