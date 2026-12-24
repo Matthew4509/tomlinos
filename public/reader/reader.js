@@ -13,14 +13,25 @@ const embedded = window.parent !== window && params.has('close');
 const root = document.getElementById('reader');
 
 /**
- * A book's place (chapter and how far through it). A Gutenberg book read inside TOMLIN OS keeps it in the person's own
- * files, through the Reader app, so what someone reads never stays in this browser; everything else stays here.
+ * A book's place (chapter and how far through it). Inside TOMLIN OS a Gutenberg book, a book from the files and, in a
+ * signed-in desktop's Reader window, a work of the built-in library (kept as lib-<work>) keep it in the person's own
+ * files, through the Reader app, so what someone reads never stays in this browser for the next account to see. The
+ * front page and lock screen, with no one signed in, keep the built-in works' places in this browser.
  */
+const libId = id => `lib-${id}`;
 const places = {
-  async get(id) { return id.startsWith('pg-') && shelf.keepsPlaces() ? shelf.getPlace(id) : store.get(`reader:${id}`); },
+  async get(id) {
+    if (id.startsWith('pg-')) return shelf.keepsPlaces() ? shelf.getPlace(id) : store.get(`reader:${id}`);
+    return shelf.keepsPlaces() && (await shelf.hosted()) ? shelf.getPlace(libId(id)) : store.get(`reader:${id}`);
+  },
   set(id, value) {
-    if (id.startsWith('pg-') && shelf.keepsPlaces()) void shelf.setPlace(id, value);
-    else store.set(`reader:${id}`, value);
+    if (id.startsWith('pg-')) {
+      if (shelf.keepsPlaces()) void shelf.setPlace(id, value);
+      else store.set(`reader:${id}`, value);
+      return;
+    }
+    if (!shelf.keepsPlaces()) return store.set(`reader:${id}`, value);
+    void shelf.hosted().then(hosted => (hosted ? shelf.setPlace(libId(id), value) : store.set(`reader:${id}`, value)));
   },
 };
 
@@ -409,12 +420,21 @@ function showHome(authorId) {
       extras.gutenberg ? tile('gutenberg', 'Gutenberg library', 'Project Gutenberg', 'Over 60,000 free books in English', 'Search by title, author or topic; pick a genre; save any book to read later.', 'Browse ›') : null,
       extras.shelf ? tile('shelf', 'My books', 'Saved to read later', 'The books you save', 'Readable any time, with no connection.', 'Open ›') : null));
   } else {
+    const showPlace = (go, w, saved) => {
+      go.className = saved ? 'r-tile-go is-started' : 'r-tile-go';
+      go.textContent = saved ? `Continue: ${saved.chapter + 1} of ${w.chapters.length}` : 'Start reading ›';
+    };
     ui.home.replaceChildren(h('div', { class: 'r-tiles r-tiles-books' }, a.works.map(w => {
-      const saved = store.get(`reader:${w.id}`);
+      const go = h('span', { class: 'r-tile-go' });
+      // Inside TOMLIN OS the place comes from the person's own files, so it is filled in once it is in.
+      if (shelf.keepsPlaces()) {
+        showPlace(go, w, null);
+        void places.get(w.id).then(saved => { if (go.isConnected) showPlace(go, w, saved); }, () => undefined);
+      } else showPlace(go, w, store.get(`reader:${w.id}`));
       return h('button', { class: `r-tile r-tile-book r-shelf-${a.id}`, type: 'button', onclick: () => openWork(a, w) },
         h('span', { class: 'r-tile-title', text: w.title }),
         h('span', { class: 'r-tile-meta', text: [KIND[w.kind], w.year, partsOf(w)].filter(Boolean).join(' · ') }),
-        h('span', { class: saved ? 'r-tile-go is-started' : 'r-tile-go', text: saved ? `Continue: ${saved.chapter + 1} of ${w.chapters.length}` : 'Start reading ›' }));
+        go);
     })));
   }
   ui.home.scrollTop = 0;

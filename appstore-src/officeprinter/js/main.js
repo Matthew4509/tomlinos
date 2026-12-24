@@ -485,7 +485,9 @@ function openReaderWindow(authorId, workId) {
   // Inside TOMLIN OS (which says where its Reader is), the desktop opens the book in its own Reader window: this page runs
   // sandboxed there and may not frame the Reader itself.
   if (window.parent !== window && params.has('reader')) {
-    window.parent.postMessage({ type: 'tomlinos-open-reader', author: authorId, work: workId ?? '' }, '*');
+    // Sent only to the desktop that serves this page: sandboxed, the page's own origin reads "null", but its address
+    // still names the server it came from (a page framing it from anywhere else gets nothing).
+    window.parent.postMessage({ type: 'tomlinos-open-reader', author: authorId, work: workId ?? '' }, new URL(location.href).origin);
     return;
   }
   document.querySelector('.b-app-reader')?.remove();

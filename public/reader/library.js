@@ -320,6 +320,8 @@ export const shelf = (() => {
     async remove(id) { await ready; return host ? ask('reader-remove', { id }) : tx('readwrite', s => s.delete(id)); },
     /** Inside TOMLIN OS, places in Gutenberg books are kept by TOMLIN OS (the person's own files), never in this browser. */
     keepsPlaces: () => HOST_ONLY,
+    /** Whether TOMLIN OS answered: the Reader is a window of a signed-in desktop (not the front page or lock screen). */
+    async hosted() { await ready; return !!host; },
     async getPlace(id) { await ready; return host ? ((await ask('reader-place-get', { id }).catch(() => ({}))).place ?? null) : null; },
     async setPlace(id, place) { await ready; if (host) await ask('reader-place-set', { id, place }).catch(() => undefined); },
     ready,

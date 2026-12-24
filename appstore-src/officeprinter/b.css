@@ -287,10 +287,10 @@ button { font: inherit; color: inherit; }
 .b-cal-step.is-current .b-cal-mark { border-color: #cfe3f7; border-top-color: var(--accent); animation: b-spin 0.9s linear infinite; }
 .b-cal-step.is-done { color: var(--ink); }
 .b-cal-step.is-done .b-cal-mark { border-color: #0f7b0f; background: #0f7b0f; }
-.b-cal-step.is-done .b-cal-mark::after { content: "✓"; color: #fff; font-size: 11px; }
+.b-cal-step.is-done .b-cal-mark::after { content: "✓"; color: #fff; font-size: 12px; }
 .b-cal-step.is-failed { color: var(--error); font-weight: 600; }
 .b-cal-step.is-failed .b-cal-mark { border-color: var(--error); background: var(--error); }
-.b-cal-step.is-failed .b-cal-mark::after { content: "✕"; color: #fff; font-size: 10px; }
+.b-cal-step.is-failed .b-cal-mark::after { content: "✕"; color: #fff; font-size: 12px; }
 .b-cal-track { display: block; height: 6px; background: #e6e6e6; }
 .b-cal-bar { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.4s ease; }
 .b-cal-actions { justify-content: flex-start; }

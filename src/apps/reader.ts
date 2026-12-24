@@ -70,8 +70,11 @@ export async function removeShelfBook(id: number, o: {
   return 'removed';
 }
 
-/** A book whose place is kept: a Gutenberg book (pg-<n>) or a book opened from the files (pg-file-<key>, fileBookKey). */
-export const PLACE_ID = /^pg-(?:\d{1,7}|file-[0-9a-f]{8})$/;
+/**
+ * A book whose place is kept: a Gutenberg book (pg-<n>), a book opened from the files (pg-file-<key>, fileBookKey), or
+ * a work of the Reader's built-in library (lib-<work>, as library.json names it).
+ */
+export const PLACE_ID = /^(?:pg-(?:\d{1,7}|file-[0-9a-f]{8})|lib-[a-z0-9][a-z0-9-]{0,79})$/;
 
 export type Places = Record<string, { chapter: number; ratio: number }>;
 

@@ -22,7 +22,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
     api_fail(405, 'Only reading is possible here.');
 }
 $path = query_str('path');
-if (preg_match('#^book/[1-9][0-9]{0,6}$#', $path)) {
+// The hourly limit is on fetching from Project Gutenberg: a book this server keeps already costs Gutenberg nothing, so
+// opening it again (or another person opening it) is not counted.
+if (preg_match('#^book/[1-9][0-9]{0,6}$#', $path) && !gutenberg_kept($path, $root . '/books-cache')) {
     $wait = rate_take($root, (string) $user['id'], 'books', 60, 3600);
     if ($wait > 0) {
         api_fail(429, 'That is 60 books in an hour. Wait a while, then carry on.', ['wait' => $wait]);

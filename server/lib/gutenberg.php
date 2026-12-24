@@ -105,13 +105,29 @@ function gutenberg_serve(string $rest, string $booksDir, string $cacheDir): bool
             return true;
         }
     }
+    // Read whole before anything is sent: a book file another program holds just now (a backup, a virus scan) would
+    // otherwise go out as a length and then no words, which the browser can only call a failed fetch.
+    clearstatcache(true, $cached);
+    $size = @filesize($cached);
+    $text = @file_get_contents($cached);
+    if ($text === false || $size === false || strlen($text) !== $size) {
+        header('Retry-After: 5');
+        gutenberg_fail(503, "Book $id is kept on this server, but its file cannot be read just now (another program may be holding it). Try again in a minute.");
+        return true;
+    }
     // Read again: it counts as recent, so the cache lets the least-read books go first.
     @touch($cached);
     header('Content-Type: text/plain; charset=utf-8');
     header('Cache-Control: private, max-age=86400');
-    header('Content-Length: ' . filesize($cached));
-    readfile($cached);
+    header('Content-Length: ' . strlen($text));
+    echo $text;
     return true;
+}
+
+/** Whether $rest is book/<id> for a book this server keeps already (opening it fetches nothing from Gutenberg). */
+function gutenberg_kept(string $rest, string $cacheDir): bool
+{
+    return preg_match('#^book/([1-9][0-9]{0,6})$#', $rest, $m) === 1 && is_file("$cacheDir/pg{$m[1]}.txt");
 }
 
 function gutenberg_fetch(string $url): ?string

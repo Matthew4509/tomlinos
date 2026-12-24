@@ -18,6 +18,34 @@ const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / (1024 * 1
 /** Lets the desktop answer clicks and keys between one page and the next. */
 const breathe = () => new Promise<void>(done => setTimeout(done, 0));
 
+/**
+ * A file of the book as text, in the encoding it says it is in, as XML is read: a byte mark (UTF-8, UTF-16 either way
+ * round) first; then UTF-16 with no mark, known by its first "<" with a zero byte beside it; then the encoding its
+ * XML declaration names (<?xml ... encoding="iso-8859-1"?>); else UTF-8. An encoding the browser does not know is read
+ * as UTF-8.
+ */
+export function xmlText(bytes: Uint8Array): string {
+  const [a, b, c] = bytes;
+  let encoding = 'utf-8';
+  if (a === 0xef && b === 0xbb && c === 0xbf) encoding = 'utf-8';
+  else if (a === 0xff && b === 0xfe) encoding = 'utf-16le';
+  else if (a === 0xfe && b === 0xff) encoding = 'utf-16be';
+  else if (a === 0x3c && b === 0) encoding = 'utf-16le';
+  else if (a === 0 && b === 0x3c) encoding = 'utf-16be';
+  else {
+    // The declaration is plain ASCII at the very start, so its first bytes can be read as such.
+    const head = String.fromCharCode(...bytes.subarray(0, 200));
+    const named = /^\s*<\?xml[^>]*?\bencoding\s*=\s*["']([A-Za-z0-9._-]{1,40})["']/.exec(head)?.[1];
+    // A declaration saying UTF-16 over bytes that are not (no zero bytes, no mark) is wrong: they are read as UTF-8.
+    if (named && !/^utf-?16/i.test(named)) encoding = named;
+  }
+  try {
+    return new TextDecoder(encoding).decode(bytes);
+  } catch {
+    return new TextDecoder().decode(bytes);
+  }
+}
+
 /** A reason in plain words, shown to the person as it is. */
 class BookError extends Error {}
 const BLOCKS = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote', 'pre', 'tr', 'section', 'article', 'header', 'footer', 'dt', 'dd', 'figcaption']);
@@ -86,7 +114,7 @@ async function readBook(bytes: Uint8Array, fallbackTitle: string): Promise<Plain
     if (entry.size > MAX_PAGE_BYTES) {
       throw new BookError(`This book has a page too big for the Reader: “${path}” unpacks to ${megabytes(entry.size)}, and the most it reads in one page is ${megabytes(MAX_PAGE_BYTES)}.`);
     }
-    return new TextDecoder().decode(await entry.read());
+    return xmlText(await entry.read());
   };
   const container = await decode('META-INF/container.xml');
   if (!container) throw new BookError('This is not an EPUB book (it has no META-INF/container.xml).');

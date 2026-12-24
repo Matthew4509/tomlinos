@@ -176,7 +176,10 @@ async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promis
       status.textContent = why;
       if (list && !signal.aborted) list.onFailed(why);
     }, { signal });
-    if (isVideo) await addSubtitles(app, arg, media as HTMLVideoElement, signal);
+    if (isVideo) {
+      const left = await addSubtitles(app, arg, media as HTMLVideoElement, signal);
+      if (left) status.textContent += `. ${left}`;
+    }
     if (signal.aborted) return;
     if (list) {
       status.textContent += `, ${list.place}`;
@@ -190,22 +193,33 @@ async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promis
   }
 }
 
-/** Subtitles named like the video (film.mp4 with film.vtt or film.srt) in the same folder are shown with it. */
-async function addSubtitles(app: AppHandle, videoPath: string, video: HTMLVideoElement, signal: AbortSignal): Promise<void> {
+/**
+ * Subtitles named like the video (film.mp4 with film.vtt or film.srt) in the same folder are shown with it. Subtitles
+ * that are there but are too big or cannot be read are left off (the video still plays), and the answer says so for the
+ * status bar; null when there is nothing to say.
+ */
+export async function addSubtitles(app: AppHandle, videoPath: string, video: HTMLVideoElement, signal: AbortSignal): Promise<string | null> {
   const stem = splitExtension(baseName(videoPath))[0];
+  let left: string | null = null;
   for (const ext of ['vtt', 'srt']) {
-    const path = joinPath(parentPath(videoPath), `${stem}.${ext}`);
+    const name = `${stem}.${ext}`;
+    const path = joinPath(parentPath(videoPath), name);
     try {
       const entry = await app.shell.fs.stat(path);
-      if (!entry || entry.kind !== 'file' || entry.size > MAX_SUBTITLE_BYTES) continue;
+      if (!entry || entry.kind !== 'file') continue;
+      if (entry.size > MAX_SUBTITLE_BYTES) {
+        left ??= `Subtitles ${name} not shown: ${formatSize(entry.size)}, more than the ${formatSize(MAX_SUBTITLE_BYTES)} the player reads`;
+        continue;
+      }
       const text = await app.shell.fs.readText(path);
-      if (signal.aborted) return;
+      if (signal.aborted) return null;
       const url = URL.createObjectURL(new Blob([ext === 'srt' ? srtToVtt(text) : text], { type: 'text/vtt' }));
       signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
       video.append(h('track', { kind: 'subtitles', label: 'Subtitles', src: url, default: true }));
-      return;
+      return null;
     } catch {
-      // Subtitles that cannot be read are left off; the video still plays.
+      left ??= `Subtitles ${name} not shown: the file could not be read`;
     }
   }
+  return left;
 }

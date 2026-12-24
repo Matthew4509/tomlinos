@@ -7,6 +7,9 @@ import { Cmd, Dict, Lexer, Name, PStr, Stream, type Obj, type Page, type PdfDocu
 import { loadFont, type PdfFont } from './fonts.ts';
 import { Budget, BudgetSpent } from '../../core/budget.ts';
 
+/** The most annotations (notes, form fields, stamps) drawn on one page; past it the page's note says how many are not. */
+export const MAX_ANNOTATIONS = 2000;
+
 const MAX_OPS = 2_500_000;
 const MAX_MS = 10_000;
 const MAX_FORM_DEPTH = 10;
@@ -566,7 +569,7 @@ class Run {
     const list = doc.resolve(pageDict.map.get('Annots'));
     if (!Array.isArray(list)) return;
     let notShown = 0;
-    for (const item of list.slice(0, 2000)) {
+    for (const item of list.slice(0, MAX_ANNOTATIONS)) {
       const a = doc.dict(item as Obj);
       if (!a) continue;
       const flags = doc.num(a.map.get('F'), 0);
@@ -610,6 +613,11 @@ class Run {
       }
     }
     if (notShown && !this.note) this.note = `${notShown === 1 ? 'One filled-in form field has' : `${notShown} filled-in form fields have`} no saved look that this viewer can draw, so ${notShown === 1 ? 'it is' : 'they are'} not shown.`;
+    const past = list.length - MAX_ANNOTATIONS;
+    if (past > 0) {
+      const more = `This page has ${list.length.toLocaleString('en-GB')} notes, fields and stamps; the viewer draws the first ${MAX_ANNOTATIONS.toLocaleString('en-GB')}, so ${past.toLocaleString('en-GB')} ${past === 1 ? 'is' : 'are'} not shown.`;
+      this.note = this.note ? `${this.note} ${more}` : more;
+    }
   }
 
   /**
