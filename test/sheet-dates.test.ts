@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { Workbook } from '../src/apps/sheet/workbook.ts';
 import { parseCellRef } from '../src/apps/sheet/refs.ts';
 import { codeProblem, formatCode } from '../src/apps/sheet/numfmt.ts';
+import { formatGeneral } from '../src/apps/sheet/values.ts';
 
 function book(cells: Record<string, string>, order: 'dmy' | 'mdy' = 'dmy'): Workbook {
   const wb = new Workbook();
@@ -240,4 +241,12 @@ test('TEXT with any format code', () => {
   assert.equal(calc('=TEXT("abc","[@]")'), 'abc');
   assert.equal(calc('=TEXT(1,"0[")'), '#VALUE!');
   assert.equal(calc('="Due "&TEXT(A1+30,"d mmm yyyy")', { A1: '13/10/2026' }), 'Due 12 Nov 2026');
+});
+
+test('General inside a format code is the same General as a plain cell: the largest number is never shown as Infinity', () => {
+  const most = 1.7976931348623157e308;
+  assert.equal(formatGeneral(most), '1.79769E+308');
+  for (const code of ['General', '"Total: "General', 'General;-General']) assert.ok(!/Infinity/.test(formatCode(most, code).text), code);
+  assert.equal(formatCode(most, '"Total: "General').text, `Total: ${formatGeneral(most)}`);
+  assert.equal(formatCode(0.1 + 0.2, 'General').text, '0.3');
 });

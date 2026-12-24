@@ -1,6 +1,9 @@
 // What a cell can hold, and how a value is shown as text (General, Number, Currency, Percent, Comma, or a format code
 // such as dd/mm/yyyy or #,##0.00, see numfmt.ts).
-import { formatCode, type Formatted } from './numfmt.ts';
+import { clean, formatCode, formatGeneral, type Formatted } from './numfmt.ts';
+
+// The General format lives with the other number formats (numfmt.ts), which use it too.
+export { clean, formatGeneral };
 
 export class CellError {
   readonly code: string;
@@ -58,28 +61,6 @@ export interface CellStyle {
 
 /** A border line: thin (true), medium, thick or double, as Excel draws them. */
 export type Line = true | 'medium' | 'thick' | 'double';
-
-/**
- * Rounds away binary noise, so 0.1 + 0.2 is 0.3, the way a spreadsheet shows it. A number so near the largest a cell
- * holds that rounding would carry it past (1.7976931348623157e308) is left as it is, never turned into Infinity.
- */
-export const clean = (n: number): number => {
-  if (!Number.isFinite(n)) return n;
-  const c = parseFloat(n.toPrecision(15));
-  return Number.isFinite(c) ? c : n;
-};
-
-export function formatGeneral(n: number): string {
-  if (!Number.isFinite(n)) return '#NUM!';
-  const c = clean(n);
-  if (c === 0) return '0';
-  const abs = Math.abs(c);
-  if (abs >= 1e11 || abs < 1e-9) {
-    return c.toExponential(5).replace(/\.?0+e/, 'e').replace('e+', 'E+').replace('e-', 'E-');
-  }
-  const s = String(parseFloat(c.toPrecision(11)));
-  return s.includes('e') ? c.toFixed(10).replace(/\.?0+$/, '') : s;
-}
 
 function group(intPart: string): string {
   return intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');

@@ -175,12 +175,24 @@ function fixedParts(n: number, dec: number): [string, string] {
   return [s.slice(0, s.length - dec), s.slice(s.length - dec)];
 }
 
-function generalText(n: number): string {
-  if (!Number.isFinite(n)) return '#NUM!';
+/**
+ * Rounds away binary noise, so 0.1 + 0.2 is 0.3, the way a spreadsheet shows it. A number so near the largest a cell
+ * holds that rounding would carry it past (1.7976931348623157e308) is left as it is, never turned into Infinity.
+ */
+export const clean = (n: number): number => {
+  if (!Number.isFinite(n)) return n;
   const c = parseFloat(n.toPrecision(15));
+  return Number.isFinite(c) ? c : n;
+};
+
+export function formatGeneral(n: number): string {
+  if (!Number.isFinite(n)) return '#NUM!';
+  const c = clean(n);
   if (c === 0) return '0';
   const abs = Math.abs(c);
-  if (abs >= 1e11 || abs < 1e-9) return c.toExponential(5).replace(/\.?0+e/, 'e').replace('e+', 'E+').replace('e-', 'E-');
+  if (abs >= 1e11 || abs < 1e-9) {
+    return c.toExponential(5).replace(/\.?0+e/, 'e').replace('e+', 'E+').replace('e-', 'E-');
+  }
   const s = String(parseFloat(c.toPrecision(11)));
   return s.includes('e') ? c.toFixed(10).replace(/\.?0+$/, '') : s;
 }
@@ -291,7 +303,7 @@ function renderNumber(sec: Section, v: number): string {
   if (slash >= 0) return renderFraction(toks, slash, value);
   toks = toks.map(t => (t.k === 'slash' ? { k: 'lit', s: '/' } : t));
   if (toks.some(t => t.k === 'general')) {
-    return toks.map(t => (t.k === 'general' ? generalText(value) : t.k === 'digit' ? '' : t.s)).join('');
+    return toks.map(t => (t.k === 'general' ? formatGeneral(value) : t.k === 'digit' ? '' : t.s)).join('');
   }
   const expAt = toks.findIndex(t => t.k === 'exp');
   const mant = expAt >= 0 ? toks.slice(0, expAt) : toks;
@@ -332,7 +344,7 @@ function renderNumber(sec: Section, v: number): string {
     expText = toks[expAt].s[0] + sign + fillInteger(expToks, String(Math.abs(e)));
   }
 
-  if (value >= 1e21) return generalText(value);
+  if (value >= 1e21) return formatGeneral(value);
   const [ip, dp] = fixedParts(value, decimals);
   const zeroInt = ip === '0' && !intToks.some(t => t.k === 'digit' && t.s === '0');
   let intText: string;
