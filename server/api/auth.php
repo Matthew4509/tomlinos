@@ -428,7 +428,7 @@ try {
                 api_fail(401, 'You are signed out. Sign in again to carry on.', ['auth' => 'signin']);
             }
             [$token, $session, $user] = $current;
-            $look = lock_look(api_body());
+            $look = lock_look(api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG));
             // Locking an already locked screen keeps its count of wrong tries, or re-locking would allow endless PIN guesses.
             $session = auth_session_update($dataDir, $token, static function (array $s) use ($look): array {
                 $s = empty($s['locked']) ? ['locked' => true, 'fails' => 0] + $s : $s;
