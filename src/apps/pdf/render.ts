@@ -1,6 +1,7 @@
 // Drawing one PDF page onto a canvas: paths, colours, text, pictures and nested "form" pieces. Our own code.
 // Not drawn: gradients and patterns (a flat grey stands in), soft masks, blend modes. Annotations and filled-in form
-// fields are drawn from their saved look (the appearance stream); one without a saved look is not drawn.
+// fields are drawn from their saved look (the appearance stream). A filled-in form field with no saved look has its
+// value drawn plainly (text in a plain font, a tick for a ticked box); one that cannot be drawn so is named in the note.
 // A page is stopped, with a note, if it is too complicated (operation or time limit) so a hostile file cannot hang the tab.
 import { Cmd, Dict, Lexer, Name, PStr, Stream, type Obj, type Page, type PdfDocument } from './objects.ts';
 import { loadFont, type PdfFont } from './fonts.ts';
@@ -18,6 +19,17 @@ const MAX_LETTERS = 300_000;
 const MAX_LOOSE_OPERANDS = 100_000;
 /** An Indexed colour table has at most 256 colours (PDF 8.6.6.3), whatever the file claims. */
 const MAX_PALETTE = 256;
+/** The most letters of one form field's value drawn without a saved look. */
+const MAX_FIELD_LETTERS = 10_000;
+
+/** A PDF text string as letters (PDF 7.9.2.2): UTF-16BE or UTF-8 after a byte-order mark, otherwise one byte a letter. */
+export function pdfTextString(bytes: Uint8Array): string {
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return new TextDecoder().decode(bytes.subarray(3));
+  let out = '';
+  for (const b of bytes) out += String.fromCharCode(b);
+  return out;
+}
 
 type Matrix = [number, number, number, number, number, number];
 const mul = (a: Matrix, b: Matrix): Matrix => [
@@ -553,6 +565,7 @@ class Run {
     const ctx = this.ctx;
     const list = doc.resolve(pageDict.map.get('Annots'));
     if (!Array.isArray(list)) return;
+    let notShown = 0;
     for (const item of list.slice(0, 2000)) {
       const a = doc.dict(item as Obj);
       if (!a) continue;
@@ -565,7 +578,10 @@ class Run {
         const state = doc.resolve(a.map.get('AS') ?? null);
         look = state instanceof Name ? doc.resolve(look.map.get(state.name) ?? null) : null;
       }
-      if (!(look instanceof Stream)) continue;
+      if (!(look instanceof Stream)) {
+        if (!this.fieldWithoutLook(a)) notShown++;
+        continue;
+      }
       const rectObj = doc.resolve(a.map.get('Rect') ?? null);
       const boxObj = doc.resolve(look.dict.map.get('BBox') ?? null);
       if (!Array.isArray(rectObj) || rectObj.length < 4 || !Array.isArray(boxObj) || boxObj.length < 4) continue;
@@ -593,6 +609,113 @@ class Run {
         if (!this.abandoned) ctx.restore();
       }
     }
+    if (notShown && !this.note) this.note = `${notShown === 1 ? 'One filled-in form field has' : `${notShown} filled-in form fields have`} no saved look that this viewer can draw, so ${notShown === 1 ? 'it is' : 'they are'} not shown.`;
+  }
+
+  /**
+   * A form field (a widget) with no saved look: its value drawn plainly into its rectangle, as other viewers do. A text
+   * or list field shows its words in a plain font, at the size and colour its /DA asks for; a ticked box a tick, a
+   * chosen round button a dot. False when it has a value that cannot be drawn so (a signature); true otherwise,
+   * including when there is nothing to draw (not a field, an empty field, a box not ticked).
+   */
+  private fieldWithoutLook(a: Dict): boolean {
+    const doc = this.doc;
+    const ctx = this.ctx;
+    const sub = doc.resolve(a.map.get('Subtype') ?? null);
+    if (!(sub instanceof Name) || sub.name !== 'Widget') return true;
+    // A field's type, value and looks may sit on the widget or be inherited from the field above it (PDF 12.7.4).
+    const inherited = (key: string): Obj => {
+      let at: Dict | null = a;
+      for (let i = 0; at && i < 12; i++) {
+        const v = at.map.get(key);
+        if (v !== undefined) return doc.resolve(v);
+        at = doc.dict(at.map.get('Parent'));
+      }
+      return null;
+    };
+    const type = inherited('FT');
+    const kind = type instanceof Name ? type.name : '';
+    const flags = doc.num(inherited('Ff'), 0);
+    const rectObj = doc.resolve(a.map.get('Rect') ?? null);
+    if (!Array.isArray(rectObj) || rectObj.length < 4) return true;
+    const r = rectObj.slice(0, 4).map(v => doc.num(v, 0));
+    const x0 = Math.min(r[0], r[2]), x1 = Math.max(r[0], r[2]), y0 = Math.min(r[1], r[3]), y1 = Math.max(r[1], r[3]);
+    const w = x1 - x0, hgt = y1 - y0;
+    if (!(w > 0 && hgt > 0) || !Number.isFinite(w + hgt)) return true;
+    const value = inherited('V');
+    // The size and colour the field asks for ("/Helv 10 Tf 0 0 1 rg"); 0 means fit the box.
+    const da = inherited('DA');
+    const daText = da instanceof PStr ? pdfTextString(da.bytes) : '';
+    const sizeMatch = /(\d+(?:\.\d+)?)\s+Tf/.exec(daText);
+    const colourMatch = /(?:^|\s)((?:[\d.]+\s+){1,4})(g|rg|k)(?:\s|$)/.exec(daText);
+    const colour = colourMatch ? colourFrom(colourMatch[2] === 'g' ? 'gray' : colourMatch[2] === 'k' ? 'cmyk' : 'rgb', colourMatch[1].trim().split(/\s+/).map(Number)) : '#000';
+    const clipped = (draw: () => void) => {
+      ctx.save();
+      try {
+        ctx.beginPath();
+        ctx.rect(x0, y0, w, hgt);
+        ctx.clip();
+        ctx.beginPath();
+        ctx.fillStyle = colour;
+        ctx.strokeStyle = colour;
+        draw();
+      } finally {
+        ctx.restore();
+      }
+    };
+    if (kind === 'Btn') {
+      if (flags & (1 << 16)) return true; // a push button has no value
+      const as = doc.resolve(a.map.get('AS') ?? null);
+      const radio = (flags & (1 << 15)) !== 0;
+      // A round button's own "on" name is in its looks, which it has not got: only its AS can say it is the one chosen.
+      const state = as instanceof Name ? as.name : !radio && value instanceof Name ? value.name : 'Off';
+      if (state === 'Off') return true;
+      const side = Math.min(w, hgt);
+      const cx = x0 + w / 2, cy = y0 + hgt / 2;
+      clipped(() => {
+        ctx.beginPath();
+        if (radio) {
+          ctx.moveTo(cx + side * 0.25, cy);
+          for (let i = 1; i <= 16; i++) ctx.lineTo(cx + Math.cos((i / 16) * 2 * Math.PI) * side * 0.25, cy + Math.sin((i / 16) * 2 * Math.PI) * side * 0.25);
+          ctx.fill();
+        } else {
+          ctx.lineWidth = Math.max(0.5, side * 0.12);
+          ctx.moveTo(cx - side * 0.3, cy);
+          ctx.lineTo(cx - side * 0.08, cy - side * 0.25);
+          ctx.lineTo(cx + side * 0.32, cy + side * 0.28);
+          ctx.stroke();
+        }
+      });
+      return true;
+    }
+    if (kind !== 'Tx' && kind !== 'Ch') return value === null || value === undefined;
+    const words = value instanceof PStr ? pdfTextString(value.bytes)
+      : Array.isArray(value) ? value.map(v => doc.resolve(v)).filter((v): v is PStr => v instanceof PStr).map(v => pdfTextString(v.bytes)).join(', ')
+        : value instanceof Name ? value.name : '';
+    if (!words) return true;
+    const multiline = kind === 'Tx' && (flags & (1 << 12)) !== 0;
+    const secret = kind === 'Tx' && (flags & (1 << 13)) !== 0;
+    const shown = (secret ? '•'.repeat(Math.min(words.length, 64)) : words).slice(0, MAX_FIELD_LETTERS);
+    const lines = multiline ? shown.split(/\r\n|\r|\n/) : [shown.replace(/[\r\n]+/g, ' ')];
+    const asked = sizeMatch ? Number(sizeMatch[1]) : 0;
+    const size = Math.max(2, Math.min(asked > 0 ? asked : multiline ? 12 : (hgt - 2) * 0.75, 100));
+    const align = doc.num(inherited('Q'), 0);
+    clipped(() => {
+      ctx.font = `${size}px Helvetica, Arial, sans-serif`;
+      lines.forEach((line, i) => {
+        const width = ctx.measureText(line).width;
+        const x = align === 1 ? x0 + (w - width) / 2 : align === 2 ? x1 - 2 - width : x0 + 2;
+        // One line sits in the middle of the box; several run down from its top.
+        const y = multiline ? y1 - 2 - size * (i + 1) + size * 0.22 : y0 + (hgt - size) / 2 + size * 0.22;
+        if (multiline && y < y0 - size) return;
+        ctx.save();
+        // PDF space has y going up: the letters are flipped back upright where they are drawn.
+        ctx.transform(1, 0, 0, -1, x, y);
+        ctx.fillText(line, 0, 0);
+        ctx.restore();
+      });
+    });
+    return true;
   }
 
   private async image(xo: Stream, resources: Dict | null): Promise<void> {
