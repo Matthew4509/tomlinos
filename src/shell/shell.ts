@@ -91,6 +91,15 @@ export class DesktopShell implements Shell {
 
   constructor(store: Store, layers: Layers) {
     this.fs = new FileSystem(store);
+    // A save still waiting for the server is said once, and listed in the Task Manager until it ends.
+    let saving: ReturnType<JobList['start']> | null = null;
+    this.fs.onSlow = slow => {
+      saving?.end();
+      saving = null;
+      if (!slow) return;
+      saving = this.jobs.start('Saving to the server', { detail: 'Waiting for the server to answer' });
+      this.toast('Still saving: the server has not answered yet. Changes made meanwhile are saved after it, in turn.');
+    };
     this.storeLabel = store.label;
     this.session = new Session(this.fs);
     // A damaged bin folder is mended where it is met (src/shell/trash.ts); the person is told, and it stays in the notices.

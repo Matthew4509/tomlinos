@@ -657,10 +657,28 @@ export class FileSystem {
   private async change<T>(plan: (c: Change) => Promise<{ result: T; changed: string[] }>): Promise<T> {
     // Changes made from this window run one after another, so two of our own saves never collide with each other
     // (only another window or device can cause a clash).
-    return this.queue(() => this.attempt(plan));
+    return this.queue(async () => {
+      // A change that waits long for the server (a dead or very slow connection) holds every one after it: said, so
+      // the page does not look as if saving had stopped. It is not cut off: whether a sent change was kept would be unknown.
+      let slow = false;
+      const timer = setTimeout(() => {
+        slow = true;
+        this.onSlow?.(true);
+      }, this.slowMs);
+      try {
+        return await this.attempt(plan);
+      } finally {
+        clearTimeout(timer);
+        if (slow) this.onSlow?.(false);
+      }
+    });
   }
 
   private readonly queue = serialQueue();
+  /** How long a change may wait before `onSlow` hears of it. */
+  slowMs = 15_000;
+  /** Told true when a change has waited `slowMs` for the server, and false when it ends (saved or failed). */
+  onSlow: ((slow: boolean) => void) | null = null;
 
   private async attempt<T>(plan: (c: Change) => Promise<{ result: T; changed: string[] }>): Promise<T> {
     for (let attempt = 1; ; attempt++) {

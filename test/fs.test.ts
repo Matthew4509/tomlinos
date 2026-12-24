@@ -155,3 +155,27 @@ test('T-files-6: a folder path is found again by its folders\' ids after a renam
   assert.equal(await fs.folderIds('/note.txt'), null, 'a file is not a folder');
   assert.deepEqual(await fs.folderIds('/'), []);
 });
+
+test('T-platform-2: a change still waiting for the server is told as slow, and told again when it ends', async () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>(r => (release = r));
+  class SlowStore extends MemoryStore {
+    override async commit(ops: StoreOp[]): Promise<Record<string, string>> {
+      await gate;
+      return super.commit(ops);
+    }
+  }
+  const fs = new FileSystem(new SlowStore());
+  fs.slowMs = 20;
+  const heard: boolean[] = [];
+  fs.onSlow = slow => heard.push(slow);
+  const saving = fs.writeFile('/a.txt', new Uint8Array([1]));
+  const next = fs.writeFile('/b.txt', new Uint8Array([2]));
+  await new Promise(r => setTimeout(r, 60));
+  assert.deepEqual(heard, [true], 'the first change was told as slow; the one behind it waits its turn');
+  release();
+  await saving;
+  await next;
+  assert.deepEqual(heard, [true, false]);
+  assert.equal(await fs.exists('/b.txt'), true);
+});
