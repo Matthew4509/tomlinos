@@ -18,6 +18,7 @@ export function fromMenuItems(items: MenuItem[]): BarItem[] {
           danger: m.danger,
           submenu: m.submenu ? fromMenuItems(m.submenu) : undefined,
           action: m.action,
+          edit: m.edit,
         });
 }
 
