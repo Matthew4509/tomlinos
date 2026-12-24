@@ -83,6 +83,17 @@ test('her story: found out a part at a time, under her name', () => {
   assert.ok(!storyFor(DEFAULT_STORY, 'family brother home food work birthday', NOW, 9).includes('Fiction'), 'the note is never given to the AI');
 });
 
+test('her story: office questions with everyday words (home, work, where, sign, room) do not pull it in', () => {
+  const always = storyFor(DEFAULT_STORY, 'hello', NOW);
+  for (const q of ['Can you help me with my homework?', 'How do I sign in to the workbook?', 'Where did I save my file?',
+    'Is there room for one more column?', 'How do I set my home page?', 'Can I sign this PDF at work?']) {
+    assert.equal(storyFor(DEFAULT_STORY, q, NOW), always, q);
+  }
+  assert.match(storyFor(DEFAULT_STORY, 'where do you live?', NOW), /bakery in Angeles/, 'asked about her home, she still has it');
+  assert.match(storyFor(DEFAULT_STORY, 'where have you worked?', NOW), /family restaurant/);
+  assert.match(storyFor(DEFAULT_STORY, 'what is your zodiac?', NOW), /Pisces/);
+});
+
 /** Just enough of the file system for personaTurns. */
 function fakeFs() {
   const files = new Map<string, { text: string; hidden: boolean; id: string }>();
