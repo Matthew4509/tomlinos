@@ -36,7 +36,11 @@ const TOO_BIG = 'This is too big for one .zip file (a .zip holds up to 4 GB).';
 
 let table: Uint32Array | null = null;
 
-export function crc32(data: Uint8Array): number {
+/**
+ * The CRC-32 of data[start, end) (zip, PNG and DWG use the same one). `seed`: the CRC of what came before, so a long
+ * run can be checked in pieces: crc32(b, crc32(a)) is the CRC of a then b.
+ */
+export function crc32(data: Uint8Array, seed = 0, start = 0, end = data.length): number {
   if (!table) {
     table = new Uint32Array(256);
     for (let n = 0; n < 256; n++) {
@@ -45,9 +49,9 @@ export function crc32(data: Uint8Array): number {
       table[n] = c >>> 0;
     }
   }
-  let crc = 0xffffffff;
-  for (let i = 0; i < data.length; i++) crc = table[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
+  let crc = ~seed >>> 0;
+  for (let i = start; i < end; i++) crc = table[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
+  return ~crc >>> 0;
 }
 
 function dosTime(ms: number): { time: number; date: number } {
