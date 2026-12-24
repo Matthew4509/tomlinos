@@ -5,7 +5,7 @@
 import { h, on } from '../core/dom.ts';
 import { formatSize, plural } from '../core/format.ts';
 import { checkZipName, zipStore, ZipLimitError, type ZipEntry } from '../core/zip.ts';
-import { cleanName, joinPath, nameKey, splitPath, uniqueName } from '../fs/names.ts';
+import { cleanName, joinPath, nameKey, splitPath, uniqueNameAmong } from '../fs/names.ts';
 import { destinationReason } from './actions.ts';
 import { describeError } from './dialogs.ts';
 import type { JobHandle, JobList } from './jobs.ts';
@@ -31,15 +31,18 @@ export interface UploadPlan {
 
 /** Gives every picked item a name that is valid and not taken (by what is already there, or by another picked item). */
 export function planUpload(existing: string[], items: Array<{ kind: 'file' | 'dir'; parts: string[] }>): UploadPlan {
-  const used = new Map<string, string[]>([['', [...existing]]]);
+  // Each folder's taken name keys, made once and kept up to date: making them again for every file is slow with
+  // thousands of files in one folder.
+  const used = new Map<string, Set<string>>([['', new Set(existing.map(nameKey))]]);
   const dirMap = new Map<string, string[]>();
   const dirs: string[][] = [];
   const keyOf = (parts: string[]) => parts.map(nameKey).join('\0');
   const claim = (parent: string[], wanted: string, folder = false): string => {
-    const list = used.get(keyOf(parent)) ?? [];
-    const name = uniqueName(cleanName(wanted), list, folder);
-    list.push(name);
-    used.set(keyOf(parent), list);
+    const key = keyOf(parent);
+    let taken = used.get(key);
+    if (!taken) used.set(key, taken = new Set());
+    const name = uniqueNameAmong(cleanName(wanted), taken, folder);
+    taken.add(nameKey(name));
     return name;
   };
   const resolve = (original: string[]): string[] => {

@@ -57,3 +57,15 @@ test('upload plan: a name that cleans to nothing still gets a usable name', () =
   const plan = planUpload([], [{ kind: 'file', parts: ['..', '...'] }]);
   assert.deepEqual(plan.files[0].parts, ['Untitled', 'Untitled']);
 });
+
+test('upload plan: ten thousand files into a folder that holds their names already are planned at once', () => {
+  const names = Array.from({ length: 10000 }, (_, i) => `photo ${i}.jpg`);
+  const started = performance.now();
+  const plan = planUpload(names, names.map(name => ({ kind: 'file' as const, parts: [name] })));
+  const took = performance.now() - started;
+  assert.equal(plan.files.length, 10000);
+  assert.equal(plan.files[0].parts[0], 'photo 0 (2).jpg');
+  assert.equal(new Set(plan.files.map(f => f.parts[0])).size, 10000);
+  // The name set of the folder is made once, not again for every file (which took many seconds).
+  assert.ok(took < 2000, `took ${Math.round(took)} ms`);
+});
