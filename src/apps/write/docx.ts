@@ -271,9 +271,13 @@ function freeName(taken: Set<string>, make: (n: number) => string): string {
   }
 }
 
+/** The attributes (r:id, r:embed and the rest) by which a kept part points at another part of the file it came from. */
+export const RELATION_ATTRS = 'id|embed|link|pict|dm|lo|qs|cs';
+
 /** True when a kept part points at another part of the file it came from (a picture, a chart, a link), which a new file
  *  does not have: Word calls a file with such a part damaged. */
-const pointsOutside = (xml: string): boolean => /\br:(?:id|embed|link|pict|dm|lo|qs|cs)="/.test(xml);
+const POINTS_OUTSIDE = new RegExp(`\\br:(?:${RELATION_ATTRS})="`);
+const pointsOutside = (xml: string): boolean => POINTS_OUTSIDE.test(xml);
 
 /**
  * The kept parts (a chart, a text box) a save as a new file cannot hold, by label, each kind once: they point at other

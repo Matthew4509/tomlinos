@@ -19,7 +19,7 @@ import { decodeText as decodeRecordText, MAX_RECORD_FILE } from '../shell/record
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { FONT_FACES, FONT_SIZES } from '../core/fonts.ts';
-import { DocxProblem, headerChangeLoses, headingsOf, keptLeftOut, readDocx, writeDocx, type DocxSource } from './write/docx.ts';
+import { DocxProblem, headerChangeLoses, headingsOf, keptLeftOut, readDocx, RELATION_ATTRS, writeDocx, type DocxSource } from './write/docx.ts';
 import { CONTACT_COLUMNS, contactsList, fieldsIn, mergeAll, rowsList, tableList, TEMPLATES, type MergeList } from './write/merge.ts';
 import { pageAt } from './write/layout.ts';
 import { findAll, findPlugin, replaceAll, type FindOptions, type Hit } from './write/find.ts';
@@ -234,8 +234,8 @@ function listIcon(kind: 'bullet' | 'number' | 'indent' | 'outdent'): SVGElement 
 // A chart or text box pasted into a new document points at parts of the Word file it came from, which a new file
 // cannot hold: written as it is, it becomes its name in brackets. In the recovery copy those pointers are renamed
 // so the part is kept as it is, and named back when the copy is opened, so Save still asks about it there.
-const POINTER = /\br:(id|embed|link|pict|dm|lo|qs|cs)="/g;
-const PARKED = /\btw-kept-(id|embed|link|pict|dm|lo|qs|cs)="/g;
+const POINTER = new RegExp(`\\br:(${RELATION_ATTRS})="`, 'g');
+const PARKED = new RegExp(`\\btw-kept-(${RELATION_ATTRS})="`, 'g');
 
 function mapKept(doc: NodeJSON, change: (xml: string) => string): { doc: NodeJSON; changed: boolean } {
   let changed = false;

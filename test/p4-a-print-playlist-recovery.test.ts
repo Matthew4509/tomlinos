@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { printScales, pageRange } from '../src/apps/pdf.ts';
 import { playlistPaths, readPlaylist } from '../src/apps/player.ts';
 import { forRecoveryCopy, fromRecoveryCopy } from '../src/apps/write.ts';
-import { keptLeftOut, readDocx, writeDocx } from '../src/apps/write/docx.ts';
+import { keptLeftOut, readDocx, RELATION_ATTRS, writeDocx } from '../src/apps/write/docx.ts';
 import { defaultPage, type NodeJSON } from '../src/apps/write/model.ts';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -87,6 +87,17 @@ test('Player: a long playlist is not split past the items it keeps', () => {
 // ---- Write recovery copy ----
 
 const para = (...content: NodeJSON[]): NodeJSON => ({ type: 'paragraph', attrs: { style: 'normal' }, content });
+
+test('Write: every kind of pointer to another part is parked in a recovery copy, named back on opening, and asked about on Save', () => {
+  for (const a of RELATION_ATTRS.split('|')) {
+    const xml = `<w:r><x:part r:${a}="rId3"/></w:r>`;
+    const doc: NodeJSON = { type: 'doc', content: [para({ type: 'opaque_inline', attrs: { xml, label: 'Part' } })] };
+    assert.deepEqual(keptLeftOut(doc), ['Part'], `r:${a} points outside`);
+    const parked = forRecoveryCopy(doc);
+    assert.deepEqual(keptLeftOut(parked), [], `r:${a} parked`);
+    assert.deepEqual(fromRecoveryCopy(parked), doc, `r:${a} named back`);
+  }
+});
 
 test('Write: the recovery copy of a new document keeps a pasted chart as itself', async () => {
   const xml = '<w:r><w:drawing><c:chart r:id="rId9"/></w:drawing></w:r>';
