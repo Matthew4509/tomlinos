@@ -407,8 +407,11 @@ export class FileSystem {
    * than making the file again unasked. The check is part of the commit, so a save from another device in between is
    * caught.
    */
-  async writeFile(path: string, data: Uint8Array, options: { hidden?: boolean; mustBeNew?: boolean; replacing?: string } = {}): Promise<Entry> {
+  async writeFile(path: string, data: Uint8Array, options: { hidden?: boolean; mustBeNew?: boolean; replacing?: string; id?: string } = {}): Promise<Entry> {
     const name = baseName(path);
+    // `id`, the new copy's id, may be chosen by the caller: saveOver keeps it, so a save the server took but whose answer
+    // was lost is known as the window's own on its next Save.
+    if (options.id !== undefined && !/^[0-9a-f-]{36}$/.test(options.id)) throw new FsError('That is not an id a file can have.');
     return this.change(async c => {
       const parentKey = await c.folderKey(parentPath(path));
       const folder = await c.folder(parentKey);
@@ -420,7 +423,7 @@ export class FileSystem {
       }
       if (old && options.replacing && old.id !== options.replacing) throw new FileChanged(old.name, old.id);
       if (!old && options.replacing) throw new FileGone(name);
-      const id = newKey();
+      const id = options.id ?? newKey();
       c.putBytes(id, data);
       const entry: Entry = { name: old?.name ?? name, id, kind: 'file', size: data.length, modified: Date.now() };
       if (options.hidden ?? old?.hidden) entry.hidden = true;

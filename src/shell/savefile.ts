@@ -5,6 +5,7 @@
 // newer one.
 import { FileChanged, FileGone, type Entry } from '../fs/fs.ts';
 import { baseName } from '../fs/names.ts';
+import { newKey } from '../store/store.ts';
 import type { Shell } from './types.ts';
 
 /** Asks whether to replace a copy saved somewhere else; the RISC-V Studio passes its own DOS-style box. */
@@ -65,11 +66,32 @@ function inFlight(shell: Shell): Map<string, { from: string; result: Promise<Ent
   return m;
 }
 
+/**
+ * Saves sent but never heard back about (the server may have taken them: a gateway answered 503 after the commit, or
+ * the network dropped the answer), per desktop, path and the copy the window had open: the ids of the copies they would
+ * have made. The window still holds the id it opened, so its next Save finds one of these there instead; that is its
+ * own work, replaced without asking. A copy from another window or device has an id not in this list, and is asked about.
+ */
+const unheard = new WeakMap<object, Map<string, Set<string>>>();
+function unheardFor(shell: Shell, path: string, openedId: string): { ids: Set<string>; forget: () => void } {
+  let m = unheard.get(shell);
+  if (!m) unheard.set(shell, (m = new Map()));
+  const key = `${path.toLowerCase()}\u0000${openedId}`;
+  let ids = m.get(key);
+  if (!ids) m.set(key, (ids = new Set()));
+  const all = m;
+  return { ids, forget: () => all.delete(key) };
+}
+
 async function write(shell: Shell, path: string, bytes: Uint8Array, openedId: string, ask: AskReplace, askGone: AskReplace): Promise<Entry | null> {
   let options: { replacing?: string; mustBeNew?: boolean } = openedId ? { replacing: openedId } : {};
+  const mine = unheardFor(shell, path, openedId);
   for (;;) {
+    const id = newKey();
     try {
-      return await shell.fs.writeFile(path, bytes, options);
+      const saved = await shell.fs.writeFile(path, bytes, { ...options, id });
+      mine.forget();
+      return saved;
     } catch (error) {
       if (error instanceof FileGone) {
         if (!(await askGone(baseName(path)))) return null;
@@ -77,7 +99,16 @@ async function write(shell: Shell, path: string, bytes: Uint8Array, openedId: st
         options = { mustBeNew: true };
         continue;
       }
-      if (!(error instanceof FileChanged)) throw error;
+      if (!(error instanceof FileChanged)) {
+        // Not known whether it was written: if it was, the copy there now has this id.
+        mine.ids.add(id);
+        throw error;
+      }
+      // The copy there is this window's own save whose answer was lost: replaced without asking.
+      if (mine.ids.has(error.current)) {
+        options = { replacing: error.current };
+        continue;
+      }
       if (!(await ask(baseName(path)))) return null;
       options = { replacing: error.current };
     }
