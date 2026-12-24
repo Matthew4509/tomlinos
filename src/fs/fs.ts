@@ -728,6 +728,32 @@ export class FileSystem {
     }
   }
 
+  /** The ids of the folders along a path, from the top, each inside the one before; null when one is not a folder. */
+  async folderIds(path: string): Promise<string[] | null> {
+    const parts = splitPath(path);
+    const ids: string[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const entry = await this.stat(joinPath(...parts.slice(0, i + 1)));
+      if (entry?.kind !== 'folder') return null;
+      ids.push(entry.id);
+    }
+    return ids;
+  }
+
+  /**
+   * Where the folders with these ids (as folderIds gave them) are now: a folder renamed on the way, here or in another
+   * window, is followed to its new name. Null when one was moved elsewhere or deleted.
+   */
+  async folderPathOf(ids: string[]): Promise<string | null> {
+    const parts: string[] = [];
+    for (const id of ids) {
+      const found = (await this.list(joinPath(...parts), true)).find(e => e.id === id && e.kind === 'folder');
+      if (!found) return null;
+      parts.push(found.name);
+    }
+    return joinPath(...parts);
+  }
+
   async exists(path: string): Promise<boolean> {
     return splitPath(path).length === 0 || (await this.stat(path)) !== null;
   }

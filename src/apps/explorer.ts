@@ -221,18 +221,8 @@ export const explorerApp: AppDef = {
     // name instead of the window saying the folder is not there. One moved elsewhere or deleted is not followed.
     let chain: string[] = [];
     async function learnChain(at: string): Promise<void> {
-      const parts = splitPath(at);
-      const ids: string[] = [];
-      try {
-        for (let i = 0; i < parts.length; i++) {
-          const entry = await shell.fs.stat(joinPath(...parts.slice(0, i + 1)));
-          if (entry?.kind !== 'folder') return;
-          ids.push(entry.id);
-        }
-      } catch {
-        return;
-      }
-      if (at === path) chain = ids;
+      const ids = await shell.fs.folderIds(at).catch(() => null);
+      if (ids && at === path) chain = ids;
     }
     let following = false;
     let followAgain = false;
@@ -243,14 +233,8 @@ export const explorerApp: AppDef = {
       followAgain = false;
       const at = path;
       try {
-        const parts: string[] = [];
-        for (const id of chain) {
-          const found = (await shell.fs.list(joinPath(...parts), true)).find(e => e.id === id && e.kind === 'folder');
-          if (!found) return;
-          parts.push(found.name);
-        }
-        const now = joinPath(...parts);
-        if (at !== path || now === path) return;
+        const now = await shell.fs.folderPathOf(chain);
+        if (now === null || at !== path || now === path) return;
         const old = path;
         path = now;
         // Back and Forward lead to the folder's new name too.

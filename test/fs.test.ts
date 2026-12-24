@@ -138,3 +138,20 @@ test('the commit body matches what server/lib/store.php parses', () => {
   const expected = [1, 1, 0, 47, 0, 2, 0, 0, 0, 104, 105, 2, 36, 0, ...bytes('12345678-1234-4234-8234-123456789012'), 1, 42];
   assert.deepEqual([...body], expected);
 });
+
+test('T-files-6: a folder path is found again by its folders\' ids after a rename above it, and not after a move', async () => {
+  const fs = new FileSystem(new MemoryStore());
+  await fs.mkdir('/Trips');
+  await fs.mkdir('/Trips/Rome');
+  await fs.mkdir('/Other');
+  const ids = await fs.folderIds('/Trips/Rome');
+  assert.equal(ids?.length, 2);
+  assert.equal(await fs.folderPathOf(ids!), '/Trips/Rome');
+  await fs.rename('/Trips', 'Holidays');
+  assert.equal(await fs.folderPathOf(ids!), '/Holidays/Rome');
+  await fs.move(['/Holidays/Rome'], '/Other');
+  assert.equal(await fs.folderPathOf(ids!), null);
+  await fs.writeFile('/note.txt', new Uint8Array([1]));
+  assert.equal(await fs.folderIds('/note.txt'), null, 'a file is not a folder');
+  assert.deepEqual(await fs.folderIds('/'), []);
+});
