@@ -187,3 +187,4 @@ page.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventL
 const events = new EventTarget();
 page.addEventListener ??= events.addEventListener.bind(events);
 page.removeEventListener ??= events.removeEventListener.bind(events);
+page.dispatchEvent ??= events.dispatchEvent.bind(events);

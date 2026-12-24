@@ -10,6 +10,7 @@ import { baseName, joinPath, parentPath, uniqueName } from '../fs/names.ts';
 import type { MenuItem } from '../shell/menu.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
 import { PDF_TYPES, pickFile, pickSave, writeChosen, type FileTypeChoice } from '../shell/filepicker.ts';
+import { printPages } from '../shell/print.ts';
 import { createRecovery } from '../shell/recovery.ts';
 import { createDocWindow } from '../shell/docwindow.ts';
 import type { AppDef } from '../shell/types.ts';
@@ -1645,34 +1646,21 @@ export const cadApp: AppDef = {
       return painter.root;
     }
     /** Prints through the browser: each page as a picture at paper size, everything else hidden while it prints. */
-    async function printPages(plan: PrintPlan, paperPhoto: PaperPhoto | null): Promise<void> {
-      const holder = h('div', { class: 'sheet-print', 'aria-hidden': 'true' });
-      plan.pages.forEach((_, i) => {
+    async function printPlan(plan: PrintPlan, paperPhoto: PaperPhoto | null): Promise<void> {
+      const pages = plan.pages.map((_, i) => {
         const el = svgPage(plan, i, paperPhoto);
         el.setAttribute('width', `${plan.paperW}mm`);
         el.setAttribute('height', `${plan.paperH}mm`);
-        holder.append(h('div', { class: `print-sheet-page cad-paper-${plan.setup.paper}-${plan.setup.landscape ? 'landscape' : 'portrait'}` }, el));
+        return h('div', { class: `print-sheet-page cad-paper-${plan.setup.paper}-${plan.setup.landscape ? 'landscape' : 'portrait'}` }, el);
       });
-      document.body.append(holder);
-      // The photo loads from its address a moment later: printing waits for it (four seconds at most).
-      await Promise.all([...holder.querySelectorAll('image')].map(im => new Promise<void>(done => {
+      // The photo loads from its address a moment later, once the pages are in the page: printing waits for it (four
+      // seconds at most).
+      const photos = pages.flatMap(p => [...p.querySelectorAll('image')]).map(im => new Promise<void>(done => {
         im.addEventListener('load', () => done(), { once: true });
         im.addEventListener('error', () => done(), { once: true });
         setTimeout(done, 4000);
-      })));
-      document.body.classList.add('printing-sheet');
-      const cleanup = () => {
-        holder.remove();
-        document.body.classList.remove('printing-sheet');
-      };
-      window.addEventListener('afterprint', cleanup, { once: true });
-      try {
-        window.print();
-      } finally {
-        setTimeout(() => {
-          if (holder.isConnected) cleanup();
-        }, 1000);
-      }
+      }));
+      await printPages(pages, { ready: Promise.all(photos) });
     }
     async function savePdf(plan: PrintPlan, paperPhoto: PaperPhoto | null): Promise<void> {
       try {
@@ -1830,7 +1818,7 @@ export const cadApp: AppDef = {
           settings.print = keep;
           printTitle = title;
           keepSettings();
-          if (answer === 'print') await printPages(got, paperPhoto);
+          if (answer === 'print') await printPlan(got, paperPhoto);
           else await savePdf(got, paperPhoto);
           return;
         }

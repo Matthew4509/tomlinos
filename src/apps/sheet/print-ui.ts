@@ -3,6 +3,7 @@
 // browser, and a PDF made here (downloaded, or saved in Documents). The pages themselves are drawn by print.ts.
 import { h, on } from '../../core/dom.ts';
 import { savePdfAs } from '../../shell/filepicker.ts';
+import { printPages } from '../../shell/print.ts';
 import type { SheetContext } from './charts-ui.ts';
 import { SvgPainter } from './paint.ts';
 import { PdfDocument } from './pdf.ts';
@@ -252,28 +253,14 @@ export function printNow(ctx: PrintContext): void {
     return;
   }
   const size = paperSize(plan.setup);
-  const holder = h('div', { class: 'sheet-print', 'aria-hidden': 'true' });
+  const pages: HTMLElement[] = [];
   for (let i = 0; i < plan.pages.length; i++) {
     const svgEl = pageSvg(ctx, plan, i);
     svgEl.setAttribute('width', `${size.w}pt`);
     svgEl.setAttribute('height', `${size.h}pt`);
-    holder.append(h('div', { class: `print-sheet-page paper-${plan.setup.paper}-${plan.setup.orient}` }, svgEl));
+    pages.push(h('div', { class: `print-sheet-page paper-${plan.setup.paper}-${plan.setup.orient}` }, svgEl));
   }
-  document.body.append(holder);
-  document.body.classList.add('printing-sheet');
-  const cleanup = () => {
-    holder.remove();
-    document.body.classList.remove('printing-sheet');
-  };
-  window.addEventListener('afterprint', cleanup, { once: true });
-  // print() waits until the print box is closed in most browsers; the clean-up runs either way.
-  try {
-    window.print();
-  } finally {
-    setTimeout(() => {
-      if (holder.isConnected) cleanup();
-    }, 1000);
-  }
+  void printPages(pages);
 }
 
 /** The sheet as a PDF file's bytes; null when there is nothing to print. */

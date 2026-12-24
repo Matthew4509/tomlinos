@@ -5,6 +5,7 @@
 // place on the line, so a line never runs longer than it does on screen. Characters those typefaces lack show as "?".
 import { h, on, svg } from '../../core/dom.ts';
 import { savePdfAs } from '../../shell/filepicker.ts';
+import { printPages } from '../../shell/print.ts';
 import type { Shell } from '../../shell/types.ts';
 import { cssFamily, fontKind, type FontKind } from '../sheet/fonts.ts';
 import { pdfCannotShow, PdfDocument, type PdfPage } from '../sheet/pdf.ts';
@@ -287,27 +288,14 @@ export function pageSvg(snap: Snapshot, i: number): SVGElement {
 
 /** Prints through the browser: each page at paper size, everything else hidden while it prints. */
 export function printNow(snap: Snapshot, page: PageSetup): void {
-  const holder = h('div', { class: 'sheet-print', 'aria-hidden': 'true' });
+  const pages: HTMLElement[] = [];
   for (let i = 0; i < snap.pages.length; i++) {
     const el = pageSvg(snap, i);
     el.setAttribute('width', `${snap.size.w}pt`);
     el.setAttribute('height', `${snap.size.h}pt`);
-    holder.append(h('div', { class: `print-sheet-page paper-${page.paper}-${page.orient}` }, el));
+    pages.push(h('div', { class: `print-sheet-page paper-${page.paper}-${page.orient}` }, el));
   }
-  document.body.append(holder);
-  document.body.classList.add('printing-sheet');
-  const cleanup = () => {
-    holder.remove();
-    document.body.classList.remove('printing-sheet');
-  };
-  window.addEventListener('afterprint', cleanup, { once: true });
-  try {
-    window.print();
-  } finally {
-    setTimeout(() => {
-      if (holder.isConnected) cleanup();
-    }, 1000);
-  }
+  void printPages(pages);
 }
 
 /** File > Print: a preview of every page, then Print, a PDF to download, or Save PDF as... (starting in `folder`). */
