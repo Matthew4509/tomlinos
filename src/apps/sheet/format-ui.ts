@@ -38,6 +38,48 @@ function categoryOf(s: CellStyle): Category {
   return 'custom';
 }
 
+/** What the Number tab's own controls stand for: the category, decimal places, 1000 separator and red minus numbers. */
+export interface NumberChoice {
+  category: Category;
+  dec: number;
+  sep: boolean;
+  red: boolean;
+}
+
+/** The style the Number tab writes for a choice of Number or Currency (other categories have controls of their own). */
+export function numberStyleOf(c: NumberChoice, symbol: string): Partial<CellStyle> {
+  const places = c.dec ? `.${'0'.repeat(c.dec)}` : '';
+  if (c.category === 'currency') {
+    if (c.red) return { fmt: 'custom', code: `"${symbol}"#,##0${places};[Red]-"${symbol}"#,##0${places}`, dec: undefined };
+    return { fmt: 'currency', dec: c.dec, code: undefined };
+  }
+  if (c.red) return { fmt: 'custom', code: `${c.sep ? '#,##0' : '0'}${places};[Red]-${c.sep ? '#,##0' : '0'}${places}`, dec: undefined };
+  return { fmt: c.sep ? 'comma' : 'number', dec: c.dec, code: undefined };
+}
+
+/**
+ * How the Number tab opens for a cell's style. Red minus numbers are written as a custom code (numberStyleOf), so
+ * that code is read back here as the Number or Currency choice that wrote it, tick and all, not shown as Custom.
+ */
+export function numberChoiceOf(s: CellStyle, symbol: string): NumberChoice {
+  const red = s.fmt === 'custom' ? redChoiceOf(s.code ?? '', symbol) : null;
+  if (red) return red;
+  return { category: categoryOf(s), dec: s.dec ?? (s.fmt === 'percent' ? 0 : 2), sep: s.fmt === 'comma' || s.fmt === 'currency', red: false };
+}
+
+/** The Number or Currency choice behind a red-minus code such as 0.00;[Red]-0.00, or null for any other code. */
+function redChoiceOf(code: string, symbol: string): NumberChoice | null {
+  const halves = /^(.*);\[Red\]-(.*)$/.exec(code);
+  if (!halves || halves[1] !== halves[2]) return null;
+  const part = /^(?:"([^"]*)")?(#,##0|0)(?:\.(0{1,15}))?$/.exec(halves[1]);
+  if (!part) return null;
+  const [, sym, base, zeros] = part;
+  const dec = zeros?.length ?? 0;
+  // Currency is only ever written with this desktop's own symbol and the 1000 separator.
+  if (sym !== undefined) return sym === symbol && base === '#,##0' ? { category: 'currency', dec, sep: true, red: true } : null;
+  return { category: 'number', dec, sep: base === '#,##0', red: true };
+}
+
 export async function formatCellsDialog(ctx: SheetContext, tools: FormatTools, first: Tab = 'number'): Promise<void> {
   const { shell, wb, grid } = ctx;
   if (!grid.commit()) return;
@@ -54,13 +96,15 @@ export async function formatCellsDialog(ctx: SheetContext, tools: FormatTools, f
   const sig = done.signal;
 
   // ---- Number ----
+  const opened = numberChoiceOf(own, wb.symbol);
   const cat = h('select', { class: 'field', size: 10, 'aria-label': 'Category' }, ...CATEGORIES.map(([k, label]) => h('option', { value: k }, label)));
-  cat.value = categoryOf(own);
+  cat.value = opened.category;
   const dec = h('input', { type: 'number', class: 'field cf-n', min: 0, max: 15, 'aria-label': 'Decimal places' });
-  dec.value = String(own.dec ?? (own.fmt === 'percent' ? 0 : 2));
+  dec.value = String(opened.dec);
   const sep = h('input', { type: 'checkbox' });
-  sep.checked = own.fmt === 'comma' || own.fmt === 'currency';
+  sep.checked = opened.sep;
   const negRed = h('input', { type: 'checkbox' });
+  negRed.checked = opened.red;
   const DATES = [shortDateCode(order), longDateCode(order), 'd mmm yyyy', 'd-mmm-yy', 'mmm-yy', 'mmmm yyyy', 'dddd, d mmmm yyyy', 'yyyy-mm-dd', `${shortDateCode(order)} h:mm`];
   const TIMES = ['h:mm', 'h:mm AM/PM', 'h:mm:ss', 'h:mm:ss AM/PM', '[h]:mm:ss', 'mm:ss.0'];
   const kinds = h('select', { class: 'field', size: 6, 'aria-label': 'Type' });
@@ -78,12 +122,8 @@ export async function formatCellsDialog(ctx: SheetContext, tools: FormatTools, f
     const places = d ? `.${'0'.repeat(d)}` : '';
     switch (cat.value as Category) {
       case 'general': return { fmt: undefined, code: undefined, dec: undefined };
-      case 'number':
-        if (negRed.checked) return { fmt: 'custom', code: `${sep.checked ? '#,##0' : '0'}${places};[Red]-${sep.checked ? '#,##0' : '0'}${places}`, dec: undefined };
-        return { fmt: sep.checked ? 'comma' : 'number', dec: d, code: undefined };
-      case 'currency':
-        if (negRed.checked) return { fmt: 'custom', code: `"${wb.symbol}"#,##0${places};[Red]-"${wb.symbol}"#,##0${places}`, dec: undefined };
-        return { fmt: 'currency', dec: d, code: undefined };
+      case 'number': case 'currency':
+        return numberStyleOf({ category: cat.value as Category, dec: d, sep: sep.checked, red: negRed.checked }, wb.symbol);
       case 'percent': return { fmt: 'percent', dec: d, code: undefined };
       case 'scientific': return { fmt: 'custom', code: `0${places}E+00`, dec: undefined };
       case 'text': return { fmt: 'text', code: undefined, dec: undefined };
