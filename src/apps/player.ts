@@ -7,7 +7,7 @@ import { extensionOf, fileTypeOf } from '../shell/filetypes.ts';
 import { icon } from '../shell/icons.ts';
 import type { FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
-import { blobUrl, mediaTypeOf } from './media.ts';
+import { blobUrl, mediaTypeOf } from '../core/media.ts';
 import { APPS } from './catalog.ts';
 import { openableViewer } from './viewer.ts';
 

@@ -5,7 +5,7 @@
 // inside the mail (cid:, or written into the message itself as data:) are shown from their own bytes, through a blob:
 // address the caller makes; nothing is fetched.
 import { parseInert } from '../../core/inert.ts';
-import { isLocalAddress, webAddress } from '../link.ts';
+import { isLocalAddress, webAddress } from '../../core/urls.ts';
 
 const KEEP = new Set([
   'a', 'abbr', 'b', 'blockquote', 'br', 'caption', 'cite', 'code', 'dd', 'del', 'div', 'dl', 'dt', 'em', 'font', 'h1', 'h2',

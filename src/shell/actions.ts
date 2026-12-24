@@ -5,7 +5,7 @@ import { h } from '../core/dom.ts';
 import { formatDate, formatSize, plural } from '../core/format.ts';
 import type { Entry } from '../fs/fs.ts';
 import { baseName, cleanName, joinPath, nameKey, nameProblem, parentPath, splitPath, uniqueName } from '../fs/names.ts';
-import { webAddress } from '../apps/link.ts';
+import { webAddress } from '../core/urls.ts';
 import { describeError } from './dialogs.ts';
 import { fileTypeOf } from './filetypes.ts';
 import { isStorageFull, TRASH_DIR, type Failure } from './trash.ts';

@@ -21,7 +21,7 @@ const DEBT = [
   'chat -> assistant/claude.ts', 'chat -> assistant/engine.ts', 'chat -> assistant/models.ts', 'chat -> assistant/openrouter.ts', 'chat -> assistant/persona.ts', 'chat -> assistant/prefs.ts',
   'chat -> notepadpro/findfiles.ts',
   'editor -> notepad/history.ts', 'editor -> notepad/recovery.ts', 'editor -> notepad/text.ts',
-  'mail -> contacts.ts', 'mail -> link.ts',
+  'mail -> contacts.ts',
   'notepadpro -> notepad/recovery.ts', 'notepadpro -> notepad/text.ts',
   'panel -> chat/session.ts', 'panel -> projects/data.ts',
   'projects -> contacts.ts',

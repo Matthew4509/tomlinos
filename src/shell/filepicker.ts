@@ -3,7 +3,7 @@
 // preview on the right, and the file name and file type at the bottom. New folder and Rename work in the tree and in
 // the list. Built on the dialog layer, so focus, Escape and the backdrop behave like every other dialog. Hidden
 // entries are never listed.
-import { blobUrl, mediaTypeOf } from '../apps/media.ts';
+import { blobUrl, mediaTypeOf } from '../core/media.ts';
 import { css, h, on, svg } from '../core/dom.ts';
 import { formatDate, formatSize, plural } from '../core/format.ts';
 import { pictureTooBig } from '../core/imagesize.ts';

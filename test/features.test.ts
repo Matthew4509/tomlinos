@@ -7,7 +7,7 @@ import { parseVcf, writeVcf, emptyContact } from '../src/core/vcard.ts';
 import { FileSystem } from '../src/fs/fs.ts';
 import { MemoryStore } from '../src/store/memory-store.ts';
 import { searchFiles, snippetOf, type SearchHit } from '../src/shell/search.ts';
-import { linkTarget, webAddress } from '../src/apps/link.ts';
+import { linkTarget, webAddress } from '../src/core/urls.ts';
 import { parseSession } from '../src/shell/session.ts';
 
 const ev = (over: Partial<CalEvent>): CalEvent => ({ uid: 'u1', title: 'Pruning, Smith; "garden"', date: '2026-09-26', start: '09:30', end: '11:00', notes: 'Line one\nLine two, with comma', repeat: 'none', remind: 15, ...over });

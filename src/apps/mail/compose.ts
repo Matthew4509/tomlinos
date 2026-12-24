@@ -6,7 +6,7 @@ import { baseName } from '../../fs/names.ts';
 import { pickFile } from '../../shell/filepicker.ts';
 import { formBusy } from '../../shell/formbusy.ts';
 import type { AppDef, Shell } from '../../shell/types.ts';
-import { mediaTypeOf } from '../media.ts';
+import { mediaTypeOf } from '../../core/media.ts';
 import { loadAccount, MailClient, toBase64, type MailAccount } from './account.ts';
 import { AuthFailure } from '../../auth/api.ts';
 import { APPS } from '../catalog.ts';

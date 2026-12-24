@@ -2,7 +2,7 @@
 // Run: node --test test/audit-link.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { linkTarget } from '../src/apps/link.ts';
+import { linkTarget } from '../src/core/urls.ts';
 
 test('no unsafe or relative address is ever followed', () => {
   for (const url of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', ' javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'file:///C:/x',

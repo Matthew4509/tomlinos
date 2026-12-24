@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { isLocalAddress, isThisDesktop, linkTarget } from '../src/apps/link.ts';
+import { isLocalAddress, isThisDesktop, linkTarget } from '../src/core/urls.ts';
 import { LOCAL_LINK_WORDS, localLink } from '../src/apps/mail/safehtml.ts';
 
 test('PIM4-P2-5: links to this desktop and the local network are found, in every way of writing them', () => {
@@ -32,8 +32,8 @@ test('PIM4-P2-5: the check is the link files\' own, not a second one: everything
     assert.equal(linkTarget(`URL=${href}`), null, `${href}: link files refuse it`);
   }
   const safe = readFileSync('src/apps/mail/safehtml.ts', 'utf8');
-  assert.match(safe, /import \{ isLocalAddress, webAddress \} from '\.\.\/link\.ts';/);
-  assert.match(readFileSync('src/apps/link.ts', 'utf8'), /export function isLocalAddress\(url: URL\): boolean \{\r?\n {2}if \(isThisDesktop\(url\)\) return true;/);
+  assert.match(safe, /import \{ isLocalAddress, webAddress \} from '\.\.\/\.\.\/core\/urls\.ts';/);
+  assert.match(readFileSync('src/core/urls.ts', 'utf8'), /export function isLocalAddress\(url: URL\): boolean \{\r?\n {2}if \(isThisDesktop\(url\)\) return true;/);
 });
 
 test('PIM4-P2-5: the words say why in plain words, and Mail shows such links (HTML and plain text) as words with "Copy link"', () => {

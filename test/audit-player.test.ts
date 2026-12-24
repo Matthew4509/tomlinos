@@ -1,9 +1,9 @@
-// Audit of what the Player relies on before it plays a file (src/apps/media.ts and src/shell/filetypes.ts), without a
+// Audit of what the Player relies on before it plays a file (src/core/media.ts and src/shell/filetypes.ts), without a
 // browser. The browser half is test/browser-audit-player.mjs. Tests marked todo are P1 findings.
 // Run: node --test test/audit-player.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mediaTypeOf } from '../src/apps/media.ts';
+import { mediaTypeOf } from '../src/core/media.ts';
 import { fileTypeOf } from '../src/shell/filetypes.ts';
 
 const AUDIO = ['mp3', 'wav', 'ogg', 'oga', 'm4a', 'flac', 'aac', 'opus'];

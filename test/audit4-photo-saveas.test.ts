@@ -66,7 +66,7 @@ test('siblings: Mail, the AI chat, the DWG output and the Calendar export write 
 
 test('PHO4-P1-1: a JPEG named .jfif counts as a picture for Pictures and Photo Editor, shown as a JPEG', async () => {
   const { fileTypeOf } = await import('../src/shell/filetypes.ts');
-  const { mediaTypeOf } = await import('../src/apps/media.ts');
+  const { mediaTypeOf } = await import('../src/core/media.ts');
   assert.ok(fileTypeOf('camera.jfif').apps.includes('photos'), 'Pictures leaves out .jfif');
   assert.equal(fileTypeOf('camera.jfif').label, fileTypeOf('camera.jpg').label);
   assert.equal(mediaTypeOf('CAMERA.JFIF'), 'image/jpeg');
