@@ -126,3 +126,28 @@ test('T-cross-app-3: errorWords shows words thrown for people, and the general w
     console.error = quiet;
   }
 });
+
+test('T-system-apps-3: a form left open in My account keeps what was typed when the page is drawn again', async () => {
+  const { h } = await import('../src/core/dom.ts');
+  const { openForms, putBackForms } = await import('../src/apps/account.ts');
+  const draw = () => h('div', {}, h('div', { class: 'acct-page' },
+    h('h2', { class: 'acct-title' }, 'Sign-in options'),
+    h('section', { class: 'acct-section' }, h('h2', { class: 'set-h' }, 'Password')),
+    h('section', { class: 'acct-section' }, h('h2', { class: 'set-h' }, 'PIN'))));
+  const before = draw();
+  const typed = h('input', { type: 'password', class: 'field' });
+  (typed as unknown as { value: string }).value = 'half typed';
+  const form = h('form', { class: 'acct-form' }, typed);
+  before.querySelector('.acct-page')!.children[2].append(form);
+  const open = openForms(before);
+  assert.deepEqual(open.map(o => [o.at, o.title]), [[2, 'PIN']]);
+  const after = draw();
+  putBackForms(after, open);
+  const pin = after.querySelector('.acct-page')!.children[2];
+  assert.equal(pin.children[1], form, 'the same form, with what was typed in it, is in the PIN section again');
+  assert.equal((typed as unknown as { value: string }).value, 'half typed');
+  // A page whose sections differ gets nothing put back.
+  const other = h('div', {}, h('div', { class: 'acct-page' }, h('h2', {}, 'Your files'), h('section', {}, h('h2', { class: 'set-h' }, 'Encryption')), h('section', {}, h('h2', { class: 'set-h' }, 'Other'))));
+  putBackForms(other, openForms(after));
+  assert.equal(other.querySelector('.acct-form'), null);
+});

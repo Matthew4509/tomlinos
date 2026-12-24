@@ -46,6 +46,34 @@ export const accountApp: AppDef = {
   },
 };
 
+export interface OpenForm {
+  form: HTMLElement;
+  /** The section's place on the page, and its heading. */
+  at: number;
+  title: string;
+}
+
+const sectionsOf = (root: HTMLElement) => [...(root.querySelector('.acct-page')?.children ?? [])] as HTMLElement[];
+const formIn = (section: HTMLElement) => ([...section.children] as HTMLElement[]).find(k => k.classList.contains('acct-form'));
+const headingOf = (section: HTMLElement) => section.querySelector('.set-h')?.textContent ?? '';
+
+/** The forms open in the page's sections, each with where it was. */
+export function openForms(root: HTMLElement): OpenForm[] {
+  return sectionsOf(root).flatMap((section, at) => {
+    const form = formIn(section);
+    return form ? [{ form, at, title: headingOf(section) }] : [];
+  });
+}
+
+/** Puts kept forms into the same sections of a new drawing (the same place with the same heading); others are dropped. */
+export function putBackForms(root: HTMLElement, open: OpenForm[]): void {
+  const sections = sectionsOf(root);
+  for (const { form, at, title } of open) {
+    const section = sections[at];
+    if (section && headingOf(section) === title && !formIn(section)) section.append(form);
+  }
+}
+
 class AccountView {
   private app: AppHandle;
   /** Ends the listeners of the last drawing when the view is drawn again. */
@@ -78,7 +106,12 @@ class AccountView {
     this.drawn?.abort();
     this.drawn = new AbortController();
     const root = this.app.root;
+    // Redrawn on the same page (after a change, or when converting files ends), a form left open in a section keeps
+    // what was typed in it, and the focus: it is moved into the same section of the new drawing.
+    const open = this.drawnPage === this.page ? openForms(root) : [];
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     root.replaceChildren();
+    this.drawnPage = this.page;
     const account = this.account;
     if (!account) {
       root.append(
@@ -116,10 +149,14 @@ class AccountView {
         signOut),
       h('div', { class: 'acct-page' }, h('h2', { class: 'acct-title' }, shown[1]), ...shown[2]()),
     ));
+    putBackForms(root, open);
+    if (focused && open.some(o => o.form.contains(focused))) focused.focus({ preventScroll: true });
   }
 
   /** The page on the right; kept while the window is open, so a redraw after a change stays on it. */
   private page: AccountPage = 'signin';
+  /** The page the window shows now, once drawn. */
+  private drawnPage: AccountPage | null = null;
 
   // ---- Small parts ---------------------------------------------------------------------------------------------------
 
@@ -169,7 +206,11 @@ class AccountView {
       problem.textContent = '';
       submit()
         .then(done => {
-          if (done !== false) this.draw();
+          // The form used is closed; the section is drawn again with what is now true.
+          if (done !== false) {
+            form.remove();
+            this.draw();
+          }
         })
         .catch(error => {
           if (error instanceof AuthFailure && error.signedOut) {
