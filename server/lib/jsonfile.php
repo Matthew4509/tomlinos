@@ -71,10 +71,17 @@ function json_read_loose(string $path, mixed $default): mixed
     }
 }
 
-/** Moves a damaged file aside as <name>.damaged-<time>.json (logged). Returns the new path, or null if it stayed. */
+/**
+ * Moves a damaged file aside as <name>.damaged-<time and a random part>.json (logged), digits only, so the housekeeping
+ * still keeps the newest few by the number. Two set aside in one second never take the same name (a rename would
+ * replace the first copy). Returns the new path, or null if it stayed.
+ */
 function json_set_aside(string $path): ?string
 {
-    $aside = preg_replace('/\.json$/', '', $path) . '.damaged-' . time() . '.json';
+    $stem = preg_replace('/\.json$/', '', $path);
+    do {
+        $aside = $stem . '.damaged-' . time() . sprintf('%06d', random_int(0, 999999)) . '.json';
+    } while (file_exists($aside));
     if (!@rename($path, $aside)) {
         return null;
     }

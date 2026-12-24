@@ -74,6 +74,8 @@ export class HomeSaid extends Error {
 export const NO_ANSWER = 'The home PC did not answer. Check that it is switched on, that TOMLIN is running there, and that "Allow remote connections" is on.';
 export const NO_MODEL = 'No model is loaded on the home PC. Connect one in TOMLIN there first: nothing loads by itself.';
 const REMOVED = 'The home PC removed this link (or it was removed on another device), so its keys were deleted here too. Connect again to make a new one.';
+/** Said instead of REMOVED when the server's link file was found damaged lately: the link could not be proved there. */
+const DAMAGED = 'The server\'s record of home PC links was damaged, so this link could not be proved and was ended. Its keys were deleted here too. Pair the home PC again: Connect, then type the new codes at the home PC.';
 const NOT_CHECKED = 'The desktop\'s server could not check the link just now. Nothing was changed here. Try again in a moment.';
 const NOT_THE_DOOR = 'The desktop\'s server answered with something that is not the link\'s own answer (a web host\'s page, perhaps), so nothing was changed. Try again in a moment.';
 const OFF = 'The link to a home PC is switched off on this desktop\'s server. The owner can switch it on in its config.php (tomlin_link).';
@@ -230,7 +232,8 @@ export class HomeLink {
         // Not a keys file any more: the same as none.
       }
     }
-    const listed = (await this.door('links', {})).links;
+    const answer = await this.door('links', {});
+    const listed = answer.links;
     // Only a real list can say a link is gone: a page that is not the door's answer (the host's maintenance page, a
     // filter's page) leaves the keys alone.
     if (!Array.isArray(listed)) throw new HomeSaid(NOT_CHECKED, 'unchecked');
@@ -240,7 +243,7 @@ export class HomeLink {
     if (kept && !mine) {
       await this.forget(kept.tokenHash);
       this.kept = null;
-      return { home: null, note: REMOVED };
+      return { home: null, note: typeof answer.damaged === 'string' ? DAMAGED : REMOVED };
     }
     this.kept = kept;
     if (!kept || !mine) return { home: null, note: text !== null && !kept ? 'The file that held this link\'s keys could not be read, so the link cannot be used. Connect again to make a new one.' : '' };
@@ -438,8 +441,11 @@ export class HomeLink {
       // from anything in front of the door, or a list that cannot be read, leaves the keys alone.
       if (statusOf(e) === 401 && (e as { data?: { link?: unknown } }).data?.link === 'gone') {
         let listed: unknown;
+        let damaged = false;
         try {
-          listed = (await this.door('links', {})).links;
+          const answer = await this.door('links', {});
+          listed = answer.links;
+          damaged = typeof answer.damaged === 'string';
         } catch {
           throw new HomeSaid(NOT_CHECKED, 'unchecked');
         }
@@ -449,7 +455,7 @@ export class HomeLink {
         this.kept = null;
         this.session = null;
         await this.forget(k.tokenHash).catch(() => undefined);
-        throw new HomeSaid(REMOVED, 'removed');
+        throw new HomeSaid(damaged ? DAMAGED : REMOVED, 'removed');
       }
       throw e;
     };

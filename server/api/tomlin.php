@@ -12,7 +12,7 @@
 //   op=open      { v:1, pairId, ask:{ v:1, pub, nonce, name, mac } }   one linking open per account; a new one replaces it
 //   op=pairing   { pairId }                    { answer:null } while waiting, then the home PC's answer
 //   op=confirm   { pairId, ok }                true makes the link live; false deletes it
-//   op=links     {}                            this account's links
+//   op=links     {}                            this account's links (and "damaged": when the link file was last set aside)
 //   op=remove    { tokenHash }                 the home PC's next poll gets 401
 //   op=ask       { tokenHash, id, box }        queues one sealed request
 //   op=answers   { tokenHash, id, after }      the answer parts numbered above "after" (those up to it are dropped
@@ -151,7 +151,7 @@ function tomlin_box(string $dir, string $hash): array
     } catch (RuntimeException) {
         // Damaged (half written, a disk fault): set aside for a look, and the mailbox starts empty. Only requests and
         // answers in flight are lost; the link itself is in links.json.
-        @rename($path, "$dir/box-$hash.damaged-" . time() . '.json');
+        json_set_aside($path);
         $box = ['web' => 0, 'requests' => []];
     }
     $now = time();
@@ -198,6 +198,56 @@ function tomlin_pairings(string $dir): array
     return array_filter($all, static fn ($p): bool => is_array($p) && is_int($p['expires'] ?? null) && is_string($p['uid'] ?? null));
 }
 
+/**
+ * The links, by tokenHash. A damaged file (cut short, not a JSON object, or holding an entry of another shape) is set
+ * aside for a look, touched so its time says when, and what can still be proved is written back. A link that cannot be
+ * proved is no link: its home PC is answered 401 like a removed one (it deletes its keys) and must be paired again.
+ * One bad file must not stop every link, every account and every home PC. A file that cannot be read just now still
+ * throws (answered "try again"), and is never taken for damage. Called holding the lock.
+ */
+function tomlin_links(string $dir): array
+{
+    $path = "$dir/links.json";
+    try {
+        $all = json_read_strict($path, []);
+    } catch (JsonFileUnreadable) {
+        throw new AuthFileUnreadable('a link file cannot be read just now (links.json)');
+    } catch (JsonFileDamaged) {
+        $all = null;
+    }
+    $good = [];
+    foreach ($all ?? [] as $hash => $l) {
+        if (tomlin_hash((string) $hash) && is_array($l) && is_string($l['uid'] ?? null) && is_string($l['name'] ?? null) && is_string($l['id'] ?? null)
+            && is_int($l['made'] ?? null) && is_int($l['lastSeen'] ?? null) && is_string($l['version'] ?? null) && is_bool($l['live'] ?? null)) {
+            $good[(string) $hash] = $l;
+        }
+    }
+    if ($all === null || count($good) !== count($all)) {
+        $aside = json_set_aside($path);
+        if ($aside === null) {
+            // Not moved (held by another program): answered "try again", and it is looked at again next time.
+            throw new AuthFileUnreadable('a damaged link file cannot be set aside just now (links.json)');
+        }
+        @touch($aside);
+        if ($good) {
+            auth_write_json($path, $good);
+        }
+    }
+
+    return $good;
+}
+
+/** When the link file was last found damaged and set aside, if that was in the last 30 days (for the browser to say why). */
+function tomlin_links_damaged(string $dir): ?int
+{
+    $last = 0;
+    foreach (glob("$dir/links.damaged-*.json") ?: [] as $copy) {
+        $last = max($last, (int) @filemtime($copy));
+    }
+
+    return $last > 0 && time() - $last < 30 * 86400 ? $last : null;
+}
+
 /** A linking has run out: its time is up, or it is dated further ahead than a code lasts (the clock was put back). */
 function tomlin_pairing_over(array $p): bool
 {
@@ -212,7 +262,7 @@ function tomlin_sweep(string $dir): void
     if (!$gone) {
         return;
     }
-    $links = auth_read_json("$dir/links.json", []);
+    $links = tomlin_links($dir);
     $before = count($links);
     foreach ($gone as $pairId => $p) {
         unset($pairings[$pairId]);
@@ -233,7 +283,7 @@ function tomlin_drop_pairing(string $dir, array &$pairings, string $pairId): voi
     $hash = (string) ($pairings[$pairId]['tokenHash'] ?? '');
     unset($pairings[$pairId]);
     if ($hash !== '') {
-        $links = auth_read_json("$dir/links.json", []);
+        $links = tomlin_links($dir);
         if (isset($links[$hash]) && empty($links[$hash]['live'])) {
             unset($links[$hash]);
             auth_write_json("$dir/links.json", $links);
@@ -264,13 +314,27 @@ function tomlin_link_of(string $dir, array $body): array
         api_fail(400, 'That request does not fit: it needs v 1 and the link\'s token.');
     }
     $hash = hash('sha256', (string) $body['token']);
-    $link = auth_read_json("$dir/links.json", [])[$hash] ?? null;
+    $link = tomlin_links($dir)[$hash] ?? null;
     if ($link === null) {
         api_fail(401, 'No such link: it was removed in TOMLIN OS.');
     }
+    $users = auth_users(dirname($dir));
+    $user = $users[(string) $link['uid']] ?? null;
+    if ($user === null) {
+        // No accounts at all is a missing or emptied accounts list, not a removal: nobody's keys are dropped for it.
+        if (!$users) {
+            throw new AuthFileUnreadable('the accounts list is empty');
+        }
+        // The account was removed: its links went with it.
+        $links = tomlin_links($dir);
+        unset($links[$hash]);
+        auth_write_json("$dir/links.json", $links);
+        @unlink(tomlin_box_path($dir, $hash));
+        @unlink(tomlin_mark_path($dir, $hash));
+        api_fail(401, 'No such link: the TOMLIN OS account it belonged to was removed.');
+    }
     // A switched-off account's home PC keeps its keys (403, not 401) and is let in again once the account is on.
-    $user = auth_users(dirname($dir))[(string) $link['uid']] ?? null;
-    if ($user !== null && !empty($user['disabled'])) {
+    if (!empty($user['disabled'])) {
         api_fail(403, 'The TOMLIN OS account this link belongs to is switched off. Ask the owner of that TOMLIN OS to switch it on.', ['next' => 300]);
     }
 
@@ -284,7 +348,7 @@ function tomlin_my_link(string $dir, array $body, string $uid): string
     if (!tomlin_hash($hash)) {
         api_fail(400, 'That request does not name a link.');
     }
-    $link = auth_read_json("$dir/links.json", [])[$hash] ?? null;
+    $link = tomlin_links($dir)[$hash] ?? null;
     if ($link === null || (string) $link['uid'] !== $uid || empty($link['live'])) {
         // The mark tells this answer apart from a 401 put in front of the door (a host or proxy asking for a login).
         api_fail(401, 'No such link: it was removed, here or at the home PC.', ['link' => 'gone']);
@@ -321,7 +385,7 @@ try {
                 if (isset($pairings[$pairId]) && (string) $pairings[$pairId]['uid'] !== $uid) {
                     api_fail(400, 'That code cannot be used. Make a new one.');
                 }
-                $mine = array_filter(auth_read_json("$dir/links.json", []), static fn (array $l): bool => (string) $l['uid'] === $uid && !empty($l['live']));
+                $mine = array_filter(tomlin_links($dir), static fn (array $l): bool => (string) $l['uid'] === $uid && !empty($l['live']));
                 if (count($mine) >= TOMLIN_LINKS_EACH) {
                     api_fail(400, 'This account has ' . TOMLIN_LINKS_EACH . ' links already. Remove one first.');
                 }
@@ -351,7 +415,7 @@ try {
                     api_fail(404, 'No such code is waiting: it has run out, or was used.');
                 }
                 // The home PC took its answer back ("bye") before the browser confirmed: that linking is over.
-                if ($p['answer'] !== null && !isset(auth_read_json("$dir/links.json", [])[(string) $p['tokenHash']])) {
+                if ($p['answer'] !== null && !isset(tomlin_links($dir)[(string) $p['tokenHash']])) {
                     unset($pairings[$pairId]);
                     auth_write_json("$dir/pairings.json", $pairings);
                     api_fail(404, 'No such code is waiting: it has run out, or was used.');
@@ -365,7 +429,7 @@ try {
 
                     return ['ok' => true];
                 }
-                $links = auth_read_json("$dir/links.json", []);
+                $links = tomlin_links($dir);
                 $hash = (string) $p['tokenHash'];
                 if ($hash === '' || !isset($links[$hash])) {
                     api_fail(400, 'The home PC has not answered yet, so there is nothing to confirm.');
@@ -384,7 +448,7 @@ try {
             $list = tomlin_locked($root, static function (string $dir) use ($uid): array {
                 tomlin_sweep($dir);
                 $out = [];
-                foreach (auth_read_json("$dir/links.json", []) as $hash => $l) {
+                foreach (tomlin_links($dir) as $hash => $l) {
                     if ((string) $l['uid'] !== $uid || empty($l['live'])) {
                         continue;
                     }
@@ -403,9 +467,11 @@ try {
                         'lastSeen' => empty($l['lastSeen']) ? null : tomlin_iso((int) $l['lastSeen']), 'version' => (string) ($l['version'] ?? '')];
                 }
 
-                return $out;
+                $damaged = tomlin_links_damaged($dir);
+
+                return ['links' => $out] + ($damaged === null ? [] : ['damaged' => tomlin_iso($damaged)]);
             });
-            api_json(['links' => $list]);
+            api_json($list);
         }
 
         if ($op === 'remove') {
@@ -414,7 +480,7 @@ try {
                 api_fail(400, 'That request does not name a link.');
             }
             tomlin_locked($root, static function (string $dir) use ($uid, $hash): void {
-                $links = auth_read_json("$dir/links.json", []);
+                $links = tomlin_links($dir);
                 if (isset($links[$hash]) && (string) $links[$hash]['uid'] === $uid) {
                     unset($links[$hash]);
                     auth_write_json("$dir/links.json", $links);
@@ -539,7 +605,7 @@ try {
             if ($p === null || $p['answer'] !== null) {
                 api_fail(404, 'No such code is waiting: it has run out, or was used.');
             }
-            $links = auth_read_json("$dir/links.json", []);
+            $links = tomlin_links($dir);
             if (isset($links[$answer['tokenHash']])) {
                 api_fail(400, 'That answer names a link that exists already.');
             }
@@ -569,7 +635,7 @@ try {
             }
             $now = time();
             if ($link['name'] !== $body['name'] || $link['version'] !== $version || $now - (int) $link['lastSeen'] >= 30) {
-                $links = auth_read_json("$dir/links.json", []);
+                $links = tomlin_links($dir);
                 $links[$hash] = ['name' => $body['name'], 'version' => $version, 'lastSeen' => $now] + $link;
                 auth_write_json("$dir/links.json", $links);
             }
@@ -673,7 +739,7 @@ try {
         $body = tomlin_body(8192);
         tomlin_locked($root, static function (string $dir) use ($body): void {
             [$hash] = tomlin_link_of($dir, $body);
-            $links = auth_read_json("$dir/links.json", []);
+            $links = tomlin_links($dir);
             unset($links[$hash]);
             auth_write_json("$dir/links.json", $links);
             @unlink(tomlin_box_path($dir, $hash));
