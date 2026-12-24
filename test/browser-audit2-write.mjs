@@ -391,6 +391,10 @@ await step('rule 7: letters from a list: one per row, unicode, empty fields and 
     await page.keyboard.type(' | ');
   }
   await rb('Letters as a document').click();
+  // Asked where first, as the PDF is.
+  const ask = page.locator('.dialog', { has: page.locator('.dialog-title', { hasText: /Save \d+ letters as a Word document/ }) });
+  await ask.waitFor({ timeout: 20000 });
+  await ask.getByRole('button', { name: 'Save', exact: true }).click();
   await page.waitForFunction(() => [...document.querySelectorAll('.win')].some(w => w.textContent.includes('letters.docx') && w.querySelector('.wp-doc')));
   const letters = page.locator('.win', { hasText: 'letters.docx' }).last();
   await letters.locator('.wp-break').first().waitFor();

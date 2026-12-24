@@ -691,6 +691,17 @@ const saveLettersPdf = async () => {
   await page.locator('.toast', { hasText: / - letters( \(\d+\))?\.pdf” in / }).last().waitFor({ timeout: 20000 });
 };
 
+/**
+ * Letters as a document: asked where, as the PDF is ("Save 2 letters as a Word document", named for the letters);
+ * after Save the letters open.
+ */
+const saveLettersDocx = async () => {
+  const d = page.locator('.dialog', { has: page.locator('.dialog-title', { hasText: /Save \d+ letters as a Word document/ }) });
+  await d.waitFor({ timeout: 20000 });
+  eq(await d.getByLabel('File name').inputValue().then(v => / - letters( \(\d+\))?\.docx$/.test(v)), true, 'the document is named for the letters');
+  await d.getByRole('button', { name: 'Save', exact: true }).click();
+};
+
 await step('letters from a spreadsheet: a field, a preview, then the letters as a PDF and as a document', async () => {
   writeFileSync(join(dir, 'people.csv'), 'Name,City\nAnn Lee,Perth\nBob Stone,Hobart\n');
   await upload([join(dir, 'people.csv')]);
@@ -710,7 +721,15 @@ await step('letters from a spreadsheet: a field, a preview, then the letters as 
   await rb('Letters as a PDF').click();
   await saveLettersPdf();
   eq(await doc().locator('.wp-field').count(), 1, 'the letter itself is back');
+  // Cancel in the save window makes nothing.
   await rb('Letters as a document').click();
+  const ask = page.locator('.dialog', { has: page.locator('.dialog-title', { hasText: 'Save 2 letters as a Word document' }) });
+  await ask.waitFor({ timeout: 20000 });
+  await ask.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await ask.waitFor({ state: 'detached' });
+  eq(await page.locator('.win', { hasText: 'letters.docx' }).count(), 0, 'no letters were made after Cancel');
+  await rb('Letters as a document').click();
+  await saveLettersDocx();
   await page.waitForFunction(() => [...document.querySelectorAll('.win')].some(w => w.textContent.includes('letters.docx') && w.querySelector('.wp-doc')));
   const letters = page.locator('.win', { hasText: 'letters.docx' }).last();
   await letters.locator('.wp-break').waitFor();

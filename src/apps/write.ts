@@ -12,7 +12,7 @@ import { pictureTooBig } from '../core/imagesize.ts';
 import { baseName, joinPath, parentPath, splitExtension, uniqueName } from '../fs/names.ts';
 import type { MenuItem } from '../shell/menu.ts';
 import { pickFile, pickSave, savePdfAs, type FileTypeChoice } from '../shell/filepicker.ts';
-import { createDocWindow } from '../shell/docwindow.ts';
+import { createDocWindow, writeChosen } from '../shell/docwindow.ts';
 import { createRecovery } from '../shell/recovery.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
 import { decodeText as decodeRecordText, MAX_RECORD_FILE } from '../shell/recordfile.ts';
@@ -1722,7 +1722,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       hold.remove();
     }
   }
-  /** The letters: one per row, each on a new page; into a new document (saved in Documents) or one PDF (saved where the person chooses). */
+  /** The letters: one per row, each on a new page; into a new document or one PDF, each saved where the person chooses. */
   async function makeLetters(asPdf: boolean): Promise<void> {
     if (!mergeList?.rows.length) {
       await shell.dialogs.alert('Choose a list first', 'Mailings > From Contacts, or From a spreadsheet. Each row of the list makes one letter.');
@@ -1734,21 +1734,32 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     const name = `${baseLabel()} - letters`;
     try {
       if (!asPdf) {
+        // Asked where, as the PDF is (it was written into Documents unasked, a new file each time the letters were made).
+        const folder = docFolder();
         let taken: string[] = [];
         try {
-          taken = (await shell.fs.list('/Documents', true)).map(e => e.name);
+          taken = (await shell.fs.list(folder, true)).map(e => e.name);
         } catch {
-          // Writing says so if Documents is not there.
+          // The window starts somewhere else if the folder is gone.
         }
+        const chosen = await pickSave(shell, { title: `Save ${mergeList.rows.length} letters as a Word document`, folder, name: uniqueName(`${name}.docx`, taken), ok: 'Save', types: SAVE_TYPES.slice(0, 1) });
+        if (!chosen) {
+          view.focus();
+          return;
+        }
+        const target = /\.docx$/i.test(chosen.path) ? chosen.path : `${chosen.path}.docx`;
         // A new file does not have the parts a kept text box or chart points at: those go in as their name in brackets.
         const leftOut: string[] = [];
-        const entry = await shell.fs.writeFile(joinPath('/Documents', uniqueName(`${name}.docx`, taken)), await writeDocx(merged, page, name, undefined, { leftOut }), { mustBeNew: true });
+        const bytes = await writeDocx(merged, page, name, undefined, { leftOut });
+        const entry = await writeChosen(shell, { ...chosen, path: target, replace: target === chosen.path && chosen.replace }, bytes);
+        if (!entry) return;
         const kinds = [...new Set(leftOut)];
         const note = kinds.length
           ? ` ${kinds.slice(0, 3).join(', ')}${kinds.length > 3 ? ' and more' : ''} could not go into a new file (they use parts of the original Word file), so each shows as its name in brackets. To have them, copy them in from the original in Word.`
           : '';
-        shell.toast(`Made ${mergeList.rows.length} letters in “${entry.name}” (Documents).${note}`);
-        await shell.openApp('write', joinPath('/Documents', entry.name));
+        const where = parentPath(target);
+        shell.toast(`Made ${mergeList.rows.length} letters in “${entry.name}” (${where === '/' ? 'the top folder' : where}).${note}`);
+        await shell.openApp('write', joinPath(where, entry.name));
         return;
       }
       // The PDF: the letters are laid out on a sheet of their own, out of sight, and read from there. The letter on screen
@@ -2145,7 +2156,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
         sized(250, group('List', btn('From Contacts', 'One letter for each person in Contacts', () => void listFromContacts(), 'text-rb'), btn('From a spreadsheet...', 'One letter for each row of a spreadsheet (its first row names the columns)', () => void listFromSheet(), 'text-rb'), listLabel)),
         group('Fields', menuBtn('Insert field', 'Insert a field: filled in from each row', fieldItems)),
         sized(220, group('Preview', btn('◂', 'Previous row', () => preview(-1)), btn('Preview', 'Show a row’s values in the fields (press again for the field names)', () => preview(0), 'text-rb'), btn('▸', 'Next row', () => preview(1)), previewLabel)),
-        group('Finish', btn('Letters as a document', 'Make one letter per row in a new document (saved in Documents)', () => void makeLetters(false), 'text-rb'), btn('Letters as a PDF', 'Make one letter per row in one PDF, saved where you choose', () => void makeLetters(true), 'text-rb')),
+        group('Finish', btn('Letters as a document', 'Make one letter per row in a new document, saved where you choose', () => void makeLetters(false), 'text-rb'), btn('Letters as a PDF', 'Make one letter per row in one PDF, saved where you choose', () => void makeLetters(true), 'text-rb')),
       ];
     }
     if (t === 'view') {
