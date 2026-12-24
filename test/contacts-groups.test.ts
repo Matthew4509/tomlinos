@@ -85,6 +85,9 @@ test('sort: first name, last name (the card own family name, or the last word), 
   assert.deepEqual([...list].sort(sorter('first')).map(p => p.name), ['Amy Young', 'Bo Brown', 'Zed Adams']);
   assert.deepEqual([...list].sort(sorter('last')).map(p => p.name), ['Zed Adams', 'Bo Brown', 'Amy Young']);
   assert.deepEqual([...list].sort(sorter('company')).map(p => p.name), ['Bo Brown', 'Zed Adams', 'Amy Young']);
+  // Capitals and accents do not change the order, and numbers go by their size.
+  const names = ['Room 10', 'élise', 'Room 2', 'Bob', 'alan'].map(name => person({ name }));
+  assert.deepEqual(names.sort(sorter('first')).map(p => p.name), ['alan', 'Bob', 'élise', 'Room 2', 'Room 10']);
 });
 
 test('the round picture: initials of the first and last word, the same colour for the same name', () => {

@@ -20,7 +20,9 @@ import { helpMenu } from './classic-menus.ts';
 export const CONTACTS_PATH = '/Documents/Contacts.vcf';
 
 const lines = (text: string) => text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-const collate = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
+// One collator for every sort: localeCompare with options builds one on each comparison, slow on a big list.
+const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+const collate = (a: string, b: string) => collator.compare(a, b);
 const byName = (a: Contact, b: Contact) => collate(a.name, b.name);
 
 type FormField = 'name' | 'description' | 'org' | 'title' | 'groups' | 'favourite' | 'phones' | 'emails' | 'address' | 'birthday' | 'notes';
