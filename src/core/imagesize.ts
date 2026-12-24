@@ -95,10 +95,13 @@ function gifSize(b: Uint8Array): ImageSize {
   return { width, height };
 }
 
-/** An icon file holds several pictures, each a PNG or a bare bitmap; the biggest of them counts. */
+/**
+ * An icon file holds several pictures, each a PNG or a bare bitmap; the biggest of them counts. Every entry the file
+ * lists is read (as many as fit in it), not only the first 256: the browser may show any of them.
+ */
 function icoSize(b: Uint8Array): ImageSize | null {
   let best: ImageSize | null = null;
-  const count = Math.min(u16le(b, 4), 256);
+  const count = u16le(b, 4);
   for (let n = 0; n < count && 6 + 16 * n + 16 <= b.length; n++) {
     const e = 6 + 16 * n;
     const at = (b[e + 12] | (b[e + 13] << 8) | (b[e + 14] << 16) | (b[e + 15] << 24)) >>> 0;
