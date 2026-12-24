@@ -511,7 +511,14 @@ export function describe(e: Ent, u: Units, withLayer = true): string[] {
 
 // ---- The .tcad file ------------------------------------------------------------------------------------------------
 
-export class CadProblem extends Error {}
+export class CadProblem extends Error {
+  /** Set on a "This DXF cannot be opened: <reason>." problem: the reason alone, so the DWG reader can say it of the DWG. */
+  readonly reason?: string;
+  constructor(message: string, reason?: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
 
 export const MAX_ITEMS = 200_000;
 export const MAX_POINTS = 2_000_000;

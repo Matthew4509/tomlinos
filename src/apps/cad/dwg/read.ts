@@ -48,10 +48,9 @@ export function readDwg(bytes: Uint8Array): DwgRead {
 }
 
 function explain(error: unknown, label: string, r2007 = false): CadProblem {
-  if (error instanceof CadProblem && /^This /.test(error.message)) {
-    if (error.message.startsWith('This DXF cannot be opened')) return new DwgProblem(error.message.replace('This DXF', `This ${label}`));
-    return error;
-  }
+  // The DXF reader's "cannot be opened" carries its reason alone, said here of the DWG; any other whole sentence stands.
+  if (error instanceof CadProblem && error.reason !== undefined) return new DwgProblem(`This ${label} cannot be opened: ${error.reason}.`);
+  if (error instanceof CadProblem && /^This /.test(error.message)) return error;
   const why = error instanceof DwgProblem ? error.message : 'it is damaged, or holds something CAD Draft does not understand';
   const hint = r2007
     ? ' CAD Draft reads 2007 files from their published description, which could not be checked against a file from AutoCAD: if the file opens elsewhere, save it there as 2004 or 2010 DWG (or DXF) and open that.'
@@ -418,7 +417,7 @@ function readFrom(parts: DwgParts, label: string): DwgRead {
 
   const read = readDxf(new TextEncoder().encode(out.join('\r\n') + '\r\n'));
   // CAD Draft's own curves come back exactly as drawn: not "may differ slightly".
-  if (ours && !foreignFit) read.report = read.report.filter(l => !l.startsWith('Curves saved with only their fit points'));
+  if (ours && !foreignFit) read.report = read.report.filter(l => l !== read.lines['fit-curves']);
   read.changed -= Math.min(ours, read.changed);
   const notes: string[] = [];
   if (paper) notes.push(`${paper} item${paper === 1 ? ' is' : 's are'} on paper layouts (sheets) and ${paper === 1 ? 'was' : 'were'} left out: CAD Draft opens the drawing's model.`);
@@ -427,8 +426,10 @@ function readFrom(parts: DwgParts, label: string): DwgRead {
   if (damaged) notes.push(`${damaged} object${damaged === 1 ? '' : 's'} CAD Draft could not decode left out.`);
   for (const c of parts.checks) notes.push(`The file's own check: ${c}.`);
   const lost = paper + xrefs + badCrc + damaged;
-  read.report = [`Read from an ${label}.`, ...read.report.filter(l => l !== 'Nothing in the file could be drawn.'), ...notes, ...extra];
-  if (!read.drawing.ents.length) read.report.push('Nothing in the file could be drawn.');
+  // "Nothing could be drawn" goes last, after what DWG's own notes say was left out.
+  const empty = read.lines.empty;
+  read.report = [`Read from an ${label}.`, ...read.report.filter(l => l !== empty), ...notes, ...extra];
+  if (empty) read.report.push(empty);
   return { ...read, leftOut: read.leftOut + lost, version: label };
 }
 

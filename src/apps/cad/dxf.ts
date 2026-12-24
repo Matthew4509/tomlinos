@@ -1182,10 +1182,18 @@ export interface DxfRead {
   drawing: Drawing;
   /** Lines for the report shown after opening. */
   report: string[];
+  /** The report lines another reader (DWG) may take out or move, by what they say rather than their wording. */
+  lines: Partial<Record<DxfReportLine, string>>;
   leftOut: number;
   /** Items the drawing does not keep as they are in the file (all said in `report`): a height, a thickness, an own colour or line type, blocks and true dimensions taken apart, splines redrawn (or simplified); 1 more for a file cut short. */
   changed: number;
 }
+
+/** Report lines with a code: 'fit-curves', curves drawn through their fit points; 'empty', nothing could be drawn. */
+export type DxfReportLine = 'fit-curves' | 'empty';
+
+const FIT_CURVES_LINE = 'Curves saved with only their fit points were drawn as smooth curves through those points (the shape may differ very slightly).';
+const EMPTY_LINE = 'Nothing in the file could be drawn.';
 
 interface Placed {
   shape: Shape;
@@ -1605,7 +1613,7 @@ export function readDxf(bytes: Uint8Array): DxfRead {
             if (fit.length >= 2) {
               put({ type: 'spline', fit, closed: !!(num(r, 70) & 1) });
               fitCurves++;
-              notes.add('Curves saved with only their fit points were drawn as smooth curves through those points (the shape may differ very slightly).');
+              notes.add(FIT_CURVES_LINE);
             } else leave('SPLINE');
           } else if (shape) {
             put(shape);
@@ -1783,7 +1791,7 @@ export function readDxf(bytes: Uint8Array): DxfRead {
   try {
     placed = convert(sections.get('ENTITIES') ?? [], 0);
   } catch (error) {
-    if (error instanceof CadProblem) throw new CadProblem(`This DXF cannot be opened: ${error.message}.`);
+    if (error instanceof CadProblem) throw new CadProblem(`This DXF cannot be opened: ${error.message}.`, error.message);
     throw error;
   }
 
@@ -1853,7 +1861,7 @@ export function readDxf(bytes: Uint8Array): DxfRead {
   if (left) report.push(`Left out (CAD Draft does not draw these): ${[...leftOut].map(([kName, c]) => countOf(c, kName)).join(', ')}.`);
   const joined = [...new Set(joinedLayers)];
   if (joined.length) report.push(`${joined.length} layer name${joined.length === 1 ? ' is' : 's are'} longer than 64 letters and the same up to there, so ${joined.length === 1 ? 'those layers were' : 'each pair was'} joined into one layer (shortened to 64 letters): ${joined.map(n => n.slice(0, 40) + '...').join(', ')}.`);
-  if (!d.ents.length) report.push('Nothing in the file could be drawn.');
+  if (!d.ents.length) report.push(EMPTY_LINE);
   if (d.layers.length > MAX_LAYERS) {
     const used = new Set(d.ents.map(e => e.layer));
     const empty = d.layers.filter(l => !used.has(l.name)).length;
@@ -1866,7 +1874,10 @@ export function readDxf(bytes: Uint8Array): DxfRead {
     longText++;
   }
   if (longText) report.push(`${longText} text item${longText === 1 ? ' was' : 's were'} longer than ${MAX_TEXT_LENGTH.toLocaleString('en-GB')} letters: cut to that length.`);
-  return { drawing: d, report, leftOut: left, changed: ownColours + ownLineTypes + raised + thick + longText + exploded + curves + fitCurves + joined.length + simplifiedCurves + (cutShort ? 1 : 0) };
+  const coded: Partial<Record<DxfReportLine, string>> = {};
+  if (fitCurves) coded['fit-curves'] = FIT_CURVES_LINE;
+  if (!d.ents.length) coded.empty = EMPTY_LINE;
+  return { drawing: d, report, lines: coded, leftOut: left, changed: ownColours + ownLineTypes + raised + thick + longText + exploded + curves + fitCurves + joined.length + simplifiedCurves + (cutShort ? 1 : 0) };
 }
 
 /** Every number in a shape is a real number (not Infinity or NaN). */
