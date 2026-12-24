@@ -395,6 +395,8 @@ test('SRV3 guard: a cut-short or byte-order-marked brake file is set aside; a cu
   writeFileSync(join(A, 'throttle.json'), '{"ip":{"127');
   assert.equal((await signIn({ c: '' }, 'owner', PASS)).status, 200);
   const users = readFileSync(join(A, 'users.json'));
+  // With no good copy to put back (ACC4-P1-9 keeps one, made again at the next read; audit4-l4-users.test.ts covers it).
+  rmSync(join(A, 'users.last-good.json'));
   writeFileSync(join(A, 'users.json'), users.subarray(0, 100));
   const r = await signIn({ c: '' }, 'owner', PASS);
   assert.ok(r.status >= 500, 'refused');

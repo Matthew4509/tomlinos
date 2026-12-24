@@ -281,7 +281,7 @@ try {
             if (!$two || $linked) {
                 auth_throttle_clear($dataDir, $name);
             }
-            if (password_needs_rehash($user['hash'], defined('PASSWORD_ARGON2ID') ? PASSWORD_ARGON2ID : PASSWORD_DEFAULT)) {
+            if (auth_password_needs_rehash($user['hash'])) {
                 update_user($dataDir, $user['id'], static fn (array $u): array => ['hash' => auth_hash_password($password)] + $u);
             }
             $token = auth_session_create($dataDir, $user['id'], $two ? '2fa' : 'full');
@@ -1093,6 +1093,9 @@ try {
     error_log('auth.php: ' . $busy->getMessage());
     header('Retry-After: 5');
     api_fail(503, 'The server could not read its files just now. Try again in a moment; nothing was changed.');
+} catch (AuthUsersDamaged) {
+    // Never "nobody is set up yet": the first-owner set-up stays closed, and the file is left as it is to be mended.
+    api_fail(500, 'The server\'s list of accounts (accounts/users.json in its data folder) is damaged, and there is no good copy of it to put back, so nobody can sign in. The owner of this server can put back users.json from a backup. Nothing was changed.', ['damaged' => true]);
 } catch (Throwable $error) {
     error_log('auth.php: ' . $error->getMessage());
     api_fail(500, 'The accounts service could not finish (the reason is in the server error log). Nothing was changed; try again.');

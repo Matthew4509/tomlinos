@@ -111,15 +111,128 @@ function auth_write_json(string $path, mixed $value): void
     json_write_atomic($path, $value);
 }
 
-/** @return array<string, array> people by id */
+/** The people file, and the copy of it kept on every good write, beside it in the accounts folder. */
+const AUTH_USERS_FILE = 'users.json';
+const AUTH_USERS_COPY = 'users.last-good.json';
+
+/** A people file that is damaged and has no good copy to be put back from: refused, never read as "nobody yet". */
+final class AuthUsersDamaged extends RuntimeException
+{
+}
+
+/**
+ * A people file that can be used: a map of at least one account, each with its id (the key), name and password hash.
+ * An empty one is damage, never "no accounts yet": the first-owner set-up would open again over everyone's accounts.
+ * Nothing that fails this is ever written either, so the server cannot write a file it would then refuse.
+ */
+function auth_users_valid(mixed $users): bool
+{
+    if (!is_array($users) || $users === []) {
+        return false;
+    }
+    foreach ($users as $id => $u) {
+        if (!is_array($u) || !is_string($u['id'] ?? null) || $u['id'] !== (string) $id || !is_string($u['name'] ?? null) || !is_string($u['hash'] ?? null)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/** The people in $path: null when it is not there, false when it is damaged. Throws AuthFileUnreadable when held. */
+function auth_users_read(string $path): array|false|null
+{
+    try {
+        $users = json_read_strict($path, null);
+    } catch (JsonFileUnreadable) {
+        throw new AuthFileUnreadable('an accounts file cannot be read just now (' . basename($path) . ')');
+    } catch (JsonFileDamaged) {
+        return false;
+    }
+
+    return $users === null ? null : (auth_users_valid($users) ? $users : false);
+}
+
+/**
+ * @return array<string, array> people by id; [] only when there is no people file and no copy of one (nobody set up yet).
+ * A people file that is damaged, emptied or gone while its last good copy is there is put back from that copy (the
+ * damaged one kept aside as users.damaged-<time>.json for a look), so one cut-short file neither locks everyone out
+ * nor reopens the first-owner set-up. With no good copy it is refused (AuthUsersDamaged) and left as it is.
+ */
 function auth_users(string $dataDir): array
 {
-    return auth_read_json(auth_dir($dataDir) . '/users.json', []);
+    $dir = auth_dir($dataDir);
+    $users = auth_users_read("$dir/" . AUTH_USERS_FILE);
+    clearstatcache(true, "$dir/" . AUTH_USERS_COPY);
+    $hasCopy = file_exists("$dir/" . AUTH_USERS_COPY);
+    if (is_array($users)) {
+        if (!$hasCopy) {
+            // A people file from before copies were kept: its first copy is made now, under the lock, from what is
+            // there then (a write meanwhile has already made its own).
+            auth_locked($dataDir, static function () use ($dir): void {
+                $now = auth_users_read("$dir/" . AUTH_USERS_FILE);
+                clearstatcache(true, "$dir/" . AUTH_USERS_COPY);
+                if (is_array($now) && !file_exists("$dir/" . AUTH_USERS_COPY)) {
+                    auth_users_keep_copy($dir, $now);
+                }
+            });
+        }
+
+        return $users;
+    }
+    if ($users === null && !$hasCopy) {
+        return [];
+    }
+
+    return auth_locked($dataDir, static fn (): array => auth_users_mend($dir));
+}
+
+/** Called holding the lock, for a people file that is damaged, or gone while a copy is there. */
+function auth_users_mend(string $dir): array
+{
+    $path = "$dir/" . AUTH_USERS_FILE;
+    $users = auth_users_read($path);
+    if (is_array($users)) {
+        return $users; // mended meanwhile by another request
+    }
+    $copy = auth_users_read("$dir/" . AUTH_USERS_COPY);
+    if (!is_array($copy)) {
+        error_log('TOMLIN OS: the people file ' . AUTH_USERS_FILE . ' is ' . ($users === null ? 'missing' : 'damaged') . ', and its copy ' . AUTH_USERS_COPY . ' is ' . ($copy === null ? 'missing' : 'damaged too'));
+        throw new AuthUsersDamaged('the people file is damaged');
+    }
+    if ($users === false && json_set_aside($path) === null) {
+        // Not moved (held by another program): answered "try again", and it is looked at again next time.
+        throw new AuthFileUnreadable('a damaged accounts file cannot be set aside just now (' . AUTH_USERS_FILE . ')');
+    }
+    auth_write_json($path, $copy);
+    error_log('TOMLIN OS: the people file ' . AUTH_USERS_FILE . ' was ' . ($users === null ? 'missing' : 'damaged') . ' and was put back from its last good copy');
+
+    return $copy;
+}
+
+/**
+ * The copy kept beside the people file. One that could not be written is removed: a copy older than the people file
+ * must never be put back (it could hold an old password, or an account since switched off).
+ */
+function auth_users_keep_copy(string $dir, array $users): void
+{
+    $copy = "$dir/" . AUTH_USERS_COPY;
+    try {
+        auth_write_json($copy, $users);
+    } catch (RuntimeException $e) {
+        $gone = @unlink($copy) || !file_exists($copy);
+        error_log('TOMLIN OS: the copy ' . AUTH_USERS_COPY . ' could not be written (' . $e->getMessage() . '); ' . ($gone ? 'the older copy was removed' : 'the older copy could not be removed either: delete it by hand'));
+    }
 }
 
 function auth_save_users(string $dataDir, array $users): void
 {
-    auth_write_json(auth_dir($dataDir) . '/users.json', $users);
+    if (!auth_users_valid($users)) {
+        throw new RuntimeException('the people file was not written: what would have been written is not a list of accounts');
+    }
+    $dir = auth_dir($dataDir);
+    auth_write_json("$dir/" . AUTH_USERS_FILE, $users);
+    auth_users_keep_copy($dir, $users);
 }
 
 function auth_find_user(array $users, string $name): ?array
@@ -185,13 +298,22 @@ function auth_pepper(string $dataDir): string
 
 // ---- Passwords and PINs -----------------------------------------------------------------------------------------------
 
+// 19 MiB and 2 passes (OWASP's Argon2id setting), not PHP's 64 MiB: twenty sign-ins at once must not exhaust a shared
+// host's memory. Older hashes carry their own settings and still verify.
+const AUTH_ARGON2 = ['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1];
+
 function auth_hash_password(string $password): string
 {
-    // 19 MiB and 2 passes (OWASP's Argon2id setting), not PHP's 64 MiB: twenty sign-ins at once must not exhaust a
-    // shared host's memory. Older hashes carry their own settings and still verify.
-    return defined('PASSWORD_ARGON2ID')
-        ? password_hash($password, PASSWORD_ARGON2ID, ['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1])
-        : password_hash($password, PASSWORD_DEFAULT);
+    return defined('PASSWORD_ARGON2ID') ? password_hash($password, PASSWORD_ARGON2ID, AUTH_ARGON2) : password_hash($password, PASSWORD_DEFAULT);
+}
+
+/**
+ * Whether a right password's hash should be made again at sign-in (an older kind or setting). Asked with the same
+ * settings it is made with: asked with PHP's own, every sign-in wrote the people file again for nothing.
+ */
+function auth_password_needs_rehash(string $hash): bool
+{
+    return defined('PASSWORD_ARGON2ID') ? password_needs_rehash($hash, PASSWORD_ARGON2ID, AUTH_ARGON2) : password_needs_rehash($hash, PASSWORD_DEFAULT);
 }
 
 /** The only things a password is refused for. Returns the reason, or null. */
