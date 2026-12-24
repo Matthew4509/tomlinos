@@ -5,7 +5,7 @@ import type { SheetContext } from './charts-ui.ts';
 import { FONT_FACES, FONT_SIZES, STANDARD_SIZE } from '../../core/fonts.ts';
 import { codeProblem, formatCode, isDateCode } from './numfmt.ts';
 import { longDateCode, shortDateCode } from './dates.ts';
-import { CellError, type CellStyle, type Line } from './values.ts';
+import { CellError, formatValue, type CellStyle, type Line } from './values.ts';
 import { keyOf } from './workbook.ts';
 
 export interface FormatTools {
@@ -258,7 +258,8 @@ export async function formatCellsDialog(ctx: SheetContext, tools: FormatTools, f
     }
     try {
       wb.useDates();
-      if (touched.has('number') && !problem.textContent) text = s.fmt === 'custom' && s.code ? formatCode(v, s.code).text : typeof v === 'number' ? formatCode(v, s.fmt === 'percent' ? `0${s.dec ? `.${'0'.repeat(s.dec)}` : ''}%` : s.fmt === 'currency' ? `"${wb.symbol}"#,##0${s.dec ? `.${'0'.repeat(s.dec)}` : ''}` : s.fmt === 'comma' ? `#,##0${s.dec ? `.${'0'.repeat(s.dec)}` : ''}` : s.fmt === 'number' ? `0${s.dec ? `.${'0'.repeat(s.dec)}` : ''}` : 'General').text : String(v);
+      // The style as it would be, shown by the cell's own formatter: the preview is what the cell will show.
+      if (touched.has('number') && !problem.textContent) text = formatValue(v, s, wb.symbol).text;
       else text = wb.display(wb.active, a.col, a.row) || text;
     } catch {
       // Shown as it is.
