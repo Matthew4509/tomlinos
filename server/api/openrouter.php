@@ -250,7 +250,8 @@ if ($r['out'] === 0 && $said !== '') {
 }
 unset($said);
 // OpenRouter's own figure when it sent one; otherwise worked out from the list prices.
-$cost = $r['cost'] !== null ? (int) min(1e15, ceil($r['cost'] * 1e6)) : or_cost_micro($model, $r['in'], $r['out']);
+// A cost or count that could not be read (-1) is booked by ai_book at the most the request could cost.
+$cost = $r['cost'] !== null ? ($r['cost'] < 0 ? -1 : ai_micro_ceil(min(1e15, $r['cost'] * 1e6))) : or_cost_micro($model, $r['in'], $r['out']);
 if ($r['cost'] === null && $r['in'] === 0 && $r['out'] === 0) {
     // No count came and no words either: a model that only "thought", or a stream that broke off or simply ended
     // after the model had read the question. Booked at the most it could have cost, never at nothing, so the monthly
@@ -258,7 +259,9 @@ if ($r['cost'] === null && $r['in'] === 0 && $r['out'] === 0) {
     $cost = $worst;
     $note = trim($note . ', no count sent: booked at the most it could cost', ', ');
 }
-ai_book($root, $uid, $reserve, ['model' => $model['name'], 'in' => $r['in'], 'out' => $r['out'], 'cost' => $cost, 'note' => $note ?: ($r['stop'] === 'length' ? 'cut at the length limit' : '')] + ($estimated ? ['est' => true] : []), null, OR_BOOK);
+$r['in'] = max(0, $r['in']);
+$r['out'] = max(0, $r['out']);
+$cost = ai_book($root, $uid, $reserve, ['model' => $model['name'], 'in' => $r['in'], 'out' => $r['out'], 'cost' => $cost, 'note' => $note ?: ($r['stop'] === 'length' ? 'cut at the length limit' : '')] + ($estimated ? ['est' => true] : []), null, OR_BOOK);
 $emit([
     'done' => true, 'model' => $model['name'], 'in' => $r['in'], 'out' => $r['out'], 'cost' => $dollars($cost),
     'stop' => $r['stop'] === 'length' ? 'max_tokens' : $r['stop'], 'spent' => $dollars(ai_ledger_total(ai_ledger_read($root, $uid, ai_month(), OR_BOOK))), 'cap' => $s['cap'] / 100,

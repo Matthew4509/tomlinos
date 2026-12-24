@@ -45,6 +45,59 @@ const AI_MAX_CAP_CENTS = 100000;
  * cap be passed again and again.
  */
 const AI_RESERVE_TTL = 900;
+/**
+ * The most any cost figure is taken as, in millionths of a dollar (about 4.6 million million dollars): far past any cap,
+ * and two of them still add up without passing the largest whole number. A cost worked out past it is held at it, so
+ * it can never wrap round below zero and so read as nothing.
+ */
+const AI_COST_CEILING = PHP_INT_MAX >> 1;
+/** The most tokens one reported count is taken as. A count past it is nonsense from a provider fault, and is held at it. */
+const AI_TOKENS_MAX = 1_000_000_000_000;
+
+/** A cost worked out in floating point, as whole millionths: rounded up and held at AI_COST_CEILING. A figure that is not a number, or below nothing, counts as the ceiling: never as nothing. */
+function ai_micro_ceil(float $v): int
+{
+    if (is_nan($v) || $v < 0 || $v >= AI_COST_CEILING) {
+        return AI_COST_CEILING;
+    }
+
+    return min(AI_COST_CEILING, (int) ceil($v));
+}
+
+/** A cost figure read back from a book or its day log: a whole number from 0 up, held at the ceiling. Anything else (damage) counts as the ceiling. */
+function ai_micro_of(mixed $v): int
+{
+    if (is_int($v)) {
+        return $v < 0 ? AI_COST_CEILING : min($v, AI_COST_CEILING);
+    }
+
+    return is_float($v) ? ai_micro_ceil($v) : AI_COST_CEILING;
+}
+
+/** Two costs added, held at the ceiling (never wrapping round). */
+function ai_micro_add(int $a, int $b): int
+{
+    return (int) min(AI_COST_CEILING, max(0, $a) + max(0, $b));
+}
+
+/**
+ * A token count as a provider reported it: a whole number from 0 up, held at AI_TOKENS_MAX. Null when it is below
+ * nothing or not a number: the caller passes -1 on, so that the cost cannot be worked out and is booked at the most the
+ * request could cost (see ai_book), never as nothing.
+ */
+function ai_tokens(mixed $v): ?int
+{
+    if (is_int($v)) {
+        return $v < 0 ? null : min($v, AI_TOKENS_MAX);
+    }
+    if (is_float($v) || (is_string($v) && is_numeric($v))) {
+        $f = (float) $v;
+
+        return is_finite($f) && $f >= 0 ? (int) min(ceil($f), (float) AI_TOKENS_MAX) : null;
+    }
+
+    return null;
+}
 
 /** A cost book that is there but damaged: the message is plain words for the person, with the way out. */
 final class AiBookDamaged extends RuntimeException
@@ -168,12 +221,19 @@ function ai_save_settings(string $dataDir, string $userId, array $s): void
     @chmod(ai_user_file($dataDir, $userId, 'settings'), 0600);
 }
 
-/** Cost in millionths of a dollar (whole numbers: no rounding drift in the totals). */
+/**
+ * Cost in millionths of a dollar (whole numbers: no rounding drift in the totals), worked out in floating point and held
+ * at AI_COST_CEILING. -1 when a count is below nothing (one that could not be read): ai_book books that at the most the
+ * request could cost.
+ */
 function ai_cost_micro(string $model, int $in, int $out, int $cacheWrite = 0, int $cacheRead = 0): int
 {
+    if ($in < 0 || $out < 0 || $cacheWrite < 0 || $cacheRead < 0) {
+        return -1;
+    }
     $p = AI_MODELS[$model] ?? AI_MODELS[AI_DEFAULT_MODEL];
 
-    return (int) ceil($in * $p['in'] + $out * $p['out'] + $cacheWrite * $p['in'] * 1.25 + $cacheRead * $p['in'] * 0.1);
+    return ai_micro_ceil((float) $in * $p['in'] + (float) $out * $p['out'] + (float) $cacheWrite * $p['in'] * 1.25 + (float) $cacheRead * $p['in'] * 0.1);
 }
 
 /**
@@ -211,7 +271,8 @@ function ai_ledger_log(string $bookPath, array $line): void
 /**
  * A book rebuilt from its day log, or null when there is no log. Spent is the sum of every booking; a set-aside with no
  * booking stays set aside (and counts against the cap as one that died, once past its time). A line that does not read
- * whole (the last one, cut short by a power cut) is passed over.
+ * whole (the last one, cut short by a power cut) is passed over. A figure in a line that is not a whole number from 0
+ * up counts as the most any cost can be. Null too when the log holds lines but not one of them reads: it proves nothing.
  */
 function ai_ledger_rebuild(string $bookPath): ?array
 {
@@ -224,20 +285,27 @@ function ai_ledger_rebuild(string $bookPath): ?array
         return null;
     }
     $l = ['spent' => 0, 'reserved' => [], 'log' => []];
+    $read = 0;
     foreach ($lines as $line) {
         $x = json_decode($line, true);
         if (!is_array($x)) {
             continue;
         }
         if (isset($x['r']) && is_string($x['r'])) {
-            $l['reserved'][$x['r']] = ['m' => (int) ($x['m'] ?? 0), 'at' => (int) ($x['at'] ?? 0)];
+            $l['reserved'][$x['r']] = ['m' => ai_micro_of($x['m'] ?? null), 'at' => (int) ($x['at'] ?? 0)];
+            $read++;
         } elseif (isset($x['b']) && is_string($x['b'])) {
             unset($l['reserved'][$x['b']]);
             $entry = $x;
             unset($entry['b']);
-            $l['spent'] += max(0, (int) ($entry['cost'] ?? 0));
+            $entry['cost'] = ai_micro_of($entry['cost'] ?? null);
+            $l['spent'] = ai_micro_add($l['spent'], $entry['cost']);
             $l['log'][] = $entry;
+            $read++;
         }
+    }
+    if ($read === 0 && $lines !== []) {
+        return null;
     }
     foreach ($l['reserved'] as $id => $r) {
         if (time() - $r['at'] >= AI_RESERVE_TTL) {
@@ -257,32 +325,91 @@ function ai_ledger_rebuild(string $bookPath): ?array
 function ai_ledger_read(string $dataDir, string $userId, string $month, string $book = 'cost'): array
 {
     $path = ai_user_file($dataDir, $userId, $book . '-' . $month);
+    $l = null;
     try {
-        $l = json_read_strict($path, []);
+        $l = json_read_strict($path, null);
+        if ($l !== null && !ai_ledger_shape_ok($l)) {
+            // Valid JSON of the wrong shape ([], a figure that is not a whole number, a total below nothing) is damage
+            // too: read as it stands it would be $0 spent.
+            throw new JsonFileDamaged('a cost book is damaged (' . basename($path) . ')');
+        }
     } catch (JsonFileUnreadable) {
         throw new AuthFileUnreadable('an accounts file cannot be read just now (' . basename($path) . ')');
     } catch (JsonFileDamaged) {
-        // Never read as empty: that would set the month's spending back to $0 and lift the cap. It is rebuilt from its
-        // day log instead (see ai_ledger_log). With no log, nothing is spent until the book is mended; the words say
-        // which file and what setting it aside would do.
+        // Never read as empty: that would set the month's spending back to $0 and lift the cap. A copy is kept for the
+        // owner and the book is rebuilt from its day log (see ai_ledger_log); the next booking writes the rebuilt book
+        // over the damaged one. With no log that reads, nothing is sent until the book is mended.
+        ai_ledger_keep_copy($path);
         $l = ai_ledger_rebuild($path);
-        if ($l !== null) {
-            error_log('TOMLIN OS: a damaged cost book (' . basename($path) . ') was rebuilt from its day log');
+        if ($l === null) {
+            throw new AiBookDamaged(sprintf('This month\'s %s cost book on the server is damaged, and its day log cannot rebuild it, so your monthly limit cannot be checked and nothing is sent. The server\'s owner can mend the file accounts/ai/%s in the data folder, or move it and %s aside together (this month\'s spending then starts again from $0).', $book === 'cost' ? 'Claude' : 'OpenRouter', basename($path), basename(ai_ledger_log_path($path))));
+        }
+        error_log('TOMLIN OS: a damaged cost book (' . basename($path) . ') was rebuilt from its day log');
+    }
+    if ($l === null) {
+        // No book: a new month, or one deleted or moved aside. Its day log, when there is one, still proves what was
+        // spent, so a book that went missing never reads as $0.
+        $l = is_file(ai_ledger_log_path($path)) ? ai_ledger_rebuild($path) : ['spent' => 0];
+        if ($l === null) {
+            throw new AiBookDamaged(sprintf('This month\'s %s cost book on the server is missing and its day log %s cannot be read, so your monthly limit cannot be checked and nothing is sent. The server\'s owner can mend or move aside the day log in accounts/ai in the data folder (this month\'s spending then starts again from $0).', $book === 'cost' ? 'Claude' : 'OpenRouter', basename(ai_ledger_log_path($path))));
         }
     }
-    if (!isset($l)) {
-        throw new AiBookDamaged(sprintf('This month\'s %s cost book on the server is damaged, so your monthly limit cannot be checked and nothing is sent. The server\'s owner can mend the file accounts/ai/%s in the data folder, or move it aside (this month\'s spending then starts again from $0).', $book === 'cost' ? 'Claude' : 'OpenRouter', basename($path)));
-    }
-    $reserved = is_array($l['reserved'] ?? null) ? array_filter($l['reserved'], 'is_array') : [];
-    $unbooked = array_sum(array_map(static fn (array $r): int => !empty($r['unbooked']) ? (int) ($r['m'] ?? 0) : 0, $reserved));
+    $reserved = is_array($l['reserved'] ?? null) ? $l['reserved'] : [];
+    $unbooked = ai_micro_of(array_sum(array_map(static fn (array $r): int => !empty($r['unbooked']) ? ai_micro_of($r['m']) : 0, $reserved)));
 
-    return ['spent' => (int) ($l['spent'] ?? 0), 'unbooked' => $unbooked, 'reserved' => $reserved, 'log' => is_array($l['log'] ?? null) ? $l['log'] : []];
+    return ['spent' => ai_micro_of($l['spent']), 'unbooked' => $unbooked, 'reserved' => $reserved, 'log' => array_values(array_filter(is_array($l['log'] ?? null) ? $l['log'] : [], 'is_array'))];
+}
+
+/**
+ * Whether a cost book read from disk has the shape the server writes: "spent" a whole number from 0 up; "reserved",
+ * when there, a set of set-asides each with a whole "m" from 0 up and a whole "at"; "log", when there, a list.
+ */
+function ai_ledger_shape_ok(mixed $l): bool
+{
+    if (!is_array($l) || !is_int($l['spent'] ?? null) || $l['spent'] < 0) {
+        return false;
+    }
+    if (array_key_exists('reserved', $l)) {
+        if (!is_array($l['reserved'])) {
+            return false;
+        }
+        foreach ($l['reserved'] as $r) {
+            if (!is_array($r) || !is_int($r['m'] ?? null) || $r['m'] < 0 || !is_int($r['at'] ?? null)) {
+                return false;
+            }
+        }
+    }
+
+    return !array_key_exists('log', $l) || is_array($l['log']);
+}
+
+/**
+ * Keeps a copy of a damaged cost book beside it for the owner, as <name>.damaged-<time and a random part>.json (the
+ * housekeeping keeps the newest few). A copy, never a move: the book is read outside the lock too, and moving it away
+ * there could take a good book written a moment before. The same damaged bytes are copied once.
+ */
+function ai_ledger_keep_copy(string $path): void
+{
+    $bytes = @file_get_contents($path);
+    if ($bytes === false) {
+        return;
+    }
+    $stem = preg_replace('/\.json$/', '', $path);
+    foreach (glob(str_replace(['[', ']'], ['[[]', '[]]'], $stem) . '.damaged-*.json') ?: [] as $kept) {
+        if (@filesize($kept) === strlen($bytes) && @file_get_contents($kept) === $bytes) {
+            return;
+        }
+    }
+    $aside = $stem . '.damaged-' . time() . sprintf('%06d', random_int(0, 999999)) . '.json';
+    if (@copy($path, $aside)) {
+        error_log('TOMLIN OS: a damaged cost book was kept as ' . basename($aside));
+    }
 }
 
 /** What a month has cost so far, for the person to see: what was booked, and what died unbooked (counted at the most it could have cost). */
 function ai_ledger_total(array $ledger): int
 {
-    return (int) $ledger['spent'] + (int) $ledger['unbooked'];
+    return ai_micro_add((int) $ledger['spent'], (int) $ledger['unbooked']);
 }
 
 /** The month before the one $now falls in ("2026-10" for a moment in November 2026). */
@@ -299,6 +426,8 @@ function ai_reserve(string $dataDir, string $userId, int $capCents, int $worstMi
     if ($capCents <= 0) {
         return null;
     }
+    // A worst case below nothing could only come from a fault in working it out: it counts as the most any cost can be.
+    $worstMicro = $worstMicro < 0 ? AI_COST_CEILING : min($worstMicro, AI_COST_CEILING);
 
     return auth_locked($dataDir, static function () use ($dataDir, $userId, $capCents, $worstMicro, $now, $book): ?string {
         $month = ai_month($now);
@@ -335,35 +464,48 @@ function ai_reserve(string $dataDir, string $userId, int $capCents, int $worstMi
 /**
  * Replaces a set-aside with what the request did cost, and logs it (no words, only numbers). The cost is booked into
  * the month the request ended in; the set-aside is taken out of whichever month it was made in (the month before, for a
- * request that ran over midnight on the last day).
+ * request that ran over midnight on the last day). Returns the cost booked.
  */
-function ai_book(string $dataDir, string $userId, string $reserveId, array $entry, ?int $now = null, string $book = 'cost'): void
+function ai_book(string $dataDir, string $userId, string $reserveId, array $entry, ?int $now = null, string $book = 'cost'): int
 {
     $now ??= time();
-    auth_locked($dataDir, static function () use ($dataDir, $userId, $reserveId, $entry, $now, $book): void {
+
+    return auth_locked($dataDir, static function () use ($dataDir, $userId, $reserveId, $entry, $now, $book): int {
         $month = ai_month($now);
         $l = ai_ledger_read($dataDir, $userId, $month, $book);
+        $setAside = null;
         if (isset($l['reserved'][$reserveId])) {
+            $setAside = (int) $l['reserved'][$reserveId]['m'];
             unset($l['reserved'][$reserveId]);
         } else {
             $before = ai_month_before($now);
             $earlier = ai_ledger_read($dataDir, $userId, $before, $book);
             if (isset($earlier['reserved'][$reserveId])) {
+                $setAside = (int) $earlier['reserved'][$reserveId]['m'];
                 unset($earlier['reserved'][$reserveId], $earlier['unbooked']);
                 auth_write_json(ai_user_file($dataDir, $userId, $book . '-' . $before), $earlier);
             }
         }
         unset($l['unbooked']); // worked out on reading, never stored
-        // A cost below nothing (a token count or price below nothing from a provider, or a number too big that wrapped
-        // round) is booked as nothing: the month's spending never goes down, so the cap can never be lifted.
-        $entry['cost'] = max(0, (int) $entry['cost']);
-        $l['spent'] += $entry['cost'];
+        // A cost that is not a whole number from 0 up (a token count or cost below nothing or past any number from a
+        // provider) is never booked as nothing: it is booked at what was set aside, the most the request could cost (or
+        // at the most any cost can be, with no set-aside to go by). So the month's spending never goes down and the cap
+        // is never lifted. A cost past the ceiling is held at it.
+        $cost = $entry['cost'] ?? null;
+        if (!is_int($cost) || $cost < 0) {
+            $cost = $setAside ?? AI_COST_CEILING;
+            $entry['note'] = trim(($entry['note'] ?? '') . ', the count sent could not be read: booked at the most it could cost', ', ');
+        }
+        $entry['cost'] = min($cost, AI_COST_CEILING);
+        $l['spent'] = ai_micro_add($l['spent'], $entry['cost']);
         $l['log'][] = ['at' => $now] + $entry;
         ai_ledger_log(ai_user_file($dataDir, $userId, $book . '-' . $month), ['b' => $reserveId, 'at' => $now] + $entry);
         if (count($l['log']) > 3000) {
             $l['log'] = array_slice($l['log'], -3000);
         }
         auth_write_json(ai_user_file($dataDir, $userId, $book . '-' . $month), $l);
+
+        return $entry['cost'];
     });
 }
 

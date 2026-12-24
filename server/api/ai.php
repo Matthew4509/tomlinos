@@ -194,10 +194,12 @@ try {
     unset($key);
     foreach ($stream as $event) {
         if ($event instanceof Anthropic\Messages\RawMessageStartEvent) {
+            // A count below nothing or past any number (a provider fault) is passed on as -1: the cost then cannot be
+            // worked out, and ai_book books it at the most the request could cost, never at nothing.
             $u = $event->message->usage;
-            $in = max(0, (int) $u->inputTokens);
-            $cacheWrite = max(0, (int) ($u->cacheCreationInputTokens ?? 0));
-            $cacheRead = max(0, (int) ($u->cacheReadInputTokens ?? 0));
+            $in = ai_tokens($u->inputTokens) ?? -1;
+            $cacheWrite = ai_tokens($u->cacheCreationInputTokens ?? 0) ?? -1;
+            $cacheRead = ai_tokens($u->cacheReadInputTokens ?? 0) ?? -1;
         } elseif ($event instanceof Anthropic\Messages\RawContentBlockDeltaEvent && $event->delta instanceof Anthropic\Messages\TextDelta) {
             $emit(['t' => $event->delta->text]);
             $said .= $event->delta->text;
@@ -206,9 +208,9 @@ try {
                 break;
             }
         } elseif ($event instanceof Anthropic\Messages\RawMessageDeltaEvent) {
-            $out = max(0, (int) $event->usage->outputTokens);
+            $out = ai_tokens($event->usage->outputTokens) ?? -1;
             $counted = true;
-            $in = max(0, (int) ($event->usage->inputTokens ?? $in));
+            $in = ($event->usage->inputTokens ?? null) === null ? $in : (ai_tokens($event->usage->inputTokens) ?? -1);
             $stop = (string) ($event->delta->stopReason ?? '');
         }
     }
@@ -238,9 +240,11 @@ if (!$counted && ($started || $in > 0)) {
 }
 unset($said);
 $cost = ai_cost_micro($model, $in, $out, $cacheWrite, $cacheRead);
-ai_book($root, $uid, $reserve, ['model' => $model, 'in' => $in + $cacheWrite + $cacheRead, 'out' => $out, 'cost' => $cost, 'note' => $note ?: ($stop === 'max_tokens' ? 'cut at the length limit' : ($stop === 'refusal' ? 'declined' : ''))] + ($estimated ? ['est' => true] : []));
+$inAll = max(0, $in) + max(0, $cacheWrite) + max(0, $cacheRead);
+$out = max(0, $out);
+$cost = ai_book($root, $uid, $reserve, ['model' => $model, 'in' => $inAll, 'out' => $out, 'cost' => $cost, 'note' => $note ?: ($stop === 'max_tokens' ? 'cut at the length limit' : ($stop === 'refusal' ? 'declined' : ''))] + ($estimated ? ['est' => true] : []));
 $emit([
-    'done' => true, 'model' => AI_MODELS[$model]['name'], 'in' => $in + $cacheWrite + $cacheRead, 'out' => $out, 'cost' => $dollars($cost),
+    'done' => true, 'model' => AI_MODELS[$model]['name'], 'in' => $inAll, 'out' => $out, 'cost' => $dollars($cost),
     'stop' => $stop, 'spent' => $dollars(ai_ledger_total(ai_ledger_read($root, $uid, ai_month()))), 'cap' => $s['cap'] / 100,
 ]);
 exit;

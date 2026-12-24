@@ -14,6 +14,8 @@ const OR_BOOK = 'or-cost';
 const OR_MAX_OUTPUT = 8000;
 const OR_MODELS_TTL = 86400;
 const OR_MODELS_MAX_BYTES = 12 * 1024 * 1024;
+/** The highest price per million tokens taken from the list (a million dollars a token): a price past it is held at it. */
+const OR_PRICE_MAX = 1e12;
 
 /** What an OpenRouter key looks like ("sk-or-v1-..."). Checked before it is ever sent anywhere. */
 function or_key_shape_ok(string $key): bool
@@ -74,15 +76,24 @@ function or_http(): GuzzleHttp\Client
     ]);
 }
 
-/** Price per million tokens, from OpenRouter's price per token (a string); null when it is not a fixed price. */
+/**
+ * Price per million tokens, from OpenRouter's price per token (a string); null when it is not a fixed price (not a
+ * number, below nothing, or too large to write down). A price past OR_PRICE_MAX is held at it: still far past any cap.
+ */
 function or_per_million(mixed $perToken): ?float
 {
     if (!is_numeric($perToken)) {
         return null;
     }
-    $v = (float) $perToken;
+    $v = (float) $perToken * 1e6;
 
-    return $v < 0 ? null : round($v * 1e6, 4);
+    return !is_finite($v) || $v < 0 ? null : round(min($v, OR_PRICE_MAX), 4);
+}
+
+/** A price as kept in the model list: a finite figure from 0 up. Anything else (a damaged list) counts as infinite, so the cost is held at the ceiling, never read as $0. */
+function or_price(mixed $v): float
+{
+    return (is_int($v) || is_float($v)) && is_finite((float) $v) && $v >= 0 ? (float) $v : INF;
 }
 
 /**
@@ -163,10 +174,13 @@ function or_fees(array $pricing): ?array
         if (!isset($pricing[$field]) || $pricing[$field] === '' || $pricing[$field] === '0') {
             continue;
         }
-        if (!is_numeric($pricing[$field]) || (float) $pricing[$field] < 0) {
+        if (!is_numeric($pricing[$field]) || !is_finite((float) $pricing[$field]) || (float) $pricing[$field] < 0) {
             return null;
         }
         $call += (float) $pricing[$field] * 1e6;
+    }
+    if (!is_finite($call)) {
+        return null;
     }
     $reason = 0.0;
     if (isset($pricing['internal_reasoning']) && $pricing['internal_reasoning'] !== '' && $pricing['internal_reasoning'] !== '0') {
@@ -176,13 +190,21 @@ function or_fees(array $pricing): ?array
         }
     }
 
-    return ['call' => (int) ceil($call), 'reason' => $reason];
+    return ['call' => ai_micro_ceil($call), 'reason' => $reason];
 }
 
-/** Cost in millionths of a dollar from token counts and prices per million tokens, with the per-request fee. */
+/**
+ * Cost in millionths of a dollar from token counts and prices per million tokens, with the per-request fee: worked out
+ * in floating point and held at AI_COST_CEILING, so it can never wrap round. -1 when a count is below nothing (one that
+ * could not be read): ai_book books that at the most the request could cost.
+ */
 function or_cost_micro(array $model, int $in, int $out): int
 {
-    return (int) ceil($in * $model['in'] + $out * $model['out']) + (int) ($model['call'] ?? 0);
+    if ($in < 0 || $out < 0) {
+        return -1;
+    }
+
+    return ai_micro_ceil((float) $in * or_price($model['in'] ?? null) + (float) $out * or_price($model['out'] ?? null) + or_price($model['call'] ?? 0));
 }
 
 /**
@@ -192,7 +214,7 @@ function or_cost_micro(array $model, int $in, int $out): int
  */
 function or_worst_micro(array $model, int $inputBytes): int
 {
-    return or_cost_micro($model, intdiv($inputBytes, 2) + 200, OR_MAX_OUTPUT) + (int) ceil(OR_MAX_OUTPUT * (float) ($model['reason'] ?? 0));
+    return ai_micro_ceil((float) or_cost_micro($model, intdiv(max(0, $inputBytes), 2) + 200, OR_MAX_OUTPUT) + OR_MAX_OUTPUT * or_price($model['reason'] ?? 0));
 }
 
 /** Plain words for an OpenRouter refusal. Never includes the key or the raw reply. */
@@ -259,11 +281,13 @@ function or_read_stream(Psr\Http\Message\StreamInterface $body, callable $onText
                 $r['stop'] = $stop;
             }
             if (is_array($j['usage'] ?? null)) {
-                $r['in'] = max(0, (int) ($j['usage']['prompt_tokens'] ?? 0));
-                $r['out'] = max(0, (int) ($j['usage']['completion_tokens'] ?? 0));
-                // A cost below nothing (a refund, a fault at OpenRouter) is booked as nothing: it must never lower the
-                // month's spending and so lift the cap.
-                $r['cost'] = is_numeric($j['usage']['cost'] ?? null) ? max(0.0, (float) $j['usage']['cost']) : null;
+                // A count or cost below nothing or past any number (a refund, a fault at OpenRouter) must never lower
+                // the month's spending and so lift the cap: it is passed on as -1, and ai_book books that at the most
+                // the request could cost.
+                $r['in'] = ai_tokens($j['usage']['prompt_tokens'] ?? 0) ?? -1;
+                $r['out'] = ai_tokens($j['usage']['completion_tokens'] ?? 0) ?? -1;
+                $cost = $j['usage']['cost'] ?? null;
+                $r['cost'] = is_numeric($cost) ? (is_finite((float) $cost) && (float) $cost >= 0 ? (float) $cost : -1.0) : null;
             }
         }
     }
