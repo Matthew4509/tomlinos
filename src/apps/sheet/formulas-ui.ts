@@ -74,23 +74,10 @@ export function functionMenu(ctx: SheetContext, category: FnCategory): MenuItem[
   return FUNCTION_NAMES.filter(n => helpFor(n)?.category === category).map(n => ({ label: n, hint: helpFor(n)!.args ? '' : '()', action: () => insertFunction(ctx, n) }));
 }
 
-/** AutoSum's choices: the formula for the figures above (or to the left of) the active cell. */
+/** AutoSum's choices: the formula for the figures above (or to the left of) the active cell, or under each column of
+ *  a block chosen, in the function picked. */
 export function autoSumMenu(ctx: SheetContext): MenuItem[] {
-  const pick = (fn: string) => () => {
-    const { grid, wb } = ctx;
-    if (fn === 'SUM') {
-      grid.autoSum();
-      return;
-    }
-    // The figures above, as AutoSum finds them, in another function.
-    const a = grid.active();
-    let above = 0;
-    while (a.row - above - 1 >= 0 && typeof wb.value(wb.active, a.col, a.row - above - 1) === 'number') above++;
-    let left = 0;
-    while (a.col - left - 1 >= 0 && typeof wb.value(wb.active, a.col - left - 1, a.row) === 'number') left++;
-    const range = above ? `${colName(a.col)}${a.row - above + 1}:${colName(a.col)}${a.row}` : left ? `${colName(a.col - left)}${a.row + 1}:${colName(a.col - 1)}${a.row + 1}` : '';
-    grid.edit(`=${fn}(${range}`);
-  };
+  const pick = (fn: string) => () => ctx.grid.autoSum(fn);
   return [
     { label: 'Sum', hint: 'Alt+=', action: pick('SUM') },
     { label: 'Average', action: pick('AVERAGE') },

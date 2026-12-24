@@ -95,7 +95,8 @@ export interface Grid {
   setZoom(z: number): void;
   zoom(): number;
   commit(): boolean;
-  autoSum(): void;
+  /** AutoSum with `fn` (SUM, AVERAGE, COUNT, MAX, MIN): under each column of a block, or for the figures above or left. */
+  autoSum(fn?: string): void;
   copy(cut: boolean): void;
   paste(): void;
   /** Paste Special: part of what was copied in this window (values, formulas, formatting...), or turned on its side. */
@@ -1895,7 +1896,7 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
     }
   }
 
-  function autoSum(): void {
+  function autoSum(fn = 'SUM'): void {
     const { col, row } = state.cursor;
     const s = grid.wb.active;
     const numeric = (c: number, r: number) => {
@@ -1917,8 +1918,8 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
       try {
         // One step: a single Undo takes every total back.
         grid.wb.batch(() => {
-          if (tall) for (let c = many.c0; c <= many.c1; c++) grid.wb.setInput(s, c, many.r1 + 1, `=SUM(${addressOf(c, many.r0)}:${addressOf(c, many.r1)})`);
-          else for (let r = many.r0; r <= many.r1; r++) grid.wb.setInput(s, many.c1 + 1, r, `=SUM(${addressOf(many.c0, r)}:${addressOf(many.c1, r)})`);
+          if (tall) for (let c = many.c0; c <= many.c1; c++) grid.wb.setInput(s, c, many.r1 + 1, `=${fn}(${addressOf(c, many.r0)}:${addressOf(c, many.r1)})`);
+          else for (let r = many.r0; r <= many.r1; r++) grid.wb.setInput(s, many.c1 + 1, r, `=${fn}(${addressOf(many.c0, r)}:${addressOf(many.c1, r)})`);
         });
         afterEdit();
       } catch (error) {
@@ -1926,11 +1927,11 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
       }
       return;
     }
-    if (above > 0) formula = `=SUM(${addressOf(col, row - above)}:${addressOf(col, row - 1)})`;
-    else if (leftN > 0) formula = `=SUM(${addressOf(col - leftN, row)}:${addressOf(col - 1, row)})`;
-    else formula = '=SUM()';
+    if (above > 0) formula = `=${fn}(${addressOf(col, row - above)}:${addressOf(col, row - 1)})`;
+    else if (leftN > 0) formula = `=${fn}(${addressOf(col - leftN, row)}:${addressOf(col - 1, row)})`;
+    else formula = `=${fn}()`;
     beginEdit(formula);
-    if (formula === '=SUM()') cellInput.setSelectionRange(5, 5);
+    if (formula === `=${fn}()`) cellInput.setSelectionRange(fn.length + 2, fn.length + 2);
   }
 
   function copy(cut: boolean): void {
