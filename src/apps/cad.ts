@@ -2746,7 +2746,7 @@ export const cadApp: AppDef = {
         drawing.current = l.name;
         l.on = true;
         touched();
-      } })), r.left, r.top - 4 - drawing.layers.length * 28, { returnFocus: layerCell });
+      } })), r.left, r.top - 4, { returnFocus: layerCell, above: true });
     }, signal);
 
     function refreshPrompt(): void {

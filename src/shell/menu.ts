@@ -45,9 +45,10 @@ export class MenuLayer {
 
   /**
    * Opens a menu at x, y. `onSide` is for a menu bar: Left on the top level, or Right on an item with no submenu,
-   * asks for the menu beside this one instead. `onClose` is told when this menu closes, however it closes.
+   * asks for the menu beside this one instead. `onClose` is told when this menu closes, however it closes. With
+   * `above`, y is where the menu's bottom edge goes: it opens upwards from there, as from a status bar.
    */
-  show(items: MenuItem[], x: number, y: number, options: { returnFocus?: HTMLElement | null; fromKeyboard?: boolean; anchor?: Element | null; onSide?: (step: 1 | -1) => void; onClose?: () => void } = {}): void {
+  show(items: MenuItem[], x: number, y: number, options: { returnFocus?: HTMLElement | null; fromKeyboard?: boolean; anchor?: Element | null; above?: boolean; onSide?: (step: 1 | -1) => void; onClose?: () => void } = {}): void {
     this.close(false);
     this.openedAt = performance.now();
     const usable = items.filter((item, i) => !(item.separator && (i === 0 || i === items.length - 1 || items[i - 1].separator)));
@@ -57,6 +58,10 @@ export class MenuLayer {
     this.host.append(root);
     this.open = { root, levels: [], abort, returnFocus: options.returnFocus ?? null, onSide: options.onSide ?? null, onClose: options.onClose ?? null };
     const first = this.level(usable, x, y, 0);
+    if (options.above) {
+      const height = first.getBoundingClientRect().height;
+      css(first, { top: clamp(y - height, 4, Math.max(4, innerHeight - height - 4)) });
+    }
     on(document, 'pointerdown', (event: PointerEvent) => {
       if (!(event.target instanceof Node) || !root.contains(event.target)) this.close(false);
     }, abort.signal, { capture: true });
