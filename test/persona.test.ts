@@ -2,10 +2,12 @@
 // files hidden, remembers what she is asked to, and drops asides. Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
-  addFacts, DEFAULT_MEMORY, DEFAULT_PROFILE, DEFAULT_STORY, inHerOwnWords, memoryLines, MEMORY_PATH, nameFrom, personaSystem, personaTurns,
+  addFacts, DEFAULT_MEMORY, DEFAULT_PROFILE, DEFAULT_STORY, inHerOwnWords, jobAsked, memoryLines, MEMORY_PATH, nameFrom, personaSystem, personaTurns,
   PROFILE_MAX, PROFILE_PATH, rememberFrom, STORY_PATH, storyFor, storyParts, stripNotes, withAges,
 } from '../src/apps/assistant/persona.ts';
+import { jobPrompt, systemPrompt } from '../src/apps/assistant/engine.ts';
 
 const NOW = new Date(2026, 8, 30, 12);
 
@@ -110,4 +112,39 @@ test('what the model is sent: her hidden files made once, a "remember" kept, nev
   assert.equal(turns.length, 2);
   const again = await personaTurns(null, '', [{ role: 'user', content: 'hi' }], NOW);
   assert.match(again[0].content, /You are Gemma/, 'with no files at all she still answers from her defaults');
+});
+
+// Summarise, Rewrite and Ask about a file are jobs on someone's text, not a chat with her: the plain helper prompt, no
+// life story picked from the file's words, and the answer as the model wrote it (her filters are for chat).
+const letter = 'Dear Ann, work has been busy and home is noisy since my brother moved in with his family.';
+
+test('a quick job is sent with the plain helper prompt, not her persona, and her files are not read', async () => {
+  const fs = fakeFs();
+  for (const content of [jobPrompt('summarise', letter), jobPrompt('rewrite', letter), jobPrompt('ask', letter, 'Who moved in?')]) {
+    const turns = await personaTurns(fs as never, 'Sam', [{ role: 'user', content, job: true }], NOW);
+    assert.deepEqual(turns, [{ role: 'system', content: systemPrompt(NOW) }, { role: 'user', content }]);
+    // A job prompt pasted without the mark (an older thread) is still a job.
+    assert.equal((await personaTurns(null, 'Sam', [{ role: 'user', content }], NOW))[0].content, systemPrompt(NOW));
+  }
+  assert.equal(fs.files.size, 0, 'nothing of hers is read or made for a job');
+  assert.equal(jobAsked([{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'Hey!' }, { role: 'user', content: jobPrompt('summarise', letter), job: true }]), true);
+  assert.equal(jobAsked([{ role: 'user', content: jobPrompt('summarise', letter), job: true }, { role: 'assistant', content: '- busy' }, { role: 'user', content: 'thanks!' }]), false);
+});
+
+test('chat after a job is her again, but the job\'s file text does not pick parts of her life story', async () => {
+  const turns = await personaTurns(null, 'Sam', [
+    { role: 'user', content: jobPrompt('summarise', letter), job: true },
+    { role: 'assistant', content: '- Work is busy.' },
+    { role: 'user', content: 'thanks!' },
+  ], NOW);
+  assert.match(turns[0].content, /You are Gemma/);
+  assert.equal(turns[0].content.includes('Things from your own life'), false, 'no story parts from the letter\'s "work", "home", "brother", "family"');
+  // Asked about herself in the chat, she still has them.
+  const asked = await personaTurns(null, 'Sam', [{ role: 'user', content: 'what does your brother do?' }], NOW);
+  assert.match(asked[0].content, /Things from your own life/);
+});
+
+test('the built-in AI\'s answer to a job is not put through her chat filters', () => {
+  const pane = readFileSync(new URL('../src/apps/chat/agentpane.ts', import.meta.url), 'utf8');
+  assert.match(pane, /answer = jobAsked\(turns\) \? r\.text : inHerOwnWords\(r\.text\);/);
 });

@@ -17,7 +17,8 @@ const NOW = new Date(2026, 10, 26, 12);
 async function memoryAfter(lastUser: string): Promise<string[]> {
   const fs = new FileSystem(new MemoryStore());
   await personaTurns(fs, 'Sam', [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'Hey!' }, { role: 'user', content: lastUser }], NOW);
-  return memoryLines(await fs.readText(MEMORY_PATH));
+  // A quick job does not read or make her files at all (it is done by the plain helper), so no file is no fact.
+  return (await fs.stat(MEMORY_PATH)) ? memoryLines(await fs.readText(MEMORY_PATH)) : [];
 }
 
 // ---- AST-P0-1: text the person did not type as a "remember" request is written into her lasting memory ----

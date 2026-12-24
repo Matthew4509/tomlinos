@@ -7,7 +7,7 @@
 // The model is small, so what it reads is kept short, and the character carries a few example exchanges: small models
 // copy examples better than they follow rules.
 import type { FileSystem } from '../../fs/fs.ts';
-import { fitText, jobPrompt, type ChatTurn } from './engine.ts';
+import { fitText, jobPrompt, systemPrompt, type ChatTurn } from './engine.ts';
 import { changeFile } from '../../shell/jsonfile.ts';
 
 export const PERSONA_FOLDER = '/System/AI';
@@ -162,6 +162,15 @@ export function addFacts(memory: string, facts: string[]): string {
 export function isJobPrompt(content: string): boolean {
   return [jobPrompt('summarise', ''), jobPrompt('rewrite', '')].some(head => content.startsWith(head))
     || (content.startsWith('Here is a file:\n\n') && content.includes('\n\nQuestion about the file: '));
+}
+
+/** A turn that is a quick job (Summarise, Rewrite, Ask about a file): marked so, or worded as one. */
+const isJob = (t: ChatTurn & { job?: boolean }): boolean => t.role === 'user' && (!!t.job || isJobPrompt(t.content));
+
+/** Whether the person's newest message is a quick job, which the built-in AI does as a plain helper, not as her. */
+export function jobAsked(turns: Array<ChatTurn & { job?: boolean }>): boolean {
+  const last = [...turns].reverse().find(t => t.role === 'user');
+  return last !== undefined && isJob(last);
 }
 
 /**
@@ -327,8 +336,15 @@ async function readOrMake(fs: FileSystem, path: string, text: string): Promise<s
  * What the built-in model is sent: her instructions, then as much of the conversation as fits. If the person's last
  * message asks her to remember something, it goes into her memory first. Her files are read each time, so a changed
  * file counts at once; if they cannot be read (a locked store), she answers from the defaults.
+ * A quick job (Summarise, Rewrite, Ask about a file) is work on someone's text, not a chat with her: it gets the plain
+ * helper prompt, so a small model's room goes on the text rather than on her life, and nothing of hers is read.
  */
 export async function personaTurns(fs: FileSystem | null, person: string, turns: Array<ChatTurn & { job?: boolean }>, now = new Date()): Promise<ChatTurn[]> {
+  const said = recentTurns(turns.filter(t => t.role !== 'system'));
+  // Gemma's conversations must start with the person, so a trimmed one never opens with her.
+  while (said.length > 1 && said[0].role === 'assistant') said.shift();
+  const plain = said.map(({ role, content }) => ({ role, content }));
+  if (jobAsked(turns)) return [{ role: 'system', content: systemPrompt(now) }, ...plain];
   let profile = DEFAULT_PROFILE;
   let memory = DEFAULT_MEMORY;
   let story = DEFAULT_STORY;
@@ -354,9 +370,7 @@ export async function personaTurns(fs: FileSystem | null, person: string, turns:
       // Her defaults still work; nothing is lost but what she knows.
     }
   }
-  const lately = turns.filter(t => t.role === 'user').slice(-3).map(t => t.content).join(' ');
-  const said = recentTurns(turns.filter(t => t.role !== 'system'));
-  // Gemma's conversations must start with the person, so a trimmed one never opens with her.
-  while (said.length > 1 && said[0].role === 'assistant') said.shift();
+  // What they said lately picks the parts of her story that fit: their own words only, never a job's file text.
+  const lately = turns.filter(t => t.role === 'user' && !isJob(t)).slice(-3).map(t => t.content).join(' ');
   return [{ role: 'system', content: personaSystem(profile, memory, person, now, storyFor(story, lately, now)) }, ...said];
 }

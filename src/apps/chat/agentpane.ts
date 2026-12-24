@@ -22,7 +22,7 @@ import { pickSave } from '../../shell/filepicker.ts';
 import type { DialogButton } from '../../shell/dialogs.ts';
 import type { AppHandle } from '../../shell/types.ts';
 import { checkDevice, fitText, isDownloadProblem, jobPrompt, modelLabel, modelName, probeSavedModel, startProblem, IN_ANOTHER_TAB, OnDevice, rememberModel, type ChatTurn, type StopReason } from '../assistant/engine.ts';
-import { inHerOwnWords, personaTurns } from '../assistant/persona.ts';
+import { inHerOwnWords, jobAsked, personaTurns } from '../assistant/persona.ts';
 import { listModels, withMyModels, type ModelInfo } from '../assistant/models.ts';
 import { IDLE_MINUTES, NO_PREFS, orderModels, readPrefs, withFavourite, changePrefs as changePrefsFile, type AiPrefs } from '../assistant/prefs.ts';
 import { askClaude, CLAUDE_MAX_INPUT, money, type ClaudeSettings } from '../assistant/claude.ts';
@@ -578,9 +578,10 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
         // Cut at the length limit: said, so a part answer is not taken for a whole one (CH-P1-4).
         else if (r.done?.stop === 'max_tokens') setNote('The answer reached the length limit, so it ends part-way. Ask it to carry on, or ask for a shorter answer.');
       } else {
-        // The built-in AI is Gemma, the same person everywhere (assistant/persona.ts).
+        // The built-in AI is Gemma, the same person everywhere (assistant/persona.ts). A quick job is done by the plain
+        // helper, and its answer (a summary, a rewrite) is kept as written: her filters are for chat.
         const r = await ai.ask(await personaTurns(shell.fs, shell.account?.user().display ?? '', turns), show, mode === 'short' ? SHORT_ANSWER : undefined);
-        answer = inHerOwnWords(r.text);
+        answer = jobAsked(turns) ? r.text : inHerOwnWords(r.text);
         perSecond = r.perSecond;
         if (r.looped) setNote('The answer began repeating itself, so it was stopped there.');
         else if (r.cut) setNote('The answer reached the length limit, so it ends part-way. Ask her to carry on, or ask for a shorter answer.');
