@@ -257,6 +257,23 @@ test('snaps at a busy crossing: two hundred lines through one point give one cro
   assert.equal(two.length, 2);
 });
 
+test('chains: a long imported outline of tiny lines is found in one go, joined within the tolerance and no further', () => {
+  const ents: Ent[] = [];
+  const n = 20000;
+  const at = (i: number) => P(100 * Math.cos((i * 2 * Math.PI) / n), 100 * Math.sin((i * 2 * Math.PI) / n));
+  // Each line's start is a hair off the last one's end, across a grid cell's edge for some.
+  for (let i = 0; i < n; i++) ents.push({ id: i + 1, layer: 'G', type: 'line', a: P(at(i).x + (i % 3) * 3e-5, at(i).y), b: at(i + 1) });
+  for (let i = 0; i < 20000; i++) ents.push({ id: n + i + 1, layer: 'G', type: 'line', a: P(500 + i, 0), b: P(500 + i, 5) });
+  // Just outside the tolerance: not part of the chain.
+  ents.push({ id: 99999, layer: 'G', type: 'line', a: P(at(0).x + 1.5e-4, at(0).y), b: P(300, 300) });
+  const t0 = performance.now();
+  const chain = chainFrom(ents, ents[5]);
+  const ms = performance.now() - t0;
+  assert.equal(chain.length, n);
+  assert.ok(chain.every(e => e.id <= n));
+  assert.ok(ms < 2000, `took ${ms} ms`);
+});
+
 test('choosing: window, crossing box and chains', () => {
   const lines: Ent[] = [
     { id: 1, layer: 'G', type: 'line', a: P(0, 0), b: P(10, 0) },

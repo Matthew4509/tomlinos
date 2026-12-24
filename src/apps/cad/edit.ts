@@ -205,12 +205,25 @@ export function touchesBox(s: Shape, box: Box): boolean {
   return false;
 }
 
-/** The items joined end to end with the first one (within a ten-thousandth of a unit), in no set order. */
+/**
+ * The items joined end to end with the first one (within a ten-thousandth of a unit), in no set order. Every end is
+ * put once in a grid of cells as wide as the tolerance, so each loose end looks only in the cells round it.
+ */
 export function chainFrom(ents: Ent[], start: Ent, tol = 1e-4): Ent[] {
   const ends = new Map<number, [Pt, Pt]>();
+  const cell = tol > 0 ? tol : 1e-9;
+  const key = (cx: number, cy: number) => `${cx},${cy}`;
+  const grid = new Map<string, number[]>();
   for (const e of ents) {
     const pair = endsOf(e);
-    if (pair) ends.set(e.id, pair);
+    if (!pair) continue;
+    ends.set(e.id, pair);
+    for (const p of pair) {
+      const k = key(Math.floor(p.x / cell), Math.floor(p.y / cell));
+      const ids = grid.get(k);
+      if (ids) ids.push(e.id);
+      else grid.set(k, [e.id]);
+    }
   }
   const first = ends.get(start.id);
   if (!first) return [start];
@@ -218,13 +231,17 @@ export function chainFrom(ents: Ent[], start: Ent, tol = 1e-4): Ent[] {
   const open: Pt[] = [...first];
   while (open.length) {
     const q = open.pop()!;
-    for (const e of ents) {
-      if (found.has(e.id)) continue;
-      const pair = ends.get(e.id);
-      if (!pair) continue;
-      if (dist(pair[0], q) <= tol || dist(pair[1], q) <= tol) {
-        found.add(e.id);
-        open.push(pair[0], pair[1]);
+    const cx = Math.floor(q.x / cell), cy = Math.floor(q.y / cell);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (const id of grid.get(key(cx + dx, cy + dy)) ?? []) {
+          if (found.has(id)) continue;
+          const pair = ends.get(id)!;
+          if (dist(pair[0], q) <= tol || dist(pair[1], q) <= tol) {
+            found.add(id);
+            open.push(pair[0], pair[1]);
+          }
+        }
       }
     }
   }
