@@ -100,23 +100,35 @@ test('a note whose transaction is aborted at commit is not reported as kept', as
   assert.ok(data.has('signout'));
 });
 
+/** Waits until `ok()` holds, checking every few milliseconds; fails after 5 seconds. */
+async function waitFor(ok: () => boolean, what: string): Promise<void> {
+  const until = Date.now() + 5000;
+  while (!ok()) {
+    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+    await new Promise(r => setTimeout(r, 5));
+  }
+}
+
 test('a waiting sign-out is tried again when the browser comes back online, then forgotten', async () => {
   data.clear();
   data.set('signout', 1);
   let tries = 0;
   const target = new EventTarget();
+  let trying = false;
   const stop = vault.retrySignOutWhenOnline(async () => {
     tries++;
+    trying = true;
+    await Promise.resolve();
+    trying = false;
     if (tries === 1) throw new Error('still out of reach');
   }, target);
   target.dispatchEvent(new Event('online'));
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(tries, 1);
+  await waitFor(() => tries === 1 && !trying, 'the first try');
   assert.ok(data.has('signout'), 'kept while it does not get through');
   target.dispatchEvent(new Event('online'));
-  await new Promise(r => setTimeout(r, 20));
+  // Waits for the note to be gone rather than a fixed time: under a full run's load 20 ms was not always enough.
+  await waitFor(() => !data.has('signout'), 'the note forgotten');
   assert.equal(tries, 2);
-  assert.ok(!data.has('signout'), 'forgotten once it got through');
   target.dispatchEvent(new Event('online'));
   await new Promise(r => setTimeout(r, 20));
   assert.equal(tries, 2, 'not tried again once done');
