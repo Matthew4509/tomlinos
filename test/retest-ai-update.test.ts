@@ -4,8 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PHP, extFlags, hasPhp } from './php-bin.ts';
 import { tempDir } from './tmp.ts';
@@ -78,7 +77,8 @@ function zipOf(entries: Record<string, string>, dir: string): string {
   return path;
 }
 function folders(): { base: string; priv: string; web: string } {
-  const base = mkdtempSync(join(tmpdir(), 'tomlinos-retest-update-'));
+  // Removed when the run ends (test/tmp.ts), pass or fail.
+  const base = tempDir('tomlinos-retest-update-');
   const priv = join(base, 'tomlinos');
   const web = join(base, 'public_html');
   mkdirSync(join(priv, 'lib'), { recursive: true });
