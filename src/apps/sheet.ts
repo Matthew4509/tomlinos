@@ -17,7 +17,7 @@ import { createGrid } from './sheet/grid.ts';
 import { codeProblem, formatCode, isDateCode } from './sheet/numfmt.ts';
 import { addressOf, colName, SyntaxProblem } from './sheet/refs.ts';
 import { CellError, formatNumber, type CellStyle, type Line } from './sheet/values.ts';
-import { cutInWords, decodeText, keyOf, MAX_FILE_BYTES, tooBigToSave, Workbook, type FindOptions, type Found, type Range } from './sheet/workbook.ts';
+import { cutInWords, decodeText, keyOf, MAX_FILE_BYTES, sheetFileProblem, tooBigToSave, Workbook, type FindOptions, type Found, type Range } from './sheet/workbook.ts';
 import { openXlsx, saveOverLosses, saveXlsx, type XlsxReport } from './sheet/xlsx.ts';
 import { CHART_LABEL, CHART_TYPES } from './sheet/chart.ts';
 import { chartIcon, mountCharts } from './sheet/charts-ui.ts';
@@ -234,7 +234,7 @@ export const sheetApp: AppDef = {
             wb.load(JSON.parse(text));
           } catch (error) {
             if (error instanceof SyntaxProblem) throw error;
-            throw new SyntaxProblem('This is not a spreadsheet this app can open (it is not a saved spreadsheet).');
+            throw new SyntaxProblem(sheetFileProblem(text));
           }
           path = arg;
           loadedId = entry.id;

@@ -109,7 +109,10 @@ try {
 } catch (StoreUnreadable $busy) {
     error_log('store.php: ' . $busy->getMessage());
     header('Retry-After: 5');
-    api_fail(503, 'The server could not read your files just now (another program may have one open). Try again in a moment; nothing was changed.');
+    // Said as what was asked: a save that met a file held open is not "could not read".
+    api_fail(503, $method === 'POST'
+        ? 'The server could not save your changes just now (another program may have one of your files open). Try again in a moment; nothing was changed.'
+        : 'The server could not read your files just now (another program may have one open). Try again in a moment; nothing was changed.');
 } catch (StoreQuota $full) {
     // Under 1 MB is said in KB: "needs 0.0 MB more" told the person nothing.
     $needs = $full->adding < 1048576 ? sprintf('%d KB', (int) ceil($full->adding / 1024)) : sprintf('%.1f MB', $full->adding / 1048576);

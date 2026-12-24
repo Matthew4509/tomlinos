@@ -324,6 +324,18 @@ function seriesAt(base: number, step: number, months: number, offset: number): n
   return clean(base + step * offset);
 }
 
+/**
+ * Why text that is not JSON did not open as a .sheet: a saved spreadsheet that stops part way (cut short, or damaged
+ * on disk) is called that, anything else is not a saved spreadsheet.
+ */
+export function sheetFileProblem(text: string): string {
+  const head = text.trimStart().slice(0, 200);
+  const ours = head.startsWith('{') && (head.includes(`"format":"${FILE_FORMAT}"`) || head.includes(`"format":"${OLD_FILE_FORMAT}"`));
+  return ours
+    ? 'This spreadsheet could not be opened: the file is damaged or cut short (it stops part way).'
+    : 'This is not a spreadsheet this app can open (it is not a saved spreadsheet).';
+}
+
 /** Excel's own fill lists: the days and months, short and long. */
 const FILL_LISTS = [
   ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'],
@@ -3115,7 +3127,8 @@ export class Workbook {
     if (!data || typeof data !== 'object') return bad('not a spreadsheet file');
     const d = data as Record<string, unknown>;
     if (d.format !== FILE_FORMAT && d.format !== OLD_FILE_FORMAT) return bad('wrong kind of file');
-    if (!Array.isArray(d.sheets) || d.sheets.length < 1 || d.sheets.length > MAX_SHEETS) return bad('no sheets');
+    if (!Array.isArray(d.sheets) || d.sheets.length < 1) return bad('no sheets');
+    if (d.sheets.length > MAX_SHEETS) return bad(`more than ${MAX_SHEETS} sheets, the most a workbook holds`);
     const styles: CellStyle[] = [{}];
     if (Array.isArray(d.styles)) {
       for (const raw of d.styles.slice(1, MAX_STYLES)) styles.push(cleanStyle(raw));
@@ -3245,6 +3258,15 @@ export class Workbook {
       }
       sheets.push(sheet);
     }
+    // A name a rename would refuse (empty, or with \ / ? * [ ] :), which only a file made elsewhere has, is mended as
+    // an Excel file's is on opening: such a name would make the .xlsx it is saved as one Excel has to repair.
+    sheets.forEach((sheet, i) => {
+      if (sheet.name.trim() && !/[\\/?*[\]:]/.test(sheet.name)) return;
+      const base = sheet.name.replace(/[\\/?*[\]:]/g, '_').trim() || `Sheet${i + 1}`;
+      let name = base;
+      for (let k = 2; sheets.some(x => x !== sheet && x.name.toLowerCase() === name.toLowerCase()); k++) name = `${base.slice(0, 31 - String(k).length - 3)} (${k})`;
+      sheet.name = name;
+    });
     const sheetNames = new Set(sheets.map(s => s.name.toLowerCase()));
     if (sheetNames.size !== sheets.length) return bad('two sheets have the same name');
     // Table names and numbers are unique in a workbook: a repeat is renamed or renumbered.
