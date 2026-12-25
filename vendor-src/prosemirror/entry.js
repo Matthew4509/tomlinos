@@ -4,6 +4,8 @@ export { EditorState, Plugin, PluginKey, TextSelection, NodeSelection, AllSelect
 export { EditorView, Decoration, DecorationSet, setClipboardHtml } from 'prosemirror-view';
 export { baseKeymap, toggleMark, setBlockType, chainCommands, exitCode, selectParentNode, deleteSelection } from 'prosemirror-commands';
 export { keymap } from 'prosemirror-keymap';
+// At the next rebuild for another reason, add closeHistory here and have src/apps/write/find.ts call it in place of
+// the 'closeHistory$' meta name (test/p2b-2-write.test.ts guards the one Undo step of Replace All until then).
 export { history, undo, redo, undoDepth, redoDepth } from 'prosemirror-history';
 export { inputRules, wrappingInputRule, InputRule, undoInputRule } from 'prosemirror-inputrules';
 export { sinkListItem, liftListItem, splitListItem, wrapInList } from 'prosemirror-schema-list';
