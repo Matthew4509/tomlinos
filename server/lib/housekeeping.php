@@ -150,7 +150,7 @@ function housekeeping_error_log(string $dataDir, int $now): ?string
 function housekeeping_run(string $dataDir, ?string $webRoot, int $now, ?int $day = null): void
 {
     try {
-        housekeeping_prune_logs($dataDir . '/logs', $now);
+        housekeeping_prune_logs($dataDir . '/logs', $now, $day);
         housekeeping_prune_costs($dataDir . '/accounts/ai', $now, $day);
         // Every folder the server sets damaged files aside in (data/users, people's own files, is not one of them).
         foreach (['', '/accounts', '/accounts/history', '/accounts/mail', '/accounts/ai', '/tomlin', '/models'] as $sub) {
@@ -200,8 +200,31 @@ function housekeeping_names(string $dir): array
     return $names === false ? [] : array_values(array_filter($names, static fn (string $n): bool => is_file($dir . '/' . $n)));
 }
 
-/** The dated error logs to delete from $names: all but the last 7 days and the newest file of each of the 4 weeks before. */
-function housekeeping_logs_to_delete(array $names, int $now): array
+/**
+ * The dated error logs to delete from $names: all but the last 7 days and the newest file of each of the 4 weeks
+ * before. $day: the day the clearing holds to after the clock jumped (see housekeeping_clock_day); null when it has not.
+ * Each log is then judged by the day of the clock that wrote it (housekeeping_reckoning), each clock's logs on their
+ * own, so a clock that jumped ahead does not clear last week's logs, nor one that came back keep the logs the fast
+ * clock dated ahead until it reaches their days.
+ */
+function housekeeping_logs_to_delete(array $names, int $now, ?int $day = null): array
+{
+    $byClock = [];
+    foreach ($names as $name) {
+        if (preg_match('/^php-errors-(\d{4})-(\d{2})-(\d{2})\.log$/', $name, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            $byClock[housekeeping_reckoning(gmmktime(0, 0, 0, (int) $m[2], (int) $m[3], (int) $m[1]), $now, $day ?? $now)][] = $name;
+        }
+    }
+    $gone = [];
+    foreach ($byClock as $at => $group) {
+        $gone = array_merge($gone, housekeeping_logs_past($group, $at));
+    }
+
+    return $gone;
+}
+
+/** housekeeping_logs_to_delete for logs all written by one clock, $now its day. */
+function housekeeping_logs_past(array $names, int $now): array
 {
     $firstKept = gmmktime(0, 0, 0, (int) gmdate('n', $now), (int) gmdate('j', $now) - (HOUSEKEEPING_LOG_DAYS - 1), (int) gmdate('Y', $now));
     // The 4 weeks (ISO, Monday to Sunday) holding the days just before the 7: each keeps its newest file.
@@ -228,9 +251,9 @@ function housekeeping_logs_to_delete(array $names, int $now): array
     return array_values(array_diff(array_keys($older), array_filter($weeks)));
 }
 
-function housekeeping_prune_logs(string $dir, int $now): int
+function housekeeping_prune_logs(string $dir, int $now, ?int $day = null): int
 {
-    return housekeeping_delete($dir, housekeeping_logs_to_delete(housekeeping_names($dir), $now));
+    return housekeeping_delete($dir, housekeeping_logs_to_delete(housekeeping_names($dir), $now, $day));
 }
 
 /**

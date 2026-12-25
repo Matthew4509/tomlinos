@@ -1,6 +1,7 @@
 // Housekeeping (server/lib/housekeeping.php) when the server's clock jumps: the daily clearing must not take a clock
 // that stays wrong as right on the next day's run, so a clock that stays two months fast does not delete this month's
-// AI cost day logs (all that can rebuild a damaged book) on its second day (AI4-P2-5).
+// AI cost day logs (all that can rebuild a damaged book) on its second day (AI4-P2-5); and the error logs are judged
+// by the clock that dated them, not by "now", so a jump neither clears last week's logs nor keeps logs dated ahead.
 // Needs PHP (PHP_BIN, or php on the PATH); runs it on the command line, no server.
 //   node --test test/server-l-housekeeping.test.ts
 import { test } from 'node:test';
@@ -102,4 +103,35 @@ test('AI4-P2-5: a .pruned marker the clearing cannot read is a first run, and th
   book(ai, cost('2026-08', 'log'), NOW - 120 * DAY);
   begin(data, NOW + 3600);
   assert.ok(existsSync(join(ai, cost('2026-08', 'log'))));
+});
+
+test('error logs: a clock that jumps two months ahead does not clear last week\'s logs, nor one set right again keep the logs it dated ahead', { skip: noPhp }, () => {
+  const { data } = dataFolder(NOW - DAY, {});
+  const logs = join(data, 'logs');
+  const log = (t: number) => `php-errors-${ymd(t)}.log`;
+  const write = (t: number) => writeFileSync(join(logs, log(t)), 'x');
+  for (let t = NOW - 17 * DAY; t < NOW; t += DAY) write(t); // 1 to 17 December, the clock right
+  const has = (t: number) => existsSync(join(logs, log(t)));
+  // Day 1 with the clock two months fast, an error logged on that day.
+  write(FAST);
+  begin(data, FAST);
+  for (let t = NOW - 7 * DAY; t < NOW; t += DAY) assert.ok(has(t), `${log(t)} (last week's) was cleared on the fast clock's day`);
+  assert.ok(has(FAST) && !has(NOW - 17 * DAY));
+  // Twenty more fast days, to 10 March 2027, an error on each: those logs are cleared by the fast clock's own days.
+  for (let i = 1; i <= 20; i++) {
+    write(FAST + i * DAY);
+    begin(data, FAST + i * DAY);
+  }
+  assert.ok(!has(FAST + DAY), 'a log of the fast days was kept past its time by that clock');
+  // December's logs age meanwhile by the day held to (6 January by now): 17 December's, the newest of its week, stays.
+  assert.ok(has(NOW - DAY) && !has(NOW - 3 * DAY));
+  // The clock is set right on 7 January (twenty days after the jump) and runs a week on: the logs dated ahead age with
+  // the day the fast clock had reached, so 4 March's goes and 10 March's, the newest of its week, stays.
+  for (let i = 20; i <= 27; i++) {
+    write(NOW + i * DAY);
+    begin(data, NOW + i * DAY);
+  }
+  assert.ok(!has(FAST + 14 * DAY), `${log(FAST + 14 * DAY)}, dated ahead, was kept as if it were new`);
+  assert.ok(has(FAST + 20 * DAY));
+  for (let i = 21; i <= 27; i++) assert.ok(has(NOW + i * DAY), `${log(NOW + i * DAY)} was cleared`);
 });
