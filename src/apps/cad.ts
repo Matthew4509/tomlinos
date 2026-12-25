@@ -2803,34 +2803,10 @@ export const cadApp: AppDef = {
 
     const body = h('div', { class: 'cad-body' }, canvasWrap);
     app.root.append(bar.el, bar.dock(body), commandRow, status);
-    // A phone's toolbar row scrolls sideways, and a touch screen hides its scroll bar: a » at its right edge shows more
-    // is there (a press scrolls on), and a thin scroll bar is kept wherever the browser shows one.
-    const strip = bar.el.querySelector<HTMLElement>('.cbar-dock-top');
-    if (strip) {
-      const onward = h('button', {
-        type: 'button', class: 'cad-strip-more', tabindex: -1, hidden: true, title: 'More toolbar buttons (scrolls the toolbars along)', 'aria-label': 'More toolbar buttons',
-      }, '»');
-      css(onward, {
-        position: 'absolute', right: 0, 'z-index': 3, 'min-width': 24, padding: '0 4px', font: '13px Tahoma, "Segoe UI", sans-serif', color: '#000', background: '#d4d0c8',
-        border: '1px solid', 'border-color': '#fff #808080 #808080 #fff', 'border-radius': 0, 'box-shadow': '-4px 0 6px rgba(0, 0, 0, .18)',
-      });
-      css(bar.el, { position: 'relative' });
-      bar.el.append(onward);
-      const placeOnward = () => {
-        const more = strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 2 && getComputedStyle(strip).overflowX !== 'visible';
-        onward.hidden = !more;
-        if (!more) return;
-        css(onward, { top: strip.offsetTop, height: strip.offsetHeight });
-      };
-      on(strip, 'scroll', placeOnward, signal);
-      on(onward, 'click', () => strip.scrollBy({ left: Math.max(60, strip.clientWidth * 0.8), behavior: 'smooth' }), signal);
-      const watchStrip = new ResizeObserver(placeOnward);
-      watchStrip.observe(strip);
-      watchStrip.observe(app.root);
-      signal.addEventListener('abort', () => watchStrip.disconnect());
-      if (onPhone) css(strip, { 'scrollbar-width': 'thin' });
-      setTimeout(placeOnward, 0);
-    }
+    // A phone's toolbar row scrolls sideways (style.css), with a » at its right edge from the bar (menubar.ts); a thin
+    // scroll bar is kept wherever the browser shows one.
+    const strip = bar.toolbars?.topDock;
+    if (strip && onPhone) css(strip, { 'scrollbar-width': 'thin' });
     // A finger gets the large buttons.
     app.root.classList.toggle('cad-large', settings.large || onTouch);
 

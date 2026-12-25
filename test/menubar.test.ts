@@ -72,10 +72,9 @@ test('items are built from their getters each time, with tidy separators', () =>
   menu[4].submenu![0].action!();
   assert.deepEqual(ran, ['save', 'in']);
   assert.deepEqual(wrapped, ['w', 'w']);
-  // Pictures are gathered by label, submenus too.
-  const icons = new Map();
-  toMenuItems([{ label: 'Save', icon: 'save' }, { label: 'More', submenu: [{ label: 'Print', icon: 'print', action() {} }] }], undefined, icons);
-  assert.deepEqual([...icons], [['Save', 'save'], ['Print', 'print']]);
+  // Each item keeps its own picture, submenus too.
+  const pictured = toMenuItems([{ label: 'Save', icon: 'save' }, { label: 'More', submenu: [{ label: 'Print', icon: 'print', action() {} }] }]);
+  assert.deepEqual([pictured[0].icon, pictured[1].submenu![0].icon], ['save', 'print']);
 });
 
 test('shortcut text: tooltip, screen-reader form and matching a key press', () => {

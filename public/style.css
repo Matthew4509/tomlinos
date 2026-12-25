@@ -382,6 +382,9 @@ body.is-dragging .win-body { pointer-events: none; }
 .cbar-dock-side .cbar-band[data-cols] > .cbar-grip, .cbar-dock-side .cbar-band[data-cols] > .cbar-tsep, .cbar-dock-side .cbar-band[data-cols] > .cbar-more { grid-column: 1 / -1; }
 .cbar-dock-side .cbar-band[data-cols] > .cbar-tsep { width: auto; }
 .cbar-band [hidden] { display: none; }
+/* Rows made to scroll sideways (CAD Draft at phone width): a » at their right edge scrolls them on. */
+.cbar:has(> .cbar-strip-more) { position: relative; }
+.cbar-strip-more { position: absolute; right: 0; z-index: 3; min-width: 24px; padding: 0 4px; font: inherit; font-size: 13px; color: var(--ink); background: var(--face); border: 1px solid; border-color: var(--face-hi) var(--line) var(--line) var(--face-hi); border-radius: 0; box-shadow: -4px 0 6px rgba(0, 0, 0, .18); }
 .cbar-grip { flex: none; align-self: stretch; display: inline-flex; align-items: center; justify-content: center; width: 12px; min-height: 24px; margin: 0 2px 0 0; padding: 0; border: 0; border-radius: 2px; background: none; color: var(--ink-soft); font-size: 14px; line-height: 1; cursor: grab; touch-action: none; user-select: none; }
 .cbar-dock-side .cbar-grip { width: auto; min-height: 0; height: 12px; margin: 0 0 2px; }
 .cbar-dock-side .cbar-grip-dots { transform: rotate(90deg); }

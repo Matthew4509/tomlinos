@@ -16,8 +16,9 @@
 // - What is kept: { v: 1, bars: [{ id, side, shown }] } in the toolbars' order. readLayout() checks it: a toolbar it
 //   does not name gets its usual place, a name it does not know is dropped, and anything broken gives the usual layout.
 import { h, on } from '../core/dom.ts';
-import type { MenuItem, MenuLayer } from './menu.ts';
-import { fitCount, syncToolButton, toolButtonEl, type BarItem, type ToolButton, type ToolEntry } from './menubar.ts';
+import type { MenuLayer } from './menu.ts';
+import { fitCount, syncToolButton, toolButtonEl, type BarItem, type ToolEntry } from './menubar.ts';
+import { isButton, measure, moreButton, spillPast, toolBand, type BandItem, type ToolBand } from './toolband.ts';
 
 export type Side = 'top' | 'left' | 'right';
 export const SIDES: readonly Side[] = ['top', 'left', 'right'];
@@ -184,10 +185,9 @@ interface Band {
   el: HTMLElement;
   grip: HTMLButtonElement;
   more: HTMLButtonElement;
-  items: Array<{ entry: ToolEntry; el: HTMLElement }>;
-  /** Items in the » menu for want of height. */
-  spill: Set<number>;
-  stop: HTMLElement | null;
+  items: BandItem[];
+  /** Its keys, Tab stop and » (toolband.ts); `tools.spill` holds the items in » for want of height. */
+  tools: ToolBand;
 }
 
 interface Target {
@@ -195,9 +195,6 @@ interface Target {
   before: string | null;
   guide: { x: number; y: number; w: number; h: number; area?: boolean };
 }
-
-const isButton = (t: ToolEntry): t is ToolButton => typeof t === 'object' && 'action' in t;
-const isOn = (getter: (() => boolean) | undefined) => (getter ? getter() : true);
 
 export function docking(specs: ToolbarSpec[], ctx: DockContext): Docking {
   const { signal, layer, wrap } = ctx;
@@ -217,71 +214,19 @@ export function docking(specs: ToolbarSpec[], ctx: DockContext): Docking {
   for (const spec of specs) {
     const name = `Move ${spec.name} toolbar`;
     const grip = h('button', { type: 'button', class: 'cbar-grip', 'aria-label': name, title: name, tabindex: 0, 'data-grip': spec.id }, h('span', { class: 'cbar-grip-dots', 'aria-hidden': 'true' }, '⋮'));
-    const items = spec.tools.map(entry => {
+    const items: BandItem[] = spec.tools.map((entry: ToolEntry) => {
       if (entry === '|') return { entry, el: h('span', { class: 'cbar-tsep', role: 'separator' }) };
       if (!isButton(entry)) return { entry, el: h('span', { class: 'cbar-widget' }, entry.widget) };
       return { entry, el: toolButtonEl(entry, signal, wrap) as HTMLElement };
     });
-    const more = h('button', { type: 'button', class: 'cbar-tool cbar-more', tabindex: -1, 'aria-label': 'More buttons', title: 'More buttons', 'aria-haspopup': 'menu', hidden: true }, '»');
+    const more = moreButton();
     const el = h('div', { class: 'cbar-band', role: 'toolbar', 'aria-label': spec.name, 'data-toolbar': spec.id }, grip, ...items.map(i => i.el), more);
     if (spec.columns && spec.columns > 1) el.dataset.cols = String(Math.min(4, Math.round(spec.columns)));
-    const band: Band = { spec, el, grip, more, items, spill: new Set(), stop: null };
+    // The grip is not one of the buttons, so the band's arrow keys leave it to wireGrip.
+    const tools = toolBand(el, items, more, { signal, layer, wrap, home: ctx.home, leave: () => ctx.home()?.focus({ preventScroll: true }), anchor: () => el });
+    const band: Band = { spec, el, grip, more, items, tools };
     bands.set(spec.id, band);
-    wireBand(band);
     wireGrip(band);
-  }
-
-  /** The buttons the arrow keys go between, in order. */
-  function roving(b: Band): HTMLElement[] {
-    const list = b.items.filter(t => isButton(t.entry) && !t.el.hidden && t.el.getAttribute('aria-disabled') !== 'true').map(t => t.el);
-    return b.more.hidden ? list : [...list, b.more];
-  }
-  function setStop(b: Band, el: HTMLElement | null): void {
-    for (const t of b.items) if (isButton(t.entry)) t.el.tabIndex = -1;
-    b.more.tabIndex = -1;
-    b.stop = el ?? roving(b)[0] ?? null;
-    if (b.stop) b.stop.tabIndex = 0;
-  }
-
-  function wireBand(b: Band): void {
-    on(b.el, 'keydown', (event: KeyboardEvent) => {
-      if (event.target === b.grip) return;
-      const all = roving(b);
-      const at = all.indexOf(document.activeElement as HTMLElement);
-      if (at < 0) return;
-      let to = -1;
-      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') to = (at + 1) % all.length;
-      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') to = (at - 1 + all.length) % all.length;
-      else if (event.key === 'Home') to = 0;
-      else if (event.key === 'End') to = all.length - 1;
-      else if (event.key === 'Escape') {
-        event.preventDefault();
-        ctx.home()?.focus({ preventScroll: true });
-        return;
-      }
-      if (to < 0) return;
-      event.preventDefault();
-      setStop(b, all[to]);
-      all[to].focus({ preventScroll: true });
-    }, signal);
-    on(b.el, 'focusin', (event: FocusEvent) => {
-      if (event.target instanceof HTMLElement && roving(b).includes(event.target)) setStop(b, event.target);
-    }, signal);
-    on(b.more, 'pointerdown', (event: PointerEvent) => {
-      if (event.pointerType === 'mouse') event.preventDefault();
-    }, signal);
-    on(b.more, 'click', () => {
-      const r = b.more.getBoundingClientRect();
-      const items: MenuItem[] = [];
-      for (const i of [...b.spill].sort((x, y) => x - y)) {
-        const entry = b.items[i].entry;
-        if (entry === '|') items.push({ separator: true });
-        else if (isButton(entry)) items.push({ label: entry.label, hint: entry.shortcut, disabled: !isOn(entry.enabled), checked: entry.pressed ? entry.pressed() : undefined, action: wrap(entry.action) });
-      }
-      const clean = items.filter((it, k) => !(it.separator && (k === 0 || k === items.length - 1 || items[k - 1].separator)));
-      const fromKeyboard = document.activeElement === b.more;
-      if (clean.length) layer.show(clean, r.left, r.bottom, { returnFocus: fromKeyboard ? b.more : ctx.home(), fromKeyboard, anchor: b.el });
-    }, signal);
   }
 
   // ---- Moving a toolbar by its grip ----
@@ -443,32 +388,18 @@ export function docking(specs: ToolbarSpec[], ctx: DockContext): Docking {
 
   /** Down a side, the buttons that do not fit the height go into » (across the top they wrap instead). */
   const heightOf = new WeakMap<HTMLElement, number>();
-  function measure(el: HTMLElement): number {
-    if (el.hidden && heightOf.has(el)) return heightOf.get(el)!;
-    const was = el.hidden;
-    el.hidden = false;
-    const cs = getComputedStyle(el);
-    const v = el.getBoundingClientRect().height + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
-    el.hidden = was;
-    if (v > 0) heightOf.set(el, v);
-    return v;
-  }
   function fitAll(): void {
     for (const b of bands.values()) {
-      const wanted = (i: number) => {
-        const e = b.items[i].entry;
-        return !(isButton(e) && !isOn(e.shown));
-      };
-      b.spill.clear();
+      const { wanted, spill } = b.tools;
+      spill.clear();
       const standing = b.el.dataset.side !== 'top';
+      const els = b.items.map(t => t.el);
+      const isSeparator = (i: number) => b.items[i].entry === '|';
       if (!standing || b.el.hidden || !b.el.isConnected) {
-        b.items.forEach((t, i) => {
-          if (t.el.hidden === wanted(i)) t.el.hidden = !wanted(i);
-        });
-        if (!b.more.hidden) b.more.hidden = true;
+        spillPast(els, wanted, Infinity, spill, b.more, isSeparator);
       } else {
         const cs = getComputedStyle(b.el);
-        const room = b.el.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0) - measure(b.grip);
+        const room = b.el.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0) - measure(b.grip, heightOf, 'y');
         if (room > 0) {
           const gap = parseFloat(cs.rowGap) || 0;
           // The rows as drawn: one item each, or with columns, that many buttons side by side (a separator takes a
@@ -489,24 +420,15 @@ export function docking(specs: ToolbarSpec[], ctx: DockContext): Docking {
             }
           });
           if (row.length) rows.push(row);
-          const heights = rows.map(r => Math.max(...r.map(i => measure(b.items[i].el))) + gap);
-          const fits = fitCount(heights, room - gap - 1, measure(b.more) + gap + 2);
+          const heights = rows.map(r => Math.max(...r.map(i => measure(b.items[i].el, heightOf, 'y'))) + gap);
+          const fits = fitCount(heights, room - gap - 1, measure(b.more, heightOf, 'y') + gap + 2);
           const n = fits >= rows.length ? b.items.length : (rows[fits]?.[0] ?? b.items.length);
-          b.items.forEach((t, i) => {
-            const show = wanted(i) && i < n;
-            if (wanted(i) && !show) b.spill.add(i);
-            if (t.el.hidden === show) t.el.hidden = !show;
-          });
-          const needMore = [...b.spill].some(i => b.items[i].entry !== '|');
-          if (b.more.hidden === needMore) b.more.hidden = !needMore;
+          spillPast(els, wanted, n, spill, b.more, isSeparator);
         }
         if (b.el.offsetWidth > 0) upright.set(b.spec.id, b.el.offsetWidth);
       }
-      // A separator at the end, or just before », is not drawn.
-      const shown = b.items.filter(t => !t.el.hidden);
-      const last = shown[shown.length - 1];
-      if (last && last.entry === '|') last.el.hidden = true;
-      if (!b.stop || b.stop.hidden || b.stop.getAttribute('aria-disabled') === 'true') setStop(b, null);
+      // A separator at the end, or just before », is not drawn; the Tab stop leaves a hidden or disabled button.
+      b.tools.settle();
     }
   }
 

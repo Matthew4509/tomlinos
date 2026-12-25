@@ -1,7 +1,7 @@
 // The one context menu. Only one can be open at a time. It opens from a right-click, the menu key, Shift+F10 or a
 // long press on a touch screen, and works with the arrow keys, Home, End, Enter and Escape.
 import { clamp, css, h, on } from '../core/dom.ts';
-import { toolIcon } from './toolicons.ts';
+import { toolIcon, type ToolIconId } from './toolicons.ts';
 
 export interface MenuItem {
   label?: string;
@@ -13,6 +13,8 @@ export interface MenuItem {
   danger?: boolean;
   /** Shown at the right, e.g. "Ctrl+C". */
   hint?: string;
+  /** A 16 px picture (toolicons.ts) in the tick column at the left; a ticked item shows its tick instead. */
+  icon?: ToolIconId;
   /** A pencil at the far right that changes this item (F2 on the row does the same). */
   edit?: { label: string; action: () => void };
 }
@@ -92,17 +94,18 @@ export class MenuLayer {
         menu.append(h('div', { class: 'menu-sep', role: 'separator' }));
         continue;
       }
+      const picture = !item.checked && item.icon ? toolIcon(item.icon) : null;
       const row = h(
         'div',
         {
-          class: `menu-item${item.danger ? ' danger' : ''}`,
+          class: `menu-item${item.danger ? ' danger' : ''}${picture ? ' cbar-has-icon' : ''}`,
           role: item.checked === undefined ? 'menuitem' : 'menuitemcheckbox',
           'aria-checked': item.checked === undefined ? null : String(item.checked),
           'aria-disabled': item.disabled ? 'true' : null,
           'aria-haspopup': item.submenu ? 'menu' : null,
           tabindex: -1,
         },
-        h('span', { class: 'menu-check', 'aria-hidden': 'true' }, item.checked ? '✓' : ''),
+        h('span', { class: 'menu-check', 'aria-hidden': 'true' }, item.checked ? '✓' : picture),
         h('span', { class: 'menu-label' }, item.label ?? ''),
         h('span', { class: 'menu-hint' }, item.submenu ? '▸' : (item.hint ?? '')),
       );

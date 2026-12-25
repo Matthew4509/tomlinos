@@ -42,8 +42,9 @@
 //   app's View menu by the bar) shows or hides each one, docks it Top, Left or Right, and resets them. Keep
 //   `layout.saved` per person where the app keeps its other settings (/System/<app>.json); what was saved is checked,
 //   and anything broken gives the usual layout. See toolbars.ts.
-import { h, on } from '../core/dom.ts';
+import { css, h, on } from '../core/dom.ts';
 import type { MenuItem, MenuLayer } from './menu.ts';
+import { isButton, isOn, measure, moreButton, spillPast, toolBand, type BandItem } from './toolband.ts';
 import { toolIcon, type ToolIconId } from './toolicons.ts';
 import { docking, type Docking, type ToolbarSpec, type ToolbarStore } from './toolbars.ts';
 
@@ -224,8 +225,6 @@ export function checkShortcuts(menus: BarMenu[]): string[] {
   return found;
 }
 
-const isOn = (getter: (() => boolean) | undefined, fallback = true) => (getter ? getter() : fallback);
-
 /** The description each bar on the page was made from, so a test can run checkShortcuts() over an app's real menus. */
 const specs = new WeakMap<Element, BarSpec>();
 export function barSpecOf(el: Element): BarSpec | undefined {
@@ -237,19 +236,19 @@ export function barSpecOf(el: Element): BarSpec | undefined {
  * ends or side by side dropped, a submenu with nothing in it shown disabled. `wrap` wraps each action (the bar uses it
  * to refresh after the action has run).
  */
-export function toMenuItems(items: BarItem[], wrap: (action: () => void) => () => void = a => a, icons?: Map<string, ToolIconId>): MenuItem[] {
+export function toMenuItems(items: BarItem[], wrap: (action: () => void) => () => void = a => a): MenuItem[] {
   const out: MenuItem[] = [];
   for (const item of items) {
     if (!isOn(item.shown)) continue;
-    if (icons && item.icon && item.label) icons.set(item.label, item.icon);
     if (item.separator) {
       if (out.length && !out[out.length - 1].separator) out.push({ separator: true });
       continue;
     }
-    const sub = item.submenu ? toMenuItems(typeof item.submenu === 'function' ? item.submenu() : item.submenu, wrap, icons) : null;
+    const sub = item.submenu ? toMenuItems(typeof item.submenu === 'function' ? item.submenu() : item.submenu, wrap) : null;
     const enabled = isOn(item.enabled) && (!sub || sub.some(s => !s.separator));
     out.push({
       label: item.label ?? '',
+      icon: item.icon,
       hint: item.shortcut,
       disabled: !enabled,
       checked: item.checked ? item.checked() : undefined,
@@ -285,7 +284,6 @@ export function nextUsable(usable: boolean[], from: number, step: 1 | -1): numbe
 
 // ---- The bar on the page ----------------------------------------------------------------------------------------
 
-const isButton = (t: ToolEntry): t is ToolButton => typeof t === 'object' && 'action' in t;
 const isWidget = (t: ToolEntry): t is ToolWidget => typeof t === 'object' && 'widget' in t;
 const list = (items: BarItem[] | (() => BarItem[])) => (typeof items === 'function' ? items() : items);
 
@@ -353,11 +351,11 @@ export function classicBar(spec: BarSpec, opts: BarOptions): ClassicBar {
     allTitles.forEach((t, i) => (t.tabIndex = i === at ? 0 : -1));
   }
 
-  function menuItemsFor(i: number, icons: Map<string, ToolIconId>): MenuItem[] {
-    if (i < titles.length) return toMenuItems(list(spec.menus[i].items), wrap, icons);
+  function menuItemsFor(i: number): MenuItem[] {
+    if (i < titles.length) return toMenuItems(list(spec.menus[i].items), wrap);
     // The » title: each menu that did not fit, as a submenu.
     return [...overflowMenus].sort((x, y) => x - y).map(j => {
-      const sub = toMenuItems(list(spec.menus[j].items), wrap, icons);
+      const sub = toMenuItems(list(spec.menus[j].items), wrap);
       return { label: spec.menus[j].label, submenu: sub.length ? sub : undefined, disabled: !sub.length };
     });
   }
@@ -367,8 +365,7 @@ export function classicBar(spec: BarSpec, opts: BarOptions): ClassicBar {
     if (!bar.contains(document.activeElement) && !document.activeElement?.closest('.menu-root')) remember();
     const title = allTitles[i];
     const r = title.getBoundingClientRect();
-    const icons = new Map<string, ToolIconId>();
-    const items = menuItemsFor(i, icons);
+    const items = menuItemsFor(i);
     if (!items.length) return;
     layer.show(items, r.left, r.bottom, {
       returnFocus: home(),
@@ -379,7 +376,6 @@ export function classicBar(spec: BarSpec, opts: BarOptions): ClassicBar {
         if (j >= 0) openMenu(j, true);
       },
       onClose: () => {
-        stopDecorating();
         if (openAt !== i) return;
         openAt = -1;
         title.setAttribute('aria-expanded', 'false');
@@ -389,7 +385,6 @@ export function classicBar(spec: BarSpec, opts: BarOptions): ClassicBar {
       },
     });
     if (!layer.isOpen) return;
-    decorate(icons);
     openAt = i;
     title.setAttribute('aria-expanded', 'true');
     title.classList.add('on');
@@ -460,67 +455,20 @@ export function classicBar(spec: BarSpec, opts: BarOptions): ClassicBar {
 
   // ---- Toolbar ----
   const tools = spec.tools ?? [];
-  const toolEls: Array<{ entry: ToolEntry; el: HTMLElement }> = tools.map(entry => {
+  const toolEls: BandItem[] = tools.map(entry => {
     if (entry === '|') return { entry, el: h('span', { class: 'cbar-tsep', role: 'separator', 'aria-orientation': 'vertical' }) };
     if (isWidget(entry)) return { entry, el: h('span', { class: 'cbar-widget' }, entry.widget) };
     return { entry, el: toolButtonEl(entry, signal, wrap) };
   });
-  const moreTools = h('button', { type: 'button', class: 'cbar-tool cbar-more', tabindex: -1, 'aria-label': 'More buttons', title: 'More buttons', 'aria-haspopup': 'menu', hidden: true }, '»');
+  const moreTools = moreButton();
   const toolbar = tools.length ? h('div', { class: 'cbar-tools', role: 'toolbar', 'aria-label': 'Toolbar' }, ...toolEls.map(t => t.el), moreTools) : null;
-  const overflowTools = new Set<number>();
-  /** The buttons the arrow keys go between, in order. */
-  const roving = (): HTMLElement[] => [...toolEls.filter(t => isButton(t.entry) && !t.el.hidden && t.el.getAttribute('aria-disabled') !== 'true').map(t => t.el), ...(moreTools.hidden ? [] : [moreTools])];
-  let toolStop: HTMLElement | null = null;
-  const setToolStop = (el: HTMLElement | null) => {
-    for (const t of toolEls) if (isButton(t.entry)) t.el.tabIndex = -1;
-    moreTools.tabIndex = -1;
-    toolStop = el ?? roving()[0] ?? null;
-    if (toolStop) toolStop.tabIndex = 0;
-  };
+  /** The row's keys, Tab stop and » (toolband.ts); null without buttons. */
+  let band: ReturnType<typeof toolBand> | null = null;
   if (toolbar) {
-    on(toolbar, 'keydown', (event: KeyboardEvent) => {
-      const all = roving();
-      const at = all.indexOf(document.activeElement as HTMLElement);
-      if (at < 0) return;
-      let to = -1;
-      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') to = (at + 1) % all.length;
-      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') to = (at - 1 + all.length) % all.length;
-      else if (event.key === 'Home') to = 0;
-      else if (event.key === 'End') to = all.length - 1;
-      else if (event.key === 'Escape') {
-        event.preventDefault();
-        giveBack();
-        return;
-      }
-      if (to < 0) return;
-      event.preventDefault();
-      setToolStop(all[to]);
-      all[to].focus({ preventScroll: true });
-    }, signal);
+    band = toolBand(toolbar, toolEls, moreTools, { signal, layer, wrap, home: () => home(), leave: () => giveBack(), anchor: () => bar });
     on(toolbar, 'focusin', (event: FocusEvent) => {
-      if (event.target instanceof HTMLElement && roving().includes(event.target)) setToolStop(event.target);
       const from = event.relatedTarget;
       if (from instanceof HTMLElement && !bar.contains(from)) cameFrom = from;
-    }, signal);
-    on(moreTools, 'pointerdown', (event: PointerEvent) => {
-      if (event.pointerType === 'mouse') event.preventDefault();
-    }, signal);
-    on(moreTools, 'click', () => {
-      const r = moreTools.getBoundingClientRect();
-      const items: MenuItem[] = [];
-      const icons = new Map<string, ToolIconId>();
-      for (const i of [...overflowTools].sort((a, b) => a - b)) {
-        const entry = toolEls[i].entry;
-        if (entry === '|') {
-          items.push({ separator: true });
-        } else if (isButton(entry)) {
-          if (entry.icon) icons.set(entry.label, entry.icon);
-          items.push({ label: entry.label, hint: entry.shortcut, disabled: !isOn(entry.enabled), checked: entry.pressed ? entry.pressed() : undefined, action: wrap(entry.action) });
-        }
-      }
-      const clean = items.filter((it, k) => !(it.separator && (k === 0 || k === items.length - 1 || items[k - 1].separator)));
-      if (clean.length) layer.show(clean, r.left, r.bottom, { returnFocus: document.activeElement === moreTools ? moreTools : home(), fromKeyboard: document.activeElement === moreTools, anchor: bar, onClose: stopDecorating });
-      decorate(icons);
     }, signal);
   }
 
@@ -537,79 +485,27 @@ export function classicBar(spec: BarSpec, opts: BarOptions): ClassicBar {
   }
   const bar = h('div', { class: 'cbar' }, menubar, toolbar, docks?.topDock ?? null);
   specs.set(bar, spec);
-
-  // ---- Pictures in the open menu ----
-  // The menu layer draws a tick column at the left of each item; an item with a picture shows it there (a ticked item
-  // keeps its tick). Submenus are drawn as they open, so they are watched for.
-  let decorator: MutationObserver | null = null;
-  function stopDecorating(): void {
-    decorator?.disconnect();
-    decorator = null;
-  }
-  function decorate(icons: Map<string, ToolIconId>): void {
-    stopDecorating();
-    if (!icons.size) return;
-    const root = document.activeElement instanceof Element ? document.activeElement.closest('.menu-root') : null;
-    if (!root) return;
-    const paint = (menu: Element) => {
-      for (const row of menu.querySelectorAll(':scope > .menu-item')) {
-        const id = icons.get(row.querySelector('.menu-label')?.textContent ?? '');
-        const slot = row.querySelector('.menu-check');
-        if (!id || !slot || slot.textContent || slot.querySelector('svg')) continue;
-        slot.replaceChildren(toolIcon(id));
-        row.classList.add('cbar-has-icon');
-      }
-    };
-    root.querySelectorAll(':scope > .menu').forEach(paint);
-    decorator = new MutationObserver(changes => {
-      for (const change of changes) for (const node of change.addedNodes) if (node instanceof Element && node.classList.contains('menu')) paint(node);
-    });
-    decorator.observe(root, { childList: true });
-  }
+  if (docks) scrollMore(bar, docks.topDock, scope, signal);
 
   // ---- Fitting a narrow window ----
   /** Each title's and button's width when last drawn, so a fit never has to hide (and so unfocus) one to measure it. */
   const widthOf = new WeakMap<HTMLElement, number>();
-  const measure = (el: HTMLElement, gap: number): number => {
-    if (el.hidden && widthOf.has(el)) return widthOf.get(el)!;
-    const was = el.hidden;
-    // Only a hidden element never yet drawn is shown for a moment, and a hidden element never has the keyboard.
-    el.hidden = false;
-    const cs = getComputedStyle(el);
-    const w = el.getBoundingClientRect().width + (parseFloat(cs.marginLeft) || 0) + (parseFloat(cs.marginRight) || 0) + gap;
-    el.hidden = was;
-    if (w > gap) widthOf.set(el, w);
-    return w;
-  };
   function fitRow(row: HTMLElement, els: HTMLElement[], more: HTMLElement, wanted: (i: number) => boolean, spill: Set<number>): void {
     const cs = getComputedStyle(row);
     const room = row.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
     if (room <= 0) return;
     const gap = parseFloat(cs.columnGap) || 0;
-    const widths = els.map((el, i) => (wanted(i) ? measure(el, gap) : 0));
-    const n = fitCount(widths, room - 1, measure(more, gap) + 2);
-    spill.clear();
-    els.forEach((el, i) => {
-      const show = wanted(i) && i < n;
-      if (wanted(i) && !show) spill.add(i);
-      if (el.hidden === show) el.hidden = !show;
-    });
-    const needMore = [...spill].some(i => !(row === toolbar && toolEls[i].entry === '|'));
-    if (more.hidden === needMore) more.hidden = !needMore;
+    const widths = els.map((el, i) => (wanted(i) ? measure(el, widthOf, 'x', gap) : 0));
+    const n = fitCount(widths, room - 1, measure(more, widthOf, 'x', gap) + 2);
+    spillPast(els, wanted, n, spill, more, i => row === toolbar && toolEls[i].entry === '|');
   }
   function fit(): void {
     if (!bar.isConnected) return;
     fitRow(menubar, titles, moreMenus, i => !absent.has(i), overflowMenus);
-    if (toolbar) {
-      fitRow(toolbar, toolEls.map(t => t.el), moreTools, i => {
-        const e = toolEls[i].entry;
-        return !(isButton(e) && !isOn(e.shown));
-      }, overflowTools);
-      // A separator left at the end of the row, or just before », is not drawn.
-      const shownEls = toolEls.filter(t => !t.el.hidden);
-      const last = shownEls[shownEls.length - 1];
-      if (last && last.entry === '|') last.el.hidden = true;
-      if (toolStop && toolStop.hidden) setToolStop(null);
+    if (toolbar && band) {
+      fitRow(toolbar, toolEls.map(t => t.el), moreTools, band.wanted, band.spill);
+      // A separator left at the end of the row, or just before », is not drawn; the Tab stop leaves a hidden button.
+      band.settle();
     }
   }
 
@@ -620,7 +516,7 @@ export function classicBar(spec: BarSpec, opts: BarOptions): ClassicBar {
     });
     for (const { entry, el } of toolEls) if (isButton(entry)) syncToolButton(entry, el);
     fit();
-    if (toolbar && (!toolStop || toolStop.hidden || toolStop.getAttribute('aria-disabled') === 'true')) setToolStop(null);
+    band?.settle();
     docks?.refresh();
   }
 
@@ -685,10 +581,7 @@ export function classicBar(spec: BarSpec, opts: BarOptions): ClassicBar {
   const watch = new ResizeObserver(() => fit());
   watch.observe(menubar);
   if (toolbar) watch.observe(toolbar);
-  signal.addEventListener('abort', () => {
-    watch.disconnect();
-    stopDecorating();
-  }, { once: true });
+  signal.addEventListener('abort', () => watch.disconnect(), { once: true });
 
   function focusBar(): void {
     remember();
@@ -733,6 +626,29 @@ export function classicBar(spec: BarSpec, opts: BarOptions): ClassicBar {
     },
     toolbars: docks,
   };
+}
+
+/**
+ * When an app's CSS makes the toolbar rows scroll sideways instead of wrapping (CAD Draft at phone width), a touch
+ * screen hides the scroll bar: a » at the rows' right edge shows that more is there, and a press scrolls them on.
+ * It shows only while there is more to the right, so rows that wrap never show it.
+ */
+function scrollMore(bar: HTMLElement, strip: HTMLElement, scope: HTMLElement, signal: AbortSignal): void {
+  const onward = h('button', { type: 'button', class: 'cbar-strip-more', tabindex: -1, hidden: true, title: 'More toolbar buttons (scrolls the toolbars along)', 'aria-label': 'More toolbar buttons' }, '»');
+  bar.append(onward);
+  const place = () => {
+    const more = strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 2 && getComputedStyle(strip).overflowX !== 'visible';
+    onward.hidden = !more;
+    if (!more) return;
+    css(onward, { top: strip.offsetTop, height: strip.offsetHeight });
+  };
+  on(strip, 'scroll', place, signal);
+  on(onward, 'click', () => strip.scrollBy({ left: Math.max(60, strip.clientWidth * 0.8), behavior: 'smooth' }), signal);
+  const watch = new ResizeObserver(place);
+  watch.observe(strip);
+  watch.observe(scope);
+  signal.addEventListener('abort', () => watch.disconnect(), { once: true });
+  setTimeout(place, 0);
 }
 
 /** A toolbar button: a press with the mouse leaves the keyboard where it is; a disabled one does nothing. */
