@@ -193,9 +193,18 @@ export class FileActions {
   async treeSize(path: string): Promise<number> {
     const entry = await this.shell.fs.stat(path);
     if (!entry) return 0;
-    if (entry.kind === 'file') return entry.size;
+    return entry.kind === 'file' ? entry.size : this.folderBytes(path);
+  }
+
+  /**
+   * Total bytes inside a folder, from each folder's own list: a file's size is in its folder's entry, so each folder is
+   * read once (a lookup per file read the folder again for every file, minutes for a few thousand).
+   */
+  private async folderBytes(path: string): Promise<number> {
     let total = 0;
-    for (const child of await this.shell.fs.list(path, true)) total += await this.treeSize(joinPath(path, child.name));
+    for (const child of await this.shell.fs.list(path, true)) {
+      total += child.kind === 'file' ? child.size : await this.folderBytes(joinPath(path, child.name));
+    }
     return total;
   }
 
