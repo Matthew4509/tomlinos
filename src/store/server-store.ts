@@ -109,6 +109,9 @@ async function storeJson(res: Response, message = NOT_THE_STORE): Promise<Record
 
 const SAVE_NOT_CONFIRMED =
   "The answer did not come from this desktop's server (a network sign-in page or a proxy may be in the way), so this may not have been saved. Save again; if it keeps happening, check the connection.";
+/** A save that got no answer at all (refused, cut off, or its reply lost on the way back): it may still have landed. */
+const SAVE_UNHEARD =
+  "The desktop's server could not be reached, or its answer was lost on the way, so this may not have been saved. Check the connection, then save again.";
 
 async function serverMessage(res: Response): Promise<string> {
   try {
@@ -220,7 +223,7 @@ export class ServerStore implements Store {
         ...(keyId === undefined ? {} : { 'X-Store-Key': keyId }),
       },
       body: encodeCommit(ops) as BodyInit,
-    }, SAVE_NOT_CONFIRMED);
+    }, SAVE_UNHEARD);
     if (res.status === 409) {
       let body: { keys?: string[]; vault?: boolean; error?: string } = {};
       try {

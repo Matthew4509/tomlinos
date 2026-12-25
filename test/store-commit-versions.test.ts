@@ -43,3 +43,24 @@ test('a save that only deletes needs no versions back', async () => {
     restore();
   }
 });
+
+// Walks W11-P2-2 and W5-P2-3 (December 2026): a save that got no answer at all (the connection refused or cut, a
+// reply lost) was blamed on "a network sign-in page or a proxy". It says it could not reach the server, and may not
+// have been saved.
+test('W11-P2-2: a save with no answer at all says the server could not be reached, not a proxy', async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new TypeError('Failed to fetch');
+  }) as typeof fetch;
+  try {
+    await assert.rejects(new ServerStore('/api/store.php').commit(put), (e: unknown) => {
+      const words = (e as Error).message;
+      assert.doesNotMatch(words, /proxy|sign-in page/, words);
+      assert.match(words, /could not be reached/, words);
+      assert.match(words, /may not have been saved/, words);
+      return e instanceof StoreError;
+    });
+  } finally {
+    globalThis.fetch = real;
+  }
+});
