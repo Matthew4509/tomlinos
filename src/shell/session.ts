@@ -359,7 +359,7 @@ export class Session {
       this.unread = null;
       this.loaded = false;
       this.saveFailed = true;
-      this.onSaveError(new Error(`Your desktop settings could not be read when this page opened${reason}, so changes made here are not kept, to avoid writing over them. Reload the page to read them again.`));
+      this.onSaveError(new FsError(`Your desktop settings could not be read when this page opened${reason}, so changes made here are not kept, to avoid writing over them. Reload the page to read them again.`));
       return this.saving;
     }
     this.saving = this.saving
@@ -452,7 +452,7 @@ export class Session {
   private async setAside(text: string): Promise<void> {
     const name = `/System/session.damaged-${Date.now()}.json`;
     await this.fs.writeText(name, text, { hidden: true, mustBeNew: true });
-    this.onSaveError(new Error(`Your desktop settings file was damaged. It is kept as ${name}, and your settings start again from the defaults.`));
+    this.onSaveError(new FsError(`Your desktop settings file was damaged. It is kept as ${name}, and your settings start again from the defaults.`));
   }
 
   /**
