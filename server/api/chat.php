@@ -11,7 +11,8 @@
 //   POST op=wrap                     the General key for someone {user, epoch, fromPub, iv, ct}; {genesis:true} makes
 //                                    the first one (only while nobody holds a General key)
 //   GET  op=messages&conv=&after=    up to 200 messages after that number, and the numbers of messages deleted
-//   POST op=send                     {conv, iv, ct, epoch}
+//   POST op=send                     {conv, iv, ct, epoch, sid}: sid, the page's id for the message, so a try sent
+//                                    again is answered with the message the first try kept, never kept twice
 //   POST op=read                     {conv, id}: read up to there
 //   POST op=delete                   {conv, id}: one of my messages, gone from the server for everyone; {conv, mine:true}
 //                                    all of mine there; the owner may also delete anyone's in General, or {conv:'general',
@@ -108,6 +109,11 @@ if ($method === 'GET' && $op === 'messages') {
             chat_write_conv($dir, $conv, $c);
         }
         $newer = array_values(array_filter($c['messages'], static fn (array $m): bool => $m['id'] > $after));
+        // A sender's send ids are their own: not handed to the others in the conversation.
+        $newer = array_map(static function (array $m): array {
+            unset($m['sid']);
+            return $m;
+        }, $newer);
 
         return ['messages' => array_slice($newer, 0, CHAT_PAGE), 'more' => count($newer) > CHAT_PAGE, 'gone' => $c['gone'], 'deletes' => $c['deletes']];
     });
@@ -204,7 +210,30 @@ if ($op === 'send') {
         api_fail(429, 'That is a lot of messages in an hour. Wait a few minutes, then carry on.', ['wait' => $wait]);
     }
     $epoch = (int) ($body['epoch'] ?? 0);
-    $message = chat_locked($root, static function (string $dir) use ($uid, $conv, $iv, $ct, $epoch): array {
+    // The page's id for this message (W18-P1-1): a try sent again, its answer lost or an error after the message was
+    // kept, is answered with the message the first try kept. It is kept on the message, written with it in one go.
+    if (array_key_exists('sid', $body) && !(is_string($body['sid']) && preg_match('/^[A-Za-z0-9-]{8,64}$/D', $body['sid']))) {
+        api_fail(400, 'The desktop sent a request the server could not read. Reload the page and try again.');
+    }
+    $sid = (string) ($body['sid'] ?? '');
+    $message = chat_locked($root, static function (string $dir) use ($uid, $conv, $iv, $ct, $epoch, $sid): array {
+        $c = chat_read_conv($dir, $conv);
+        $markRead = static function (int $id) use ($dir, $uid, $conv): void {
+            // Sending is reading: your own message never counts as unread, and nor does anything above it.
+            $reads = auth_read_json("$dir/reads.json", []);
+            $reads[$uid][$conv] = max($id, (int) ($reads[$uid][$conv] ?? 0));
+            auth_write_json("$dir/reads.json", $reads);
+        };
+        if ($sid !== '') {
+            foreach (array_reverse($c['messages']) as $kept) {
+                if (($kept['sid'] ?? '') === $sid && (string) $kept['from'] === $uid) {
+                    // Kept already: its read mark is written now in case that is what failed the first time.
+                    $markRead((int) $kept['id']);
+                    unset($kept['sid']);
+                    return $kept;
+                }
+            }
+        }
         $m = ['id' => 0, 'from' => $uid, 'at' => time(), 'iv' => $iv, 'ct' => $ct];
         if ($conv === 'general') {
             $general = auth_read_json("$dir/general.json", ['epoch' => 1, 'wraps' => []]);
@@ -213,16 +242,12 @@ if ($op === 'send') {
             }
             $m['epoch'] = $epoch;
         }
-        $c = chat_read_conv($dir, $conv);
         $m['id'] = $c['next'];
         $c['next']++;
-        $c['messages'][] = $m;
+        $c['messages'][] = $sid !== '' ? $m + ['sid' => $sid] : $m;
         $c['messages'] = chat_trim_fair($c['messages']);
         chat_write_conv($dir, $conv, $c);
-        // Sending is reading: your own message never counts as unread, and nor does anything above it.
-        $reads = auth_read_json("$dir/reads.json", []);
-        $reads[$uid][$conv] = $m['id'];
-        auth_write_json("$dir/reads.json", $reads);
+        $markRead($m['id']);
 
         return $m;
     });

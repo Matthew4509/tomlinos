@@ -72,6 +72,28 @@ interface Thread {
 /** The name of the Direct conversation between two people (the same sum the server does). */
 export const dmId = (a: string, b: string): string => (a < b ? `dm-${a}-${b}` : `dm-${b}-${a}`);
 
+/**
+ * The id sent with a message, so a try whose answer was lost (or came back as an error after the message was kept) and
+ * is sent again is never kept twice: the server answers the same id with the first send's message. The same words in
+ * the same conversation keep their id until they have been sent; then the same words again are a new message.
+ */
+export class ChatSendIds {
+  private id = '';
+  private content = '';
+  idFor(conv: string, text: string): string {
+    const content = JSON.stringify([conv, text]);
+    if (!this.id || content !== this.content) {
+      this.id = crypto.randomUUID();
+      this.content = content;
+    }
+    return this.id;
+  }
+  /** The message went: the next one, whatever its words, gets an id of its own. */
+  sent(): void {
+    this.id = '';
+  }
+}
+
 const sessions = new WeakMap<Shell, ChatSession>();
 
 export class ChatSession {
@@ -94,6 +116,7 @@ export class ChatSession {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private locked = false;
   private refreshing: Promise<void> | null = null;
+  private readonly sendIds = new ChatSendIds();
 
   static for(shell: Shell): ChatSession {
     let s = sessions.get(shell);
@@ -420,7 +443,8 @@ export class ChatSession {
     const me = this.state?.me;
     if (!k || !me) throw new Error(this.blocked(conv) ?? 'Chat is still starting.');
     const sealed = await sealMessage(k.key, conv, me, k.epoch, text);
-    await this.api.call('send', { body: { conv, epoch: k.epoch, ...sealed } });
+    await this.api.call('send', { body: { conv, epoch: k.epoch, ...sealed, sid: this.sendIds.idFor(conv, text) } });
+    this.sendIds.sent();
     await this.load(conv);
     const info = this.state?.convs[conv];
     if (info) info.unread = 0;
