@@ -697,6 +697,9 @@ class Studio {
     this.machine.start(performance.now());
     this.screenBox.focus();
     this.screenBox.classList.add('live');
+    // Shown at once, not at the first frame: until then the badge would still say ENDED and Output would still hold
+    // the last run's text, read as this run's.
+    this.refresh();
     this.loop();
   }
 
