@@ -482,6 +482,36 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
     return { w, h: hh, dpr };
   }
 
+  /** One visible part of the sheet: frozen columns and rows give up to four (columns c0-c1, rows r0-r1, at x-x2, y-y2). */
+  type Pane = { c0: number; c1: number; r0: number; r1: number; x: number; y: number; x2: number; y2: number };
+  type Sheet = Workbook['sheets'][number];
+  /** What every painter of one frame shares, worked out once by paint(). */
+  interface Frame {
+    ctx: CanvasRenderingContext2D;
+    w: number;
+    vh: number;
+    z: number;
+    wbk: Workbook;
+    sheetIndex: number;
+    sheet: Sheet;
+    X: (c: number) => number;
+    XR: (c: number) => number;
+    Y: (r: number) => number;
+    YB: (r: number) => number;
+    fc: number;
+    fr: number;
+    fx: number;
+    fy: number;
+    panes: Pane[];
+    colParts: Array<[number, number, number, number]>;
+    rowParts: Array<[number, number, number, number]>;
+    s: Range;
+    filter: Sheet['filter'];
+    merged: (c: number, r: number) => ReturnType<Workbook['mergeAt']> | null;
+    lookAt: (c: number, r: number) => CfLook | null;
+    visible: (p: Pane) => Sheet['merges'];
+    drawText: (c: number, r: number, box: { x: number; y: number; w: number; h: number }, p: Pane, mergedBlock: boolean) => void;
+  }
   function paint(): void {
     const ctx = canvas.getContext('2d');
     if (!ctx || !root.isConnected) return;
@@ -515,7 +545,6 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
     rs0 = Math.min(rs0, MAX_ROWS - 1);
     const fx = (HEAD_W + fw) * z;
     const fy = (HEAD_H + fh) * z;
-    type Pane = { c0: number; c1: number; r0: number; r1: number; x: number; y: number; x2: number; y2: number };
     const panes: Pane[] = [];
     const colParts: Array<[number, number, number, number]> = [];
     const rowParts: Array<[number, number, number, number]> = [];
@@ -541,95 +570,116 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
       return got;
     };
     const visible = (p: Pane) => sheet.merges.filter(m => m.c0 <= p.c1 && m.c1 >= p.c0 && m.r0 <= p.r1 && m.r1 >= p.r0);
+    const f: Frame = {
+      ctx, w, vh, z, wbk, sheetIndex, sheet, X, XR, Y, YB, fc, fr, fx, fy, panes, colParts, rowParts, s, filter, merged, lookAt, visible,
+      drawText: (c, r, box, p, mergedBlock) => drawCellText(f, c, r, box, p, mergedBlock),
+    };
+    // In this order: each later painter draws over what the earlier ones drew.
+    paintCells(f);
+    paintPageBreaks(f);
+    paintFreezeEdges(f);
+    paintOverCells(f);
+    paintHeaders(f);
+    paintListButton(f);
+    placePrompt();
+    placeNotes();
+    if (state.editing) placeEditor();
+    grid.onPaint();
+  }
 
-    /** One cell's text (or a merged block's, drawn over the whole block). */
-    const drawText = (c: number, r: number, box: { x: number; y: number; w: number; h: number }, p: Pane, mergedBlock: boolean) => {
-      const cell = sheet.cells.get(keyOf(c, r));
-      const own = wbk.lookOf(sheetIndex, c, r);
-      const cf = lookAt(c, r);
-      const style: CellStyle | undefined = cf ? { ...own, b: cf.b ?? own?.b, i: cf.i ?? own?.i, u: cf.u ?? own?.u } : own;
-      // An empty cell may show a value from a list formula above or to the left of it.
-      if ((!cell || (cell.v === undefined && cell.f === undefined)) && !wbk.isSpilled(sheetIndex, c, r)) return;
-      const formulaShown = grid.showFormulas && cell?.f !== undefined;
-      const look = formulaShown ? { text: `=${cell!.f}` } as { text: string; color?: string } : wbk.shown(sheetIndex, c, r);
-      const shown = look.text;
-      if (shown === '') return;
-      const { x, y, w: cw, h: ch } = box;
-      const v = formulaShown ? shown : wbk.value(sheetIndex, c, r);
-      // A colour from the number format ([Red] for minus amounts) wins over the cell's text colour, as in Excel.
-      const ink = v instanceof CellError ? '#c0392b' : (cf?.color ?? look.color ?? style?.color ?? '#000');
-      ctx.font = fontFor(style, z);
-      ctx.fillStyle = ink;
-      const isNum = typeof v === 'number' && !formulaShown;
-      const align = formulaShown ? 'l' : style?.al ?? (isNum ? 'r' : v instanceof CellError || typeof v === 'boolean' ? 'c' : 'l');
-      const px = sizePx(style?.fs) * z;
-      // An indent moves the text in from the side it is aligned to.
-      const indent = style?.ind && align !== 'c' ? style.ind * 9 * z : 0;
-      const pad = 3 * z;
-      // Room for the filter button on a header cell.
-      const button = filter && r === filter.range.r0 && c >= filter.range.c0 && c <= filter.range.c1 ? 17 * z : 0;
-      /** Where a line's middle sits: at the bottom of the cell (as Excel), its middle, or its top. */
-      const half = Math.max((ROW_H * z) / 2, px * 0.75);
-      const lines = (h: number, count: number, lh: number) => (style?.va === 't' ? y + half : style?.va === 'm' ? y + h / 2 - (lh * (count - 1)) / 2 : y + h - half - lh * (count - 1));
-      const marks = (tx: number, ty: number, tw: number) => {
-        const thick = Math.max(1, px / 13);
-        if (style?.u) ctx.fillRect(tx, ty + px * 0.54, tw, thick);
-        if (style?.st) ctx.fillRect(tx, ty + z * 0.5, tw, thick);
-      };
-      if (style?.wrap && !isNum) {
-        // Wrapped: line after line inside the cell, the last line where one line of text would sit.
-        const parts = wrapLines(ctx, shown, cw - pad * 2 - button - indent);
-        const lh = lineFor(style) * z;
-        let ly = lines(ch, parts.length, lh);
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(x, y, cw - button, ch);
-        ctx.clip();
-        for (const line of parts) {
-          const lw = ctx.measureText(line).width;
-          const lx = align === 'r' ? x + cw - pad - button - lw - indent : align === 'c' ? x + (cw - button - lw) / 2 : x + pad + indent;
-          ctx.fillText(line, lx, ly + z);
-          marks(lx, ly, lw);
-          ly += lh;
-        }
-        ctx.restore();
-        return;
-      }
-      // Not wrapped: line breaks show as spaces, on one line.
-      let text = shown.replace(/\r?\n/g, ' ');
-      let tw = ctx.measureText(text).width;
-      let clipW = cw - button;
-      if (tw > cw - pad * 2 - button - indent) {
-        if (isNum && style?.fmt !== 'text') {
-          text = '#'.repeat(Math.max(1, Math.floor((cw - pad * 2 - button - indent) / Math.max(1, ctx.measureText('#').width))));
-          tw = ctx.measureText(text).width;
-        } else if (align === 'l' && !mergedBlock && !button) {
-          // Text runs on into empty cells on its right (not into merged ones, and not past this pane).
-          let end = c + 1;
-          let room = cw;
-          const empty = (k: number) => !sheet.cells.get(keyOf(k, r))?.v && sheet.cells.get(keyOf(k, r))?.f === undefined && !wbk.isSpilled(sheetIndex, k, r) && !merged(k, r);
-          while (end <= p.c1 + 1 && end < MAX_COLS && empty(end) && room < tw + pad * 2) {
-            room += XR(end) - X(end);
-            end++;
-          }
-          clipW = room;
-          ctx.fillStyle = '#fff';
-          ctx.fillRect(x + cw - 1, y + 1, room - cw, ch - 1);
-          ctx.fillStyle = ink;
-        }
-      }
+
+  /** One cell's text (or a merged block's, drawn over the whole block), clipped to its cell or the empty cells it runs on into. */
+  function drawCellText(f: Frame, c: number, r: number, box: { x: number; y: number; w: number; h: number }, p: Pane, mergedBlock: boolean): void {
+    const { ctx, z, wbk, sheetIndex, sheet, X, XR, filter, merged, lookAt } = f;
+    const cell = sheet.cells.get(keyOf(c, r));
+    const own = wbk.lookOf(sheetIndex, c, r);
+    const cf = lookAt(c, r);
+    const style: CellStyle | undefined = cf ? { ...own, b: cf.b ?? own?.b, i: cf.i ?? own?.i, u: cf.u ?? own?.u } : own;
+    // An empty cell may show a value from a list formula above or to the left of it.
+    if ((!cell || (cell.v === undefined && cell.f === undefined)) && !wbk.isSpilled(sheetIndex, c, r)) return;
+    const formulaShown = grid.showFormulas && cell?.f !== undefined;
+    const look = formulaShown ? { text: `=${cell!.f}` } as { text: string; color?: string } : wbk.shown(sheetIndex, c, r);
+    const shown = look.text;
+    if (shown === '') return;
+    const { x, y, w: cw, h: ch } = box;
+    const v = formulaShown ? shown : wbk.value(sheetIndex, c, r);
+    // A colour from the number format ([Red] for minus amounts) wins over the cell's text colour, as in Excel.
+    const ink = v instanceof CellError ? '#c0392b' : (cf?.color ?? look.color ?? style?.color ?? '#000');
+    ctx.font = fontFor(style, z);
+    ctx.fillStyle = ink;
+    const isNum = typeof v === 'number' && !formulaShown;
+    const align = formulaShown ? 'l' : style?.al ?? (isNum ? 'r' : v instanceof CellError || typeof v === 'boolean' ? 'c' : 'l');
+    const px = sizePx(style?.fs) * z;
+    // An indent moves the text in from the side it is aligned to.
+    const indent = style?.ind && align !== 'c' ? style.ind * 9 * z : 0;
+    const pad = 3 * z;
+    // Room for the filter button on a header cell.
+    const button = filter && r === filter.range.r0 && c >= filter.range.c0 && c <= filter.range.c1 ? 17 * z : 0;
+    /** Where a line's middle sits: at the bottom of the cell (as Excel), its middle, or its top. */
+    const half = Math.max((ROW_H * z) / 2, px * 0.75);
+    const lines = (h: number, count: number, lh: number) => (style?.va === 't' ? y + half : style?.va === 'm' ? y + h / 2 - (lh * (count - 1)) / 2 : y + h - half - lh * (count - 1));
+    const marks = (tx: number, ty: number, tw: number) => {
+      const thick = Math.max(1, px / 13);
+      if (style?.u) ctx.fillRect(tx, ty + px * 0.54, tw, thick);
+      if (style?.st) ctx.fillRect(tx, ty + z * 0.5, tw, thick);
+    };
+    if (style?.wrap && !isNum) {
+      // Wrapped: line after line inside the cell, the last line where one line of text would sit.
+      const parts = wrapLines(ctx, shown, cw - pad * 2 - button - indent);
+      const lh = lineFor(style) * z;
+      let ly = lines(ch, parts.length, lh);
       ctx.save();
       ctx.beginPath();
-      ctx.rect(x, y, clipW, ch);
+      ctx.rect(x, y, cw - button, ch);
       ctx.clip();
-      const tx = align === 'r' ? x + cw - pad - button - tw - indent : align === 'c' ? x + (cw - button - tw) / 2 : x + pad + indent;
-      // At the bottom of a tall row (one grown for wrapped text beside it), as Excel places it, unless set otherwise.
-      const ty = lines(ch, 1, 0);
-      ctx.fillText(text, tx, ty + z);
-      marks(tx, ty, tw);
+      for (const line of parts) {
+        const lw = ctx.measureText(line).width;
+        const lx = align === 'r' ? x + cw - pad - button - lw - indent : align === 'c' ? x + (cw - button - lw) / 2 : x + pad + indent;
+        ctx.fillText(line, lx, ly + z);
+        marks(lx, ly, lw);
+        ly += lh;
+      }
       ctx.restore();
-    };
+      return;
+    }
+    // Not wrapped: line breaks show as spaces, on one line.
+    let text = shown.replace(/\r?\n/g, ' ');
+    let tw = ctx.measureText(text).width;
+    let clipW = cw - button;
+    if (tw > cw - pad * 2 - button - indent) {
+      if (isNum && style?.fmt !== 'text') {
+        text = '#'.repeat(Math.max(1, Math.floor((cw - pad * 2 - button - indent) / Math.max(1, ctx.measureText('#').width))));
+        tw = ctx.measureText(text).width;
+      } else if (align === 'l' && !mergedBlock && !button) {
+        // Text runs on into empty cells on its right (not into merged ones, and not past this pane).
+        let end = c + 1;
+        let room = cw;
+        const empty = (k: number) => !sheet.cells.get(keyOf(k, r))?.v && sheet.cells.get(keyOf(k, r))?.f === undefined && !wbk.isSpilled(sheetIndex, k, r) && !merged(k, r);
+        while (end <= p.c1 + 1 && end < MAX_COLS && empty(end) && room < tw + pad * 2) {
+          room += XR(end) - X(end);
+          end++;
+        }
+        clipW = room;
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(x + cw - 1, y + 1, room - cw, ch - 1);
+        ctx.fillStyle = ink;
+      }
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, clipW, ch);
+    ctx.clip();
+    const tx = align === 'r' ? x + cw - pad - button - tw - indent : align === 'c' ? x + (cw - button - tw) / 2 : x + pad + indent;
+    // At the bottom of a tall row (one grown for wrapped text beside it), as Excel places it, unless set otherwise.
+    const ty = lines(ch, 1, 0);
+    ctx.fillText(text, tx, ty + z);
+    marks(tx, ty, tw);
+    ctx.restore();
+  }
 
+  /** Each pane in turn, clipped to it: fills, grid lines, merged blocks, data bars, borders, text, note marks and filter buttons. */
+  function paintCells(f: Frame): void {
+    const { ctx, z, wbk, sheetIndex, sheet, X, XR, Y, YB, panes, filter, merged, lookAt, visible, drawText } = f;
     /** A border side: thin, medium or thick (wider lines), or double (two thin lines). */
     const side = (line: CellStyle['bt'], x1: number, y1: number, x2: number, y2: number, colour: string) => {
       if (!line) return;
@@ -785,7 +835,11 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
       }
       ctx.restore();
     }
+  }
 
+  /** Page breaks (Page Layout), over the cells. */
+  function paintPageBreaks(f: Frame): void {
+    const { ctx, w, vh, z, X, Y } = f;
     // Page breaks (Page Layout): a dashed line before the first column and row of each printed page.
     if (grid.breaks) {
       ctx.save();
@@ -804,7 +858,11 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
       ctx.stroke();
       ctx.restore();
     }
+  }
 
+  /** The lines along the frozen edges. */
+  function paintFreezeEdges(f: Frame): void {
+    const { ctx, w, vh, fc, fr, fx, fy } = f;
     // Lines along the frozen edges.
     ctx.strokeStyle = FREEZE_EDGE;
     ctx.lineWidth = 1;
@@ -812,7 +870,11 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
     if (fc > 0) { ctx.moveTo(Math.round(fx) + 0.5, 0); ctx.lineTo(Math.round(fx) + 0.5, vh); }
     if (fr > 0) { ctx.moveTo(0, Math.round(fy) + 0.5); ctx.lineTo(w, Math.round(fy) + 0.5); }
     ctx.stroke();
+  }
 
+  /** Over the cells, in each pane: the list outline, the selection, the fill-handle drag and the copy marquee. */
+  function paintOverCells(f: Frame): void {
+    const { ctx, wbk, sheetIndex, panes, s, merged, lookAt, drawText } = f;
     // Over the cells, in each pane: the list outline, the selection, the fill-handle drag and the copy marquee.
     const spill = wbk.spillArea(sheetIndex, state.cursor.col, state.cursor.row);
     for (const p of panes) {
@@ -869,7 +931,11 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
       }
       ctx.restore();
     }
+  }
 
+  /** The column and row headers, drawn after the cells so scrolled cells never show through. */
+  function paintHeaders(f: Frame): void {
+    const { ctx, w, vh, z, sheet, X, XR, Y, YB, colParts, rowParts, s, filter } = f;
     // Headers (drawn last so scrolled cells never show through). A hidden row or column shows as a double line.
     ctx.font = `${12 * z}px "Segoe UI", Arial, Helvetica, sans-serif`;
     ctx.textBaseline = 'middle';
@@ -949,6 +1015,11 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
     ctx.lineWidth = 1;
     ctx.strokeRect(0.5, 0.5, w - 1, HEAD_H * z - 1);
     ctx.textAlign = 'left';
+  }
+
+  /** The active cell's drop-down list button (data validation). */
+  function paintListButton(f: Frame): void {
+    const { ctx, w, vh, z } = f;
     // The active cell's drop-down list button (data validation), just right of the cell, as Excel draws it.
     const lb = listButton();
     if (lb && lb.x < w && lb.y < vh) {
@@ -965,10 +1036,6 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
       ctx.closePath();
       ctx.fill();
     }
-    placePrompt();
-    placeNotes();
-    if (state.editing) placeEditor();
-    grid.onPaint();
   }
 
   /** A note's box beside its cell (right of it, a little above, as Excel puts it). */
