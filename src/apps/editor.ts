@@ -114,7 +114,7 @@ export const editorApp: AppDef = {
           { label: 'Close', icon: 'close', shortcut: 'Alt+Q', action: () => app.close() },
         ] },
         { label: 'Edit', items: () => [
-          ...textBoxEdits(() => area, can, way => ownStep(way)),
+          ...textBoxEdits(() => area, can, way => ownStep(way), text => shell.toast(text)),
           { separator: true },
           { label: 'Find...', icon: 'find', shortcut: 'Ctrl+F', enabled: can, action: () => openFind(false) },
           { label: 'Find next', shortcut: 'F3', enabled: () => usable && findInput.value !== '', action: () => find() },

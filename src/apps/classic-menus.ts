@@ -41,13 +41,15 @@ export function helpMenu(shell: Shell, first: BarItem[] = []): BarMenu {
 
 /** Undo, Redo, Cut, Copy and Select all for a plain text box, as its own keys do them (Paste stays Ctrl+V: a page may not read the clipboard unasked). */
 /** `own`, when given, is asked first for Undo and Redo (a change the box's own undo list does not hold); false leaves them to the box. */
-export function textBoxEdits(box: () => HTMLTextAreaElement | HTMLInputElement | null, enabled: () => boolean = () => true, own?: (way: 'undo' | 'redo') => boolean): BarItem[] {
+/** `say` tells the person when the browser refuses Cut or Copy from a menu (as Write does), so it does not fail without a word. */
+export function textBoxEdits(box: () => HTMLTextAreaElement | HTMLInputElement | null, enabled: () => boolean = () => true, own?: (way: 'undo' | 'redo') => boolean, say?: (text: string) => void): BarItem[] {
   const run = (command: string) => () => {
     const el = box();
     if (!el) return;
     el.focus();
     if ((command === 'undo' || command === 'redo') && own?.(command)) return;
-    document.execCommand(command);
+    const done = document.execCommand(command);
+    if (!done && (command === 'cut' || command === 'copy')) say?.(`The browser did not allow ${command === 'cut' ? 'Cut' : 'Copy'} from here. Use ${command === 'cut' ? 'Ctrl+X' : 'Ctrl+C'} instead.`);
   };
   const chosen = () => {
     const el = box();
