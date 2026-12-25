@@ -596,6 +596,8 @@ export async function startDesktop(root: HTMLElement, store: Store, account: Acc
   // Housekeeping, as the person set it in Settings (the Recycle Bin's clearing, and old AI chats): at start-up, hourly,
   // and on coming back.
   const tidy = async () => {
+    // Records a big delete could not clear at the time (the page closed, the server refused) are cleared now.
+    void shell.fs.clearLeftovers().catch(() => undefined);
     // The rules as saved now, not as this page read them at start (another tab may have changed them). When they could
     // not be read, nothing is deleted this time: an old rule might delete what the person now wants kept.
     if (!(await shell.session.adoptClearingRules().catch(() => false))) return;

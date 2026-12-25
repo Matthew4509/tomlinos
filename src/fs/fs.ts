@@ -72,6 +72,24 @@ const PART_READS_AT_ONCE = 4;
  */
 const DELETES_AT_ONCE = 5000;
 /**
+ * Where the keys of file records a big delete still has to clear are kept (see remove): a hidden file in the System
+ * folder, written in the same save that takes the items away, so a page closed or a batch refused part-way leaves a list
+ * the next tidy-up (clearLeftovers) finishes from, not records nothing names for good.
+ */
+export const LEFTOVERS_NAME = 'records-to-clear.json';
+const LEFTOVERS_PATH = `/${SYSTEM_FOLDER}/${LEFTOVERS_NAME}`;
+
+/** The keys a leftovers list holds: store keys only, never the root's, and nothing from a list that cannot be read. */
+function leftoverKeys(data: Uint8Array): string[] {
+  try {
+    const parsed = JSON.parse(fromUtf8.decode(data));
+    if (parsed && parsed.v === 1 && Array.isArray(parsed.keys)) return parsed.keys.filter(isPartKey);
+  } catch {
+    // A damaged list clears nothing.
+  }
+  return [];
+}
+/**
  * A copy of more files than this, or of more bytes, is written in parts (see copy): the server takes at most 10,000
  * operations and, by default, 256 MB in one save (max_commit_bytes, or less where the host's post_max_size is smaller).
  */
@@ -1250,9 +1268,11 @@ export class FileSystem {
       // Up to DELETES_AT_ONCE files go in this same save, all or nothing. More would make a save the server refuses
       // (a folder that could be put in the Recycle Bin but never emptied from it): then this save takes the items out
       // of their folders and deletes every folder record under them, still all at once and checked against the
-      // versions read, and the files' records, which nothing names any more, are cleared afterwards in batches.
+      // versions read, and the files' records, which nothing names any more, are cleared afterwards in batches. Their
+      // keys go on the leftovers list in this same save, so what a closed page or a refused batch leaves is cleared later.
       const later = files.length > DELETES_AT_ONCE ? files : [];
       if (!later.length) for (const key of files) c.drop(key, 'file');
+      else if (await this.noteLeftovers(c, later, [])) changed.add(`/${SYSTEM_FOLDER}`);
       return { result: { count, later }, changed: [...changed] };
     });
     await this.clearUnnamed(later);
@@ -1260,12 +1280,75 @@ export class FileSystem {
   }
 
   /**
+   * In change `c`: the leftovers list (LEFTOVERS_PATH) with `add` put on and `cleared` taken off, written as a new
+   * record as every file save is, or taken away when nothing is left on it. False when there was nothing to write (or no
+   * System folder to keep it in). An old list that cannot be read is replaced, never a reason for the change to fail.
+   */
+  private async noteLeftovers(c: Change, add: string[], cleared: string[]): Promise<boolean> {
+    const system = findEntry(await c.folder(ROOT_KEY), SYSTEM_FOLDER);
+    if (system?.kind !== 'folder') return false;
+    const folder = await c.folder(system.id);
+    const old = findEntry(folder, LEFTOVERS_NAME);
+    if (old && old.kind !== 'file') return false;
+    const record = old ? await this.store.get(old.id) : null;
+    const keys = new Set(record ? leftoverKeys(record.data) : []);
+    for (const key of cleared) keys.delete(key);
+    for (const key of add) if (isPartKey(key)) keys.add(key);
+    if (!old && !keys.size) return false;
+    if (old) {
+      c.drop(old.id, 'file');
+      folder.entries = folder.entries.filter(e => e !== old);
+    }
+    if (keys.size) {
+      const data = utf8.encode(JSON.stringify({ v: 1, keys: [...keys] }));
+      const id = newKey();
+      c.putBytes(id, data);
+      folder.entries.push({ name: LEFTOVERS_NAME, id, kind: 'file', size: data.length, modified: Date.now(), hidden: true });
+    }
+    c.saveFolder(system.id, folder);
+    return true;
+  }
+
+  /** Changes the leftovers list on its own (see noteLeftovers); a list that could not be changed now is left as it is. */
+  private async updateLeftovers(add: string[], cleared: string[]): Promise<void> {
+    if (!add.length && !(await this.stat(LEFTOVERS_PATH))) return;
+    try {
+      await this.change(async c => ({ result: null, changed: (await this.noteLeftovers(c, add, cleared)) ? [`/${SYSTEM_FOLDER}`] : [] }));
+    } catch (error) {
+      console.warn('The list of deleted files\' records still to clear could not be updated just now.', error);
+    }
+  }
+
+  private leftoversRun: Promise<void> | null = null;
+
+  /**
+   * Clears the records on the leftovers list (what a big delete or a stopped copy could not clear at the time: the page
+   * was closed, or the server refused), a batch at a time; the shell calls it with its other tidying. One run at a time.
+   */
+  clearLeftovers(): Promise<void> {
+    this.leftoversRun ??= (async () => {
+      try {
+        const entry = await this.stat(LEFTOVERS_PATH);
+        if (entry?.kind !== 'file') return;
+        const record = await this.store.get(entry.id);
+        const keys = record ? leftoverKeys(record.data) : [];
+        if (keys.length) await this.clearUnnamed(keys);
+        else await this.updateLeftovers([], []);
+      } finally {
+        this.leftoversRun = null;
+      }
+    })();
+    return this.leftoversRun;
+  }
+
+  /**
    * Deletes file records that no folder names any more (what a big delete leaves, see remove), a batch at a time, each
    * tried a few times. What is deleted is already gone from every folder, so a batch that still fails is given up with a
-   * warning in the console: the person's files are as they asked, and the records left only take up room on the
-   * server (store-check lists them).
+   * warning in the console: the person's files are as they asked. What was cleared comes off the leftovers list and
+   * what was not goes on it (a stopped copy's records were not on it yet), so a later clearLeftovers finishes the job.
    */
   private async clearUnnamed(keys: string[]): Promise<void> {
+    if (!keys.length) return;
     for (let from = 0; from < keys.length; from += DELETES_AT_ONCE) {
       const ops: StoreOp[] = keys.slice(from, from + DELETES_AT_ONCE).map(key => ({ op: 'del', key, expect: '*' }));
       for (let attempt = 1; ; attempt++) {
@@ -1274,13 +1357,15 @@ export class FileSystem {
           break;
         } catch (error) {
           if (attempt >= 3) {
-            console.warn(`${keys.length - from} records of deleted files could not be cleared from the server just now.`, error);
+            console.warn(`${keys.length - from} records of deleted files could not be cleared from the server just now; they are cleared later.`, error);
+            await this.updateLeftovers(keys.slice(from), keys.slice(0, from));
             return;
           }
           await new Promise(resolve => setTimeout(resolve, 500 * attempt));
         }
       }
     }
+    await this.updateLeftovers([], keys);
   }
 
   /** The keys of a folder and every folder above it, for refusing to move a folder into itself. */
