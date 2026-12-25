@@ -97,6 +97,25 @@ export function draftSnapshot(boxes: string[], attachments: Array<{ name: string
   return JSON.stringify([...boxes, attachments.map(a => [a.name, a.data.length])]);
 }
 
+/** A quick print of a file's bytes (two 32-bit FNV-1a runs from different starts): another file all but never matches. */
+function bytesPrint(data: Uint8Array): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193 ^ data.length;
+  for (let i = 0; i < data.length; i++) {
+    a = Math.imul(a ^ data[i], 0x01000193);
+    b = Math.imul(b ^ data[i], 0x5bd1e995);
+  }
+  return (a >>> 0).toString(36) + '.' + (b >>> 0).toString(36);
+}
+
+/**
+ * What a message is, for its send id: every field, and each attachment's name, type, size and bytes, so a file swapped
+ * for another of the same name and size after a lost answer is a new message and really goes.
+ */
+export function sendKey(fields: unknown[], attachments: Array<{ name: string; type: string; data: Uint8Array }>): string {
+  return JSON.stringify([...fields, attachments.map(a => [a.name, a.type, a.data.length, bytesPrint(a.data)])]);
+}
+
 /**
  * The id sent with a message, so a try whose answer was lost and is sent again is never sent twice (the server answers
  * the same id with what the first try got). The id belongs to the message as it was sent: once anything in it changes
@@ -258,7 +277,7 @@ export const composeApp: AppDef = {
       // typed meanwhile would be lost without a word.
       const unlock = formBusy(app.root, [draftBtn, attachBtn, ...atts.querySelectorAll('button')]);
       try {
-        const sendId = sendIds.idFor(JSON.stringify([all.to, all.cc, all.bcc, all.names, all.subject, all.text, all.inReplyTo, all.references, draft.attachments.map(a => [a.name, a.type, a.data.length])]));
+        const sendId = sendIds.idFor(sendKey([all.to, all.cc, all.bcc, all.names, all.subject, all.text, all.inReplyTo, all.references], draft.attachments));
         const res = await client.send({ ...all, sentFolder: sent, sendId });
         if (res?.sent !== true) throw new Error("the server did not say the message was sent.");
         // Sent: its copy in Drafts has done its job. (If that fails, the draft stays; the message has gone either way.)
