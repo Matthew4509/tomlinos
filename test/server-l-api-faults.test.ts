@@ -47,7 +47,8 @@ after(() => {
 test('C52: Chat, a damaged file nothing in it catches: a 500 in words that says nothing was lost', { skip: noPhp }, async () => {
   const ok = await call('/api/chat.php?op=state');
   assert.equal(ok.status, 200, ok.text);
-  const presence = join(data, 'chat', 'presence.json');
+  // The General key file is read strictly (the "who is online" file, which Chat can do without, is mended instead).
+  const presence = join(data, 'chat', 'general.json');
   writeFileSync(presence, 'not json');
   try {
     const r = await call('/api/chat.php?op=state');
