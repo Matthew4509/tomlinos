@@ -32,7 +32,7 @@ import { readOdt } from './write/odt.ts';
 import { readRtf } from './write/rtf.ts';
 import { headerFooterDialog, marginsDialog, paragraphDialog, pictureSizeDialog, tableDialog } from './write/dialogs.ts';
 import { addPicture, noteCopied, picture, pictureHolder } from './write/images.ts';
-import { drawFurniture, frameOf, GAP, measure, pageOfCursor, sameSpacers, spacerDecorations } from './write/measure.ts';
+import { drawFurniture, forgetMeasures, frameOf, GAP, measure, measureCache, pageOfCursor, sameSpacers, spacerDecorations, type MeasureCache } from './write/measure.ts';
 import {
   countWords, decodeText, defaultPage, docFromText, DocumentProblem, EMPTY_DOC, LINE_CHOICES, linkHref, MARGIN_PRESETS, pageBox, PAPERS, plainText, STYLE_IDS, STYLES, textLoses,
   type NodeJSON, type NumberKind, type NumberShape, type PageSetup, type Paper, type StyleId,
@@ -786,6 +786,8 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     dispatchTransaction(tr) {
       const next = view.state.apply(tr);
       view.updateState(next);
+      // What Find marks splits the text it is in, which can move a line by a hair: the next measuring is a whole one.
+      if (tr.getMeta(finder.key) !== undefined) remeasureAll();
       // A page setup change, or its Undo or Redo.
       const pageNow: PageSetup = next.doc.attrs.page ?? basePage;
       if (pageNow !== page) page = pageNow;
@@ -814,8 +816,13 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     headingPages: number[];
     /** The document as data, for the contents page (asked for while its editor is being made, too). */
     json(): NodeJSON;
+    /** What its last measuring found, so the next measures from the first block that changed (the one on screen). */
+    cache?: MeasureCache;
   }
-  const onScreen: Sheet = { view, dom, paper, furniture, pageCount: 1, headingPages: [], json: () => view.state.doc.toJSON() };
+  const onScreen: Sheet = { view, dom, paper, furniture, pageCount: 1, headingPages: [], json: () => view.state.doc.toJSON(), cache: measureCache() };
+  /** Something other than the document moved its lines (typefaces, pictures, the contents page, the fields): the next
+   *  measuring is of the whole document. */
+  const remeasureAll = () => forgetMeasures(onScreen.cache!);
 
   let pageCount = 1;
   let layoutFrame = 0;
@@ -865,13 +872,14 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       return true;
     });
     const noteHeights = measureNotes(noteTexts, b, sheet.paper);
-    const laid = measure(v, sheet.paper, b, noteHeights);
+    // The spaces before pages shown now: the measuring takes the blocks above the first one that changed as they were.
+    const current = pagesKey.getState(v.state)!.find().map(d => ({ pos: d.from, height: (d.spec.height as number | undefined) ?? 0 }));
+    const laid = measure(v, sheet.paper, b, noteHeights, sheet.cache, current);
     sheet.pageCount = laid.pages.count;
     drawFurniture(sheet.furniture, sheet.paper, page, b, sheet.pageCount, { heights: noteHeights, on: laid.notesOn, text: i => noteTexts[i] ?? '' });
     refreshToc(sheet);
     measured?.();
     css(sheet.dom, { 'min-height': `${sheet.pageCount * b.h + (sheet.pageCount - 1) * 24}px` });
-    const current = pagesKey.getState(v.state)!.find().map(d => ({ pos: d.from, height: (d.spec.height as number | undefined) ?? 0 }));
     const decorations = spacerDecorations(pm, v.state.doc, laid.spacers);
     if (!sameSpacers(laid.spacers, current) || !sameSpacers(laid.spacers, decorations.find().map(d => ({ pos: d.from, height: (d.spec.height as number | undefined) ?? 0 })))) {
       v.dispatch(v.state.tr.setMeta(pagesKey, decorations).setMeta('addToHistory', false));
@@ -881,8 +889,10 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   }
   /** Lays the pages out again and again until nothing moves (for printing straight after a change). */
   function settle(): void {
-    for (let i = 0; i < 6 && layout(4); i++) {
-      // Each round measures what the last one changed.
+    for (let i = 0; i < 6; i++) {
+      // Each round measures what the last one changed, and the whole document (printing never takes a part as it was).
+      remeasureAll();
+      if (!layout(4)) break;
     }
   }
 
@@ -924,12 +934,16 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     if (rows.length !== heads.length || heads.some((head, i) => rows[i].querySelector('.wp-toc-text')?.textContent !== head.text)) {
       // The headings changed: the whole list again (the layout measures once more after).
       fillToc(el, { attrs: { title: el.querySelector('.wp-toc-title')?.textContent ?? 'Contents' } }, sheet);
+      if (sheet.cache) forgetMeasures(sheet.cache);
       scheduleLayout();
       return;
     }
     rows.forEach((row, i) => {
       const pageEl = row.querySelector('.wp-toc-page');
-      if (pageEl) pageEl.textContent = String(sheet.headingPages[i] ?? '');
+      const shown = String(sheet.headingPages[i] ?? '');
+      // A page number that changed can make its line longer: the contents page is measured again with the rest.
+      if (pageEl && pageEl.textContent !== shown && sheet.cache) forgetMeasures(sheet.cache);
+      if (pageEl) pageEl.textContent = shown;
     });
   }
   function goToHeading(i: number): void {
@@ -951,6 +965,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
 
   function refreshFields(): void {
     for (const el of dom.querySelectorAll<HTMLElement>('.wp-field')) merge.showField(el);
+    remeasureAll();
     scheduleLayout();
   }
 
@@ -2332,8 +2347,16 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   syncToolbar();
   layout(0);
   // Typefaces arrive after the first drawing; pictures size themselves as they load: the pages are measured again.
-  void document.fonts?.ready.then(() => scheduleLayout());
-  on(dom, 'load', () => scheduleLayout(), app.signal, { capture: true });
+  void document.fonts?.ready.then(() => {
+    remeasureAll();
+    scheduleLayout();
+  });
+  // A typeface that arrives later (one first used after the window opened) moves the lines it is in.
+  if (document.fonts) document.fonts.addEventListener('loadingdone', remeasureAll, { signal: app.signal });
+  on(dom, 'load', () => {
+    remeasureAll();
+    scheduleLayout();
+  }, app.signal, { capture: true });
   on(scroller, 'scroll', () => syncStatus(), app.signal, { passive: true });
   // Clicking the paper below the writing (or in its margins) puts the cursor in the nearest place.
   on(desk, 'mousedown', (event: MouseEvent) => {

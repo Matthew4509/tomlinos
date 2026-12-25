@@ -15,11 +15,13 @@ export const GAP = 24;
 /** Where a spacer goes: inside a paragraph before a line, before a block, or at the top of every cell of a table row. */
 type Place = { kind: 'at'; pos: number } | { kind: 'cells'; pos: number[] };
 
-interface Measured {
+export interface Measured {
   unit: Unit;
   place: () => Place | null;
   /** A whole paragraph measured as one box: its lines, measured one by one (asked only when it does not fit its page). */
   lines?: () => Measured[];
+  /** Taken as the last measuring left it (MeasureCache): where its space went then, if it had one. */
+  reused?: { placed?: Place | null };
 }
 
 /**
@@ -270,6 +272,85 @@ function blockUnits(view: EditorView, node: PMNode, pos: number, f: Frame, out: 
   }
 }
 
+/**
+ * A paragraph taken whole that is moved to a new page, or is the last thing on its page (it may run past its end), is
+ * measured line by line, and the pages are worked out again, until every such paragraph is. `blockOf` (one for each
+ * unit: the top-level block it is in) is kept in step with the units.
+ */
+export function splitToFit(measured: Measured[], g: Geometry, blockOf: number[] = []): Measured[] {
+  let units = measured;
+  for (let round = 0; round < 50; round++) {
+    const trial = paginate(units.map(m => m.unit), g);
+    const split = units.map((m, i) => !!m.lines && (trial.spacers[i] > 0 || i === units.length - 1 || trial.pageOf[i + 1] !== trial.pageOf[i]));
+    if (!split.some(Boolean)) break;
+    const blocks = blockOf.slice();
+    blockOf.length = 0;
+    units = units.flatMap((m, i) => {
+      const out = split[i] ? m.lines!() : [m];
+      for (let k = 0; k < out.length; k++) blockOf.push(blocks[i]);
+      return out;
+    });
+  }
+  return units;
+}
+
+/**
+ * What the last measuring of a sheet found, so the next one measures again only from the block before the first one
+ * that changed (T-write-4): a block is taken as it was when it and every block above it are the same nodes, no space
+ * before a page changed above its end, and the page box and zoom are the same. Anything else that moves the lines
+ * (typefaces or pictures arriving, the contents page or the merge fields drawn again) forgets it (forgetMeasures),
+ * and the next measuring is a whole one. A document with footnotes is always measured whole: which of its paragraphs
+ * are measured line by line depends on how the whole measuring went, and with footnotes that can move a page break.
+ * Printing always measures the whole document.
+ */
+export interface MeasureCache {
+  key: string;
+  /** The last measuring had footnotes. */
+  notes: boolean;
+  /** The document's top-level blocks as measured, and the spaces before pages that were on the page then. */
+  blocks: PMNode[];
+  spacers: Array<{ pos: number; height: number }>;
+  /** For each block, the units the measuring ended with (without footnotes), each with where its space went. */
+  units: Array<Array<{ unit: Unit; placed?: Place | null }>>;
+}
+
+export const measureCache = (): MeasureCache => ({ key: '', notes: false, blocks: [], spacers: [], units: [] });
+export function forgetMeasures(cache: MeasureCache): void {
+  cache.key = '';
+  cache.notes = false;
+  cache.blocks = [];
+  cache.units = [];
+}
+
+/**
+ * How many of the document's first blocks can be taken as last measured: the same nodes as then, each ending at or
+ * before the first place where the spaces before pages are not the same as then (`ends`: where each block ends).
+ */
+export function reusableBlocks(before: readonly PMNode[], now: readonly PMNode[], ends: readonly number[], spacersThen: ReadonlyArray<{ pos: number; height: number }>, spacersNow: ReadonlyArray<{ pos: number; height: number }>): number {
+  const a = [...spacersThen].sort((x, y) => x.pos - y.pos);
+  const b = [...spacersNow].sort((x, y) => x.pos - y.pos);
+  let differ = Infinity;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if (a[i] && b[i] && a[i].pos === b[i].pos && a[i].height === b[i].height) continue;
+    differ = Math.min(a[i]?.pos ?? Infinity, b[i]?.pos ?? Infinity);
+    break;
+  }
+  let n = 0;
+  while (n < now.length && n < before.length && now[n] === before[n] && ends[n] <= differ) n++;
+  return n;
+}
+
+/**
+ * How many of the first blocks the next measuring takes as they were (the rest it measures afresh): none when the page
+ * box or zoom changed (`key`) or there are footnotes, now or then; otherwise all of reusableBlocks but the last (the
+ * block just before a change is measured again, as whether it is taken whole depends on what follows it).
+ */
+export function blocksToReuse(cache: MeasureCache | undefined, key: string, notes: boolean, nodes: readonly PMNode[], ends: readonly number[], shown: ReadonlyArray<{ pos: number; height: number }>): number {
+  if (!cache || cache.key !== key || notes || cache.notes) return 0;
+  const same = reusableBlocks(cache.blocks, nodes, ends, cache.spacers, shown);
+  return same === nodes.length && same === cache.blocks.length ? same : Math.max(0, same - 1);
+}
+
 export interface Laid {
   pages: Pages;
   spacers: Array<{ pos: number; height: number }>;
@@ -281,25 +362,35 @@ export interface Laid {
  * Measures the document as the editor shows it and works out the spacers its pages need. `noteHeights` are the
  * footnotes' heights at the foot of a page, in the order their numbers appear in the text.
  */
-export function measure(view: EditorView, paper: HTMLElement, box: PageBox, noteHeights: number[] = []): Laid {
+export function measure(view: EditorView, paper: HTMLElement, box: PageBox, noteHeights: number[] = [], cache?: MeasureCache, shown: ReadonlyArray<{ pos: number; height: number }> = []): Laid {
   const f = frameOf(paper, box.w);
+  const doc = view.state.doc;
   let measured: Measured[] = [];
-  const top = childDescs(view.docView, view.state.doc);
+  /** The top-level block each unit is in. */
+  const blockOf: number[] = [];
+  const nodes: PMNode[] = [];
+  const ends: number[] = [];
+  doc.forEach((node, offset) => {
+    nodes.push(node);
+    ends.push(offset + node.nodeSize);
+  });
+  // The page box, the zoom, the paper's width as drawn (none while its window is hidden) and the screen's pixel size.
+  const key = `${JSON.stringify(box)}|${f.k}|${paper.getBoundingClientRect().width}|${globalThis.devicePixelRatio ?? 1}`;
+  const reuse = blocksToReuse(cache, key, noteHeights.length > 0, nodes, ends, shown);
+  const top = childDescs(view.docView, doc);
   // Paragraphs are taken whole at first; one with a footnote's number in it is not (paragraphUnits).
   wholeParagraphs = true;
   try {
-    view.state.doc.forEach((node, offset, i) => blockUnits(view, node, offset, f, measured, top[i]));
+    doc.forEach((node, offset, i) => {
+      const from = measured.length;
+      if (i < reuse) measured.push(...cache!.units[i].map(c => ({ unit: { ...c.unit }, place: () => c.placed ?? null, reused: c })));
+      else blockUnits(view, node, offset, f, measured, top[i]);
+      for (let k = from; k < measured.length; k++) blockOf.push(i);
+    });
   } finally {
     wholeParagraphs = false;
   }
-  // A paragraph taken whole that is moved to a new page, or is the last thing on its page (it may run past its end),
-  // is measured line by line, and the pages are worked out again, until every such paragraph is.
-  for (let round = 0; round < 50; round++) {
-    const trial = paginate(measured.map(m => m.unit), geometryOf(box));
-    const split = measured.map((m, i) => !!m.lines && (trial.spacers[i] > 0 || i === measured.length - 1 || trial.pageOf[i + 1] !== trial.pageOf[i]));
-    if (!split.some(Boolean)) break;
-    measured = measured.flatMap((m, i) => (split[i] ? m.lines!() : [m]));
-  }
+  measured = splitToFit(measured, geometryOf(box), blockOf);
   for (const m of measured) delete m.lines;
   // Each footnote belongs to the line (or table row) its number is on.
   const unitNotes: number[][] = measured.map(() => []);
@@ -316,13 +407,32 @@ export function measure(view: EditorView, paper: HTMLElement, box: PageBox, note
   const notesOn: number[][] = Array.from({ length: pages.count }, () => []);
   unitNotes.forEach((list, k) => notesOn[pages.pageOf[k]]?.push(...list));
   const spacers: Array<{ pos: number; height: number }> = [];
+  const placed: Array<Place | null | undefined> = [];
   pages.spacers.forEach((height, i) => {
     if (height <= 0) return;
     const place = measured[i].place();
+    placed[i] = place;
     if (!place) return;
     if (place.kind === 'at') spacers.push({ pos: place.pos, height });
     else for (const pos of place.pos) spacers.push({ pos, height });
   });
+  if (cache) {
+    // A block taken as it was that now needs a space where it had none (it cannot: nothing above it changed) would
+    // have no place for it: the whole document is measured instead.
+    if (pages.spacers.some((height, i) => height > 0 && measured[i].reused && measured[i].reused.placed === undefined)) {
+      forgetMeasures(cache);
+      return measure(view, paper, box, noteHeights, cache, shown);
+    }
+    cache.key = key;
+    cache.notes = noteHeights.length > 0;
+    cache.blocks = nodes;
+    cache.spacers = shown.map(s => ({ pos: s.pos, height: s.height }));
+    cache.units = nodes.map(() => []);
+    measured.forEach((m, i) => {
+      const { notes: _notes, ...unit } = m.unit;
+      cache.units[blockOf[i]].push(pages.spacers[i] > 0 ? { unit, placed: placed[i] ?? null } : { unit });
+    });
+  }
   return { pages, spacers, notesOn };
 }
 
