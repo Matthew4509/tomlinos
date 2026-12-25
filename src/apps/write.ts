@@ -1437,11 +1437,17 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       const folder = path ? parentPath(path) : folderHint ?? '/Documents';
       // The kind the document has now comes first in the list, so the window starts on it.
       const types = SAVE_TYPES.filter(t => t.ext[0] === kind).concat(SAVE_TYPES.filter(t => t.ext[0] !== kind));
-      const chosen = await pickSave(shell, { title: 'Save as', folder, name: `${baseLabel()}.${kind}`, unique: true, ok: 'Save', types });
-      if (!chosen) {
+      // The caret as it is now, given back after each window below: a window hands the focus back to the page as it
+      // closes, the browser puts the caret at the very start of the document, and the editor took that as the caret
+      // (while the name was being looked at), so the next words typed went there.
+      const caret = view.state.selection;
+      const back = () => {
+        if (view.state.doc === caret.$anchor.doc && !view.state.selection.eq(caret)) view.dispatch(view.state.tr.setSelection(caret));
         view.focus();
-        return null;
-      }
+      };
+      const chosen = await pickSave(shell, { title: 'Save as', folder, name: `${baseLabel()}.${kind}`, unique: true, ok: 'Save', types });
+      back();
+      if (!chosen) return null;
       // The window gives the path the chosen type's ending, and the ending chooses the kind.
       let target = chosen.path;
       const as: 'docx' | 'txt' | 'md' = /\.txt$/i.test(target) ? 'txt' : /\.(md|markdown)$/i.test(target) ? 'md' : 'docx';
@@ -1456,17 +1462,20 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
           ok: `Save as “${baseName(target)}”`,
           cancel: 'Cancel',
         });
-        if (!ok) {
-          view.focus();
-          return null;
-        }
+        back();
+        if (!ok) return null;
       } else if (as === 'docx' && !/\.docx$/i.test(target)) target += '.docx';
-      if (!(await okToSaveAs(as, baseName(target)))) return null;
+      // Each question below also gives the focus back to the page as it closes: the editor takes it again after.
+      const agreed = await okToSaveAs(as, baseName(target));
+      back();
+      if (!agreed) return null;
       let replace = chosen.replace;
       let id = chosen.id;
       if (target !== chosen.path) {
         const existing = await shell.fs.stat(target).catch(() => null);
-        if (existing && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }))) return null;
+        const kept = existing && !(await shell.dialogs.confirm({ title: 'Replace it?', text: `“${baseName(target)}” already exists. Replace it with this one?`, ok: 'Replace', danger: true, cancel: 'Cancel' }));
+        back();
+        if (kept) return null;
         replace = !!existing;
         id = existing?.id;
       }
