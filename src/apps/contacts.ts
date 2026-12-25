@@ -97,8 +97,8 @@ export function clashingFields(now: Contact, opened: FormValues, changes: Partia
 
 /**
  * The contact Save writes: the changed fields put onto the contact as the file holds it now. A list (phones, emails,
- * groups) is not replaced whole: what this form took out is taken out and what it added is added, so a number another
- * window added since this form opened is kept.
+ * groups) is not replaced whole: it is the list as typed here, in the order typed (an edited number where it was), and
+ * after it what another window added since this form opened, so a number added there is kept.
  */
 export function saveOnto(now: Contact, opened: FormValues | null, changes: Partial<Contact>): Contact {
   const out: Contact = { ...now, ...changes };
@@ -107,9 +107,8 @@ export function saveOnto(now: Contact, opened: FormValues | null, changes: Parti
   for (const f of ['phones', 'emails', 'groups'] as const) {
     const typed = changes[f];
     if (!typed) continue;
-    const removed = was[f].filter(x => !typed.includes(x));
-    const kept = now[f].filter(x => !removed.includes(x));
-    const merged = [...kept, ...typed.filter(x => !kept.includes(x))];
+    const addedThere = now[f].filter(x => !was[f].includes(x) && !typed.includes(x));
+    const merged = [...typed, ...addedThere];
     out[f] = f === 'groups' ? cleanGroups(merged) : merged;
   }
   return out;
