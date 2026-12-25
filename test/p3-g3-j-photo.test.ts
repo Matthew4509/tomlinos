@@ -53,7 +53,7 @@ test('C71: each preview after the first reuses the pixels the last result came i
     for (const kind of Object.keys(FILTER_TITLES) as FilterKind[]) {
       seen.length = 0;
       const preview = new FilterPreview(runner, kind, original, w, h);
-      const base = { ...defaultValues(kind), seed: 7 };
+      const base: Record<string, number> = { ...defaultValues(kind), seed: 7 };
       const asks = [base, ...Object.keys(base).filter(k => k !== 'seed').map(k => ({ ...base, [k]: base[k] + 1 })), base];
       let last: Uint8ClampedArray | null = null;
       for (const values of asks) {
