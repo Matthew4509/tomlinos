@@ -460,6 +460,10 @@ function mail_send(string $root, string $uid, array $acct, array $body, callable
     [$message, $all, $bcc] = mail_compose($body, false);
     // The compose window's id for this message: a repeat (its answer was lost on the way back) is answered with what
     // the first one got, and never sent twice.
+    // A send id that is not text (an array, say) would turn off the guard against sending twice: refused instead.
+    if (array_key_exists('sendId', $body) && !is_string($body['sendId'])) {
+        api_fail(400, 'The desktop sent a request the server could not read. Reload the page and try again.');
+    }
     $sendId = body_str($body, 'sendId');
     if ($sendId !== '' && !preg_match('/^[A-Za-z0-9-]{8,64}$/D', $sendId)) {
         api_fail(400, 'The desktop sent a request the server could not read. Reload the page and try again.');

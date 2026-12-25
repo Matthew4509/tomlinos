@@ -99,3 +99,10 @@ test('with the right numbering, or none sent (an older page), Delete works as be
   assert.equal((await call('delete', { account, folder: 'INBOX', uids: [2], trash: 'Trash' })).status, 200);
   assert.deepEqual(subjects('INBOX'), ['Three']);
 });
+
+test('a send id that is not text is refused (it would turn off the guard against sending twice), and nothing is sent', { skip: noPhp }, async () => {
+  const before = (fake as unknown as { delivered: unknown[] }).delivered.length;
+  const r = await call('send', { account, from: USER, fromName: 'Me', to: ['ann@example.org'], cc: [], bcc: [], names: {}, subject: 'Twice?', text: 'Body', sentFolder: 'Sent', sendId: ['aaaaaaaa-0001'] });
+  assert.equal(r.status, 400, r.text);
+  assert.equal((fake as unknown as { delivered: unknown[] }).delivered.length, before);
+});

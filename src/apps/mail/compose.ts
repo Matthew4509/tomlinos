@@ -274,6 +274,13 @@ export const composeApp: AppDef = {
         status.textContent = maybe
           ? `It may have been sent: ${words} Check Sent before sending again. Your message is still here.`
           : `Not sent: ${words} Your message is still here.`;
+        // The window was closed while it was on its way: its status line is gone, so the person is told in a box.
+        if (app.signal.aborted) {
+          const what = all.subject.trim() ? `"${all.subject.trim()}"` : 'The message';
+          void shell.dialogs.alert(maybe ? 'The message may have been sent' : 'The message was not sent', maybe
+            ? `${what} may have been sent: ${words} Check Sent before writing it again.`
+            : `${what} was not sent: ${words} Its window was closed while it was sending, so it was not kept.`);
+        }
         savedNote = false;
         sendBtn.disabled = false;
       } finally {
