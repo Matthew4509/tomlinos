@@ -11,13 +11,15 @@ import { MAX_RUN_DAYS, defaultDay, entryFrom, type Project, type ProjectSettings
 export function dayPicker(initial: string, signal: AbortSignal, onPick: (day: string) => void): { el: HTMLElement; value: () => string } {
   let chosen = initial;
   let [year, month] = [Number(initial.slice(0, 4)), Number(initial.slice(5, 7)) - 1];
-  const today = dateKey(new Date());
+  // Today as of the last draw: worked out at each draw, as the window may stay open past midnight (checked below).
+  let today = dateKey(new Date());
   const title = h('span', { class: 'dp-title', 'aria-live': 'polite' });
   const prev = h('button', { type: 'button', class: 'tool', 'aria-label': 'Previous month' }, '‹');
   const next = h('button', { type: 'button', class: 'tool', 'aria-label': 'Next month' }, '›');
   const grid = h('div', { class: 'dp-grid', role: 'grid', tabindex: 0, 'aria-label': 'Day' });
   const said = h('p', { class: 'dp-said', 'aria-live': 'polite' });
   const draw = (focus = false) => {
+    today = dateKey(new Date());
     title.textContent = new Date(year, month, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
     const cells: Node[] = weekdayNames('narrow').map(n => h('span', { class: 'dp-dow', 'aria-hidden': 'true' }, n));
     for (const d of monthCells(year, month)) {
@@ -62,6 +64,11 @@ export function dayPicker(initial: string, signal: AbortSignal, onPick: (day: st
   on(prev, 'click', () => shift(-1), signal);
   on(next, 'click', () => shift(1), signal);
   draw();
+  // Midnight passed with the window open: "Tomorrow" becomes "Today", and the today mark moves to the new day.
+  const dayCheck = setInterval(() => {
+    if (dateKey(new Date()) !== today) draw(document.activeElement === grid);
+  }, 30_000);
+  signal.addEventListener('abort', () => clearInterval(dayCheck), { once: true });
   return { el: h('div', { class: 'day-picker' }, h('div', { class: 'dp-head' }, prev, title, next), grid, said), value: () => chosen };
 }
 
