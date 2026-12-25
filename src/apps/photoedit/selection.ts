@@ -1,6 +1,6 @@
 // Photo Editor's selections, as masks: one byte per pixel of the picture, 0 = not selected, 255 = selected, and the
 // values between for soft edges. Plain functions with no browser, so they are tested in Node.
-import type { Pixels } from './pixels.ts';
+import { scanFill, type Pixels } from './pixels.ts';
 import type { Rect } from './history.ts';
 
 export type Mask = Uint8Array;
@@ -98,28 +98,7 @@ export function wandMask(p: Pixels, x: number, y: number, tolerance: number, joi
     for (let n = 0; n < w * h; n++) if (near(n)) m[n] = 255;
     return m;
   }
-  const stack = [x, y];
-  while (stack.length) {
-    const py = stack.pop()!;
-    let px = stack.pop()!;
-    while (px > 0 && !m[py * w + px - 1] && near(py * w + px - 1)) px--;
-    let up = false, down = false;
-    for (; px < w; px++) {
-      const n = py * w + px;
-      if (m[n] || !near(n)) break;
-      m[n] = 255;
-      if (py > 0) {
-        const ok = !m[n - w] && near(n - w);
-        if (ok && !up) stack.push(px, py - 1);
-        up = ok;
-      }
-      if (py < h - 1) {
-        const ok = !m[n + w] && near(n + w);
-        if (ok && !down) stack.push(px, py + 1);
-        down = ok;
-      }
-    }
-  }
+  scanFill(w, h, x, y, near, m, 255);
   return m;
 }
 

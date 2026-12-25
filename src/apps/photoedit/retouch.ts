@@ -2,7 +2,7 @@
 // dodge / burn, blur / sharpen. Plain functions on RGBA arrays (no browser), tested in Node. Each one changes the
 // pixels under the dab only, weighted by the brush's soft edge, its strength and the selection (when there is one).
 // Colours are mixed by how solid each pixel is, so painting onto see-through parts does not darken them.
-import { BLUR, mixPixel, SHARPEN, type Pixels } from './pixels.ts';
+import { BLUR, kernel3At, mixPixel, SHARPEN, type Pixels } from './pixels.ts';
 import type { Rect } from './history.ts';
 import type { Mask } from './selection.ts';
 
@@ -204,20 +204,10 @@ export function blurSharpenDab(p: Pixels, d: Dab, mode: 'blur' | 'sharpen', mask
   const src = new Uint8ClampedArray(bw * (y1 - y0) * 4);
   for (let y = y0; y < y1; y++) src.set(p.data.subarray((y * p.width + x0) * 4, (y * p.width + x1) * 4), (y - y0) * bw * 4);
   const t = p.data;
+  const at = [0, 0, 0, 0];
   return eachPixel(p, d, mask, (i, wgt, x, y) => {
-    let cr = 0, cg = 0, cb = 0, ca = 0;
-    for (let ky = -1; ky <= 1; ky++) {
-      const yy = Math.min(y1 - 1, Math.max(y0, y + ky)) - y0;
-      for (let kx = -1; kx <= 1; kx++) {
-        const xx = Math.min(x1 - 1, Math.max(x0, x + kx)) - x0;
-        const j = (yy * bw + xx) * 4;
-        const wa = k[(ky + 1) * 3 + kx + 1] * src[j + 3];
-        cr += src[j] * wa;
-        cg += src[j + 1] * wa;
-        cb += src[j + 2] * wa;
-        ca += wa;
-      }
-    }
+    kernel3At(src, bw, x0, y0, x1, y1, x, y, k, at);
+    const [cr, cg, cb, ca] = at;
     if (ca <= 0) return mixPixel(t, i, 0, 0, 0, 0, wgt);
     const clamp = (v: number) => Math.min(255, Math.max(0, v));
     mixPixel(t, i, clamp(cr / ca), clamp(cg / ca), clamp(cb / ca), clamp(ca / sum), wgt);

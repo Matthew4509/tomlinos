@@ -18,21 +18,11 @@ export function convolve3(p: Pixels, k: number[]): void {
   const src = p.data.slice();
   const d = p.data;
   const sum = k.reduce((a, b) => a + b, 0) || 1;
+  const at = [0, 0, 0, 0];
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      let r = 0, g = 0, b = 0, a = 0;
-      for (let ky = -1; ky <= 1; ky++) {
-        const yy = Math.min(h - 1, Math.max(0, y + ky));
-        for (let kx = -1; kx <= 1; kx++) {
-          const xx = Math.min(w - 1, Math.max(0, x + kx));
-          const j = (yy * w + xx) * 4;
-          const wa = k[(ky + 1) * 3 + kx + 1] * src[j + 3];
-          r += src[j] * wa;
-          g += src[j + 1] * wa;
-          b += src[j + 2] * wa;
-          a += wa;
-        }
-      }
+      kernel3At(src, w, 0, 0, w, h, x, y, k, at);
+      const [r, g, b, a] = at;
       const i = (y * w + x) * 4;
       if (a <= 0) {
         d[i + 3] = 0;
@@ -46,7 +36,32 @@ export function convolve3(p: Pixels, k: number[]): void {
   }
 }
 
-/** Mixes colour (r, g, b, a) into pixel i of `d` by `wgt` (0-1), counting each side's colour by how solid it is. */
+/**
+ * The 3 x 3 sums at (x, y) of `src`, a block of pixels `bw` wide whose top-left is (x0, y0) in the picture, clipped to
+ * x0..x1 and y0..y1 (an edge pixel uses its nearest neighbour). Each colour is weighted by the kernel and by how solid
+ * the pixel is: `out` gets red, green and blue sums and the weight (divide the colours by it). Shared by the 3 x 3
+ * filters and the blur / sharpen brush.
+ */
+export function kernel3At(src: Uint8ClampedArray, bw: number, x0: number, y0: number, x1: number, y1: number, x: number, y: number, k: number[], out: number[]): void {
+  let r = 0, g = 0, b = 0, a = 0;
+  for (let ky = -1; ky <= 1; ky++) {
+    const yy = Math.min(y1 - 1, Math.max(y0, y + ky)) - y0;
+    for (let kx = -1; kx <= 1; kx++) {
+      const xx = Math.min(x1 - 1, Math.max(x0, x + kx)) - x0;
+      const j = (yy * bw + xx) * 4;
+      const wa = k[(ky + 1) * 3 + kx + 1] * src[j + 3];
+      r += src[j] * wa;
+      g += src[j + 1] * wa;
+      b += src[j + 2] * wa;
+      a += wa;
+    }
+  }
+  out[0] = r;
+  out[1] = g;
+  out[2] = b;
+  out[3] = a;
+}
+
 export function mixPixel(d: Uint8ClampedArray, i: number, r: number, g: number, b: number, a: number, wgt: number): void {
   const a0 = d[i + 3];
   const na = a0 + (a - a0) * wgt;
@@ -75,38 +90,47 @@ export function floodFill(p: Pixels, x: number, y: number, rgba: [number, number
   const target = [d[at], d[at + 1], d[at + 2], d[at + 3]];
   const near = (i: number) => Math.abs(d[i] - target[0]) <= tolerance && Math.abs(d[i + 1] - target[1]) <= tolerance
     && Math.abs(d[i + 2] - target[2]) <= tolerance && Math.abs(d[i + 3] - target[3]) <= tolerance;
-  const seen = new Uint8Array(w * h);
-  const stack = [x, y];
   let count = 0;
+  scanFill(w, h, x, y, n => near(n * 4), new Uint8Array(w * h), 1, n => {
+    const i = n * 4;
+    if (d[i] !== rgba[0] || d[i + 1] !== rgba[1] || d[i + 2] !== rgba[2] || d[i + 3] !== rgba[3]) {
+      d.set(rgba, i);
+      count++;
+    }
+  });
+  return count;
+}
+
+/**
+ * The span (scanline) fill both the paint bucket and the magic wand walk: from (x, y), every pixel joined to it by a
+ * side for which `near(pixel index)` holds is marked in `mark` with `value` and handed to `visit`. `near` is only
+ * asked of pixels not marked yet. (x, y) must be inside the picture.
+ */
+export function scanFill(w: number, h: number, x: number, y: number, near: (n: number) => boolean, mark: Uint8Array, value: number, visit?: (n: number) => void): void {
+  const stack = [x, y];
   while (stack.length) {
     const py = stack.pop()!;
-    const px0 = stack.pop()!;
+    let px = stack.pop()!;
     // Walk left to the start of this run, then fill rightwards, queueing the rows above and below.
-    let px = px0;
-    while (px > 0 && !seen[py * w + px - 1] && near((py * w + px - 1) * 4)) px--;
+    while (px > 0 && !mark[py * w + px - 1] && near(py * w + px - 1)) px--;
     let up = false, down = false;
     for (; px < w; px++) {
       const n = py * w + px;
-      if (seen[n] || !near(n * 4)) break;
-      seen[n] = 1;
-      const i = n * 4;
-      if (d[i] !== rgba[0] || d[i + 1] !== rgba[1] || d[i + 2] !== rgba[2] || d[i + 3] !== rgba[3]) {
-        d.set(rgba, i);
-        count++;
-      }
+      if (mark[n] || !near(n)) break;
+      mark[n] = value;
+      visit?.(n);
       if (py > 0) {
-        const ok = !seen[n - w] && near((n - w) * 4);
+        const ok = !mark[n - w] && near(n - w);
         if (ok && !up) stack.push(px, py - 1);
         up = ok;
       }
       if (py < h - 1) {
-        const ok = !seen[n + w] && near((n + w) * 4);
+        const ok = !mark[n + w] && near(n + w);
         if (ok && !down) stack.push(px, py + 1);
         down = ok;
       }
     }
   }
-  return count;
 }
 
 /** Rotates a quarter turn: 1 = clockwise, -1 = anticlockwise. Returns the new pixels. */
