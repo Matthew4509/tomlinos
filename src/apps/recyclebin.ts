@@ -5,6 +5,7 @@ import { formatDate, formatSize, plural } from '../core/format.ts';
 import { icon } from '../shell/icons.ts';
 import { fileTypeOf } from '../shell/filetypes.ts';
 import { bindContextMenu } from '../shell/menu.ts';
+import { selectableList } from '../shell/selectable.ts';
 import { TRASH_DIR, type BinItem } from '../shell/trash.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
@@ -14,10 +15,6 @@ export const recycleBinApp: AppDef = {
   async launch(app) {
     const shell = app.shell;
     let items: BinItem[] = [];
-    const selected = new Set<string>();
-    let anchor: string | null = null;
-    /** The row the keyboard is on: moves with every pick, while a Shift range keeps its anchor. */
-    let cursor: string | null = null;
     let generation = 0;
 
     const restoreBtn = h('button', { type: 'button', class: 'btn' }, 'Restore');
@@ -29,6 +26,16 @@ export const recycleBinApp: AppDef = {
     // Said when the bin's own folder was found damaged and mended: what could be read, and where the damaged copy went.
     const mendNote = h('p', { class: 'hint bin-note', role: 'status', hidden: true });
     app.root.append(h('div', { class: 'toolbar' }, restoreBtn, deleteBtn, emptyBtn), mendNote, list, statusEl);
+    const slotOf = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>('.bin-row')?.dataset.slot : undefined) ?? null;
+    // Picking rows: a click, Ctrl, Shift, Up, Down, Ctrl+A (shell/selectable.ts).
+    const picking = selectableList(list, {
+      signal: app.signal,
+      keys: () => items.map(i => i.slot),
+      keyOf: slotOf,
+      rowOf: slot => list.querySelector<HTMLElement>(`[data-slot="${CSS.escape(slot)}"]`),
+      paint: () => paintSelection(),
+    });
+    const selected = picking.picks.selected;
 
     async function refresh(): Promise<void> {
       const mine = ++generation;
@@ -41,7 +48,7 @@ export const recycleBinApp: AppDef = {
         items = [];
         await shell.report('Could not read the Recycle Bin', error);
       }
-      for (const slot of [...selected]) if (!items.some(i => i.slot === slot)) selected.delete(slot);
+      picking.picks.keep();
       mendNote.textContent = shell.bin.mendNote ?? '';
       mendNote.hidden = !shell.bin.mendNote;
       render();
@@ -83,27 +90,6 @@ export const recycleBinApp: AppDef = {
       deleteBtn.disabled = selected.size === 0;
       emptyBtn.disabled = items.length === 0;
       statusEl.textContent = selected.size ? `${plural(selected.size, 'item')} selected` : plural(items.length, 'item');
-    }
-
-    const slotOf = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>('.bin-row')?.dataset.slot : undefined) ?? null;
-
-    function pick(slot: string, event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): void {
-      cursor = slot;
-      if (event.shiftKey && anchor) {
-        const a = items.findIndex(i => i.slot === anchor);
-        const b = items.findIndex(i => i.slot === slot);
-        selected.clear();
-        for (const item of items.slice(Math.min(a, b), Math.max(a, b) + 1)) selected.add(item.slot);
-      } else if (event.ctrlKey || event.metaKey) {
-        if (!selected.delete(slot)) selected.add(slot);
-        anchor = slot;
-      } else {
-        selected.clear();
-        selected.add(slot);
-        anchor = slot;
-      }
-      paintSelection();
-      list.querySelector<HTMLElement>(`[data-slot="${CSS.escape(slot)}"]`)?.scrollIntoView({ block: 'nearest' });
     }
 
     async function restore(slots: string[]): Promise<void> {
@@ -157,39 +143,22 @@ export const recycleBinApp: AppDef = {
     on(restoreBtn, 'click', () => void restore([...selected]), app.signal);
     on(deleteBtn, 'click', () => void destroy([...selected]), app.signal);
     on(emptyBtn, 'click', () => void empty(), app.signal);
-    on(list, 'pointerdown', (event: PointerEvent) => {
-      const slot = slotOf(event.target);
-      if (slot && event.button === 0) pick(slot, event);
-      else if (!slot && event.button === 0) {
-        selected.clear();
-        paintSelection();
-      }
-    }, app.signal);
     on(list, 'dblclick', (event: MouseEvent) => {
       const slot = slotOf(event.target);
       if (slot) void restore([slot]);
     }, app.signal);
     on(list, 'keydown', (event: KeyboardEvent) => {
-      const at = items.findIndex(i => i.slot === (cursor ?? anchor));
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault();
-        const next = items[Math.max(0, Math.min(items.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1)))];
-        if (next) pick(next.slot, event);
-      } else if (event.key === 'Enter') {
+      if (event.key === 'Enter') {
         event.preventDefault();
         void restore([...selected]);
       } else if (event.key === 'Delete') {
         event.preventDefault();
         void destroy([...selected]);
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
-        event.preventDefault();
-        for (const item of items) selected.add(item.slot);
-        paintSelection();
       }
     }, app.signal);
     bindContextMenu(list, app.signal, shell.menus, target => {
       const slot = slotOf(target);
-      if (slot && !selected.has(slot)) pick(slot, { ctrlKey: false, metaKey: false, shiftKey: false });
+      if (slot && !selected.has(slot)) picking.pick(slot, { ctrlKey: false, metaKey: false, shiftKey: false });
       if (!selected.size) return [{ label: 'Empty Recycle Bin', disabled: items.length === 0, action: () => void empty() }];
       return [
         { label: 'Restore', action: () => void restore([...selected]) },
