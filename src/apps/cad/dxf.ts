@@ -1240,6 +1240,21 @@ function coordMissing(r: Rec): boolean {
   return false;
 }
 
+/**
+ * Reads a file that is not a DWG (it has no DWG mark) as a DXF. One named .dwg that is no DXF either is refused as no
+ * DWG drawing: "not a DXF" named a kind the person did not open.
+ */
+export function readDxfNamed(name: string, bytes: Uint8Array): DxfRead {
+  try {
+    return readDxf(bytes);
+  } catch (error) {
+    if (!(error instanceof CadProblem) || !/\.dwg$/i.test(name)) throw error;
+    throw new CadProblem(bytes.length
+      ? 'This file is named .dwg, but it is not a DWG drawing: it does not start the way a DWG does. It may be damaged, or another kind of file.'
+      : 'This file is named .dwg, but it is empty: there is no DWG drawing in it.');
+  }
+}
+
 /** Reads a DXF file saved as text (any release). */
 export function readDxf(bytes: Uint8Array): DxfRead {
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, 32));

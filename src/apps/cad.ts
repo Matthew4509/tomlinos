@@ -32,7 +32,7 @@ import { HELP, KEYS } from './cad/help.ts';
 import { PARTS_FOLDER, PART_EXT, layerFor, partList, partNameProblem, placePart, readPart, unitFactor, writePart, type Part } from './cad/parts.ts';
 import { COMMAND_WORDS, TOOLS, partPlaceTool, type PolarAnswer, type Tool, type ToolCtx, type ToolId } from './cad/tools.ts';
 import { explode, join } from './cad/modify.ts';
-import { DEFAULT_DXF_VERSION, DXF_VERSIONS, DXF_VERSION_LIST, allFinite, decodeText, isDxfVersion, readDxf, withExtension, writeDxf, type DxfVersion } from './cad/dxf.ts';
+import { DEFAULT_DXF_VERSION, DXF_VERSIONS, DXF_VERSION_LIST, allFinite, decodeText, isDxfVersion, readDxfNamed, withExtension, writeDxf, type DxfVersion } from './cad/dxf.ts';
 import { writeSvg } from './cad/svg.ts';
 import { defaultStyle, dimParts, textShapeStrokes, type DimShape, type TextShape } from './cad/notes.ts';
 import {
@@ -226,7 +226,7 @@ export const cadApp: AppDef = {
         const raw = await shell.fs.readFile(arg);
         if (/\.(dxf|dwg)$/i.test(arg) || isDwgFile(raw)) {
           // A DXF or DWG is read into a new drawing: saving it makes a .tcad beside it (it is never written over by Save).
-          const read = isDwgFile(raw) ? readDwg(raw) : readDxf(raw);
+          const read = isDwgFile(raw) ? readDwg(raw) : readDxfNamed(arg, raw);
           drawing = read.drawing;
           label = baseName(arg);
           folderHint = parentPath(arg);
