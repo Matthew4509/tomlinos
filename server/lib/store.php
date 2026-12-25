@@ -495,6 +495,13 @@ function store_publish(string $dataDir, array $final, int $quotaBytes, int $maxF
             throw new StoreUnreadable("record $key is held by another program just now");
         }
     }
+    // The totals are replaced too, once the journal is written: asked the same way first, so a held one refuses the
+    // save with nothing changed, rather than leaving a journal behind that lands the save later by itself.
+    foreach (['.usage', '.count'] as $total) {
+        if (store_total_held($dataDir . '/' . $total)) {
+            throw new StoreUnreadable("the store's $total is held by another program just now");
+        }
+    }
     // What the commit adds or frees. Only a commit that grows the store can be refused, so deleting always works.
     $delta = 0;
     $added = 0;
@@ -785,16 +792,30 @@ function store_check(string $dataDir, bool $repair = false): array
     return $repair ? store_locked($dataDir, $run, $recovered) : store_reading($dataDir, $run, false);
 }
 
-/** Writes a total whole (a temporary file renamed into place), so a reader never sees half a number. */
+/**
+ * Writes a total whole (a temporary file renamed into place), so a reader never sees half a number. False when the disk
+ * refused it. A total held open by another program for a moment (a virus scanner, a backup) is StoreUnreadable: "try
+ * again", not a fault.
+ */
 function store_write_total(string $path, int $value): bool
 {
     try {
         file_write_atomic($path, (string) $value);
     } catch (RuntimeException) {
+        if (store_total_held($path)) {
+            throw new StoreUnreadable('the store\'s ' . basename($path) . ' is held by another program just now');
+        }
+
         return false;
     }
 
     return true;
+}
+
+/** A total (.usage or .count) that is there but cannot be replaced just now: held open by another program on Windows. */
+function store_total_held(string $path): bool
+{
+    return is_file($path) && !store_rename($path, $path);
 }
 
 // Windows refuses to replace a file another request is reading at that moment; on Linux this succeeds first time.
