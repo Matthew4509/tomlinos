@@ -1025,8 +1025,11 @@ export const calendarApp: AppDef = {
       });
     }, app.signal);
 
+    let cutOff = false;
     try {
-      events = await file.load();
+      const got = await file.loadWithText();
+      events = got.list;
+      cutOff = got.text !== null && !!got.text.trim() && /^\s*BEGIN:VCALENDAR/i.test(got.text) && !icsWhole(got.text);
     } catch (error) {
       await shell.report('Could not open the calendar', error);
       app.close();
@@ -1036,6 +1039,10 @@ export const calendarApp: AppDef = {
     await loadCopies();
     drawList();
     draw();
+    // Said as Import says it: a file cut off part way (a save or copy that stopped) is missing its end.
+    if (cutOff) {
+      void shell.dialogs.alert('This calendar file looks cut off', `“${baseName(file.path)}” does not end as a whole calendar file should (a save or a copy may have stopped part way), so its end is missing and the event it ends in may not show. The other events are shown. The next change you save here keeps what the file holds and closes it, so the file is whole again.`);
+    }
     // Subscriptions due a refresh are fetched now, and looked at again every few minutes while the window is open.
     void refreshAll(false);
     const timer = setInterval(() => void refreshAll(false), CHECK_EVERY_MS);

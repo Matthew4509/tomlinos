@@ -186,6 +186,23 @@ await step('W13-P2-6: Send pressed while a draft is being saved sends once the s
   eq(deliveredWith('Sent after the draft').length, 1, 'messages delivered');
 });
 
+
+// ---- Calendar (W14) ----
+
+await step('W14-P1-1: opening a Calendar.ics cut short part way through its last event says it looks cut off', async () => {
+  const cut = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//walk//EN\r\nBEGIN:VEVENT\r\nUID:a@walk\r\nDTSTART;VALUE=DATE:20270510\r\nSUMMARY:First\r\nEND:VEVENT\r\n'
+    + 'BEGIN:VEVENT\r\nUID:b@walk\r\nDTSTART;VALUE=DATE:20270511\r\nSUMMARY:Second\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGG';
+  await fsWrite('/Documents/Calendar.ics', cut);
+  await openApp('calendar');
+  const cal = page.locator('.win', { has: page.locator('.calendar-app') }).last();
+  await cal.locator('.cal-cell').first().waitFor();
+  await D().last().waitFor({ timeout: 5000 }).catch(() => {});
+  const words = (await D().count()) ? await D().last().innerText() : '(no box)';
+  ok(/looks cut off/.test(words), 'what was said on opening: ' + words.replace(/\s+/g, ' '));
+  await D().last().getByRole('button', { name: 'OK' }).click();
+  await fsWrite('/Documents/Calendar.ics', 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//walk//EN\r\nEND:VCALENDAR\r\n');
+});
+
 // ---- (new steps go above this line) ----
 
 await closeAll();

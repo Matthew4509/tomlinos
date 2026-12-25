@@ -53,6 +53,8 @@ export interface RecordFile<T> {
   readonly path: string;
   /** The records, or [] when the file does not exist yet. Throws (in words) for a file too big or unreadable. */
   load(): Promise<T[]>;
+  /** load(), with the text the records were read from (null when there is no file yet), for a check of its own. */
+  loadWithText(): Promise<{ list: T[]; text: string | null }>;
   /** Reads again, applies one change, writes. Returns the new list, as reading the file again would give it. */
   change(apply: (list: T[]) => T[]): Promise<T[]>;
   /** Calls back with the fresh list whenever the file's folder changes (another window, another tab). */
@@ -80,6 +82,10 @@ export function recordFile<T>(fs: FileSystem, path: string, parse: (text: string
   return {
     path,
     load,
+    async loadWithText() {
+      const { list, text } = await read();
+      return { list, text };
+    },
     change(apply) {
       // Written only over the copy the change was made from: if another window or device saved in between, its
       // version is read and the change made again on top of it, so neither undoes the other.
