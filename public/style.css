@@ -1233,7 +1233,9 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .person-facts dd { margin: 0; grid-column: 2; white-space: pre-line; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .cal-main, .cal-main.with-list { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
-  .cal-main.with-list > * { grid-column: auto; grid-row: auto; }
+  /* As specific as the wide places they undo (a bare > * lost to them, so the month and the day sat side by side in
+     columns made up on the spot, with an empty band under the day). */
+  .cal-main.with-list > .cal-month-grid, .cal-main.with-list > .cal-list, .cal-main.with-list > .cal-side { grid-column: auto; grid-row: auto; }
   /* The calendars are still in the Calendars menu. */
   .cal-list { display: none; }
   .cal-side { border-left: 0; border-top: 1px solid var(--line); max-height: 45%; }

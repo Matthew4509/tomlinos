@@ -34,6 +34,12 @@ const ICS_TYPES: FileTypeChoice[] = [{ label: 'Calendar file', ext: ['ics'] }];
 /** How often the window looks for subscriptions due a refresh while it is open. */
 const CHECK_EVERY_MS = 5 * 60_000;
 
+/** The same date `n` months on (back when below 0), or that month's last day when it is shorter (31 Jan -> 28 Feb). */
+export function monthOn(day: string, n: number): string {
+  const [y, m] = addMonths(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, n);
+  return dateKey(new Date(y, m, Math.min(Number(day.slice(8)), new Date(y, m + 1, 0).getDate())));
+}
+
 /**
  * The list with this event deleted. A repeat goes "and all its repeats": its moved or changed showings (their own
  * events in the file, sharing its UID) go with it, so none is left behind on its own.
@@ -534,6 +540,13 @@ export const calendarApp: AppDef = {
         });
       }, { signal });
       cancel.addEventListener('click', () => drawDay(true), { signal });
+      // Escape leaves the form as Cancel does, asking first when something was changed (a key is easier to press by
+      // mistake than the button). An open list or date picker takes its own Escape first.
+      side.addEventListener('keydown', (event: KeyboardEvent) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+        void leaveForm().then(ok => ok && !signal.aborted && drawDay(true));
+      }, { signal });
       del.addEventListener('click', async () => {
         const ok = await shell.dialogs.confirm({ title: 'Delete this event?', text: `“${e.title}”${e.repeat !== 'none' ? ' and all its repeats' : ''} will be removed from the calendar.`, ok: 'Delete', danger: true, cancel: 'Keep it' });
         if (!ok) return;
@@ -965,6 +978,11 @@ export const calendarApp: AppDef = {
       if (event.key in steps) {
         event.preventDefault();
         const day = addDays(chosen, steps[event.key]);
+        void leaveForm().then(ok => ok && choose(day, true));
+      } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+        // The same date a month back or on (the month's last day when it is shorter), as in a month view elsewhere.
+        event.preventDefault();
+        const day = monthOn(chosen, event.key === 'PageDown' ? 1 : -1);
         void leaveForm().then(ok => ok && choose(day, true));
       } else if (event.key === 'Enter') {
         event.preventDefault();
