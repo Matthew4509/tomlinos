@@ -83,6 +83,9 @@ export class FilterPreview {
   result: Uint8ClampedArray | null = null;
   /** Why the last one did not come (a failure, or the picture changed), in words; null otherwise. */
   error: string | null = null;
+  /** The last one failed in a way asking again may mend (the worker failed, ran out of time or of memory); not when
+   *  the picture changed, whose answer would be dropped again. */
+  mayRetry = false;
   working = false;
   private seq = 0;
   private key = '';
@@ -115,10 +118,17 @@ export class FilterPreview {
     const key = keyOf(values);
     this.working = true;
     this.error = null;
-    // The old result is not used again (its settings are not the ones asked for): its memory goes now.
+    this.mayRetry = false;
+    // The old result is not used again (its settings are not the ones asked for): the pixels it came back in are filled
+    // with the original again and handed to the worker for this job, rather than a new copy as big as the part filtered
+    // (48 MB for a 4000 x 3000 photo) made for every preview. Only a job stopped part-way loses its pixels with the
+    // worker, so the next one makes a new copy.
+    const spare = this.result && this.result.length === this.original.length ? this.result : null;
     this.result = null;
+    const pixels = spare ?? new Uint8ClampedArray(this.original.length);
+    pixels.set(this.original);
     try {
-      const data = await this.runner.run<Uint8ClampedArray>({ kind: this.kind, values: { ...values }, data: new Uint8ClampedArray(this.original), width: this.width, height: this.height }, FILTER_LIMIT_MS);
+      const data = await this.runner.run<Uint8ClampedArray>({ kind: this.kind, values: { ...values }, data: pixels, width: this.width, height: this.height }, FILTER_LIMIT_MS);
       if (mine !== this.seq) return false;
       this.working = false;
       if (!this.still()) {
@@ -132,6 +142,7 @@ export class FilterPreview {
       if (mine !== this.seq || error instanceof SupersededError) return false;
       this.working = false;
       this.error = error instanceof Error ? error.message : 'The filter could not be run.';
+      this.mayRetry = true;
       return false;
     }
   }

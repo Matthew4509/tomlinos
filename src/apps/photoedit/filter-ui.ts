@@ -136,6 +136,13 @@ async function filterWindow(shell: Shell, doc: Doc, kind: FilterKind, beforeAppl
   const original = layer.ctx.getImageData(r.x, r.y, r.w, r.h);
   const live = r.w * r.h <= LIVE_PIXELS;
   const working = h('p', { class: 'hint', 'aria-live': 'polite' }, '');
+  // After a failure (the worker stopped, or ran out of time): asks for the same settings again, so the window is not
+  // left with Apply greyed and only Cancel to press.
+  const retry = h('button', { type: 'button', class: 'btn', hidden: true }, 'Try again');
+  retry.addEventListener('click', () => {
+    retry.hidden = true;
+    schedule(true);
+  });
 
   const rows = def.controls.map(c => {
     if (c.kind === 'check') {
@@ -157,7 +164,7 @@ async function filterWindow(shell: Shell, doc: Doc, kind: FilterKind, beforeAppl
     return h('label', { class: 'pe-slider' }, h('span', {}, c.label), input, out);
   });
   const body = h('div', { class: 'pe-form' }, ...rows, def.hint ? h('p', { class: 'hint' }, def.hint) : null,
-    live ? null : h('p', { class: 'hint' }, 'This is a big picture, so the preview shows when you let go of a slider.'), working);
+    live ? null : h('p', { class: 'hint' }, 'This is a big picture, so the preview shows when you let go of a slider.'), working, retry);
 
   // ---- Live preview on the layer (put back when the window closes; Apply then makes it one undo step) ----
   // Worked out in the worker; Apply is pressed only once the result for the settings shown is there, and uses it.
@@ -173,6 +180,7 @@ async function filterWindow(shell: Shell, doc: Doc, kind: FilterKind, beforeAppl
   const schedule = (settled: boolean) => {
     if (!live && !settled) return;
     clearTimeout(timer);
+    retry.hidden = true;
     working.textContent = live ? '' : 'Working... (Cancel stops it.)';
     // Waits for the slider to rest a moment.
     timer = window.setTimeout(async () => {
@@ -193,7 +201,10 @@ async function filterWindow(shell: Shell, doc: Doc, kind: FilterKind, beforeAppl
         layer.ctx.putImageData(new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, r.w, r.h), r.x, r.y);
         doc.render(r);
         working.textContent = '';
-      } else if (preview.error) working.textContent = preview.error;
+      } else if (preview.error) {
+        working.textContent = preview.error;
+        retry.hidden = !preview.mayRetry;
+      }
       askAgain();
     }, live ? 60 : 30);
   };
