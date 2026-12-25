@@ -80,7 +80,7 @@ for (const m of index) {
     return { firstLoad, again, out };
   }, { m, jobs: JOBS, origin: base }).catch(e => ({ error: e.message }));
   await browser.close().catch(() => {});
-  if (result.error) {
+  if ('error' in result) {
     table.push(`| ${m.id} | ${(m.bytes / 1048576).toFixed(0)} MB | failed: ${result.error.slice(0, 120)} | | | |`);
     continue;
   }

@@ -24,7 +24,7 @@ const wordsIn = (lines, from, to) => {
 };
 const norm = s => s.toLowerCase().replace(/[’'"“”_.,;:!?()—-]/g, ' ').replace(/\s+/g, ' ').trim();
 const roman = s => s.replace(/^[ivxlc]+\.?\s+/i, '');
-const titleCase = s => s.toLowerCase().replace(/(^|[\s(“"[-])([a-zà-ÿ’'])/g, (m, a, b) => a + b.toUpperCase())
+const titleCase = s => s.toLowerCase().replace(/(^|[\s(“"[-])([a-zà-ÿ’'])/g, (_m, a, b) => a + b.toUpperCase())
   .replace(/\b(Of|The|And|In|A|An|On|Or|To|With|For|At|By)\b/g, (w, _, i) => (i === 0 ? w : w.toLowerCase()))
   .replace(/’S\b/g, '’s');
 

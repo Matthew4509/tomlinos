@@ -20,6 +20,7 @@ const MONTH = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*';
 const DATE = `\\d{1,2} ${MONTH} \\d{4}`;
 
 /** Each: what it catches, and the pattern. Checked on comment text only (see commentText). */
+/** @type {Array<[string, RegExp]>} */
 export const RULES = [
   ['a quote attributed to the owner', new RegExp(`\\bowner\\b(?:,?\\s*${DATE})?\\s*[:,]\\s*["“']`, 'i')],
   ['the owner cited by date', new RegExp(`\\bowner(?:'s)?\\b[^.;]{0,24}${DATE}`, 'i')],

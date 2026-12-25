@@ -75,7 +75,10 @@ export function releaseNote({ version, notes, name, bytes, now = new Date() }) {
   };
 }
 
-/** The steps that send a signed release. The last commit takes only the feed file, whatever else is staged. */
+/**
+ * The steps that send a signed release. The last commit takes only the feed file, whatever else is staged.
+ * @returns {Array<[string, string[]]>}
+ */
 export function releaseSteps({ dir, version, notes, zip, head }) {
   const tag = `v${version}`;
   return [

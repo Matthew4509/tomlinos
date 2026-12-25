@@ -8,6 +8,7 @@ import { TEMPERS } from '../src/apps/planetziods/trust.ts';
 const games = Number(process.argv[2]) || 600;
 const maxTurns = Number(process.argv[3]) || 150;
 const NAMES = ['Orion', 'Vega', 'Lyra', 'Draco', 'Nova', 'Rigel'];
+/** @type {Array<'easy' | 'normal' | 'hard'>} */
 const LEVELS = ['easy', 'normal', 'hard'];
 
 const persona = {};

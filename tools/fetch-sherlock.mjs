@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // In the order they were published.
+/** @type {Array<[number, string]>} */
 const BOOKS = [
   [244, 'A Study in Scarlet'],
   [2097, 'The Sign of the Four'],

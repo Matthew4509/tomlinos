@@ -8,7 +8,7 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "package": "node tools/package.mjs",
-    "check": "tsc --noEmit -p .",
+    "check": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.tools.json",
     "test": "node --test test/*.test.ts",
     "todos": "node tools/todo-index.mjs"
   },

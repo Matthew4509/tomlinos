@@ -9,7 +9,7 @@
 // GitHub and offers the app in the Application manager.
 import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeZip } from './zip.mjs';
@@ -26,7 +26,10 @@ export function cataloguePayload(apps, now = new Date()) {
   return { made: now.toISOString(), apps };
 }
 
-/** The steps that send a published app. The commit takes only the app's own files and the catalogue, whatever else is staged. */
+/**
+ * The steps that send a published app. The commit takes only the app's own files and the catalogue, whatever else is staged.
+ * @returns {Array<[string, string[]]>}
+ */
 export function publishSteps({ dir, id, tag, zipPath, title, version, notes }) {
   const paths = ['appstore/catalogue.json', `appstore-src/${id}`, `appstore-src/${id}.app.json`];
   return [

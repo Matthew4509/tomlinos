@@ -42,7 +42,7 @@ async function download(url, file, size, sha256) {
     try {
       const res = await fetch(url, { redirect: 'follow' });
       if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-      await pipeline(Readable.fromWeb(res.body), createWriteStream(file + '.part'));
+      await pipeline(Readable.fromWeb(/** @type {import('node:stream/web').ReadableStream} */ (res.body)), createWriteStream(file + '.part'));
       if (size !== undefined && statSync(file + '.part').size !== size) throw new Error('size does not match');
       if (sha256 && (await fileSha(file + '.part')) !== sha256) {
         unlinkSync(file + '.part');
