@@ -489,7 +489,7 @@ class AccountView {
     };
     const box = this.tile('pinpad', 'Screen PIN', 'There are only 10,000 PINs. The server checks it, and 5 wrong tries sign you out. The PIN only unlocks the screen; signing in always needs the password.', [
       h('p', { class: 'acct-state' }, user.pin ? 'Set.' : 'Not set.'),
-      h('p', {}, user.pin ? 'The locked screen opens with your 4-digit PIN.' : 'The locked screen opens with your password.'),
+      h('p', {}, user.pin ? 'The locked screen opens with your 4-digit PIN. The Reader screensaver is the exception: there, “Log in for more” asks for your user name and password.' : 'The locked screen opens with your password.'),
       h('p', { class: 'hint' }, 'PIN is for convenience. For security, we recommend a password with two-step sign-in.'),
     ], [this.button(user.pin ? 'Change PIN...' : 'Set a PIN...', pinForm(false)), ...(user.pin ? [this.button('Remove PIN...', pinForm(true))] : [])]);
     return box;
