@@ -248,6 +248,20 @@ export function marginProblem(page: PageSetup): string | null {
 /** An empty document: one empty Normal paragraph. */
 export const EMPTY_DOC: NodeJSON = { type: 'doc', content: [{ type: 'paragraph' }] };
 
+/**
+ * The blocks of words in a table cell, at any depth: its paragraphs and headings, and those of a list or a table inside
+ * it, in order. A row is one line in .txt and .md, so they are joined into the cell's line rather than left out.
+ */
+export function cellTextBlocks(cell: NodeJSON): NodeJSON[] {
+  const out: NodeJSON[] = [];
+  const walk = (n: NodeJSON): void => {
+    if (n.type === 'paragraph' || n.type === 'heading' || n.type === 'code_block') out.push(n);
+    else for (const c of n.content ?? []) walk(c);
+  };
+  for (const c of cell.content ?? []) walk(c);
+  return out;
+}
+
 /** Every character of the document's text, paragraphs one to a line (for .txt and the word count). */
 export function plainText(doc: NodeJSON): string {
   const lines: string[] = [];
@@ -258,7 +272,7 @@ export function plainText(doc: NodeJSON): string {
     }
     if (n.type === 'table') {
       for (const row of n.content ?? []) {
-        const cells = (row.content ?? []).map(cell => (cell.content ?? []).map(p => (p.type === 'paragraph' ? inlineText(p) : '')).join(' '));
+        const cells = (row.content ?? []).map(cell => cellTextBlocks(cell).map(inlineText).join(' '));
         lines.push(cells.join('\t'));
       }
       return;

@@ -3,7 +3,7 @@
 // cannot hold (colours, sizes, typefaces, alignment, pictures, page breaks) is left out on saving, and the window asks
 // first. Our own small reader and writer: common Markdown as people write it, not every corner of the standard.
 // No browser needed.
-import { linkHref, type MarkJSON, type NodeJSON } from './model.ts';
+import { cellTextBlocks, linkHref, type MarkJSON, type NodeJSON } from './model.ts';
 
 const CODE_FACE = 'Consolas';
 
@@ -496,6 +496,7 @@ export function markdownLoses(doc: NodeJSON): string[] {
     }
     if (n.type === 'table_cell' && (Number(n.attrs?.colspan) > 1 || Number(n.attrs?.rowspan) > 1)) lost.add('joined table cells');
     if ((n.type === 'table_cell' || n.type === 'table_header') && (n.content?.length ?? 0) > 1) lost.add('paragraphs inside a table cell (joined into one line)');
+    if ((n.type === 'table_cell' || n.type === 'table_header') && (n.content ?? []).some(c => c.type !== 'paragraph')) lost.add('lists and tables inside a table cell (their words joined into one line)');
     if (n.type === 'ordered_list' && (n.attrs?.kind || n.attrs?.shape || n.attrs?.outline)) lost.add('list numbering such as A., (a) or 1.1 (Markdown numbers 1. 2. 3.)');
     for (const c of n.content ?? []) walk(c);
   };
@@ -571,7 +572,8 @@ export function writeMarkdown(doc: NodeJSON): string {
         out.push('');
       } else if (b.type === 'table') {
         // A line break in a cell becomes one space (a row is one line); with the spaces around it, they grew each save.
-        const rows = (b.content ?? []).map(r => (r.content ?? []).map(c => (c.content ?? []).map(p => inlineToMd(p.content)).join(' ').replace(/ *\n */g, ' ')));
+        // A list or a table inside a cell gives its words to the cell's line (cellTextBlocks), never left out.
+        const rows = (b.content ?? []).map(r => (r.content ?? []).map(c => cellTextBlocks(c).map(p => inlineToMd(p.content)).join(' ').replace(/ *\n */g, ' ')));
         if (!rows.length) continue;
         const width = Math.max(...rows.map(r => r.length));
         const line = (r: string[]) => `${indent}| ${Array.from({ length: width }, (_, i) => r[i] ?? '').join(' | ')} |`;
