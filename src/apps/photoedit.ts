@@ -17,7 +17,7 @@ import type { MenuItem } from '../shell/menu.ts';
 import { classicBar, type BarItem, type ClassicBar, type ToolButton } from '../shell/menubar.ts';
 import type { ToolbarSpec } from '../shell/toolbars.ts';
 import { toolIcon, type ToolIconId } from '../shell/toolicons.ts';
-import { mediaTypeOf } from './media.ts';
+import { mediaTypeOf } from '../core/media.ts';
 import { MAX_PICTURE_PIXELS, pictureTooBig } from '../core/imagesize.ts';
 import { APPS } from './catalog.ts';
 import { createDocWindow, type DocSnapshot, type DocTarget } from '../shell/docwindow.ts';

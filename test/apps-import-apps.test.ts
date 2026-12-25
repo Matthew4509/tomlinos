@@ -12,7 +12,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 const APPS = join(import.meta.dirname, '..', 'src', 'apps');
 
 /** Modules in src/apps/ any app may use. The app list (catalog) also imports every app: that is its job. */
-const SHARED = new Set(['catalog', 'classic-menus', 'media', 'viewer', 'calendar-sources']);
+const SHARED = new Set(['catalog', 'classic-menus', 'viewer', 'calendar-sources']);
 
 /** Imports still to move, as "importing app -> imported file" (debt: move the file to src/core/ or a shared folder). */
 const DEBT = [
