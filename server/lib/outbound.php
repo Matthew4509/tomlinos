@@ -49,8 +49,34 @@ function outbound_get_json(string $url, int $timeout = 10): array
 }
 
 /**
+ * Runs $fn holding the brakes' own lock (accounts/.rates.lock), so parallel requests are counted one at a time without
+ * holding the accounts lock that every sign-in and session needs. Nothing in it takes the accounts lock, so the two
+ * can never wait for each other (a brake counted while the accounts lock is held takes this one inside it).
+ */
+function rates_locked(string $dataDir, callable $fn): mixed
+{
+    static $held = 0;
+    if ($held > 0) {
+        return $fn();
+    }
+    $lock = fopen(auth_dir($dataDir) . '/.rates.lock', 'c');
+    if ($lock === false || !flock($lock, LOCK_EX)) {
+        throw new RuntimeException('the brakes lock cannot be taken');
+    }
+    $held++;
+    try {
+        return $fn();
+    } finally {
+        $held--;
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
+/**
  * A per-person brake: at most $max uses of $bucket in $window seconds. Returns 0 and counts this use, or the seconds
- * to wait (nothing counted). Kept in the accounts folder under the accounts lock, so parallel requests are counted.
+ * to wait (nothing counted). Kept in the accounts folder under the brakes' own lock (rates_locked), so parallel requests
+ * are counted.
  * When the tries file is held by another program for a moment, the request is answered 503 "try again" in words here,
  * since the pages that call this (Calendar, Books, Mail and others) have no catch of their own for it.
  */
@@ -67,7 +93,7 @@ function rate_take(string $dataDir, string $userId, string $bucket, int $max, in
 
 function rate_take_counted(string $dataDir, string $userId, string $bucket, int $max, int $window): int
 {
-    return auth_locked($dataDir, static function () use ($dataDir, $userId, $bucket, $max, $window): int {
+    return rates_locked($dataDir, static function () use ($dataDir, $userId, $bucket, $max, $window): int {
         $path = auth_dir($dataDir) . '/rates.json';
         // A damaged tries file is set aside and only forgets tries: it must not stop everyone's requests.
         $all = auth_read_mendable($path, []);
@@ -112,7 +138,7 @@ const RATE_ADDRESS_MAX_KEYS = 2000;
  */
 function rate_take_address(string $dataDir, string $address, string $bucket, int $max, int $window): int
 {
-    return auth_locked($dataDir, static function () use ($dataDir, $address, $bucket, $max, $window): int {
+    return rates_locked($dataDir, static function () use ($dataDir, $address, $bucket, $max, $window): int {
         $path = auth_dir($dataDir) . '/rates-address.json';
         // A damaged tries file is set aside and only forgets tries: it must not stop the door.
         $all = auth_read_mendable($path, []);

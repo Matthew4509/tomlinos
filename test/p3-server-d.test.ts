@@ -1,6 +1,7 @@
 // Server tidy-ups from the code review (group 2, agent D), checked by running PHP on its own (no server, no port).
 // T-server-lib-12: the AI cost book, the key sealing and the streamed-answer reader are their own files, so OpenRouter
 // no longer loads the Claude file (and Anthropic's library) to use them.
+// T-server-lib-4: the brakes (rates.json) have a lock of their own, apart from the accounts lock.
 // Run: node --test test/p3-server-d.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,4 +20,21 @@ test('T-server-lib-12: OpenRouter loads the shared cost book and stream reader, 
   const both = php(`require 'server/lib/http.php'; require 'server/lib/auth.php'; require 'server/lib/claude.php'; require 'server/lib/openrouter.php'; echo function_exists('ai_client') && function_exists('or_settings') ? 'ok' : 'no';`);
   assert.equal(both.stdout, 'ok', both.stderr || 'both keys load together');
   assert.doesNotMatch(readFileSync('server/lib/openrouter.php', 'utf8'), /claude\.php/);
+});
+
+test('T-server-lib-4: a brake is counted while another program holds the accounts lock (rates.json has its own lock)', { skip: noPhp }, async () => {
+  const { spawn } = await import('node:child_process');
+  const { tempDir } = await import('./tmp.ts');
+  const dir = tempDir('tomlinos-rates-');
+  const libs = `require 'server/lib/http.php'; require 'server/lib/auth.php'; require 'server/lib/outbound.php'; $d = $argv[1];`;
+  // One PHP holds the accounts lock for three seconds; the brake beside it must not wait for it.
+  const holder = spawn(PHP, ['-r', `${libs} auth_locked($d, function () { echo "held\\n"; sleep(3); });`, dir], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise<void>(resolve => holder.stdout!.once('data', () => resolve()));
+  const started = Date.now();
+  const r = spawnSync(PHP, ['-r', `${libs} echo json_encode([rate_take($d, 'u1', 'test', 2, 60), rate_take($d, 'u1', 'test', 2, 60), rate_take($d, 'u1', 'test', 2, 60) > 0]);`, dir], { encoding: 'utf8' });
+  const took = Date.now() - started;
+  await new Promise(resolve => holder.once('exit', resolve));
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), [0, 0, true], 'two uses counted, the third held back');
+  assert.ok(took < 2500, `the brake waited ${took} ms for the accounts lock`);
 });
