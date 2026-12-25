@@ -3,34 +3,14 @@
 // test/p3-1-files-reminders.test.ts.
 // Needs the dev server on a FRESH, EMPTY data folder (the first step sets up the owner), and `npm run build` done.
 //   node test/browser-p3-1-paste-endtask.mjs [http://127.0.0.1:3118] [screenshot folder]
-import { chromium } from 'playwright-core';
+import { ok, suite } from './lib/suite.mjs';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:3118';
 const SHOTS = process.argv[3] ?? null;
-const CHROME = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const PASS = 'orchard-lantern-harbour-58';
-let passed = 0;
-const failures = [];
+const { step, launch, finish } = suite({ shots: SHOTS });
 
-async function step(name, fn) {
-  try {
-    await fn();
-    passed++;
-    console.log('  ok   ' + name);
-  } catch (error) {
-    failures.push(name);
-    await shot('fail-' + failures.length).catch(() => {});
-    console.log('  FAIL ' + name + '\n       ' + String(error.message).split('\n')[0].slice(0, 600));
-  }
-}
-const ok = (v, what) => {
-  if (!v) throw new Error(what);
-};
-
-const browser = await chromium.launch({ executablePath: CHROME, headless: true });
-const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-const page = await context.newPage();
-const shot = async name => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
+const { browser, page } = await launch();
 
 async function openApp(label) {
   if (!(await page.locator('.start-filter').isVisible())) await page.locator('.start-btn').click();
@@ -107,7 +87,4 @@ await step('the Edit menu\'s Paste selects the copy too', async () => {
 // Task Manager's grace time is checked in test/p3-1-files-reminders.test.ts: a window closing with unsaved work
 // shows a question over the whole desktop, so Task Manager cannot be used until it is answered.
 
-
-await browser.close();
-console.log(`\n${passed} passed, ${failures.length} failed${failures.length ? ':\n  ' + failures.join('\n  ') : ''}`);
-process.exit(failures.length ? 1 : 0);
+await finish(browser);

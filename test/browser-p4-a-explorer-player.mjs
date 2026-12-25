@@ -6,35 +6,15 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { ok, suite } from './lib/suite.mjs';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:3118';
 const SHOTS = process.argv[3] ?? null;
-const CHROME = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const PASS = 'orchard-lantern-harbour-58';
-let passed = 0;
-const failures = [];
+const { step, launch, finish } = suite({ shots: SHOTS });
 
-async function step(name, fn) {
-  try {
-    await fn();
-    passed++;
-    console.log('  ok   ' + name);
-  } catch (error) {
-    failures.push(name);
-    await shot('fail-' + failures.length).catch(() => {});
-    console.log('  FAIL ' + name + '\n       ' + String(error.message).split('\n')[0].slice(0, 600));
-  }
-}
-const ok = (v, what) => {
-  if (!v) throw new Error(what);
-};
-
-const browser = await chromium.launch({ executablePath: CHROME, headless: true });
-const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-const page = await context.newPage();
+const { browser, page } = await launch();
 page.setDefaultTimeout(10000);
-const shot = async name => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
 
 async function openApp(label) {
   if (!(await page.locator('.start-filter').isVisible())) await page.locator('.start-btn').click();
@@ -111,6 +91,4 @@ await step('a playlist over 1 MB is refused with a plain message', async () => {
 // Explorer's rename while a folder opens is checked in test/p4-a-print-playlist-recovery.test.ts: a browser cannot
 // force the moment the new folder's chain is still being learnt.
 
-await browser.close();
-console.log(`\n${passed} passed, ${failures.length} failed${failures.length ? ':\n  ' + failures.join('\n  ') : ''}`);
-process.exit(failures.length ? 1 : 0);
+await finish(browser);

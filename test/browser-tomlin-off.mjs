@@ -4,37 +4,18 @@
 // alone: test/tomlin-switch.test.ts checks that on HomeLink itself.)
 // Needs the dev server on a FRESH, EMPTY data folder (the first step sets up the owner), and `npm run build` done.
 //   node test/browser-tomlin-off.mjs [http://127.0.0.1:3158] <the server's data folder>
-import { chromium } from 'playwright-core';
+import { eq, ok, suite } from './lib/suite.mjs';
 import { existsSync } from 'node:fs';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:3158';
 const DATA = process.argv[3];
 if (!DATA || !existsSync(DATA)) throw new Error('Pass the server\'s data folder as the second argument.');
-const CHROME = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const PASS = 'meadow-copper-lantern-71';
 const TITLE = 'Tomlin - connect to local LLM network';
-let passed = 0;
-const failures = [];
+const { step, launch, finish } = suite({ listFailures: false });
 const problems = [];
 
-async function step(name, fn) {
-  try {
-    await fn();
-    passed++;
-    console.log('  ok   ' + name);
-  } catch (error) {
-    failures.push(name);
-    console.log('  FAIL ' + name + '\n       ' + String(error.message).split('\n')[0].slice(0, 600));
-  }
-}
-const ok = (v, what) => {
-  if (!v) throw new Error(what);
-};
-const eq = (a, b, what) => ok(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)} (wanted ${JSON.stringify(b)})`);
-
-const browser = await chromium.launch({ executablePath: CHROME, headless: true });
-const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-const page = await context.newPage();
+const { browser, page } = await launch();
 page.on('pageerror', e => problems.push('pageerror: ' + e.message));
 page.on('console', m => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && problems.push('console: ' + m.text().split('\n')[0]));
 /** Every call to the Tomlin door, by op. */
@@ -99,6 +80,4 @@ await step('no keys file was written: the records on the server are the ones the
 
 await step('no errors in the page along the way', async () => eq(problems, [], 'page problems'));
 
-await browser.close();
-console.log(`\n${passed} passed, ${failures.length} failed`);
-process.exit(failures.length ? 1 : 0);
+await finish(browser);
