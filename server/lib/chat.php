@@ -243,7 +243,13 @@ function chat_sweep_vanished(string $dir, bool $always = false, ?int $days = nul
     }
     foreach (glob("$dir/conv-*.json") ?: [] as $file) {
         $conv = substr(basename($file, '.json'), 5);
-        $c = chat_read_conv($dir, $conv, $days);
+        // One damaged or unreadable conversation (perhaps between two other people) is left as it is and skipped:
+        // it must not stop Chat, or the owner's setting, for everyone.
+        try {
+            $c = chat_read_conv($dir, $conv, $days);
+        } catch (RuntimeException) {
+            continue;
+        }
         if ($c['pruned']) {
             chat_write_conv($dir, $conv, $c);
         }

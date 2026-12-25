@@ -48,7 +48,8 @@ if ($method === 'GET' && $op === 'state') {
         $days = chat_vanish_days($dir);
         chat_sweep_vanished($dir, false, $days);
         $now = time();
-        $presence = auth_read_json("$dir/presence.json", []);
+        // Who is online is a nicety: a cut-short presence file is set aside and started again, never a 500 for everyone.
+        $presence = auth_read_mendable("$dir/presence.json", []);
         if ($now - (int) ($presence[$uid] ?? 0) >= 10) {
             $presence[$uid] = $now;
             auth_write_json("$dir/presence.json", $presence);
