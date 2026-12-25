@@ -320,7 +320,9 @@ type UndoEntry =
   /** `run`: a name shared by steps that count as one (a chart nudged with the arrow keys). */
   | { kind: 'snap'; before: string; after: string; run?: string }
   /** How a sheet is shown (a width, freeze panes, gridlines): small enough to be two little actions, not two copies of the workbook. */
-  | { kind: 'view'; before: () => void; after: () => void };
+  | { kind: 'view'; before: () => void; after: () => void }
+  /** Steps of different kinds made as one (cells and a width in one asOneStep or batch): undone last first. */
+  | { kind: 'group'; steps: UndoEntry[] };
 
 export interface Entry {
   cell?: Cell;
@@ -532,8 +534,8 @@ export class Workbook {
   undoLimit = MAX_UNDO_CHARS;
   /** The copy the last structural step ended on: the next one starts from it, if nothing has changed since. */
   private lastDump: { version: number; active: number; text: string } | null = null;
-  /** Set while asOneStep runs: the view changes that will be one Undo step. */
-  private viewGroup: { before: Array<() => void>; after: Array<() => void> } | null = null;
+  /** Set while asOneStep (or batch) runs: the steps that will be one Undo step. */
+  private stepGroup: UndoEntry[] | null = null;
   /** Finds a look already in `styles` without comparing it against every one (see internStyle). */
   private styleIds = new Map<string, number>();
   private styleIdsOf: { list: CellStyle[]; length: number } | null = null;
@@ -1100,16 +1102,19 @@ export class Workbook {
   }
 
   /** Runs several changes (a tiled paste, a row of totals) as one step: one Undo takes them all back. */
+  /** A width or freeze changed inside it joins the same step (it runs as asOneStep). */
   batch(fn: () => void): void {
     if (this.batching) return fn();
-    this.batching = [];
-    try {
-      fn();
-    } finally {
-      const changes = this.batching;
-      this.batching = null;
-      if (changes.length) this.pushUndo({ kind: 'cells', changes });
-    }
+    this.asOneStep(() => {
+      this.batching = [];
+      try {
+        fn();
+      } finally {
+        const changes = this.batching;
+        this.batching = null;
+        if (changes.length) this.pushUndo({ kind: 'cells', changes });
+      }
+    });
   }
 
   private batching: Change[] | null = null;
@@ -1120,17 +1125,22 @@ export class Workbook {
       this.redoStack = [];
       return;
     }
+    if (this.stepGroup) {
+      this.stepGroup.push(entry);
+      this.redoStack = [];
+      return;
+    }
     this.undoStack.push(entry);
     if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
     this.redoStack = [];
     // Only a copy can take the stack past its limit (cell steps hold just the cells changed). Trimming then, and not
     // on a cell step, also keeps sortFilter's count of the stack right while it folds its sort into one step.
-    if (entry.kind === 'snap') this.trimUndo();
+    if (entry.kind === 'snap' || entry.kind === 'group') this.trimUndo();
   }
 
   /** Drops the oldest steps while the copies kept are over undoLimit. The newest step always stays, however big. */
   private trimUndo(): void {
-    const size = (e: UndoEntry) => (e.kind === 'snap' ? e.before.length + e.after.length : 0);
+    const size = (e: UndoEntry): number => (e.kind === 'snap' ? e.before.length + e.after.length : e.kind === 'group' ? e.steps.reduce((n, x) => n + size(x), 0) : 0);
     let total = 0;
     for (const e of this.undoStack) total += size(e);
     let drop = 0;
@@ -2193,7 +2203,7 @@ export class Workbook {
     fn();
     const after = this.dump(false);
     const top = this.undoStack[this.undoStack.length - 1];
-    if (run !== undefined && top?.kind === 'snap' && top.run === run) {
+    if (run !== undefined && !this.stepGroup && top?.kind === 'snap' && top.run === run) {
       top.after = after;
       this.redoStack = [];
       this.trimUndo();
@@ -2205,9 +2215,8 @@ export class Workbook {
   /** A change to how a sheet is shown, already made: its own Undo step, so restoring a copy from an earlier structural step cannot take it away. */
   private viewStep(before: () => void, after: () => void, join = false): void {
     this.version++;
-    if (this.viewGroup) {
-      this.viewGroup.before.push(before);
-      this.viewGroup.after.push(after);
+    if (this.stepGroup) {
+      this.stepGroup.push({ kind: 'view', before, after });
       return;
     }
     const top = this.undoStack[this.undoStack.length - 1];
@@ -2217,26 +2226,29 @@ export class Workbook {
     } else this.pushUndo({ kind: 'view', before, after });
   }
 
-  /** Several widths or heights changed together (a whole selection): one Undo. */
+  /** Several widths or heights changed together (a whole selection), or any changes with them: one Undo. */
   asOneStep(fn: () => void): void {
-    if (this.viewGroup) return fn();
-    const group: { before: Array<() => void>; after: Array<() => void> } = { before: [], after: [] };
-    this.viewGroup = group;
+    if (this.stepGroup) return fn();
+    const group: UndoEntry[] = [];
+    this.stepGroup = group;
     try {
       fn();
     } finally {
-      this.viewGroup = null;
-      if (group.after.length) {
+      this.stepGroup = null;
+      const views = group.filter((e): e is Extract<UndoEntry, { kind: 'view' }> => e.kind === 'view');
+      if (group.length && views.length === group.length) {
+        // Views only: one view step that runs them all (put back last first).
         this.pushUndo({
           kind: 'view',
           before: () => {
-            for (let i = group.before.length - 1; i >= 0; i--) group.before[i]();
+            for (let i = views.length - 1; i >= 0; i--) views[i].before();
           },
           after: () => {
-            for (const f of group.after) f();
+            for (const v of views) v.after();
           },
         });
-      }
+      } else if (group.length === 1) this.pushUndo(group[0]);
+      else if (group.length) this.pushUndo({ kind: 'group', steps: group });
     }
   }
 
@@ -2936,6 +2948,10 @@ export class Workbook {
   }
 
   private apply(e: UndoEntry, which: 'before' | 'after'): void {
+    if (e.kind === 'group') {
+      for (const step of which === 'before' ? [...e.steps].reverse() : e.steps) this.apply(step, which);
+      return;
+    }
     if (e.kind === 'snap') {
       this.load(JSON.parse(which === 'before' ? e.before : e.after), true);
       return;
