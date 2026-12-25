@@ -1,10 +1,12 @@
 // The Terminal reads quotes and escapes in one place (shellChars in src/apps/terminal/shell.ts). The three scanners it
 // replaces are copied here as they were, and the new words, redirect and ; && || | splitting are checked against them
 // over every line up to five characters of quotes, backslashes, operators, spaces and letters, and many longer ones.
+// Its commands are described in one table (COMMAND_TABLE): Tab's list and the option checks come from it, and the
+// hand-grouped help names only commands from it.
 // Run: node --test test/p3-g3-g-terminal.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findRedirect, shellChars, splitPipelines, splitWordsQuoted } from '../src/apps/terminal/shell.ts';
+import { COMMANDS, commandSpec, findRedirect, isCommand, shellChars, splitPipelines, splitWordsQuoted, TYPED_COMMANDS } from '../src/apps/terminal/shell.ts';
 
 // ---- As they were ----
 function oldWords(line: string) {
@@ -149,4 +151,24 @@ test('words, the redirect and the pipelines are read exactly as the three old sc
 test('shellChars: what is bare, quoted and read as a mark', () => {
   const kinds = (line: string) => shellChars(line).map(ch => `${ch.c}${ch.kind[0]}`).join(' ');
   assert.equal(kinds(`a "b|" 'c\\d' \\> e\\`), 'ab  b "m bq |q "m  b \'m cq \\q dq \'m  b \\m >q  b eb \\b');
+});
+
+test('one table of commands: Tab offers the same words as before, the options are the same, and the help agrees', () => {
+  assert.deepEqual(TYPED_COMMANDS, [
+    'cat', 'cd', 'clear', 'cp', 'date', 'dir', 'du', 'echo', 'exit', 'find', 'grep', 'head', 'help', 'history', 'hostname',
+    'logout', 'ls', 'mkdir', 'mv', 'nano', 'open', 'pwd', 'rm', 'rmdir', 'scp', 'ssh', 'tail', 'touch', 'tree', 'uname',
+    'vi', 'vim', 'wc', 'whoami',
+  ]);
+  const before: Record<string, string> = {
+    ls: 'lah', dir: 'lah', cd: '', pwd: '', cat: '', wc: 'lwc', grep: 'vclnirR', du: 'hs', tree: '', mkdir: 'p', touch: '',
+    cp: 'rR', mv: '', rm: 'rRf', rmdir: '', open: '', uname: 'a', ssh: '', scp: '', nano: '', vi: '', vim: '',
+  };
+  for (const name of [...TYPED_COMMANDS, 'sudo', 'apt', 'apt-get', 'dpkg']) assert.equal(commandSpec(name)?.options, before[name], name);
+  assert.ok(isCommand('sudo') && !TYPED_COMMANDS.includes('sudo'), 'sudo answers but is not offered');
+  assert.ok(!isCommand('toString') && !isCommand('frobnicate'));
+  // Every command the help names is one this shell runs, and every command Tab offers is in the help.
+  const named = COMMANDS.flatMap(([usage]) => usage.split(/[\s,/]+/)).filter(w => /^[a-z][a-z-]*$/.test(w) && !['path', 'file', 'text', 'folder', 'from', 'to', 'training', 'training:file'].includes(w));
+  for (const w of named) assert.ok(isCommand(w), `help names "${w}"`);
+  const missing = TYPED_COMMANDS.filter(c => !named.includes(c));
+  assert.deepEqual(missing, ['dir', 'help', 'logout', 'nano', 'rmdir', 'vi', 'vim'], 'offered but not in the help (as before)');
 });

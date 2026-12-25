@@ -39,11 +39,70 @@ const MAX_WALK = 5000;
 const MAX_MATCHES = 2000;
 /** Long work gives the page a turn this often (ms), so typing and drawing never wait seconds. */
 const YIELD_EVERY = 25;
-/** The options each command knows; any other is refused, as Debian's commands do, rather than quietly ignored. */
-const OPTIONS: Record<string, string> = {
-  ls: 'lah', dir: 'lah', cd: '', pwd: '', cat: '', wc: 'lwc', grep: 'vclnirR', du: 'hs', tree: '', mkdir: 'p', touch: '',
-  cp: 'rR', mv: '', rm: 'rRf', rmdir: '', open: '', uname: 'a', ssh: '', scp: '', nano: '', vi: '', vim: '',
-};
+interface CommandSpec {
+  /**
+   * The option letters it knows; any other is refused, as Debian's commands do, rather than quietly ignored. Left out
+   * where the command reads its own options (head, tail, find) or looks at none.
+   */
+  options?: string;
+  /** Offered by Tab on the first word (unless false: sudo and apt answer, but are not offered). */
+  offered?: boolean;
+}
+
+/**
+ * Every command this shell runs, in one place. `command()` has a case for each name here and for no other (the
+ * compiler checks), Tab offers them from here, and their options are checked from here. The help (COMMANDS, below) is
+ * written by hand, grouped for reading; test/p3-g3-g-terminal.test.ts checks it names only commands from here.
+ */
+const COMMAND_TABLE = {
+  apt: { offered: false },
+  'apt-get': { offered: false },
+  cat: { options: '' },
+  cd: { options: '' },
+  clear: {},
+  cp: { options: 'rR' },
+  date: {},
+  dir: { options: 'lah' },
+  dpkg: { offered: false },
+  du: { options: 'hs' },
+  echo: {},
+  exit: {},
+  find: {},
+  grep: { options: 'vclnirR' },
+  head: {},
+  help: {},
+  history: {},
+  hostname: {},
+  logout: {},
+  ls: { options: 'lah' },
+  mkdir: { options: 'p' },
+  mv: { options: '' },
+  nano: { options: '' },
+  open: { options: '' },
+  pwd: { options: '' },
+  rm: { options: 'rRf' },
+  rmdir: { options: '' },
+  scp: { options: '' },
+  ssh: { options: '' },
+  sudo: { offered: false },
+  tail: {},
+  touch: { options: '' },
+  tree: { options: '' },
+  uname: { options: 'a' },
+  vi: { options: '' },
+  vim: { options: '' },
+  wc: { options: 'lwc' },
+  whoami: {},
+} satisfies Record<string, CommandSpec>;
+export type CommandName = keyof typeof COMMAND_TABLE;
+
+export function isCommand(word: string): word is CommandName {
+  return Object.hasOwn(COMMAND_TABLE, word);
+}
+/** A command's description (null for a word that is no command). */
+export function commandSpec(word: string): CommandSpec | null {
+  return isCommand(word) ? COMMAND_TABLE[word] : null;
+}
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 export const COMMANDS: Array<[string, string]> = [
@@ -69,11 +128,7 @@ export const COMMANDS: Array<[string, string]> = [
 ];
 
 /** The command words Tab offers on the first word: the commands this shell runs, and nothing else. */
-const TYPED_COMMANDS = [
-  'cat', 'cd', 'clear', 'cp', 'date', 'dir', 'du', 'echo', 'exit', 'find', 'grep', 'head', 'help', 'history', 'hostname',
-  'logout', 'ls', 'mkdir', 'mv', 'nano', 'open', 'pwd', 'rm', 'rmdir', 'scp', 'ssh', 'tail', 'touch', 'tree', 'uname',
-  'vi', 'vim', 'wc', 'whoami',
-];
+export const TYPED_COMMANDS: string[] = (Object.keys(COMMAND_TABLE) as CommandName[]).filter(n => commandSpec(n)?.offered !== false).sort();
 
 /**
  * "*.txt", "report?.pdf" -> a whole-name pattern. Case-insensitive by default (find -name); the shell's own wildcards
@@ -483,7 +538,8 @@ export class TerminalShell {
     const plain = [...args.filter(a => !/^-[a-zA-Z]+$/.test(a)), ...after];
     args.push(...after);
     if (cmd === 'rm' && flags.has('i')) throw new Fail('rm: option -i is not supported here: this terminal cannot ask before each item. Leave out -i.');
-    if (OPTIONS[cmd] !== undefined) for (const f of flags) if (!OPTIONS[cmd].includes(f)) throw invalidOption(cmd, f);
+    const known = commandSpec(cmd)?.options;
+    if (known !== undefined) for (const f of flags) if (!known.includes(f)) throw invalidOption(cmd, f);
     const path = redirect ? this.resolve(redirect.path) : '';
     if (redirect) this.refuseInto(parentPath(path), `bash: ${redirect.path}`);
     const out = await this.command(cmd, args, flags, plain);
@@ -503,7 +559,9 @@ export class TerminalShell {
     return out.filter(l => l.kind === 'err');
   }
 
-  private async command(cmd: string, args: string[], flags: Set<string>, plain: string[]): Promise<Line[]> {
+  private async command(word: string, args: string[], flags: Set<string>, plain: string[]): Promise<Line[]> {
+    if (!isCommand(word)) return [{ text: `${word}: command not found. Type help for the list.`, kind: 'err' }];
+    const cmd: CommandName = word;
     const fs = this.machine.fs;
     switch (cmd) {
       case 'help':
@@ -705,8 +763,11 @@ export class TerminalShell {
           return [{ text: `Opened ${plain[0]} in Light Notes.`, kind: 'dim' }];
         }
         throw new Fail(`${cmd}: not on this machine. On the desktop, "${cmd} file" opens Light Notes.`);
-      default:
-        return [{ text: `${cmd}: command not found. Type help for the list.`, kind: 'err' }];
+      default: {
+        // Every name in COMMAND_TABLE has its case above: a new one without a case does not compile.
+        const missing: never = cmd;
+        return missing;
+      }
     }
   }
 
