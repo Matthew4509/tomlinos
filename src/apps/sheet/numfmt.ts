@@ -6,6 +6,11 @@ export interface Formatted {
   text: string;
   /** A colour the code asks for ([Red]), as #rrggbb. */
   color?: string;
+  /**
+   * A date or time code was given a number no date can be (below 0, or past 31 Dec 9999), so the text is ##########:
+   * TEXT() answers #VALUE! for it, as Excel does.
+   */
+  noDate?: true;
 }
 
 type Tok =
@@ -455,7 +460,7 @@ export function formatCode(v: number | string | boolean, code: string): Formatte
     minus = v < 0;
   }
   if (sec.kind === 'date') {
-    if (v < 0) return { text: '#'.repeat(10), color: sec.color };
+    if (v < 0 || v >= lastSerial() + 1) return { text: '#'.repeat(10), color: sec.color, noDate: true };
     shown = v;
     minus = false;
   }

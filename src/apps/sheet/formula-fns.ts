@@ -676,7 +676,8 @@ export function moreFunctions(h: Helpers): { fns: Record<string, Fn>; lists: Rec
       if (n instanceof CellError) return n;
       if (n < 0) return E.NUM;
       let p = 1;
-      for (let i = 2; i <= Math.trunc(n); i++) p *= i;
+      // Once past the largest number the answer is #NUM!: no need to go on (FACT(1E9) took seconds).
+      for (let i = 2; i <= Math.trunc(n) && Number.isFinite(p); i++) p *= i;
       return fin(p);
     },
     COMBIN: (ev, a, d) => {
@@ -686,7 +687,8 @@ export function moreFunctions(h: Helpers): { fns: Record<string, Fn>; lists: Rec
       const k = Math.trunc(x[1]);
       if (n < 0 || k < 0 || k > n) return E.NUM;
       let c = 1;
-      for (let i = 1; i <= Math.min(k, n - k); i++) c = (c * (n - Math.min(k, n - k) + i)) / i;
+      // The run stops once past the largest number (the answer is #NUM! then): COMBIN(1E9,5E8) took seconds.
+      for (let i = 1; i <= Math.min(k, n - k) && Number.isFinite(c); i++) c = (c * (n - Math.min(k, n - k) + i)) / i;
       return fin(Math.round(c));
     },
     PERMUT: (ev, a, d) => {
@@ -696,7 +698,7 @@ export function moreFunctions(h: Helpers): { fns: Record<string, Fn>; lists: Rec
       const k = Math.trunc(x[1]);
       if (n < 0 || k < 0 || k > n) return E.NUM;
       let p = 1;
-      for (let i = 0; i < k; i++) p *= n - i;
+      for (let i = 0; i < k && Number.isFinite(p); i++) p *= n - i;
       return fin(p);
     },
     LOG: (ev, a, d) => {

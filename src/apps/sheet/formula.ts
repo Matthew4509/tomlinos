@@ -970,6 +970,17 @@ function grid(ev: Ev, n: Node | undefined, depth = 0): Grid | CellError {
   return [[ev.scalar(n, depth + 1)]];
 }
 
+/**
+ * The block ROWS and COLUMNS measure. A single value that is an error (=ROWS(1/0)) is that error, as in Excel; a
+ * cell or range is measured whatever its cells hold.
+ */
+function sized(ev: Ev, n: Node | undefined, depth: number): Grid | CellError {
+  const g = grid(ev, n, depth);
+  if (g instanceof CellError || !n || Ev.isList(n)) return g;
+  const reference = n.t === 'ref' || n.t === 'struct' || n.t === 'name' || (n.t === 'call' && REF_FUNCTIONS.has(n.name));
+  return !reference && g[0][0] instanceof CellError ? g[0][0] : g;
+}
+
 /** AND (`all`) and OR: text in a cell or range is skipped, as Excel does; if that leaves nothing to go on, #VALUE!. */
 function allOrAny(ev: Ev, args: Node[], depth: number, all: boolean): Value {
   const got = collect(ev, args, depth);
@@ -1201,7 +1212,9 @@ const FUNCTIONS: Record<string, Fn> = {
     const n = typeof v === 'string' ? toNumber(v) : (v ?? 0);
     if (code === '') return '';
     try {
-      return capped(formatCode(n instanceof CellError ? (v as string) : n, code).text);
+      const shown = formatCode(n instanceof CellError ? (v as string) : n, code);
+      // A date code and a number no date can be: Excel's TEXT says #VALUE!, where a cell shows ##########.
+      return shown.noDate ? E.VALUE : capped(shown.text);
     } catch (error) {
       if (error instanceof CodeProblem) return E.VALUE;
       throw error;
@@ -1831,8 +1844,8 @@ const TEXT_FUNCTIONS: Record<string, Fn> = {
     if (!(i >= 1 && i < a.length)) return E.VALUE;
     return ev.scalar(a[i], d + 1);
   },
-  ROWS: (ev, a, d) => { const g = grid(ev, a[0], d); return g instanceof CellError ? g : g.length; },
-  COLUMNS: (ev, a, d) => { const g = grid(ev, a[0], d); return g instanceof CellError ? g : g[0]?.length ?? 0; },
+  ROWS: (ev, a, d) => { const g = sized(ev, a[0], d); return g instanceof CellError ? g : g.length; },
+  COLUMNS: (ev, a, d) => { const g = sized(ev, a[0], d); return g instanceof CellError ? g : g[0]?.length ?? 0; },
 };
 Object.assign(FUNCTIONS, TEXT_FUNCTIONS);
 

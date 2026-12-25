@@ -168,7 +168,8 @@ function readDay(text: string, order: DateOrder, thisYear: number): ReadDate | n
   if (m) {
     const [a, b] = [+m[1], +m[2]];
     const s = order === 'mdy' ? checkedSerial(thisYear, a, b) : checkedSerial(thisYear, b, a);
-    return s === null ? null : { serial: s, code: order === 'mdy' ? 'mmm-d' : 'd-mmm' };
+    // Shown as 2-Jan in either order, as Excel shows a day and month typed with no year.
+    return s === null ? null : { serial: s, code: 'd-mmm' };
   }
   // Words: 13 Oct 2026, 13-Oct-26, 13 October, Oct 13 2026, October 13, 2026, Oct-2026, March 26.
   m = /^(\d{1,2})[ -]([A-Za-z]+)\.?(?:[ ,-]+(\d{2}|\d{4}))?$/.exec(t);

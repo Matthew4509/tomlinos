@@ -33,6 +33,8 @@ export const MAX_CELLS = 400_000;
 export const DATE_FUNCTIONS: readonly string[] = ['DATE', 'TODAY', 'EDATE', 'EOMONTH', 'DATEVALUE', 'WORKDAY', 'WORKDAY.INTL'];
 export const DATE_TIME_FUNCTIONS: readonly string[] = ['NOW'];
 export const TIME_FUNCTIONS: readonly string[] = ['TIME', 'TIMEVALUE'];
+/** Money functions: a new formula they lead shows in the currency format, as Excel's does. */
+export const MONEY_FUNCTIONS: readonly string[] = ['PMT', 'IPMT', 'PPMT', 'PV', 'FV', 'NPV'];
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 /** Why a file of this many bytes is not saved (it would be more than the spreadsheet opens), or null when it fits. */
@@ -631,12 +633,14 @@ export class Workbook {
 
   /**
    * The date format a new formula takes on, as in Excel: =DATE(...), =TODAY(), =EDATE(...) show a date, =NOW() a date
-   * and time, =TIME(...) a time, and =A1+7 (or =MAX(A1:A9)) the date format of the first cell it uses.
+   * and time, =TIME(...) a time, =PMT(...) and the other money functions money, and =A1+7 (or =MAX(A1:A9)) the date
+   * format of the first cell it uses.
    */
   private autoFormat(s: number, f: string): CellStyle | null {
     const tree = this.calc.parsed(f);
     if (tree instanceof CellError) return null;
     const lead = leadingFunction(tree);
+    if (lead && MONEY_FUNCTIONS.includes(lead)) return { fmt: 'currency', dec: 2 };
     if (lead && DATE_FUNCTIONS.includes(lead)) return { fmt: 'custom', code: shortDateCode(this.dateOrder) };
     if (lead && DATE_TIME_FUNCTIONS.includes(lead)) return { fmt: 'custom', code: `${shortDateCode(this.dateOrder)} h:mm` };
     if (lead && TIME_FUNCTIONS.includes(lead)) return { fmt: 'custom', code: 'h:mm AM/PM' };
