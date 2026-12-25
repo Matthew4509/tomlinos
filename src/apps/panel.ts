@@ -155,7 +155,13 @@ export const panelApp: AppDef = {
     const version = h('p', { class: 'panel-version' }, 'TOMLIN OS');
     const side = h('aside', { class: 'panel-side', 'aria-label': 'Panel' }, nav, h('div', { class: 'panel-foot' }, specs, terminalBtn, version));
 
-    const critical = h('div', { class: 'panel-critical', role: 'alert', hidden: true });
+    // The strip's parts are made once and changed in place: rebuilt every minute, a focused button was lost to the page,
+    // and the whole strip was announced again. Only the event line is an alert, so it is read out when the event changes.
+    const criticalTag = h('b', { class: 'panel-critical-tag' });
+    const criticalMain = h('span', { class: 'panel-critical-main', role: 'alert' });
+    const criticalOpen = h('button', { type: 'button', class: 'panel-btn' }, 'Open');
+    const criticalDismiss = h('button', { type: 'button', class: 'panel-btn' }, 'Dismiss');
+    const critical = h('div', { class: 'panel-critical', hidden: true }, criticalTag, criticalMain, criticalOpen, criticalDismiss);
     const overview = h('div', { class: 'panel-overview' });
     const main = h('div', { class: 'panel-main' }, critical, overview);
     app.root.append(h('div', { class: 'panel' }, bar, h('div', { class: 'panel-body' }, side, main)));
@@ -464,6 +470,13 @@ export const panelApp: AppDef = {
 
     let events: CalEvent[] = [];
     const dismissed = new Set<string>();
+    /** The event the strip is showing now. */
+    let criticalFor = '';
+    on(criticalOpen, 'click', () => show('calendar'), signal);
+    on(criticalDismiss, 'click', () => {
+      if (criticalFor) dismissed.add(criticalFor);
+      renderToday();
+    }, signal);
 
     async function readCalendar(): Promise<void> {
       try {
@@ -501,20 +514,18 @@ export const panelApp: AppDef = {
       // opens the calendar, Dismiss hides it until the Panel is next opened).
       const soonRow = today.find(({ event: e, to, done }) => to !== null && to <= SOON_MIN && !done && !dismissed.has(e.uid));
       const soon = soonRow?.event;
+      // Hidden with the keyboard in it (Dismiss pressed, or the event begun and over): the keyboard goes to the Today tile.
+      const hadFocus = critical.contains(document.activeElement);
       critical.hidden = !soon;
+      criticalFor = soon?.uid ?? '';
       if (soon) {
         const to = soonRow?.to ?? 0;
-        const open = h('button', { type: 'button', class: 'panel-btn' }, 'Open');
-        const dismiss = h('button', { type: 'button', class: 'panel-btn' }, 'Dismiss');
-        on(open, 'click', () => show('calendar'), signal);
-        on(dismiss, 'click', () => {
-          dismissed.add(soon.uid);
-          renderToday();
-        }, signal);
-        critical.replaceChildren(
-          h('b', { class: 'panel-critical-tag' }, to <= 0 ? 'ON NOW' : `IN ${to} MIN`),
-          h('span', { class: 'panel-critical-main' }, `Calendar: ${soon.title || '(no title)'} · ${timeLabel(soon)}`),
-          open, dismiss);
+        const tag = to <= 0 ? 'ON NOW' : `IN ${to} MIN`;
+        const line = `Calendar: ${soon.title || '(no title)'} · ${timeLabel(soon)}`;
+        if (criticalTag.textContent !== tag) criticalTag.textContent = tag;
+        if (criticalMain.textContent !== line) criticalMain.textContent = line;
+      } else if (hadFocus) {
+        todayList.closest('.panel-tile')?.querySelector<HTMLElement>('header button')?.focus();
       }
     }
 

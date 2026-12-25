@@ -159,6 +159,22 @@ await step('W21-P1-3: the window list tells a screen reader which row is chosen 
   eq(await page.evaluate(() => document.activeElement?.classList.contains('tm-list')), true, 'the focus stays on the list');
 });
 
+await step('W21-P2-3: while End task waits on a window\'s question, its row says "Closing..."', async () => {
+  await openApp('light notes');
+  await page.locator('.win', { has: page.locator('.editor') }).last().locator('textarea.editor-text').fill('typed words');
+  await openTm();
+  const row = tmRows().filter({ hasText: 'Light Notes' });
+  await row.click();
+  eq(await row.locator('.tm-state').innerText(), 'Not saved', 'before End task');
+  await tmWin().getByRole('button', { name: 'End task' }).click();
+  await D().first().waitFor();
+  await page.waitForTimeout(200);
+  eq(await row.locator('.tm-state').innerText(), 'Closing...', 'while the question is open');
+  await D().first().getByRole('button', { name: 'Keep it open' }).click();
+  await page.waitForTimeout(300);
+  eq(await row.locator('.tm-state').innerText(), 'Not saved', 'kept open');
+});
+
 // ---- Contacts (W15) ----
 
 await step('W15-P1-2: a .vcf that holds no cards says nothing could be read from it, not "No contacts yet"', async () => {
@@ -189,6 +205,47 @@ await step('W20-P1-2: the PIN tile says the Reader screensaver asks for the pass
   ok(/Reader screensaver.*user name and password/.test(words), 'the tile does not say the Reader asks for the password: ' + words.replace(/\s+/g, ' '));
 });
 
+await step('W20-P2-2: Escape in an open My account form closes it, and the focus goes back to the button that opened it (Cancel too)', async () => {
+  await openApp('my account');
+  const w = page.locator('.win', { has: page.locator('.account') });
+  const change = w.getByRole('button', { name: 'Change PIN...' });
+  await change.click();
+  const form = w.locator('.acct-form');
+  await form.locator('input[autocomplete=current-password]').fill('typed');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+  eq(await form.count(), 0, 'forms open after Escape');
+  eq(await change.evaluate(b => document.activeElement === b), true, 'the focus is back on Change PIN...');
+  await change.click();
+  await form.getByRole('button', { name: 'Cancel' }).click();
+  eq(await form.count(), 0, 'forms open after Cancel');
+  eq(await change.evaluate(b => document.activeElement === b), true, 'after Cancel the focus is back on Change PIN...');
+});
+
+// ---- Calendar (W14) ----
+
+await step('W14-P2-5: Escape on a read-only event (a public holiday) goes back to the day', async () => {
+  await openApp('calendar');
+  const cal = page.locator('.win', { has: page.locator('.calendar-app') }).last();
+  await cal.locator('.cal-cell').first().waitFor();
+  await cal.getByRole('button', { name: 'Public and school holidays' }).click();
+  const dialog = page.locator('.dialog').last();
+  await dialog.getByLabel('Country').selectOption('AU');
+  await dialog.getByLabel('State or region').selectOption('AU-NSW');
+  await dialog.locator('label', { hasText: 'Public holidays' }).locator('input').check();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await cal.locator('.cal-list-row[data-calendar="public"]').waitFor();
+  // Christmas Day of this year, in whichever month is shown.
+  for (let i = 0; i < 12 && !(await cal.locator(`.cal-cell[data-day="${new Date().getFullYear()}-12-25"]`).count()); i++) await cal.getByRole('button', { name: 'Next month' }).click();
+  await cal.locator(`.cal-cell[data-day="${new Date().getFullYear()}-12-25"]`).click();
+  await cal.locator('.cal-side .cal-event', { hasText: 'Christmas Day' }).first().click();
+  await cal.locator('.cal-side .cal-readonly').waitFor();
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  eq(await cal.locator('.cal-side .cal-readonly').count(), 0, 'read-only views left open after Escape');
+  ok(await cal.locator('.cal-side .cal-event', { hasText: 'Christmas Day' }).count(), 'the day is shown again');
+});
+
 // ---- Panel (W17). Last: it puts a fake clock on the page. ----
 
 const item = (w, name) => {
@@ -203,6 +260,15 @@ async function upload(files) {
   const w = page.locator('.win.active');
   await w.locator('.item', { hasText: 'Documents' }).first().dblclick();
   await page.waitForTimeout(400);
+  // Any file of the same name goes first (to the Recycle Bin), so the upload is never asked about.
+  for (const name of Object.keys(files)) {
+    if (!(await item(w, name).count())) continue;
+    await item(w, name).first().click();
+    await page.keyboard.press('Delete');
+    await page.waitForTimeout(300);
+    if (await D().count()) await D().getByRole('button', { name: /Delete|Yes|Move|OK|Recycle/ }).first().click();
+    await item(w, name).first().waitFor({ state: 'detached' });
+  }
   const chooser = page.waitForEvent('filechooser');
   await w.getByRole('button', { name: 'Upload' }).click();
   (await chooser).setFiles(Object.keys(files).map(n => join(dir, n)));
@@ -212,6 +278,32 @@ async function upload(files) {
   await w.locator('.win-close').first().click();
 }
 const ics = (...events) => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//walk//EN', ...events.flatMap(e => ['BEGIN:VEVENT', ...e, 'END:VEVENT']), 'END:VCALENDAR', ''].join('\r\n');
+
+await step('W17-P1-5, W17-P2-3: the "starting soon" strip keeps the keyboard on its button through the minute tick, Dismiss leaves it in the Panel, and only the event line is an alert', async () => {
+  const two = n => String(n).padStart(2, '0');
+  const at = new Date(Date.now() + 10 * 60_000);
+  const end = new Date(at.getTime() + 30 * 60_000);
+  const stamp = d => `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}T${two(d.getHours())}${two(d.getMinutes())}00`;
+  await upload({ 'Calendar.ics': ics(['UID:soon@walk', 'SUMMARY:Dentist soon', `DTSTART:${stamp(at)}`, `DTEND:${stamp(end)}`]) });
+  await openApp('panel');
+  const panel = page.locator('.win', { has: page.locator('.panel-app') });
+  const strip = panel.locator('.panel-critical');
+  await strip.filter({ hasText: 'Dentist soon' }).waitFor({ timeout: 15000 });
+  eq(await strip.getAttribute('role'), null, 'the strip as a whole is not an alert (it would be read out every minute)');
+  eq(await strip.locator('.panel-critical-main').getAttribute('role'), 'alert', 'the event line is');
+  const open = strip.getByRole('button', { name: 'Open' });
+  await open.focus();
+  const tag = await strip.locator('.panel-critical-tag').innerText();
+  // The next minute tick redraws the strip.
+  await page.waitForFunction(was => document.querySelector('.panel-critical-tag')?.textContent !== was, tag, { timeout: 70_000 });
+  eq(await open.evaluate(b => document.activeElement === b), true, 'the keyboard is still on Open after the minute tick');
+  await strip.getByRole('button', { name: 'Dismiss' }).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(200);
+  ok(await strip.isHidden(), 'dismissed');
+  const where = await page.evaluate(() => (document.activeElement === document.body ? 'the page body' : document.activeElement?.closest('.panel-app') ? 'the Panel' : 'elsewhere'));
+  eq(where, 'the Panel', 'where the keyboard went after Dismiss');
+});
 
 await step('W17-P1-1: the Focus tile follows the minute tick: past midnight "Tomorrow 09:00" becomes "Today 09:00", and an entry that is over is no longer Next', async () => {
   await upload({
