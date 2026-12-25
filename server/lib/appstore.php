@@ -16,6 +16,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/download.php';
+require_once __DIR__ . '/folders.php';
 require_once __DIR__ . '/jsonfile.php';
 
 const APPSTORE_SOURCES = [
@@ -261,7 +262,7 @@ function appstore_mend(string $dataDir, string $webRoot): void
         }
     }
     foreach (glob("$webRoot/apps/*.new", GLOB_ONLYDIR) ?: [] as $fresh) {
-        appstore_rmdir($fresh);
+        folder_remove($fresh);
     }
     foreach (glob("$dataDir/appstore-download-*.zip") ?: [] as $zip) {
         @unlink($zip);
@@ -354,31 +355,31 @@ function appstore_download_locked(array $app, string $dataDir, string $webRoot, 
     try {
         $here = appstore_here($dataDir, $webRoot, true);
     } catch (RuntimeException $e) {
-        appstore_rmdir($fresh);
+        folder_remove($fresh);
         throw $e;
     }
     // Never back: a version older than the one on this server (an old catalogue, or an old entry in a new one) is refused.
     $have = (string) ($here[$app['id']]['version'] ?? '');
     if ($have !== '' && version_compare($app['version'], $have, '<')) {
-        appstore_rmdir($fresh);
+        folder_remove($fresh);
         throw new RuntimeException('"' . $app['title'] . '" ' . $have . ' is on this server already, newer than ' . $app['version'] . '. Nothing was changed.');
     }
     if ($commit !== null) {
         try {
             $commit();
         } catch (Throwable $e) {
-            appstore_rmdir($fresh);
+            folder_remove($fresh);
             throw $e;
         }
     }
     // Into place: the old copy is moved aside, not deleted, until the list of apps on this server is saved too.
-    appstore_rmdir($old);
+    folder_remove($old);
     if (is_dir($final) && !@rename($final, $old)) {
-        appstore_rmdir($fresh);
+        folder_remove($fresh);
         throw new RuntimeException('The old copy of "' . $app['title'] . '" could not be moved aside. Nothing was changed.');
     }
     if (!@rename($fresh, $final)) {
-        appstore_rmdir($fresh);
+        folder_remove($fresh);
         if (is_dir($old)) {
             @rename($old, $final);
         }
@@ -393,10 +394,10 @@ function appstore_download_locked(array $app, string $dataDir, string $webRoot, 
         if (is_dir($old)) {
             @rename($old, $final);
         }
-        appstore_rmdir($fresh);
+        folder_remove($fresh);
         throw new RuntimeException('"' . $app['title'] . '" could not be added to the list of apps on this server, so the copy that was there before was kept. Nothing was changed.');
     }
-    appstore_rmdir($old);
+    folder_remove($old);
 
     return $here[$app['id']];
 }
@@ -433,7 +434,7 @@ function appstore_unpack(array $app, string $zipPath, string $to): void
         if (!isset($plan['index.html'])) {
             throw new RuntimeException('"' . $app['title'] . '" has no index.html, so it cannot open. Nothing was changed.');
         }
-        appstore_rmdir($to);
+        folder_remove($to);
         foreach ($plan as $name => $p) {
             $target = "$to/$name";
             $in = (!is_dir(dirname($target)) && !@mkdir(dirname($target), 0755, true)) ? false
@@ -447,7 +448,7 @@ function appstore_unpack(array $app, string $zipPath, string $to): void
                 fclose($out);
             }
             if ($n !== $p['size']) {
-                appstore_rmdir($to);
+                folder_remove($to);
                 throw new RuntimeException('"' . $app['title'] . '" could not be read, or written on this server. Nothing was changed.');
             }
         }
@@ -465,7 +466,7 @@ function appstore_delete(string $id, string $dataDir, string $webRoot, ?callable
         $here = appstore_here($dataDir, $webRoot, true);
         $folder = "$webRoot/apps/$id";
         $going = "$folder.deleting";
-        appstore_rmdir($going);
+        folder_remove($going);
         if ($commit !== null) {
             $commit();
         }
@@ -479,17 +480,6 @@ function appstore_delete(string $id, string $dataDir, string $webRoot, ?callable
             @rename($going, $folder);
             throw $e;
         }
-        appstore_rmdir($going);
+        folder_remove($going);
     });
-}
-
-function appstore_rmdir(string $dir): void
-{
-    if (!is_dir($dir)) {
-        return;
-    }
-    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $f) {
-        $f->isDir() ? @rmdir($f->getPathname()) : @unlink($f->getPathname());
-    }
-    @rmdir($dir);
 }

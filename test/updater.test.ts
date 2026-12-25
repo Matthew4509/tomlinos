@@ -211,7 +211,7 @@ test('deleting the updater\'s own folders removes a link to a folder, never what
     writeFileSync(join(backup, 'lib', 'a.php'), 'old a');
     symlinkSync(theirs, join(backup, 'data'), 'junction');
     symlinkSync(theirs, join(f.priv, 'update', 'stage'), 'junction');
-    const r = run(`update_rmdir($priv . '/update/backup'); update_rmdir($priv . '/update/stage'); echo 'done';`, f.priv, f.web);
+    const r = run(`folder_remove($priv . '/update/backup'); folder_remove($priv . '/update/stage'); echo 'done';`, f.priv, f.web);
     assert.equal(r.out, 'done');
     assert.equal(readFileSync(join(theirs, 'photos', 'cat.jpg'), 'utf8'), 'precious', 'the linked folder keeps its files');
     assert.equal(existsSync(backup), false, 'the backup is deleted, the link inside it too');

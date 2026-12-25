@@ -14,6 +14,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/download.php';
+require_once __DIR__ . '/folders.php';
 require_once __DIR__ . '/jsonfile.php';
 
 const UPDATE_DEFAULT_SOURCE = 'https://raw.githubusercontent.com/Matthew4509/tomlinos/main/releases/latest.json';
@@ -315,19 +316,19 @@ function update_recover(string $dir, ?string $priv = null): ?string
 {
     $op = update_operation($dir);
     if ($op === null) {
-        update_rmdir($dir . '/backup.next');
+        folder_remove($dir . '/backup.next');
 
         return null;
     }
     $put = null;
     if ($op['op'] === 'install') {
         $put = update_restore($dir . '/backup.next', $priv);
-        update_rmdir($dir . '/backup.next');
+        folder_remove($dir . '/backup.next');
     } elseif ($op['op'] === 'rollback') {
         $put = update_restore($dir . '/backup', $priv);
-        update_rmdir($dir . '/backup');
+        folder_remove($dir . '/backup');
     } elseif (is_dir($dir . '/backup.next')) {
-        update_rmdir($dir . '/backup');
+        folder_remove($dir . '/backup');
         if (!@rename($dir . '/backup.next', $dir . '/backup')) {
             throw new RuntimeException('The kept copy of the earlier version could not be moved into place. Check that PHP may write to ' . $dir . '.');
         }
@@ -335,7 +336,7 @@ function update_recover(string $dir, ?string $priv = null): ?string
     @unlink($dir . '/operation.json');
     // What a cut-off run left in the update folder: its unpacked files and its download.
     foreach (glob($dir . '/stage-*', GLOB_ONLYDIR) ?: [] as $stage) {
-        update_rmdir($stage);
+        folder_remove($stage);
     }
     foreach (glob($dir . '/download-*.zip') ?: [] as $zip) {
         @unlink($zip);
@@ -476,7 +477,7 @@ function update_apply_zip(string $zipPath, string $webRoot, string $dir, ?string
 
         // The new backup, beside the last one (kept until this install has finished).
         $backup = $dir . '/backup.next';
-        update_rmdir($backup);
+        folder_remove($backup);
         if (!@mkdir($backup, 0700, true)) {
             throw new RuntimeException("PHP may not write to $dir. Nothing was changed.");
         }
@@ -484,20 +485,20 @@ function update_apply_zip(string $zipPath, string $webRoot, string $dir, ?string
         foreach ($plan as $k => $p) {
             $saved = is_file($p['target']) ? "f$k" : null;
             if ($saved !== null && !update_place($p['target'], "$backup/$saved")) {
-                update_rmdir($backup);
+                folder_remove($backup);
                 throw new RuntimeException('A backup copy could not be made (is the disk full?). Nothing was changed.');
             }
             $manifest['files'][] = ['path' => $p['target'], 'saved' => $saved];
         }
         foreach ($stale as $k => $file) {
             if (!update_place($file, "$backup/r$k")) {
-                update_rmdir($backup);
+                folder_remove($backup);
                 throw new RuntimeException('A backup copy could not be made (is the disk full?). Nothing was changed.');
             }
             $manifest['files'][] = ['path' => $file, 'saved' => "r$k"];
         }
         if (!update_write_file($backup . '/manifest.json', (string) json_encode($manifest, JSON_UNESCAPED_SLASHES))) {
-            update_rmdir($backup);
+            folder_remove($backup);
             throw new RuntimeException('The backup\'s list of files could not be written (is the disk full?). Nothing was changed.');
         }
 
@@ -535,7 +536,7 @@ function update_apply_zip(string $zipPath, string $webRoot, string $dir, ?string
         if ($zip instanceof ZipArchive) {
             $zip->close();
         }
-        update_rmdir($stage);
+        folder_remove($stage);
         update_reset_cache();
     }
 }
@@ -668,52 +669,4 @@ function update_backup_version(?string $priv = null): ?string
     $m = json_read_loose("$dir/$from/manifest.json", null);
 
     return is_array($m) ? (string) ($m['version'] ?? '') : null;
-}
-
-/**
- * Deletes a folder of the updater's own (a backup, unpacked files) and everything in it. A link to a folder in it is
- * removed itself, never followed: is_dir() follows it, and emptying it would empty the folder it points at, which may
- * be people's data.
- */
-function update_rmdir(string $dir): void
-{
-    if (update_is_link($dir)) {
-        @unlink($dir) || @rmdir($dir);
-
-        return;
-    }
-    if (!is_dir($dir)) {
-        return;
-    }
-    foreach (scandir($dir) ?: [] as $n) {
-        if ($n === '.' || $n === '..') {
-            continue;
-        }
-        $p = $dir . '/' . $n;
-        if (update_is_link($p)) {
-            // A link to a folder is taken away with rmdir on Windows, with unlink elsewhere.
-            @unlink($p) || @rmdir($p);
-        } else {
-            is_dir($p) ? update_rmdir($p) : @unlink($p);
-        }
-    }
-    @rmdir($dir);
-}
-
-/**
- * A symlink, or on Windows also a junction, which is_link() does not report there: such a path resolves to somewhere
- * other than its own place in its folder.
- */
-function update_is_link(string $path): bool
-{
-    if (is_link($path)) {
-        return true;
-    }
-    if (PHP_OS_FAMILY !== 'Windows') {
-        return false;
-    }
-    $real = realpath($path);
-    $parent = realpath(dirname($path));
-
-    return $real !== false && $parent !== false && strcasecmp($real, rtrim($parent, '\\/') . '\\' . basename($path)) !== 0;
 }
