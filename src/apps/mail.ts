@@ -338,21 +338,42 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.getFullYear() === now.getFullYear() ? d.toLocaleDateString([], { day: 'numeric', month: 'short' }) : d.toLocaleDateString();
   };
 
+  // Each listed message keeps its row while it stays listed: a change (picked, read, flagged, a new message above it)
+  // changes only what changed in it, so the row keeps the keyboard, a screen reader is not read the whole list again,
+  // and both clicks of a double-click land on the same row.
+  const rowEls = new Map<number, MailRowEl>();
+  const olderBtn = h('button', { type: 'button', class: 'btn mail-more' }, 'Show older messages');
+  on(olderBtn, 'click', () => void loadList('older'), app.signal);
+  const emptyNote = h('p', { class: 'mail-empty' });
+
   function paintList() {
     const sent = folder?.use === 'sent' || folder?.use === 'drafts';
-    list.replaceChildren(...rows.map(r => {
-      const el = h('div', { class: `mail-row${r.seen ? '' : ' unread'}${r.uid === selected ? ' on' : ''}`, role: 'option', 'aria-selected': String(r.uid === selected), tabindex: '-1', 'data-uid': String(r.uid) },
-        h('div', { class: 'mail-row-top' }, h('span', { class: 'mail-who' }, sent ? `To: ${r.to}` : r.from), h('span', { class: 'mail-when' }, when(r.date))),
-        h('div', { class: 'mail-row-sub' }, r.flagged ? h('span', { class: 'mail-flag', title: 'Flagged' }, '★') : null, r.attachment ? h('span', { title: 'Has attachments' }, '📎') : null, h('span', { class: 'mail-subj' }, r.subject)));
-      on(el, 'click', () => void openMessage(r.uid), app.signal);
-      return el;
-    }));
-    if (more) {
-      const older = h('button', { type: 'button', class: 'btn mail-more' }, 'Show older messages');
-      on(older, 'click', () => void loadList('older'), app.signal);
-      list.append(older);
+    const drawn = new Set<number>();
+    const wanted: HTMLElement[] = rows.map(r => {
+      // The same message twice in the list (never expected) gets a row of its own rather than sharing one.
+      const again = drawn.has(r.uid);
+      drawn.add(r.uid);
+      let row = again ? undefined : rowEls.get(r.uid);
+      if (!row) {
+        row = mailRowEl(r.uid, () => void openMessage(r.uid), app.signal);
+        if (!again) rowEls.set(r.uid, row);
+      }
+      paintRow(row, r, r.uid === selected, sent ? `To: ${r.to}` : r.from, when(r.date));
+      return row.el;
+    });
+    for (const uid of [...rowEls.keys()]) if (!drawn.has(uid)) rowEls.delete(uid);
+    if (more) wanted.push(olderBtn);
+    if (!rows.length) {
+      emptyNote.textContent = query ? `Nothing matches “${query}”.` : 'No messages here.';
+      wanted.push(emptyNote);
     }
-    if (!rows.length) list.append(h('p', { class: 'mail-empty' }, query ? `Nothing matches “${query}”.` : 'No messages here.'));
+    const now = [...list.children];
+    if (now.length !== wanted.length || now.some((el, i) => el !== wanted[i])) {
+      // Putting rows in a new order takes the keyboard from the one that had it; it is given back.
+      const had = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement : null;
+      list.replaceChildren(...wanted);
+      if (had && had.isConnected && document.activeElement !== had) had.focus({ preventScroll: true });
+    }
     refreshTools();
   }
 
@@ -836,10 +857,10 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     if (folder?.use === 'inbox' && now > before) shell.notify('New mail', `${plural(now - before, 'new message')} in ${acct.email}.`, { label: 'Open Mail', run: () => void shell.openApp('mail') });
   }
 
-  // The second click of a double-click, watched on the list itself: the first click paints the rows again, so the
-  // second lands on a new element, and the browser sends no "dblclick" for two clicks on two elements.
-  on(list, 'click', (e: MouseEvent) => {
-    const row = e.detail === 2 && e.target instanceof Element ? e.target.closest<HTMLElement>('.mail-row') : null;
+  // A double-click on a draft carries on writing it (the rows stay the same elements while picked and read, so the
+  // browser sees both clicks on one row).
+  on(list, 'dblclick', (e: MouseEvent) => {
+    const row = e.target instanceof Element ? e.target.closest<HTMLElement>('.mail-row') : null;
     const uid = Number(row?.dataset.uid);
     if (uid > 0) void carryOnWithDraft(uid);
   }, app.signal);
@@ -934,6 +955,39 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
  * reaches down to the rows held: with more new mail than one page, messages between could be missing, so the new page
  * is shown alone, as when the folder is opened. The new page's own rows win (they were read just now).
  */
+/** A message's row in the list, with the parts a change repaints. */
+export interface MailRowEl {
+  el: HTMLElement;
+  who: HTMLElement;
+  when: HTMLElement;
+  sub: HTMLElement;
+  /** What the second line was last drawn from (flag, attachment, subject). */
+  drew: string;
+}
+
+export function mailRowEl(uid: number, choose: () => void, signal: AbortSignal): MailRowEl {
+  const who = h('span', { class: 'mail-who' });
+  const whenEl = h('span', { class: 'mail-when' });
+  const sub = h('div', { class: 'mail-row-sub' });
+  const el = h('div', { class: 'mail-row', role: 'option', 'aria-selected': 'false', tabindex: '-1', 'data-uid': String(uid) }, h('div', { class: 'mail-row-top' }, who, whenEl), sub);
+  on(el, 'click', choose, signal);
+  return { el, who, when: whenEl, sub, drew: '' };
+}
+
+/** Brings a row up to date with its message, touching only what differs. */
+export function paintRow(row: MailRowEl, r: Pick<Row, 'seen' | 'flagged' | 'attachment' | 'subject'>, picked: boolean, who: string, when: string): void {
+  row.el.classList.toggle('unread', !r.seen);
+  row.el.classList.toggle('on', picked);
+  if (row.el.getAttribute('aria-selected') !== String(picked)) row.el.setAttribute('aria-selected', String(picked));
+  if (row.who.textContent !== who) row.who.textContent = who;
+  if (row.when.textContent !== when) row.when.textContent = when;
+  const drew = JSON.stringify([r.flagged, r.attachment, r.subject]);
+  if (row.drew === drew) return;
+  row.drew = drew;
+  const parts = [r.flagged ? h('span', { class: 'mail-flag', title: 'Flagged' }, '★') : null, r.attachment ? h('span', { title: 'Has attachments' }, '📎') : null, h('span', { class: 'mail-subj' }, r.subject)];
+  row.sub.replaceChildren(...parts.filter((p): p is HTMLSpanElement => p !== null));
+}
+
 export function keepOlder(held: Row[], heldMore: boolean, got: Row[], gotMore: boolean): { rows: Row[]; more: boolean } {
   if (!gotMore || !got.length || !held.length) return { rows: got, more: gotMore };
   const low = Math.min(...got.map(r => r.uid));
