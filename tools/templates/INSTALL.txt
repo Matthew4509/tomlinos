@@ -1,0 +1,39 @@
+TOMLIN OS {{version}}
+
+1. In cPanel File Manager, open your HOME folder (the one that contains public_html).
+2. Upload this zip there and Extract. It adds public_html/ files and a new tomlinos/ folder beside it.
+   Updating later: extract the new zip the same way. Your files, accounts and tomlinos/config.php are never in the zip
+   (it only carries an empty tomlinos/data with a lock file), so they are kept.
+3. Check the host: in cPanel > Terminal run   php tomlinos/tools/server-check.php
+   It names anything missing (PHP version, upload size limits, the data folder).
+4. Before the site answers anyone but the server itself: copy tomlinos/config.example.php to tomlinos/config.php and set
+   'allow_remote' => true. Do this only with HTTPS working on the domain.
+5. Visit the site. The first visit sets up the OWNER account. It asks for a set-up code: open cPanel File Manager,
+   go to tomlinos/data/accounts/ and open SETUP-CODE.txt (made the moment the page first loads). The file is
+   deleted once you are set up. This stops a stranger who finds the new site first from becoming its owner.
+Do not put the site behind a proxy or "Flexible SSL" CDN: the server must see the visitor's own address (for the
+brakes on guessing) and a real https connection (it refuses plain http from outside).
+Needs PHP 8.2+ with Argon2 password hashing. Forgotten owner password: tomlinos/tools/reset-password.php (run from the
+cPanel Terminal, not the web).
+Held out by the sign-in brakes (wrong passwords): wait, use "Email me an unlock link" (set an unlock email in My
+account first), or run  php tomlinos/tools/clear-brakes.php  from the cPanel Terminal (or delete
+tomlinos/data/accounts/throttle.json in File Manager). Addresses listed in trusted_ips (tomlinos/config.php) are never held.
+Backups: everything that is yours is in tomlinos/data/ and tomlinos/config.php (copy both). After putting a backup
+back, run  php tomlinos/tools/store-check.php  from the cPanel Terminal: it says whether each person's files hang
+together (--repair finishes a save that was cut off and corrects the totals; it never deletes a file). The version
+before the last System update: Application manager > Updates > Go back, or  php tomlinos/tools/rollback-update.php
+Mail, the Reader's library and your own Claude or OpenRouter key need the PHP extension "openssl";
+Claude and saving AI models also need "curl" (server-check.php says).
+Games and other add-ons: the owner downloads them in the Application manager from the TOMLIN OS app store (only apps
+signed by TOMLIN OS; they land in public_html/apps/). That needs the PHP extensions "sodium", "zip" and "openssl".
+The built-in AI models are NOT in this zip: Qwen 3.5 0.8B (about 430 MB), Gemma 2 2B by Google (about
+1.4 GB) and Qwen 3.5 4B (about 2.2 GB). Without them it still works: each browser fetches the model from Hugging Face when it
+starts. To keep one on your own server (so browsers get it from here, and nothing is fetched from Hugging Face by
+them): sign in as the owner, open Settings > AI, choose the model and press "Save to this TOMLIN OS"; the server fetches it
+from Hugging Face in 16 MB pieces into tomlinos/models/. That folder is outside public_html: only people signed in
+to this desktop can fetch the files. "Remove from this TOMLIN OS" frees the space again; a removed model can be saved
+again a day later.
+Every model file is pinned to one version and checked against its SHA-256 (tomlinos/lib/model-pins.json), so a file
+changed upstream is never used. If Hugging Face or GitHub no longer has that version, a model already saved here keeps
+working; otherwise Find AI models (Start > Accessories) searches Hugging Face for another model to use.
+(Or on your own computer run node tools/fetch-model.mjs and upload the models/ folder into tomlinos/.)

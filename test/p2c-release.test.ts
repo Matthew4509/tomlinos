@@ -92,3 +92,18 @@ test('a file that ships and loads a left-out file at start is found; one opened 
   ];
   assert.deepEqual(staticImportsOfLeftOut(files, out), ['app/shell/bad.js -> app/apps/planetziods/engine.js', 'app/shell/side.js -> app/apps/planetziods.js']);
 });
+
+test('T-tools-10: the live .htaccess and INSTALL.txt come from tools/templates, with the generated header list and the version filled in', async () => {
+  const { fromTemplate } = await import('../tools/package.mjs');
+  const block = '<IfModule mod_headers.c>\n  Header always set X-Test "1"\n</IfModule>\n';
+  const htaccess = fromTemplate('htaccess.txt', { headers: block });
+  assert.ok(htaccess.includes(`</IfModule>\n${block}\n# Store apps run in a sandboxed frame`), 'the headers sit after the rewrite rules');
+  assert.match(htaccess, /^# TOMLIN OS live server\./);
+  assert.match(htaccess, /RewriteRule \^models\/ api\/modelfile\.php \[L\]/);
+  assert.doesNotMatch(htaccess, /\r|\{\{/);
+  const install = fromTemplate('INSTALL.txt', { version: '1.2.3' });
+  assert.match(install, /^TOMLIN OS 1\.2\.3\n\n1\. In cPanel File Manager/);
+  assert.throws(() => fromTemplate('INSTALL.txt', {}), /does not fill/);
+  const source = readFileSync(join(root, 'tools', 'package.mjs'), 'utf8');
+  assert.match(source, /fromTemplate\('htaccess\.txt', \{ headers: htaccess \}\)/);
+});

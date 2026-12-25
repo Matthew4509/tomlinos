@@ -1,0 +1,44 @@
+# TOMLIN OS live server. Everything below the rewrite is the same header list the dev router sends.
+Options -Indexes
+# Files starting with a dot (.user.ini, .htaccess) are settings, never pages.
+<FilesMatch "^\.">
+  Require all denied
+</FilesMatch>
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+  # The AI model files live in tomlinos/models, outside the web root: every /models/ address goes to the door that
+  # checks the visitor is signed in. Without mod_rewrite they are simply not found (never served openly).
+  RewriteRule ^models/ api/modelfile.php [L]
+</IfModule>
+{{headers}}
+# Store apps run in a sandboxed frame (an origin of their own): their files, and the Reader they open, may be fetched
+# across origins. Public files anyway.
+<IfModule mod_headers.c>
+  <If "%{REQUEST_URI} =~ m#^/(apps|reader)/#">
+    Header always set Access-Control-Allow-Origin "*"
+  </If>
+  # The same sandbox when an app's page is opened on its own (a link to /apps/...): without it the app would run as
+  # the desktop itself, with the visitor's sign-in. A second policy only adds limits to the one above.
+  <If "%{REQUEST_URI} =~ m#^/apps/#">
+    Header always add Content-Security-Policy "sandbox allow-scripts"
+  </If>
+</IfModule>
+# The desktop's own files are checked with the server each time they are used (a short "not changed" answer when
+# they are not). Without this a browser guesses how long to keep them from their age, and after an update (System
+# update or a new zip) could go on running the old version, or half old and half new, for days.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|js|mjs|css|json|wasm|svg|txt)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
+# Browsers remember to use https for this site for a year (only sent over https).
+<IfModule mod_headers.c>
+  Header always set Strict-Transport-Security "max-age=31536000" "expr=%{HTTPS} == 'on'"
+</IfModule>
+# Under mod_php (where .user.ini is not read), errors still never reach the page.
+<IfModule mod_php.c>
+  php_flag display_errors off
+</IfModule>
