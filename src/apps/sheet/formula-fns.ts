@@ -388,6 +388,8 @@ export function moreFunctions(h: Helpers): { fns: Record<string, Fn>; lists: Rec
       }
       if (d1 === 31) d1 = 30;
       if (d2 === 31) {
+        // After a start before the 30th, DAYS360 rolls an end on the 31st to the 1st of the next month, while
+        // YEARFRAC's basis 0 keeps it as the 31st (as Excel does: 1 Jan to 31 Dec is one year); otherwise it is the 30th.
         if (d1 < 30 && !febEnds) {
           d2 = 1;
           m2++;
@@ -395,7 +397,7 @@ export function moreFunctions(h: Helpers): { fns: Record<string, Fn>; lists: Rec
             m2 = 1;
             y2++;
           }
-        } else d2 = 30;
+        } else if (d1 >= 30) d2 = 30;
       }
     }
     return (y2 - a.y) * 360 + (m2 - a.m) * 30 + (d2 - d1);
