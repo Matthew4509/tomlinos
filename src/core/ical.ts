@@ -654,7 +654,8 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
     } else if (cur) {
       if (line.name === 'UID') cur.keep.uid = line.value.slice(0, 200);
       else if (line.name === 'SUMMARY') cur.title = unescapeValue(line.value).slice(0, 500);
-      else if (line.name === 'DESCRIPTION') cur.notes = unescapeValue(line.value).slice(0, 20000);
+      // The notes are kept whole (the file itself is capped): cut here, long notes were lost at the next save.
+      else if (line.name === 'DESCRIPTION') cur.notes = unescapeValue(line.value);
       else if (line.name === 'DTSTART') {
         const s = parseStamp(line, zoneRules);
         if (s) [cur.date, cur.start] = [s.date, s.time];

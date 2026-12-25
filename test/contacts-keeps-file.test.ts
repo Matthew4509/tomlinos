@@ -19,8 +19,8 @@ test('a .vcf from Outlook (CHARSET=Windows-1252, 8-bit letters) shows its names,
   await fs.writeFile('/Documents/Outlook.vcf', cp1252(outlook));
   const file = recordFile(fs, '/Documents/Outlook.vcf', parseVcf, writeVcf);
   const people = await file.load();
-  const names = people.map((p: { name: string }) => p.name);
-  await file.change((list: Array<Record<string, unknown>>) => list.map((p, i) => (i === 0 ? { ...p, favourite: true } : p)));
+  const names = people.map(p => p.name);
+  await file.change(list => list.map((p, i) => (i === 0 ? { ...p, favourite: true } : p)));
   const saved = new TextDecoder().decode(await fs.readFile('/Documents/Outlook.vcf'));
   assert.ok(!saved.includes('\ufffd'), 'the save wrote U+FFFD in place of ü, é, ç on every card');
   assert.deepEqual(names, ['Jürgen Müller', 'Renée François']);
@@ -34,7 +34,7 @@ test('editing a note longer than the 20,000 letters the form shows does not cut 
   // The note box (maxlength 20000) shows what was read; the person changes its first two letters.
   const now = { ...opened, notes: 'Hi' + opened.notes.slice(2) };
   const changes = formChanges(opened, now);
-  assert.equal(typeof changes, 'object', String(changes));
+  if (typeof changes === 'string') assert.fail(changes);
   const out = writeVcf([saveOnto(c, opened, changes)], text);
   assert.ok(out.includes('TAIL-MUST-SURVIVE'), 'the part of the note past 20,000 letters was dropped on save, with no word');
 });
@@ -55,7 +55,7 @@ test('a save never makes the address book bigger than Contacts itself will open'
   const added = { uid: 'n', name: 'Over The Line', org: '', title: '', description: '', groups: [], favourite: false, phones: [], emails: [], address: '', birthday: '', notes: 'N'.repeat(20000) };
   let refused = false;
   try {
-    await file.change((list: unknown[]) => [...list, added]);
+    await file.change(list => [...list, added as (typeof list)[number]]);
   } catch {
     refused = true;
   }

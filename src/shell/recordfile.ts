@@ -78,7 +78,9 @@ export function recordFile<T>(fs: FileSystem, path: string, parse: (text: string
         const { list, text, id, name } = await read();
         // A file with text in it from which nothing at all was read (another encoding, another kind of file) is not
         // saved over: the save would hold only this change, and everything the file held would be lost.
-        if (text !== null && text.trim() && !list.length && !write([], text).trim()) {
+        // A calendar or address book always has a BEGIN: line; a file with none (a web page, plain notes) is something
+        // else, and an empty calendar still writes its own opening lines, so that alone does not show it.
+        if (text !== null && text.trim() && !list.length && (!/^\s*BEGIN:/im.test(text) || !write([], text).trim())) {
           throw new FsError(`No records could be read from “${name}”, so it was not saved over. It is safe where it is; it may be in a form this app does not read.`);
         }
         const written = write(apply(list), text);
