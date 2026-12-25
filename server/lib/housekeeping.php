@@ -13,8 +13,10 @@ const HOUSEKEEPING_LOG_WEEKS = 4;
 const HOUSEKEEPING_DAY_LOG_MONTHS = 2;
 const HOUSEKEEPING_BOOK_MONTHS = 13;
 const HOUSEKEEPING_DAMAGED_KEEP = 3;
-// More days than this since the last clearing and the clock may have jumped ahead (see housekeeping_prune_costs).
+// More days than this between one clearing and the next (either way) and the clock may have jumped (see
+// housekeeping_clock_day). The day the clearing holds to after a jump is given up after this many days.
 const HOUSEKEEPING_JUMP_DAYS = 7;
+const HOUSEKEEPING_HOLD_DAYS = HOUSEKEEPING_BOOK_MONTHS * 31;
 
 /**
  * For a request: PHP's errors go to today's log in <data>/logs, and once a day the old files are cleared after the
@@ -46,19 +48,87 @@ function housekeeping_begin(string $dataDir, ?string $webRoot, int $now): void
     $logs = $dataDir . '/logs';
     $today = gmdate('Y-m-d', $now);
     $before = @file_get_contents($logs . '/.pruned');
-    if ($before === $today . "\n" || @file_put_contents($logs . '/.pruned', $today . "\n", LOCK_EX) === false) {
+    if (is_string($before) && strncmp($before, $today . "\n", 11) === 0) {
         return;
     }
-    // The day the clearing last ran, by the clock of then (none on the first run).
-    $lastRun = is_string($before) && preg_match('/^(\d{4})-(\d{2})-(\d{2})\n$/D', $before, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1])
-        ? gmmktime(0, 0, 0, (int) $m[2], (int) $m[3], (int) $m[1]) : null;
-    register_shutdown_function(static function () use ($dataDir, $webRoot, $now, $lastRun): void {
+    // .pruned: the day the clearing last ran, by the clock of then, and on a second line, while the clock is in doubt,
+    // the day the doubt began and the day the clearing holds to ("held <from> <day>").
+    $lastRun = null;
+    $held = null;
+    if (is_string($before) && preg_match('/^(\d{4}-\d{2}-\d{2})\n(?:held (\d{4}-\d{2}-\d{2}) (\d{4}-\d{2}-\d{2})\n)?$/D', $before, $m)) {
+        $lastRun = housekeeping_day_of($m[1]);
+        $from = isset($m[2]) ? housekeeping_day_of($m[2]) : null;
+        $to = isset($m[3]) ? housekeeping_day_of($m[3]) : null;
+        $held = $lastRun !== null && $from !== null && $to !== null ? [$from, $to] : null;
+    }
+    [$day, $held] = housekeeping_clock_day(housekeeping_day_of($today) ?? $now, $lastRun, $held);
+    $mark = $today . "\n" . ($held === null ? '' : 'held ' . gmdate('Y-m-d', $held[0]) . ' ' . gmdate('Y-m-d', $held[1]) . "\n");
+    if (@file_put_contents($logs . '/.pruned', $mark, LOCK_EX) === false) {
+        return;
+    }
+    register_shutdown_function(static function () use ($dataDir, $webRoot, $now, $day): void {
         // The answer is sent first where the server allows, so nobody waits on the clearing.
         if (function_exists('fastcgi_finish_request')) {
             @fastcgi_finish_request();
         }
-        housekeeping_run($dataDir, $webRoot, $now, $lastRun);
+        housekeeping_run($dataDir, $webRoot, $now, $day);
     });
+}
+
+/** Midnight (UTC) of a YYYY-MM-DD day, or null when it is no real day. */
+function housekeeping_day_of(string $ymd): ?int
+{
+    return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $ymd, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1])
+        ? gmmktime(0, 0, 0, (int) $m[2], (int) $m[3], (int) $m[1]) : null;
+}
+
+/**
+ * The day the clearing goes by, and what to hold to next time: [day, [from, day] or null]. $today is the clock's day,
+ * $lastRun the day the clearing last ran by the clock of then (null when unknown), $held what the last run held to.
+ *
+ * The clock is not taken at its word when it has jumped more than HOUSEKEEPING_JUMP_DAYS since the last run, ahead or
+ * back. The clearing then holds to the day of the last run, and moves that day on only by the clock's ordinary steps
+ * from one run to the next (a second jump moves it nothing). Files written since the jump are dated by the clock that
+ * wrote them, so the prune functions judge each file by the clock of its own time (see housekeeping_reckoning). A clock
+ * that comes back to the day held to was the right one: the clearing then holds to the day the other clock had
+ * reached instead, for the files it wrote. After HOUSEKEEPING_HOLD_DAYS of ordinary steps every file from before the
+ * jump is past its keeping time by either clock, and the clock is believed again.
+ *
+ * A clock that stays fast is not believed on its second day, then; a jump that was real (no request for weeks) only
+ * keeps the older files that much longer.
+ */
+function housekeeping_clock_day(int $today, ?int $lastRun, ?array $held): array
+{
+    $jump = HOUSEKEEPING_JUMP_DAYS * 86400;
+    if ($lastRun !== null) {
+        $step = $today - $lastRun;
+        if (abs($step) <= $jump) {
+            if ($held !== null) {
+                $held[1] += $step;
+            }
+        } elseif ($held === null || abs($today - $held[1]) <= $jump) {
+            $held = [$lastRun, $lastRun];
+        }
+    }
+    if ($held !== null && $held[1] - $held[0] >= HOUSEKEEPING_HOLD_DAYS * 86400) {
+        $held = null;
+    }
+
+    return [$held === null ? $today : $held[1], $held];
+}
+
+/**
+ * The day a file dated $at has its age counted from. $now is the clock, $day the day the clearing holds to. Between
+ * them lies the jump: a file dated up to the earlier of the two (and HOUSEKEEPING_JUMP_DAYS on, less than any jump) was
+ * written before it, or by the clock that came back, and is judged by that earlier day; a later file was written by
+ * the other clock, and is judged by it. Judged by the earlier day a file only looks younger, so a doubtful one is kept.
+ * With no jump both are the same day.
+ */
+function housekeeping_reckoning(int $at, int $now, int $day): int
+{
+    $lo = min($now, $day);
+
+    return $at <= $lo + HOUSEKEEPING_JUMP_DAYS * 86400 ? $lo : max($now, $day);
 }
 
 /** Sets PHP's error log to <data>/logs/php-errors-<today>.log. Returns the path, or null (PHP's setting kept) when the folder cannot be made. */
@@ -73,12 +143,15 @@ function housekeeping_error_log(string $dataDir, int $now): ?string
     return ini_set('error_log', $path) === false ? null : $path;
 }
 
-/** The whole clearing ($lastRun: the day it last ran, or null). Anything that goes wrong is logged once and passed over. */
-function housekeeping_run(string $dataDir, ?string $webRoot, int $now, ?int $lastRun = null): void
+/**
+ * The whole clearing ($day: the day it goes by, see housekeeping_clock_day; null: the clock's). Anything that goes
+ * wrong is logged once and passed over.
+ */
+function housekeeping_run(string $dataDir, ?string $webRoot, int $now, ?int $day = null): void
 {
     try {
         housekeeping_prune_logs($dataDir . '/logs', $now);
-        housekeeping_prune_costs($dataDir . '/accounts/ai', $now, $lastRun);
+        housekeeping_prune_costs($dataDir . '/accounts/ai', $now, $day);
         // Every folder the server sets damaged files aside in (data/users, people's own files, is not one of them).
         foreach (['', '/accounts', '/accounts/history', '/accounts/mail', '/accounts/ai', '/tomlin', '/models'] as $sub) {
             housekeeping_prune_damaged($dataDir . $sub);
@@ -162,16 +235,13 @@ function housekeeping_prune_logs(string $dir, int $now): int
 
 /**
  * AI cost files past their keeping time, judged by the month in the name against this month (see below), not by the
- * file's date. $lastRun: the day the clearing last ran (null when unknown). More than HOUSEKEEPING_JUMP_DAYS after it,
- * nothing is deleted this time: the clock may have jumped ahead, and a question asked earlier that day (booked in the
- * month the fast clock says) would make "this month" the fast one. A clock that was right is told by the next day's run,
- * which then clears what is due, so files really that old wait one day at most.
+ * file's date. $day: the day the clearing holds to after the clock jumped (see housekeeping_clock_day); null when it
+ * has not. Each file's month is then counted from the day of the clock that wrote it (housekeeping_reckoning), so a
+ * clock that jumped months ahead, on that day or any day after, does not make this month's day logs (all that can
+ * rebuild a damaged book) and books look old.
  */
-function housekeeping_prune_costs(string $dir, int $now, ?int $lastRun = null): int
+function housekeeping_prune_costs(string $dir, int $now, ?int $day = null): int
 {
-    if ($lastRun !== null && gmmktime(0, 0, 0, (int) gmdate('n', $now), (int) gmdate('j', $now), (int) gmdate('Y', $now)) - $lastRun > HOUSEKEEPING_JUMP_DAYS * 86400) {
-        return 0;
-    }
     $files = [];
     $newest = 0;
     foreach (housekeeping_names($dir) as $name) {
@@ -183,10 +253,12 @@ function housekeeping_prune_costs(string $dir, int $now, ?int $lastRun = null): 
     // "This month" is never later than the newest write to these files: on a day the server's clock runs months fast,
     // this month's day logs (all that can rebuild a damaged book) and books are not taken for old ones.
     $at = $newest > 0 ? min($now, $newest) : $now;
-    $thisMonth = (int) gmdate('Y', $at) * 12 + (int) gmdate('n', $at) - 1;
+    $monthOf = static fn (int $t): int => (int) gmdate('Y', $t) * 12 + (int) gmdate('n', $t) - 1;
     $gone = [];
     foreach ($files as $name => $m) {
-        $age = $thisMonth - ((int) $m[1] * 12 + (int) $m[2] - 1);
+        // A month file is placed by its first day, the earliest it can have been written.
+        $from = housekeeping_reckoning(gmmktime(0, 0, 0, (int) $m[2], 1, (int) $m[1]), $at, $day ?? $at);
+        $age = $monthOf($from) - ((int) $m[1] * 12 + (int) $m[2] - 1);
         if ($age >= ($m[3] === 'log' ? HOUSEKEEPING_DAY_LOG_MONTHS : HOUSEKEEPING_BOOK_MONTHS)) {
             $gone[] = $name;
         }
