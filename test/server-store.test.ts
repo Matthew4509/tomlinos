@@ -2,17 +2,16 @@
 // Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FileSystem } from '../src/fs/fs.ts';
 import { ServerStore } from '../src/store/server-store.ts';
-import { PHP, portFree } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 
-const PORT = 3099;
-const BASE = `http://127.0.0.1:${PORT}`;
-const API = `${BASE}/api/store.php`;
+let BASE = '';
+let API = '';
 const root = mkdtempSync(join(tmpdir(), 'desktop-store-'));
 let data = root;
 let php: ChildProcess;
@@ -24,21 +23,8 @@ function objectCount(): number {
 }
 
 before(async () => {
-  await portFree(PORT);
-  php = spawn(PHP, ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], {
-    env: { ...process.env, DESKTOP_DATA_DIR: root },
-    stdio: 'ignore',
-  });
-  let up = false;
-  for (let i = 0; i < 50 && !up; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      up = true;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
-  if (!up) throw new Error('PHP test server did not start');
+  ({ proc: php, base: BASE } = await startPhp({ env: { DESKTOP_DATA_DIR: root } }));
+  API = `${BASE}/api/store.php`;
   // The store answers a signed-in person only: set up the owner, then send the session cookie with every request to
   // this server, as the browser would.
   const res = await fetch(`${BASE}/api/auth.php?op=setup`, {

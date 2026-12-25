@@ -8,16 +8,17 @@
 // Run: node --test test/fuzz-server.test.ts
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
 import { mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { BASE_SEED, Rng } from './fuzz-helpers.ts';
 
-const PORT = 3301;
-const BASE = `http://127.0.0.1:${PORT}`;
+let PORT = 0;
+let BASE = '';
 // A short path: long Windows paths break Node and PHP alike.
 const FZ = join(tmpdir(), 'fz1');
 const DATA = join(FZ, 'data');
@@ -128,27 +129,19 @@ const skip = !hasPhp;
 
 before(async () => {
   if (skip) return;
-  await portFree(PORT);
   rmSync(FZ, { recursive: true, force: true });
   mkdirSync(DATA, { recursive: true });
   mkdirSync(MODELS, { recursive: true });
   // display_errors off as on a live site (tools/package.mjs writes it into .htaccess and .user.ini); warnings still
   // reach the server's output, which every step here checks.
-  php = spawn(PHP, ['-d', 'display_errors=0', '-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], {
-    env: { ...process.env, DESKTOP_DATA_DIR: DATA, DESKTOP_MODELS_DIR: MODELS, DESKTOP_QUOTA_MB: '1', DESKTOP_TEST_CAPTCHA: '1', DESKTOP_MAIL_LOG: `${DATA}/mail.log` },
+  ({ proc: php, port: PORT, base: BASE } = await startPhp({
+    args: ['-d', 'display_errors=0'],
+    env: { DESKTOP_DATA_DIR: DATA, DESKTOP_MODELS_DIR: MODELS, DESKTOP_QUOTA_MB: '1', DESKTOP_TEST_CAPTCHA: '1', DESKTOP_MAIL_LOG: `${DATA}/mail.log` },
     stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  }));
+  // What PHP wrote while starting waits in the pipes until these are added.
   php.stdout!.on('data', d => (serverLog += String(d)));
   php.stderr!.on('data', d => (serverLog += String(d)));
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      return;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
-  throw new Error('PHP test server did not start');
 });
 
 after(() => {

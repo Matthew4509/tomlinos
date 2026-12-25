@@ -5,18 +5,18 @@
 // Needs PHP with curl: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PHP, extFlags, hasPhp, portFree } from './php-bin.ts';
+import { extFlags, hasPhp, portFree } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 
 const noPhp = !hasPhp && 'no PHP';
-// 3763 and 3764: not used by any other test.
-const PORT = 3763;
+// 3764 (the stand-in calendar site): not used by any other test.
 const SITE = 3764;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const STAND_IN = `http://127.0.0.1:${SITE}`;
 const data = mkdtempSync(join(tmpdir(), 'desktop-calendar-server-'));
 const PASS = 'willow-compass-73';
@@ -38,7 +38,6 @@ async function call(body: unknown, signedIn = true): Promise<{ status: number; j
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
   await portFree(SITE);
   site = createServer((req, res) => {
     hits.push(req.url ?? '');
@@ -55,22 +54,14 @@ before(async () => {
     res.writeHead(500).end();
   });
   await new Promise<void>(r => site.listen(SITE, '127.0.0.1', r));
-  php = spawn(PHP, [...extFlags('openssl', 'curl', 'mbstring'), '-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], {
+  ({ proc: php, base: BASE } = await startPhp({
+    args: extFlags('openssl', 'curl', 'mbstring'),
     env: {
-      ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_TEST_CAPTCHA: '1', DESKTOP_ICAL_ALLOW_HOSTS: `127.0.0.1:${SITE}`, DESKTOP_ICAL_TIMEOUT: '3',
+      DESKTOP_DATA_DIR: data, DESKTOP_TEST_CAPTCHA: '1', DESKTOP_ICAL_ALLOW_HOSTS: `127.0.0.1:${SITE}`, DESKTOP_ICAL_TIMEOUT: '3',
       // Made-up names for addresses inside a network, as a hostile DNS could give them.
       DESKTOP_ICAL_TEST_DNS: 'evil.example=127.0.0.1,meta.example=169.254.169.254,lan.example=192.168.1.10,v6.example=::1,mapped.example=::ffff:10.0.0.1,cgnat.example=100.64.0.1',
     },
-    stdio: 'ignore',
-  });
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      break;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
+  }));
   const res = await fetch(`${BASE}/api/auth.php?op=setup`, { method: 'POST', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'robin', password: PASS }) });
   assert.equal(res.status, 200);
   cookie = (res.headers.get('set-cookie') ?? '').split(';')[0];

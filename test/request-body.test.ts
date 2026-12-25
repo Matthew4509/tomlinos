@@ -3,28 +3,25 @@
 // every request however small its body. Skipped without PHP. Run: npm test
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 
 const root = join(import.meta.dirname, '..');
-const PORT = 3071;
+let PORT = 0;
 const dir = mkdtempSync(join(tmpdir(), 'tomlinos-body-'));
 let php: ChildProcess | undefined;
 
 before(async () => {
   if (!hasPhp) return;
-  await portFree(PORT);
   writeFileSync(join(dir, 'r.php'), `<?php
 require ${JSON.stringify(join(root, 'server/lib/http.php'))};
 $raw = read_request_body(64 * 1048576 + 1);
 echo json_encode(['length' => strlen($raw), 'same' => $raw === str_repeat('x', strlen($raw))]);`);
-  php = spawn(PHP, ['-d', 'memory_limit=24M', '-S', `127.0.0.1:${PORT}`, '-t', dir], { stdio: 'ignore' });
-  for (let i = 0; i < 50; i++) {
-    try { await fetch(`http://127.0.0.1:${PORT}/`); break; } catch { await new Promise(r => setTimeout(r, 100)); }
-  }
+  ({ proc: php, port: PORT } = await startPhp({ args: ['-d', 'memory_limit=24M'], docroot: dir, router: null, probe: '/' }));
 });
 
 after(() => {

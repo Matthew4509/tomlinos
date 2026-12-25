@@ -6,7 +6,7 @@
 // Needs PHP (PHP_BIN, or php on the PATH). Run: npm test
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawnSync, type ChildProcess } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FileSystem, FsError } from '../src/fs/fs.ts';
@@ -14,18 +14,17 @@ import { EncryptedStore } from '../src/store/encrypted-store.ts';
 import { ServerStore } from '../src/store/server-store.ts';
 import { StoreError } from '../src/store/store.ts';
 import { isSealed, keyId, newFileKey, newRecoveryKey, recoveryParts, wrapWithPassword, wrapWithRecovery } from '../src/auth/vault.ts';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { PHP, hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 
 const root = join(import.meta.dirname, '..');
-// ROBUST_PORTS="3762,3763,3764": other ports, when another run holds these.
-// ROBUST_TABS=5: more tabs (each with its own server; the ports past the first three are 3781 and up), and
+// ROBUST_TABS=5: more tabs (each with its own server, on a free port), and
 // ROBUST_STEPS=3: each tab does three times the work. Both default to the everyday run (3 tabs, 1x).
 const TABS = Math.max(3, Number(process.env.ROBUST_TABS ?? 3));
 const STEPS = Math.max(1, Number(process.env.ROBUST_STEPS ?? 1));
-const PORTS = process.env.ROBUST_PORTS ? process.env.ROBUST_PORTS.split(',').map(Number) : [3092, 3094, 3097, ...Array.from({ length: TABS - 3 }, (_, i) => 3781 + i)];
 const ALL = Array.from({ length: TABS }, (_, i) => i);
-const BASES = PORTS.map(p => `http://127.0.0.1:${p}`);
+const BASES: string[] = [];
 const PASS = 'harbour-quarry-lantern-38';
 const ROUNDS = 100_000;
 const data = tempDir('tomlinos-robust-files-');
@@ -50,20 +49,10 @@ async function auth(op: string, body?: unknown): Promise<any> {
 
 before(async () => {
   if (!hasPhp) return;
-  for (const port of PORTS) await portFree(port);
-  for (const port of PORTS) {
-    servers.push(spawn(PHP, ['-d', 'opcache.enable=0', '-S', `127.0.0.1:${port}`, '-t', 'public', 'server/dev-router.php'], { cwd: root, env: { ...process.env, DESKTOP_DATA_DIR: data }, stdio: 'ignore' }));
-  }
-  for (const base of BASES) {
-    for (let i = 0; ; i++) {
-      try {
-        await realFetch(`${base}/storage.json`);
-        break;
-      } catch {
-        if (i > 60) throw new Error('a test server did not start');
-        await new Promise(r => setTimeout(r, 100));
-      }
-    }
+  for (let i = 0; i < TABS; i++) {
+    const server = await startPhp({ args: ['-d', 'opcache.enable=0'], env: { DESKTOP_DATA_DIR: data }, cwd: root });
+    servers.push(server.proc);
+    BASES.push(server.base);
   }
   const s = await auth('setup', { name: 'robin', password: PASS });
   assert.equal(s.status, 200, JSON.stringify(s));
