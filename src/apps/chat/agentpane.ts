@@ -22,22 +22,20 @@ import { writeChosen } from '../../shell/docwindow.ts';
 import { pickSave } from '../../shell/filepicker.ts';
 import type { DialogButton } from '../../shell/dialogs.ts';
 import type { AppHandle } from '../../shell/types.ts';
-import { checkDevice, fitText, isDownloadProblem, jobPrompt, modelLabel, modelName, probeSavedModel, startProblem, IN_ANOTHER_TAB, OnDevice, rememberModel, type ChatTurn, type StopReason } from '../assistant/engine.ts';
-import { inHerOwnWords, jobAsked, personaTurns } from '../assistant/persona.ts';
+import { checkDevice, fitText, isDownloadProblem, jobPrompt, modelLabel, modelName, probeSavedModel, startProblem, IN_ANOTHER_TAB, OnDevice, rememberModel, type StopReason } from '../assistant/engine.ts';
 import { listModels, withMyModels, type ModelInfo } from '../assistant/models.ts';
 import { IDLE_MINUTES, NO_PREFS, orderModels, readPrefs, withFavourite, changePrefs as changePrefsFile, type AiPrefs } from '../assistant/prefs.ts';
-import { askClaude, CLAUDE_MAX_INPUT, money, type ClaudeSettings } from '../assistant/claude.ts';
+import { money, type ClaudeSettings } from '../assistant/claude.ts';
 import type { OpenRouterSettings } from '../assistant/openrouter.ts';
 import { baseName } from '../../fs/names.ts';
 import { pickFile } from '../../shell/filepicker.ts';
 import { isTextName } from '../notepadpro/findfiles.ts';
 import { AGENT_FOLDER, listThreads, openThread, threadFromText, threadLabel, threadToText, titleFrom, type AgentThread, type AgentTurn } from './agents.ts';
 import { footWords, LiveChat, PIECE_HINT, writingWords, type Pending } from './live.ts';
-import { deviceAgent, deviceModel, isCloud, isDevice, serviceName, type AgentId, type CloudAgent } from './agent.ts';
+import { deviceAgent, deviceModel, isCloud, isDevice, serviceName, type Agent, type AgentId, type AgentTurns, type CloudAgent } from './agent.ts';
+import { OnDeviceAgent, ServiceAgent } from './agentkinds.ts';
 
 const GEMMA = 'gemma-2-2b-it-q4f32_1-MLC';
-/** "Try a shorter version": the longest answer asked for, in word-pieces (about 150 words). */
-const SHORT_ANSWER = 200;
 
 /**
  * The person's answer, per thread and per service, to "Send them to <service> too?" about answers written on this
@@ -74,15 +72,14 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   let connected: AgentId | null = null;
   /**
    * What this pane is doing: nothing, asking the "earlier messages" question (nothing else is sent meanwhile), starting
-   * a model, or waiting for its own answer (`stop` ends a Claude or OpenRouter answer; `stopAsked` once Stop was
-   * pressed). The built-in AI is shared by every view, so it can be answering in another one while this pane is idle:
+   * a model, or waiting for its own answer from `agent` (whose stop() ends it; `stopAsked` once Stop was pressed). The built-in AI is shared by every view, so it can be answering in another one while this pane is idle:
    * `elsewhere()`.
    */
   type PaneState =
     | { k: 'idle' }
     | { k: 'asking' }
     | { k: 'starting' }
-    | { k: 'answering'; stop: AbortController | null; stopAsked: boolean };
+    | { k: 'answering'; agent: Agent; stopAsked: boolean };
   let state: PaneState = { k: 'idle' };
   /** This tab is starting a model, or waiting for its own answer. */
   const busy = () => state.k === 'starting' || state.k === 'answering';
@@ -126,6 +123,10 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     agent === 'claude' ? (claude?.models.find(m => m.id === claude?.model)?.name ?? 'Claude')
       : agent === 'openrouter' ? (openrouter?.modelName || 'OpenRouter')
         : agent ? modelName(deviceModel(agent) ?? '') : '';
+  /** The agent behind an id (chat/agentkinds.ts), made for each question. */
+  const agentFor = (id: AgentId): Agent => (isCloud(id)
+    ? new ServiceAgent(id, id === 'claude' ? api : orApi)
+    : new OnDeviceAgent(id, ai, shell.fs, () => shell.account?.user().display ?? ''));
   /** A service can be connected: its key is saved (and for OpenRouter, a model chosen). */
   const cloudReady = (agent: CloudAgent): boolean => (agent === 'claude' ? !!claude?.hasKey : !!(openrouter?.hasKey && openrouter.model));
 
@@ -482,7 +483,8 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     return choice;
   }
 
-  const limit = async () => (isCloud(connected) ? CLAUDE_MAX_INPUT : (await checkDevice()).maxInput);
+  // With nothing connected, what the built-in AI takes (the next message starts it again).
+  const limit = () => agentFor(isCloud(connected) ? connected : deviceAgent('')).maxInput();
 
   /**
    * `shown` is what the thread shows for a quick job ("Summarise: ..."), when it differs from what the AI is sent.
@@ -508,7 +510,8 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       if (!choice || busy() || live.busy || connected !== agent || live.thread !== thread) return;
       leaveOut = choice === 'only';
     }
-    const answering: Extract<PaneState, { k: 'answering' }> = { k: 'answering', stop: null, stopAsked: false };
+    const talker = agentFor(agent);
+    const answering: Extract<PaneState, { k: 'answering' }> = { k: 'answering', agent: talker, stopAsked: false };
     state = answering;
     live.busy = true;
     trouble = null;
@@ -531,7 +534,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     if (!earlier) await keep(thread);
     const said = earlier ? thread.turns.slice(0, -1) : thread.turns;
     // A quick job's question is marked, so the built-in AI never learns a "remember" from a file's text.
-    let turns: Array<ChatTurn & { job?: boolean }> = (leaveOut ? withoutDevice(said) : said).map(t => ({ role: t.role, content: t.text, job: t.role === 'user' && live.labels.has(t) }));
+    let turns: AgentTurns = (leaveOut ? withoutDevice(said) : said).map(t => ({ role: t.role, content: t.text, job: t.role === 'user' && live.labels.has(t) }));
     if (mode === 'short') turns = [{ role: 'user', content: `${fitText(text, Math.max(200, Math.floor((await limit()) / 2))).text}\n\nAnswer in two or three short sentences.` }];
     // The answer on screen is drawn again at most every 80 ms, not for every piece: a long answer in hundreds of pieces
     // drew its whole text each time and held the page for seconds.
@@ -554,8 +557,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       detail: 'Waiting for the first words',
       stop: () => {
         answering.stopAsked = true;
-        if (isCloud(agent)) answering.stop?.abort();
-        else ai.stop();
+        talker.stop();
       },
     });
     let answer = '';
@@ -564,38 +566,21 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     let lost = false;
     let stopped = false;
     try {
-      if (isCloud(agent)) {
-        answering.stop = new AbortController();
-        // OpenRouter's server half streams the same way as Claude's (server/api/openrouter.php).
-        const r = await askClaude(agent === 'claude' ? api! : orApi!, turns, show, answering.stop.signal).catch(error => {
-          if ((error as Error).name === 'AbortError') {
-            stopped = true;
-            return { text: live.pending?.text ?? '', done: null, error: null };
-          }
-          throw error;
-        });
-        answer = r.text;
-        // The month's spending after this answer: the note still showing the connected words follows it, so it does not
-        // say $0.00 after a paid answer.
-        const service = agent === 'claude' ? claude : openrouter;
-        if (service && typeof r.done?.spent === 'number') {
-          const shown = noteText.textContent === paidWords(agent);
-          service.spent = r.done.spent;
-          if (typeof r.done.cap === 'number') service.cap = r.done.cap;
-          if (shown && connected === agent) setNote(paidWords(agent));
-        }
-        if (r.error) failed = r.error;
-        // Cut at the length limit: said, so a part answer is not taken for a whole one (CH-P1-4).
-        else if (r.done?.stop === 'max_tokens') setNote('The answer reached the length limit, so it ends part-way. Ask it to carry on, or ask for a shorter answer.');
-      } else {
-        // The built-in AI is Gemma, the same person everywhere (assistant/persona.ts). A quick job is done by the plain
-        // helper, and its answer (a summary, a rewrite) is kept as written: her filters are for chat.
-        const r = await ai.ask(await personaTurns(shell.fs, shell.account?.user().display ?? '', turns), show, mode === 'short' ? SHORT_ANSWER : undefined);
-        answer = jobAsked(turns) ? r.text : inHerOwnWords(r.text);
-        perSecond = r.perSecond;
-        if (r.looped) setNote('The answer began repeating itself, so it was stopped there.');
-        else if (r.cut) setNote('The answer reached the length limit, so it ends part-way. Ask her to carry on, or ask for a shorter answer.');
+      const r = await talker.ask(turns, show, { short: mode === 'short', soFar: () => live.pending?.text ?? '' });
+      answer = r.text;
+      perSecond = r.perSecond;
+      if (r.stopped) stopped = true;
+      // The month's spending after this answer: the note still showing the connected words follows it, so it does not
+      // say $0.00 after a paid answer.
+      const service = agent === 'claude' ? claude : agent === 'openrouter' ? openrouter : null;
+      if (isCloud(agent) && service && typeof r.done?.spent === 'number') {
+        const shown = noteText.textContent === paidWords(agent);
+        service.spent = r.done.spent;
+        if (typeof r.done.cap === 'number') service.cap = r.done.cap;
+        if (shown && connected === agent) setNote(paidWords(agent));
       }
+      if (r.error) failed = r.error;
+      else if (r.note) setNote(r.note);
     } catch (error) {
       const words = error instanceof Error ? error.message : String(error);
       // The chip lost part-way through shows up in other words too (a buffer that can no longer be read back, a model
@@ -882,10 +867,10 @@ ${text}`;
     renderControls();
   }, signal);
   on(stopBtn, 'click', () => {
-    if (state.k === 'answering') state.stopAsked = true;
-    if (isCloud(connected)) {
-      if (state.k === 'answering') state.stop?.abort();
-    } else ai.stop();
+    if (state.k === 'answering') {
+      state.stopAsked = true;
+      state.agent.stop();
+    } else if (!isCloud(connected)) ai.stop(); // the built-in AI answering in another view
   }, signal);
   on(box, 'keydown', (e: KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -915,7 +900,7 @@ ${text}`;
   // A paid answer nobody can see any more is stopped when the window closes. Added after live.watch, so this pane
   // has already left the watchers when it runs; another view still watching shows the answer, so it carries on.
   signal.addEventListener('abort', () => {
-    if (!live.watched && state.k === 'answering') state.stop?.abort();
+    if (!live.watched && state.k === 'answering' && isCloud(state.agent.id)) state.agent.stop();
   }, { once: true });
 
   /**

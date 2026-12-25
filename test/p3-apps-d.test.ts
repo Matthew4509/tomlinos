@@ -77,7 +77,7 @@ test('T-small-apps-3: every built-in app names its Application manager shelf in 
 
 test('T-chat-ai-5: the AI pane says what it is doing in one state, with the shared AI busy elsewhere as its own case', () => {
   const src = read('src/apps/chat/agentpane.ts');
-  assert.match(src, /type PaneState =\n\s+\| \{ k: 'idle' \}\n\s+\| \{ k: 'asking' \}\n\s+\| \{ k: 'starting' \}\n\s+\| \{ k: 'answering'; stop: AbortController \| null; stopAsked: boolean \};/);
+  assert.match(src, /type PaneState =\n\s+\| \{ k: 'idle' \}\n\s+\| \{ k: 'asking' \}\n\s+\| \{ k: 'starting' \}\n\s+\| \{ k: 'answering'; agent: Agent; stopAsked: boolean \};/);
   assert.match(src, /const elsewhere = \(\) => live\.busy && !busy\(\);/);
   assert.doesNotMatch(src, /let (busy|asking|stopAsked|claudeStop)\b/, 'no loose flags beside it');
 });

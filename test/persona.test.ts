@@ -164,6 +164,6 @@ test('chat after a job is her again, but the job\'s file text does not pick part
 });
 
 test('the built-in AI\'s answer to a job is not put through her chat filters', () => {
-  const pane = readFileSync(new URL('../src/apps/chat/agentpane.ts', import.meta.url), 'utf8');
+  const pane = readFileSync(new URL('../src/apps/chat/agentkinds.ts', import.meta.url), 'utf8');
   assert.match(pane, /answer = jobAsked\(turns\) \? r\.text : inHerOwnWords\(r\.text\);/);
 });
