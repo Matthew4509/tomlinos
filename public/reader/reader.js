@@ -120,8 +120,21 @@ function paragraphs(from, to) {
 
 // ---------- Pages ----------
 
+/**
+ * A place asked for while the page could not be measured (the window minimised, so the page is 0 wide): the piece is
+ * laid out at that place once it has a width again, and until then nothing is counted or kept.
+ */
+let waiting = null;
+
 /** Lays the piece being read out in page-wide columns, one column a page, keeping the place in it. */
 function paginate(keepRatio) {
+  // Hidden (minimised): there is nothing to measure, so the page and its count stay as they are.
+  if (!ui.viewport.clientWidth) return;
+  if (waiting) {
+    const { at } = waiting;
+    waiting = null;
+    return place(at);
+  }
   const ratio = pages > 1 ? page / (pages - 1) : 0;
   measure();
   go(keepRatio ? Math.round(ratio * (pages - 1)) : Math.min(page, pages - 1), false);
@@ -175,6 +188,17 @@ function showPiece(k, at) {
   ui.flow.replaceChildren(...paragraphs(p.from, p.to));
   page = 0;
   pages = 1;
+  waiting = null;
+  // Shown while the window is minimised (a book still loading then): laid out, and its place kept, once it has a width.
+  if (!ui.viewport.clientWidth) {
+    waiting = { at };
+    return;
+  }
+  place(at);
+}
+
+/** Measures the piece shown and goes to `at` in it (as showPiece takes it). */
+function place(at) {
   measure();
   go(at === 'end' ? pages - 1 : typeof at === 'number' ? Math.min(pages - 1, Math.round(at * (pieces.length === 1 ? pages - 1 : pages))) : 0, false);
 }
