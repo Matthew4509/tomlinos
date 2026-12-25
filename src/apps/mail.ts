@@ -1046,12 +1046,20 @@ function shownPicture(a: Message['attachments'][number]): boolean {
   return a.inline && !!a.cid && PICTURE.test(a.type);
 }
 
+/**
+ * Web addresses in plain text. One ends at a space, a quote, ")" or "]" (so "(https://x)" leaves its bracket out), but
+ * an IPv6 host's own brackets are part of it: "http://[fe80::1]/" was cut to "http://[fe80::1".
+ */
+const LINK_IN_TEXT = /\bhttps?:\/\/(?:\[[0-9a-f:.]+\][^\s<>"')\]]*|[^\s<>"')\]]+)/gi;
+
+/** The web addresses plain text holds, as linkify finds them. For the tests. */
+export const linksIn = (text: string): string[] => [...text.matchAll(LINK_IN_TEXT)].map(m => m[0]);
+
 /** Plain text with its web addresses made into links (built as elements; nothing is read as HTML). */
 function linkify(text: string): Node[] {
   const out: Node[] = [];
-  const re = /\bhttps?:\/\/[^\s<>"')\]]+/gi;
   let at = 0;
-  for (const m of text.matchAll(re)) {
+  for (const m of text.matchAll(LINK_IN_TEXT)) {
     if (m.index! > at) out.push(document.createTextNode(text.slice(at, m.index)));
     // A link to this computer or the local network is shown as words only (see localLink).
     const a = localLink(m[0]) ? localLinkElement(document, m[0]) : h('a', { href: m[0], target: '_blank', rel: 'noopener noreferrer' });
