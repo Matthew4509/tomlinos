@@ -313,6 +313,7 @@ export const editorApp: AppDef = {
     // The file this window has open, and its Save and Save as (shell/docwindow.ts): one save at a time, so a second Save
     // waits for the first (and replaces the copy it made), and a Save while the Save as box is up is that same save.
     const file = createDocWindow(shell, {
+      signal: app.signal,
       snapshot,
       saved: snap => markSaved(snap),
       moved: p => {

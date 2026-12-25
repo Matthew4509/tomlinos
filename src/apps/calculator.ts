@@ -446,6 +446,7 @@ export const calculatorApp: AppDef = {
     const snapshot = () => ({ json: content(), bytes: new TextEncoder().encode(JSON.stringify(data, null, 1)) });
     /** Which file this window has open, and its Save and Save as (one at a time; a sheet opened meanwhile is left alone). */
     const file = createDocWindow(shell, {
+      signal: app.signal,
       // A sum still being made is not in the sheet yet: Save says to finish or stop it, so it is neither lost nor
       // marked saved without it.
       prepare: async () => {

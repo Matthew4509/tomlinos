@@ -497,6 +497,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
         canKeep: () => savedSize(d === active ? view.state.doc : d.state.doc, d) <= MAX_TEXT_BYTES,
       }),
       file: createDocWindow(shell, {
+        signal: app.signal,
         // Taken when a save starts, from this tab: typing (or switching tabs) while it is on its way does not count as saved.
         snapshot: () => snapshot(d),
         saved: (snap, entry) => {

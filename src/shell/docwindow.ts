@@ -11,7 +11,8 @@
 // - saveOver: Save replaces only the copy this window read, and asks before writing over a newer one.
 import { serialQueue } from '../core/serial.ts';
 import type { Entry } from '../fs/fs.ts';
-import { joinPath, nameKey, parentPath } from '../fs/names.ts';
+import { baseName, joinPath, nameKey, parentPath } from '../fs/names.ts';
+import { errorWords } from './dialogs.ts';
 import { askReplace, saveOver, type AskReplace } from './savefile.ts';
 import type { Shell } from './types.ts';
 
@@ -55,6 +56,11 @@ export interface DocWindowOptions<S extends DocSnapshot> {
   failed?(error: unknown, asNew: boolean): Promise<void>;
   /** The question before replacing a copy saved somewhere else (the RISC-V Studio has its own box). */
   ask?: AskReplace;
+  /**
+   * The window's: a save that fails after the window was ended (End now in the Task Manager) says its changes were not
+   * saved and are gone, instead of saying to try again in a window that is not there any more.
+   */
+  signal?: AbortSignal;
   /** Before a save (`asNew`: Save as, before it asks where): false stops it, after the app said why; 'saveAs' turns a
    *  Save into a Save as (the person chose to keep a copy instead). */
   prepare?(asNew: boolean): Promise<boolean | 'saveAs'>;
@@ -87,7 +93,15 @@ export function createDocWindow<S extends DocSnapshot>(shell: Shell, o: DocWindo
   let generation = 0;
   const ask = o.ask ?? askReplace(shell);
   const done = o.done ?? ((entry: Entry) => shell.toast(`Saved “${entry.name}”.`));
-  const failed = o.failed ?? (async (error: unknown) => void (await shell.report('Could not save', error)));
+  const reported = o.failed ?? (async (error: unknown) => void (await shell.report('Could not save', error)));
+  const failed = async (error: unknown, asNew: boolean, name: string): Promise<void> => {
+    if (!o.signal?.aborted) return reported(error, asNew);
+    await shell.dialogs.alert(
+      'Changes not saved',
+      `The window of “${name}” was closed before its save finished, and the save then failed, so the changes made in it were not saved and are gone. ${asNew ? 'Nothing was saved.' : 'The file keeps what it held before.'}`,
+      errorWords(error, ''),
+    );
+  };
 
   const queue = serialQueue();
   /** The save running now, and, while its Save as box is up, that same save: a Save or Save as pressed then is that
@@ -115,7 +129,7 @@ export function createDocWindow<S extends DocSnapshot>(shell: Shell, o: DocWindo
       done(entry, false);
       return true;
     } catch (error) {
-      await failed(error, false);
+      await failed(error, false, baseName(target));
       return false;
     }
   }
@@ -147,7 +161,7 @@ export function createDocWindow<S extends DocSnapshot>(shell: Shell, o: DocWindo
       done(entry, true);
       return true;
     } catch (error) {
-      await failed(error, true);
+      await failed(error, true, baseName(chosen.path));
       return false;
     }
   }
