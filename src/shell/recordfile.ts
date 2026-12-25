@@ -10,6 +10,14 @@ import { changeFile } from './jsonfile.ts';
 
 export const MAX_RECORD_FILE = 4 * 1024 * 1024;
 
+/** A size and the limit, in words that tell them apart: in bytes when both round to the same ("4.0 MB" and "4.0 MB"). */
+function sizes(size: number): [string, string] {
+  const [a, b] = [formatSize(size), formatSize(MAX_RECORD_FILE)];
+  if (a !== b) return [a, b];
+  const bytes = (n: number) => `${n.toLocaleString('en-GB')} bytes`;
+  return [bytes(size), bytes(MAX_RECORD_FILE)];
+}
+
 /**
  * A file's text: UTF-8, or UTF-16 (as some programs on Windows save a .vcf), told by its byte-order mark or, without
  * one, by the zero bytes every plain letter has in UTF-16. A byte-order mark is not part of the text. Bytes that are
@@ -62,7 +70,8 @@ export function recordFile<T>(fs: FileSystem, path: string, parse: (text: string
     if (!entry) return { list: [], text: null, id: '', name: '' };
     if (entry.kind !== 'file') throw new FsError(`“${entry.name}” is a folder, not a file.`);
     if (entry.size > MAX_RECORD_FILE) {
-      throw new FsError(`“${entry.name}” is ${formatSize(entry.size)}; this app opens files up to ${formatSize(MAX_RECORD_FILE)}. It is safe where it is.`);
+      const [is, most] = sizes(entry.size);
+      throw new FsError(`“${entry.name}” is ${is}; this app opens files up to ${most}. It is safe where it is.`);
     }
     const text = decodeText(await fs.readFile(path));
     return { list: parse(text), text, id: entry.id, name: entry.name };
@@ -88,7 +97,8 @@ export function recordFile<T>(fs: FileSystem, path: string, parse: (text: string
         // after it, with nothing to be done from here.
         const size = new TextEncoder().encode(written).length;
         if (size > MAX_RECORD_FILE) {
-          throw new FsError(`This change would make “${name || baseName(path)}” ${formatSize(size)}, more than this app opens (${formatSize(MAX_RECORD_FILE)}), so it was not saved. Remove some pictures or old entries first.`);
+          const [would, most] = sizes(size);
+          throw new FsError(`This change would make “${name || baseName(path)}” ${would}, more than this app opens (${most}), so it was not saved. Remove some pictures or old entries first.`);
         }
         // Read from what was written, so what the app holds has the ids the next read will give.
         return { id, text: written, result: parse(written) };
