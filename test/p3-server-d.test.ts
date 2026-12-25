@@ -2,6 +2,7 @@
 // T-server-lib-12: the AI cost book, the key sealing and the streamed-answer reader are their own files, so OpenRouter
 // no longer loads the Claude file (and Anthropic's library) to use them.
 // T-server-lib-4: the brakes (rates.json) have a lock of their own, apart from the accounts lock.
+// T-server-api-9: chat's and the TOMLIN link's rules live in lib/chat.php and lib/tomlin.php, apart from their doors.
 // Run: node --test test/p3-server-d.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -37,4 +38,18 @@ test('T-server-lib-4: a brake is counted while another program holds the account
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout), [0, 0, true], 'two uses counted, the third held back');
   assert.ok(took < 2500, `the brake waited ${took} ms for the accounts lock`);
+});
+
+test('T-server-api-9: chat\'s and the TOMLIN link\'s rules load on their own, without a request, so they can be tested alone', { skip: noPhp }, () => {
+  // chat_trim_fair keeps a conversation under its limits by dropping the oldest messages first.
+  const r = php(`require 'server/lib/http.php'; require 'server/lib/auth.php'; require 'server/lib/outbound.php'; require 'server/lib/chat.php'; require 'server/lib/tomlin.php';
+    $m = []; for ($i = 1; $i <= CHAT_KEEP + 3; $i++) { $m[] = ['id' => $i, 'from' => 'a', 'ct' => 'x', 'at' => $i]; }
+    $kept = chat_trim_fair($m);
+    echo json_encode([count($kept) <= CHAT_KEEP, end($kept)['id'], function_exists('tomlin_hold'), tomlin_name('home-pc')]);`);
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+  const [under, newest, hold] = JSON.parse(r.stdout);
+  assert.equal(under, true);
+  assert.equal(newest, 5003, 'the newest message is kept');
+  assert.equal(hold, true);
+  for (const door of ['chat', 'tomlin']) assert.match(readFileSync(`server/api/${door}.php`, 'utf8'), new RegExp(`require __DIR__ \\. '/\\.\\./lib/${door}\\.php';`));
 });

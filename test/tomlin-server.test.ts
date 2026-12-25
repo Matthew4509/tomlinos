@@ -520,5 +520,6 @@ test('T-server-api-8: holding a home PC\'s call is a line of config.php, off unl
   assert.match(example, /'tomlin_hold' => 0,/);
   const door = readFileSync(join(import.meta.dirname, '..', 'server', 'api', 'tomlin.php'), 'utf8');
   assert.match(door, /tomlin_hold\(\$body\['wait'\] \?\? 0, \$config\['tomlin_hold'\] \?\? 0\)/);
-  assert.match(door, /return min\(\$asked, is_int\(\$configured\) \? max\(0, min\(20, \$configured\)\) : 0\);/);
+  const lib = readFileSync(join(import.meta.dirname, '..', 'server', 'lib', 'tomlin.php'), 'utf8');
+  assert.match(lib, /return min\(\$asked, is_int\(\$configured\) \? max\(0, min\(20, \$configured\)\) : 0\);/);
 });
