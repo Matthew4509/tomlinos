@@ -1,0 +1,37 @@
+{
+    "note": "The built-in AI models: the server (lib/models.php), tools/pin-models.mjs and tools/fetch-model.mjs read this one list.",
+    "models": {
+        "Qwen3.5-0.8B-q4f32_1-MLC": {
+            "name": "Qwen 3.5 0.8B",
+            "bytes": 447173765,
+            "repo": "mlc-ai/Qwen3.5-0.8B-q4f32_1-MLC",
+            "lib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_84/base/Qwen3.5-0.8B-q4f32_1_cs1k-webgpu.wasm",
+            "vram": 1894,
+            "overrides": {
+                "context_window_size": 4096,
+                "max_history_size": 1
+            }
+        },
+        "gemma-2-2b-it-q4f32_1-MLC": {
+            "name": "Gemma 2 2B",
+            "bytes": 1493114998,
+            "repo": "mlc-ai/gemma-2-2b-it-q4f32_1-MLC",
+            "lib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_84/base/gemma-2-2b-it-q4f32_1_cs1k-webgpu.wasm",
+            "vram": 2509,
+            "overrides": {
+                "context_window_size": 4096
+            }
+        },
+        "Qwen3.5-4B-q4f32_1-MLC": {
+            "name": "Qwen 3.5 4B",
+            "bytes": 2390493525,
+            "repo": "mlc-ai/Qwen3.5-4B-q4f32_1-MLC",
+            "lib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_84/base/Qwen3.5-4B-q4f32_1_cs1k-webgpu.wasm",
+            "vram": 4680,
+            "overrides": {
+                "context_window_size": 4096,
+                "max_history_size": 1
+            }
+        }
+    }
+}

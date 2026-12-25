@@ -269,3 +269,14 @@ test('the built-in models on the server, in the page and in the WebLLM this TOML
     assert.deepEqual(c.overrides, w.overrides);
   }
 });
+
+test('T-tools-6: the built-in models are one data file the server and both model tools read, not PHP source read by a pattern', async () => {
+  const file = JSON.parse(readFileSync(join(root, 'server', 'lib', 'model-catalog.json'), 'utf8'));
+  assert.deepEqual(Object.keys(file.models), BUILT_IN_MODELS.map(m => m.id));
+  for (const tool of ['pin-models.mjs', 'fetch-model.mjs']) {
+    const src = readFileSync(join(root, 'tools', tool), 'utf8');
+    assert.match(src, /'model-catalog\.json'/, tool);
+    assert.doesNotMatch(src, /models\.php'|'Qwen3\.5-0\.8B-q4f32_1-MLC'/, `${tool} neither reads PHP source nor lists the ids again`);
+  }
+  assert.match(readFileSync(join(root, 'server', 'lib', 'models.php'), 'utf8'), /define\('MODEL_CATALOG', models_catalog_file\(\)\);/);
+});

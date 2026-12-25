@@ -66,7 +66,8 @@ async function main() {
   }
   const list = webllm.prebuiltAppConfig.model_list;
   const args = process.argv.slice(2);
-  if (!args.length) args.push('Qwen3.5-0.8B-q4f32_1-MLC', 'gemma-2-2b-it-q4f32_1-MLC', 'Qwen3.5-4B-q4f32_1-MLC');
+  // With no ids: the built-in models, from the server's catalog.
+  if (!args.length) args.push(...Object.keys(JSON.parse(readFileSync(join(root, 'server', 'lib', 'model-catalog.json'), 'utf8')).models));
   if (args[0] === '--list') {
     for (const m of [...list].sort((a, b) => (a.vram_required_MB ?? 1e9) - (b.vram_required_MB ?? 1e9))) console.log(`${m.model_id.padEnd(52)} ~${Math.round(m.vram_required_MB ?? 0)} MB of graphics memory`);
     return;

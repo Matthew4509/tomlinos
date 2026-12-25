@@ -18,11 +18,10 @@ const LIB_REPO = 'mlc-ai/binary-mlc-llm-libs';
 const keep = process.argv.includes('--keep');
 const old = existsSync(PINS) ? JSON.parse(readFileSync(PINS, 'utf8')) : { models: {}, libs: {} };
 
-// The built-in models, from the server's catalog (one declaration: lib/models.php).
-const php = readFileSync(join(root, 'server', 'lib', 'models.php'), 'utf8');
-const catalog = [...php.matchAll(/'([A-Za-z0-9._-]+-MLC)' => \[\s*'name' => '[^']+',\s*'bytes' => \d+,\s*'repo' => '([^']+)',\s*'lib' => '([^']+)'/g)]
-  .map(m => ({ id: m[1], repo: m[2], lib: m[3] }));
-if (catalog.length < 3) throw new Error('Could not read MODEL_CATALOG from server/lib/models.php.');
+// The built-in models, from the server's catalog (one list: lib/model-catalog.json).
+const catalog = Object.entries(JSON.parse(readFileSync(join(root, 'server', 'lib', 'model-catalog.json'), 'utf8')).models ?? {})
+  .map(([id, m]) => ({ id, repo: m.repo, lib: m.lib }));
+if (catalog.length < 3) throw new Error('Could not read the models from server/lib/model-catalog.json.');
 
 async function get(url, kind = 'json') {
   for (let attempt = 1; ; attempt++) {

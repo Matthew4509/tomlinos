@@ -34,35 +34,25 @@ class ModelSourceGone extends RuntimeException
 }
 
 /**
- * The built-in models. Copied from the model list of the WebLLM this TOMLIN OS ships (test/models-server.test.ts checks
- * they still agree); 'lib' is WebLLM's address for the program, which is fetched at the pinned commit (models_lib_url).
+ * The built-in models, kept as data in lib/model-catalog.json (tools/pin-models.mjs and tools/fetch-model.mjs read the
+ * same file). Copied from the model list of the WebLLM this TOMLIN OS ships (test/models-server.test.ts checks they still
+ * agree); 'lib' is WebLLM's address for the program, which is fetched at the pinned commit (models_lib_url). A file that
+ * cannot be read gives no models, so nothing can be saved, rather than a guess.
  */
-const MODEL_CATALOG = [
-    'Qwen3.5-0.8B-q4f32_1-MLC' => [
-        'name' => 'Qwen 3.5 0.8B',
-        'bytes' => 447173765,
-        'repo' => 'mlc-ai/Qwen3.5-0.8B-q4f32_1-MLC',
-        'lib' => 'https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_84/base/Qwen3.5-0.8B-q4f32_1_cs1k-webgpu.wasm',
-        'vram' => 1894,
-        'overrides' => ['context_window_size' => 4096, 'max_history_size' => 1],
-    ],
-    'gemma-2-2b-it-q4f32_1-MLC' => [
-        'name' => 'Gemma 2 2B',
-        'bytes' => 1493114998,
-        'repo' => 'mlc-ai/gemma-2-2b-it-q4f32_1-MLC',
-        'lib' => 'https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_84/base/gemma-2-2b-it-q4f32_1_cs1k-webgpu.wasm',
-        'vram' => 2509,
-        'overrides' => ['context_window_size' => 4096],
-    ],
-    'Qwen3.5-4B-q4f32_1-MLC' => [
-        'name' => 'Qwen 3.5 4B',
-        'bytes' => 2390493525,
-        'repo' => 'mlc-ai/Qwen3.5-4B-q4f32_1-MLC',
-        'lib' => 'https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_84/base/Qwen3.5-4B-q4f32_1_cs1k-webgpu.wasm',
-        'vram' => 4680,
-        'overrides' => ['context_window_size' => 4096, 'max_history_size' => 1],
-    ],
-];
+function models_catalog_file(): array
+{
+    $list = json_decode((string) @file_get_contents(__DIR__ . '/model-catalog.json'), true);
+    $models = is_array($list) && is_array($list['models'] ?? null) ? $list['models'] : [];
+    foreach ($models as $id => $m) {
+        if (!is_string($id) || !is_array($m) || !is_string($m['name'] ?? null) || !is_int($m['bytes'] ?? null) || !is_string($m['repo'] ?? null)
+            || !is_string($m['lib'] ?? null) || !is_int($m['vram'] ?? null) || !is_array($m['overrides'] ?? null)) {
+            return [];
+        }
+    }
+
+    return $models;
+}
+define('MODEL_CATALOG', models_catalog_file());
 
 /**
  * Models this TOMLIN OS used to offer. One still saved here is listed (marked retired) so the owner can remove it and free
