@@ -1,7 +1,7 @@
 // An app does not reach into another app's files: code two apps share lives in src/core/ (or another shared folder),
 // not inside one app's folder, where a change made for that app breaks the other without a word. A few modules in
 // src/apps/ are shared on purpose (the app list, the classic menus, media types, the file viewer, the calendar's
-// sources); every other import of one app's files from another app is listed below, as debt still to move, so a new one
+// sources and its words); every other import of one app's files from another app is listed below, as debt still to move, so a new one
 // fails here and a moved one must come off the list.
 // Run: node --test test/apps-import-apps.test.ts
 import { test } from 'node:test';
@@ -12,7 +12,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 const APPS = join(import.meta.dirname, '..', 'src', 'apps');
 
 /** Modules in src/apps/ any app may use. The app list (catalog) also imports every app: that is its job. */
-const SHARED = new Set(['catalog', 'classic-menus', 'viewer', 'calendar-sources']);
+const SHARED = new Set(['catalog', 'classic-menus', 'viewer', 'calendar-sources', 'calendar-words']);
 
 /** Imports still to move, as "importing app -> imported file" (debt: move the file to src/core/ or a shared folder). */
 const DEBT = [
