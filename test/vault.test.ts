@@ -3,21 +3,21 @@
 // Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   isSealed, keyId, newFileKey, newRecoveryKey, recoveryParts, seal, unseal, unwrapWithPassword, unwrapWithRecovery, wrapWithPassword, wrapWithRecovery,
 } from '../src/auth/vault.ts';
-import { PHP, portFree } from './php-bin.ts';
+import { PHP } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { FileSystem } from '../src/fs/fs.ts';
 import { EncryptedStore } from '../src/store/encrypted-store.ts';
 import { ServerStore } from '../src/store/server-store.ts';
 import { StoreError } from '../src/store/store.ts';
 
-const PORT = 3096;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = mkdtempSync(join(tmpdir(), 'desktop-vault-'));
 let php: ChildProcess;
 const ROUNDS = 100_000; // the lowest the server takes: keeps the test quick; the page uses 600,000
@@ -70,17 +70,7 @@ class Client {
 }
 
 before(async () => {
-  await portFree(PORT);
-  php = spawn(PHP, ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_TEST_CAPTCHA: '1' }, stdio: 'ignore' });
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      return;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
-  throw new Error('PHP test server did not start');
+  ({ proc: php, base: BASE } = await startPhp({ env: { DESKTOP_DATA_DIR: data, DESKTOP_TEST_CAPTCHA: '1' } }));
 });
 after(() => {
   php.kill();

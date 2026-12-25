@@ -5,16 +5,15 @@
 // Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 
-// 3775: not used by any other test.
-const PORT = 3775;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = tempDir('desktop-harden-acc-');
 const mailLog = join(data, 'mail.log');
 const noPhp = !hasPhp && 'no PHP';
@@ -70,14 +69,7 @@ async function switchBob(off: boolean): Promise<void> {
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  php = spawn(PHP, ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], {
-    env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_TEST_CAPTCHA: '1', DESKTOP_MAIL_LOG: mailLog },
-    stdio: 'ignore',
-  });
-  for (let i = 0; i < 50; i++) {
-    try { await fetch(`${BASE}/storage.json`); break; } catch { await new Promise(r => setTimeout(r, 100)); }
-  }
+  ({ proc: php, base: BASE } = await startPhp({ env: { DESKTOP_DATA_DIR: data, DESKTOP_TEST_CAPTCHA: '1', DESKTOP_MAIL_LOG: mailLog } }));
   assert.equal((await owner.call('setup', { name: 'sampleowner', display: 'Sample Owner', password: OWNER_PASS })).status, 200);
   for (const [name, pass, key] of [['livia', LIVE_PASS, liveKey], ['bob', OFF_PASS, offKey]] as const) {
     const made = await owner.call('user-create', { name, display: name, next: pass, password: OWNER_PASS });

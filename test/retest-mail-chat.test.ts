@@ -3,12 +3,13 @@
 // read in the code; one that fails points at that fault. The PHP halves skip without PHP (PHP_BIN, or php on the PATH).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decodeBase64, decodeWords, parseAddresses, parseMessage, summary } from '../src/apps/mail/mime.ts';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { PHP, hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -87,9 +88,7 @@ test('one old-style (Latin-1) subject among fifty messages does not make the who
 
 // ---- Chat's server, with two accounts (PHP) ------------------------------------------------------------------------------
 
-// 3062: every other test's port (3092-3099, the mail stand-ins, the browser runner) is taken.
-const PORT = 3062;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const chatRoot = mkdtempSync(join(tmpdir(), 'desktop-retest-chat-'));
 let php: ChildProcess;
 const people: Record<'owner' | 'sam', { cookie: string; id: string }> = { owner: { cookie: '', id: '' }, sam: { cookie: '', id: '' } };
@@ -115,16 +114,7 @@ async function auth(op: string, body: unknown, cookie = ''): Promise<{ cookie: s
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  php = spawn(PHP, ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: chatRoot }, stdio: 'ignore' });
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      break;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
+  ({ proc: php, base: BASE } = await startPhp({ env: { DESKTOP_DATA_DIR: chatRoot } }));
   const owner = await auth('setup', { name: 'owner', password: 'chat-test-passphrase-1' });
   people.owner = { cookie: owner.cookie, id: owner.data.user.id };
   const made = await auth('user-create', { name: 'sam', next: 'chat-test-passphrase-2', password: 'chat-test-passphrase-1', display: 'Sam' }, owner.cookie);

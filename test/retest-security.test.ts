@@ -3,14 +3,15 @@
 // points at that fault. Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, type ChildProcess } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { base32Decode } from '../src/core/totp.ts';
 import { keyId, newFileKey, newRecoveryKey, recoveryParts, seal, wrapWithPassword, wrapWithRecovery } from '../src/auth/vault.ts';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { PHP, hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -54,9 +55,7 @@ echo 'done';`)], { encoding: 'utf8', env, timeout: 20000 }, (e, out, err) => (e 
 
 // ---- Against the server ----------------------------------------------------------------------------------------------
 
-// 3061: every other test's port (3092-3099, the mail stand-ins, the browser runner) is taken.
-const PORT = 3061;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = mkdtempSync(join(tmpdir(), 'desktop-retest-auth-'));
 let php: ChildProcess;
 
@@ -152,19 +151,7 @@ const ROUNDS = 600000;
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  php = spawn(PHP, ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], {
-    env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_TEST_CAPTCHA: '1' },
-    stdio: 'ignore',
-  });
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      break;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
+  ({ proc: php, base: BASE } = await startPhp({ env: { DESKTOP_DATA_DIR: data, DESKTOP_TEST_CAPTCHA: '1' } }));
   const setup = await owner.call('setup', { name: 'alex', password: PASS });
   assert.equal(setup.status, 200, JSON.stringify(setup.json));
 });

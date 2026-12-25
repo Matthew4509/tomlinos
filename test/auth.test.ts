@@ -4,7 +4,7 @@
 // Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawnSync, type ChildProcess } from 'node:child_process';
 import { request } from 'node:http';
 import { createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,10 +12,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { base32Decode, base32Encode, parseOtpauth, totpAt } from '../src/core/totp.ts';
-import { PHP, portFree } from './php-bin.ts';
+import { PHP } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 
-const PORT = 3098;
-const BASE = `http://127.0.0.1:${PORT}`;
+let PORT = 0;
+let BASE = '';
 const data = mkdtempSync(join(tmpdir(), 'desktop-auth-'));
 const modelsDir = mkdtempSync(join(tmpdir(), 'desktop-auth-models-'));
 let php: ChildProcess;
@@ -102,23 +103,10 @@ let ownerSecret = '';
 let recovery: string[] = [];
 
 before(async () => {
-  await portFree(PORT);
   // Files from before accounts existed: the owner should take them over, not lose them.
   mkdirSync(join(data, 'objects', 'ro'), { recursive: true });
   writeFileSync(join(data, 'objects', 'ro', 'root'), '0'.repeat(32) + '[]');
-  php = spawn(PHP, ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], {
-    env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: modelsDir, DESKTOP_QUOTA_MB: '1', DESKTOP_TEST_CAPTCHA: '1', DESKTOP_MAIL_LOG: join(data, 'mail.log') },
-    stdio: 'ignore',
-  });
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      return;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
-  throw new Error('PHP test server did not start');
+  ({ proc: php, port: PORT, base: BASE } = await startPhp({ env: { DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: modelsDir, DESKTOP_QUOTA_MB: '1', DESKTOP_TEST_CAPTCHA: '1', DESKTOP_MAIL_LOG: join(data, 'mail.log') } }));
 });
 
 after(() => {

@@ -5,17 +5,17 @@
 // Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 
 const noPhp = !hasPhp && 'no PHP';
-// 3779: not used by any other test.
-const PORT = 3779;
-const BASE = `http://127.0.0.1:${PORT}`;
+let PORT = 0;
+let BASE = '';
 const data = tempDir('desktop-harden-signin-');
 const errorLog = join(data, 'php-error.log');
 const PASS = 'copper-meadow-quarry-52';
@@ -48,11 +48,7 @@ const clearBrakes = () => rmSync(join(data, 'accounts', 'throttle.json'), { forc
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  php = spawn(PHP, ['-d', 'log_errors=1', '-d', `error_log=${errorLog}`, '-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_TEST_CAPTCHA: '1' }, stdio: 'ignore' });
-  for (let i = 0; i < 50; i++) {
-    try { await fetch(`${BASE}/storage.json`); break; } catch { await new Promise(r => setTimeout(r, 100)); }
-  }
+  ({ proc: php, port: PORT, base: BASE } = await startPhp({ args: ['-d', 'log_errors=1', '-d', `error_log=${errorLog}`], env: { DESKTOP_DATA_DIR: data, DESKTOP_TEST_CAPTCHA: '1' } }));
   assert.equal((await call('setup', { name: 'pat', password: PASS })).status, 200);
 });
 

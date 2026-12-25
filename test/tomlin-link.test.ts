@@ -6,20 +6,19 @@
 // Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HomeLink, HomeSaid, NO_ANSWER, NO_MODEL, fitTurns, type Door, type KeyStore, type LinkOptions } from '../src/apps/tomlin/link.ts';
 import { TOMLIN_OLDEST, TOMLIN_RELEASE, agoWords, leftWords } from '../src/apps/tomlin.ts';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 import { StandInHome, specCodeKeys, specJoin } from './tomlin-home.ts';
 
 const noPhp = !hasPhp && 'no PHP';
-// 3772: not used by any other test.
-const PORT = 3772;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = tempDir('desktop-tomlin-link-');
 const PIN = '482915';
 const PASSWORD = 'kettle-harbour-91';
@@ -75,18 +74,7 @@ async function linked(guard: 'pin' | 'password' | 'none' = 'pin', secret = PIN):
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  php = spawn(PHP, ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_TOMLIN_LINK: '1' }, stdio: 'ignore' });
-  let up = false;
-  for (let i = 0; i < 50 && !up; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      up = true;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
-  if (!up) throw new Error('PHP test server did not start');
+  ({ proc: php, base: BASE } = await startPhp({ env: { DESKTOP_DATA_DIR: data, DESKTOP_TOMLIN_LINK: '1' } }));
   const res = await fetch(`${BASE}/api/auth.php?op=setup`, { method: 'POST', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'owner', password: 'tomlin-link-passphrase-1' }) });
   assert.equal(res.status, 200);
   cookie = (res.headers.get('set-cookie') ?? '').split(';')[0];
