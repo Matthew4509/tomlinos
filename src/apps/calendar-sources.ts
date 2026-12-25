@@ -223,8 +223,15 @@ export function normaliseLink(input: string): string | { problem: string } {
   return parsed.href;
 }
 
-/** Is the subscription due to be fetched again (never fetched, or its time has come)? */
-export const isDue = (s: Subscription, now: number): boolean => !s.fetched || now - s.fetched >= s.every * 3600_000;
+/** A last-fetched time more than this far ahead of now came from a clock that ran fast, or was moved back since. */
+const AHEAD_SLACK = 5 * 60_000;
+
+/**
+ * Is the subscription due to be fetched again (never fetched, or its time has come)? A last fetch dated ahead of now
+ * (a clock that once ran fast) counts as due, or it would wait until that date.
+ */
+export const isDue = (s: Subscription, now: number): boolean =>
+  !s.fetched || s.fetched - now > AHEAD_SLACK || now - s.fetched >= s.every * 3600_000;
 
 /** A short, safe way to show a link without its secret part: the site only ("calendar.google.com"). */
 export function linkSite(url: string): string {
@@ -247,6 +254,7 @@ export function cutFeedNote(url: string, keptCopy: boolean): string {
 /** "Updated 5 minutes ago", "Not fetched yet". */
 export function fetchedLabel(s: Subscription, now: number): string {
   if (!s.fetched) return 'Not fetched yet';
+  if (s.fetched - now > AHEAD_SLACK) return 'Last update dated ahead of this computer’s clock';
   const minutes = Math.max(0, Math.round((now - s.fetched) / 60000));
   if (minutes < 1) return 'Updated just now';
   if (minutes < 60) return `Updated ${minutes} minute${minutes === 1 ? '' : 's'} ago`;
