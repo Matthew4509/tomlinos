@@ -50,7 +50,12 @@ if ($method === 'GET' && $op === 'state') {
         $now = time();
         // Who is online is a nicety: a cut-short presence file is set aside and started again, never a 500 for everyone.
         $presence = auth_read_mendable("$dir/presence.json", []);
-        if ($now - (int) ($presence[$uid] ?? 0) >= 10) {
+        // A stamp dated ahead (a clock that once ran fast) is not believed: it would show someone online until that date.
+        $seen = static function (string $id) use (&$presence, $now): int {
+            $t = (int) ($presence[$id] ?? 0);
+            return $t > $now + 60 ? 0 : $t;
+        };
+        if ($now - $seen($uid) >= 10) {
             $presence[$uid] = $now;
             auth_write_json("$dir/presence.json", $presence);
         }
@@ -63,7 +68,7 @@ if ($method === 'GET' && $op === 'state') {
             $people[] = [
                 'id' => $id, 'name' => $u['name'], 'display' => $u['display'], 'me' => $id === $uid,
                 'pub' => $keys[$id]['pub'] ?? null,
-                'online' => $now - (int) ($presence[$id] ?? 0) < CHAT_ONLINE,
+                'online' => $now - $seen($id) < CHAT_ONLINE,
                 'encrypted' => ($u['vault']['state'] ?? 'off') === 'on',
                 'disabled' => !empty($u['disabled']),
                 'hasGeneral' => isset($general['wraps'][$id]),
@@ -226,8 +231,13 @@ if ($op === 'send') {
 
 if ($op === 'read') {
     $conv = chat_conv(body_str($body, 'conv'), $uid, $users);
-    $id = max(0, (int) ($body['id'] ?? 0));
+    $id = $body['id'] ?? null;
+    if (!is_int($id) || $id < 0) {
+        api_fail(400, 'Which message? Nothing was marked as read.');
+    }
     chat_locked($root, static function (string $dir) use ($uid, $conv, $id): void {
+        // Never past the newest message there is: a mark beyond it would hide every later message from the unread count.
+        $id = min($id, (int) (auth_read_json("$dir/conv-$conv.json", ['next' => 1])['next'] ?? 1) - 1);
         $reads = auth_read_json("$dir/reads.json", []);
         if ($id > (int) ($reads[$uid][$conv] ?? 0)) {
             $reads[$uid][$conv] = $id;

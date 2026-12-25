@@ -26,7 +26,9 @@ const CLOSE_GRACE = 1500;
  * a new one). A close started from the window's own title bar is first seen when Task Manager next looks at it, so
  * it gets the same grace time as one Task Manager started.
  */
-export function closeClock(now: () => number = Date.now) {
+// Measured on the page's own clock, which never steps back: by Date.now, a clock put back an hour during a close held
+// End now back for that hour.
+export function closeClock(now: () => number = () => performance.now()) {
   const since = new WeakMap<object, number>();
   const note = (closing: object) => void (since.has(closing) || since.set(closing, now()));
   return {
@@ -71,7 +73,8 @@ export const taskManagerApp: AppDef = {
     appsPane.append(headRow, list, h('div', { class: 'row-buttons' }, switchBtn, endBtn),
       h('h3', { class: 'tm-jobs-head', id: `${app.id}-jobs-head` }, 'Background jobs'), jobsList);
     const titleOf = (id: string) => shell.apps().find(a => a.id === id)?.title ?? id;
-    const stateOf = (w: Win) => (w.dirty ? 'Not saved' : w.state === 'min' ? 'Minimised' : 'Running');
+    // A window whose close is under way (its question open, or a save on its way) says so, so End task is seen to work.
+    const stateOf = (w: Win) => (w.closing ? 'Closing...' : w.dirty ? 'Not saved' : w.state === 'min' ? 'Minimised' : 'Running');
     /** The other windows, in the order shown. */
     const shown = (): Win[] => {
       const wins = shell.windows.list().filter(w => w.id !== app.id);
@@ -89,6 +92,7 @@ export const taskManagerApp: AppDef = {
     // When each close began, however it was started: "End now" waits for the grace time either way.
     const clock = closeClock();
     let drawn = '';
+    const rowId = (win: string) => `${app.id}-row-${win}`;
     function paintApps() {
       const wins = shown();
       // A close seen here for the first time (begun from the window's own title bar) starts its grace time now.
@@ -102,11 +106,11 @@ export const taskManagerApp: AppDef = {
       }
       // Rebuild only when something shown here changed: bringing a window to the front also announces a change, and
       // rebuilding then would swap the row under the pointer between its press and its click.
-      const now = JSON.stringify([chosen, sortBy, sortUp, wins.map(w => [w.id, w.title, w.state, w.dirty])]);
+      const now = JSON.stringify([chosen, sortBy, sortUp, wins.map(w => [w.id, w.title, w.state, w.dirty, !!w.closing])]);
       if (now === drawn) return;
       drawn = now;
       list.replaceChildren(...wins.map(w => {
-        const row = h('div', { class: `tm-row${w.id === chosen ? ' on' : ''}`, role: 'option', 'aria-selected': String(w.id === chosen), tabindex: '-1', 'data-win': w.id },
+        const row = h('div', { class: `tm-row${w.id === chosen ? ' on' : ''}`, id: rowId(w.id), role: 'option', 'aria-selected': String(w.id === chosen), tabindex: '-1', 'data-win': w.id },
           icon(w.iconName, 20), h('span', { class: 'tm-name' }, w.title), h('span', { class: 'tm-app' }, titleOf(w.appId)),
           h('span', { class: 'tm-state' }, stateOf(w)));
         on(row, 'click', () => ((chosen = w.id), paintApps()), app.signal);
@@ -114,6 +118,9 @@ export const taskManagerApp: AppDef = {
         return row;
       }));
       if (!wins.length) list.append(h('p', { class: 'tm-empty' }, 'No other windows are open.'));
+      // The focus stays on the list: a screen reader is told which row is chosen (the one End task would end).
+      if (chosen) list.setAttribute('aria-activedescendant', rowId(chosen));
+      else list.removeAttribute('aria-activedescendant');
       switchBtn.disabled = endBtn.disabled = !chosen;
       paintStatus();
     }
@@ -159,6 +166,12 @@ export const taskManagerApp: AppDef = {
     // The windows whose "End it now?" question is open: a held Delete key (key repeat) or a quick double press must not
     // stack questions on top of the window's own one. Nor is it asked within the grace time of the close (see clock).
     const forceAsked = new Set<Win["id"]>();
+    // End task is greyed out once its window is gone, and a greyed-out button drops the focus to the page: it goes back
+    // to the list, so a keyboard user carries on from there.
+    const keepFocus = () => {
+      const at = document.activeElement;
+      if (!app.signal.aborted && (!at || at === document.body || (at === endBtn && endBtn.disabled))) list.focus();
+    };
     const endTask = async (w: Win) => {
       if (w.closing) {
         if (forceAsked.has(w.id) || !clock.overdue(w.closing)) return;
@@ -175,12 +188,15 @@ export const taskManagerApp: AppDef = {
           forceAsked.delete(w.id);
         }
         paintApps();
+        keepFocus();
         return;
       }
       const run = shell.windows.close(w);
       clock.note(run);
+      paintApps();
       await run;
       paintApps();
+      keepFocus();
     };
     // Right-click (or the menu key) on a row: the same things the buttons and the window's own menu do.
     bindContextMenu(list, app.signal, shell.menus, target => {
@@ -343,8 +359,11 @@ export const taskManagerApp: AppDef = {
       const rule = await shell.fs.store.chargeRule?.().catch(() => null) ?? null;
       const recordCharge = (size: number) => (rule ? Math.max(rule.min, rule.stamp + size) : 0);
       let counted = 0;
+      // Stop works at once, also while a folder read is still out (one that never answers would hold it for ever).
+      const halted = new Promise<null>(done => stop.signal.addEventListener('abort', () => done(null), { once: true }));
       const walk = async (path: string): Promise<void> => {
-        const entries = await shell.fs.list(path, true);
+        const entries = await Promise.race([shell.fs.list(path, true), halted]);
+        if (!entries) return;
         // A folder is one record, or a head and parts for a big one (src/fs/fs.ts): each record counts on its own.
         for (const bytes of folderRecordSizes(entries)) counted += recordCharge(bytes);
         for (const e of entries) {

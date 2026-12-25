@@ -10,7 +10,7 @@ import { formBusy } from '../shell/formbusy.ts';
 import { baseName } from '../fs/names.ts';
 import { isDate } from '../core/ical.ts';
 import { cleanGroups, emptyContact, MAX_GROUP_NAME, MAX_GROUPS, nameParts, parseVcf, STANDARD_GROUPS, writeVcf, type Contact } from '../core/vcard.ts';
-import { recordFile } from '../shell/recordfile.ts';
+import { decodeText, recordFile } from '../shell/recordfile.ts';
 import { classicBar, type BarItem } from '../shell/menubar.ts';
 import { toolIcon } from '../shell/toolicons.ts';
 import type { AppDef } from '../shell/types.ts';
@@ -188,6 +188,8 @@ export const contactsApp: AppDef = {
     if (arg) app.setTitle(`${baseName(arg)} - Contacts`);
 
     let people: Contact[] = [];
+    /** The file holds text from which no card could be read (another kind of file): not an empty address book. */
+    let unreadable = false;
     let chosen: string | null = null;
     let show: Show = { kind: 'all' };
     let sortBy: SortBy = 'first';
@@ -312,7 +314,8 @@ export const contactsApp: AppDef = {
           sub ? h('span', { class: 'hint' }, sub) : null));
       }));
       if (!shown.length) {
-        const why = !people.length ? 'No contacts yet. Click New contact.'
+        const why = !people.length && unreadable ? `No contacts could be read from “${baseName(file.path)}”: it may be in a form Contacts does not read. It is left as it is.`
+          : !people.length ? 'No contacts yet. Click New contact.'
           : q ? 'No one matches that.'
           : show.kind === 'favourites' ? 'No favourites yet. Choose someone and click the star.'
           : `No one is in ${showName(show)} yet. Edit a contact and tick ${showName(show)}.`;
@@ -633,6 +636,7 @@ export const contactsApp: AppDef = {
     app.onClose(leaveForm);
     file.watch(shell.changes, app.signal, latest => {
       people = latest;
+      if (latest.length) unreadable = false;
       drawFilters();
       drawList();
       // The open card is drawn again from the file as it is now. A form is left as it is: its Save applies only what
@@ -646,6 +650,7 @@ export const contactsApp: AppDef = {
 
     try {
       people = await file.load();
+      if (!people.length && (await shell.fs.stat(file.path))?.kind === 'file') unreadable = !!decodeText(await shell.fs.readFile(file.path)).trim();
     } catch (error) {
       await shell.report('Could not open the contacts', error);
       app.close();

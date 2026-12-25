@@ -1,7 +1,8 @@
 // Calendar reminders. Reads the calendar file when the desktop starts and whenever it changes, and every 30 seconds
 // shows any reminder that has fallen due: today's events, and those of the days ahead as far as the longest reminder
 // set reaches (tomorrow's for a reminder set a day ahead; a calendar file from elsewhere may say a week). Never a flood
-// of old ones after a long time away: only those due in the last 10 minutes. The saved settings remember up to when
+// of old ones after a long time away: only those due in the last 10 minutes, or whose event has not started yet. The
+// saved settings remember up to when
 // reminders were shown, so a reload does not show the same one again.
 import { CALENDAR_PATH, dayArg } from '../apps/calendar-words.ts';
 import { addDays, dateKey, eventsOn, parseIcs, reminderAt, timeLabel, writeIcs, type CalEvent } from '../core/ical.ts';
@@ -29,7 +30,10 @@ export function dueReminders(events: CalEvent[], now: number, after: number): Ar
     const day = addDays(today, i);
     for (const event of eventsOn(events, day)) {
       const due = reminderAt(event, day);
-      if (due !== null && due <= now && now - due <= LATE_LIMIT && due > after) out.push({ event, day });
+      if (due === null || due > now || due <= after) continue;
+      // Late by more than the limit, it still shows (once) while its event has not started: a reminder an hour ahead,
+      // missed while the desktop was closed, is still worth having 45 minutes before.
+      if (now - due <= LATE_LIMIT || now < due + event.remind * 60000) out.push({ event, day });
     }
   }
   return out;

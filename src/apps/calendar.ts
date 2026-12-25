@@ -367,6 +367,12 @@ export const calendarApp: AppDef = {
       const signal = fresh();
       const back = h('button', { type: 'button', class: 'btn' }, 'Back to the day');
       back.addEventListener('click', () => drawDay(true), { signal });
+      // Escape goes back to the day, as it leaves the form (nothing can be changed here, so nothing is asked).
+      side.addEventListener('keydown', (event: KeyboardEvent) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+        drawDay(true);
+      }, { signal });
       const facts: Array<[string, string]> = [['When', timeLabel(e)]];
       if (e.repeat !== 'none') facts.push(['Repeats', repeatLabel(e)]);
       if (e.where) facts.push(['Where', e.where]);

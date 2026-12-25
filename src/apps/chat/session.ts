@@ -231,7 +231,9 @@ export class ChatSession {
     } catch (error) {
       // Signed out or locked: the desktop's own screens say so; chat just waits.
       if (error instanceof AuthFailure && (error.status === 401 || error.status === 423)) return;
-      if (!this.problem) this.problem = errorWords(error, 'Chat could not reach the server.');
+      // The latest failure's words: kept from the first, a "try again" stayed up after the trouble had become another.
+      // ("Chat is paused" comes back as the thrown error's own words.)
+      this.problem = errorWords(error, 'Chat could not reach the server.');
     }
     this.changed.emit();
   }

@@ -20,7 +20,7 @@ import { joinPath } from '../fs/names.ts';
 import { dayName, listPads, padLabel, PAD_FOLDER, readPad, savePadFile } from './panel/scratchpad.ts';
 import { endsIn, latestRun, standing } from './panel/today.ts';
 import { saveOver } from '../shell/savefile.ts';
-import { nextFor, parseProjects, PROJECTS_PATH, shortTitle, sortProjects, type Project } from './projects/data.ts';
+import { clockTime as hoursMinutes, nextFor, parseProjects, PROJECTS_PATH, shortTitle, sortProjects, type Project } from './projects/data.ts';
 
 interface Section {
   id: string;
@@ -155,7 +155,13 @@ export const panelApp: AppDef = {
     const version = h('p', { class: 'panel-version' }, 'TOMLIN OS');
     const side = h('aside', { class: 'panel-side', 'aria-label': 'Panel' }, nav, h('div', { class: 'panel-foot' }, specs, terminalBtn, version));
 
-    const critical = h('div', { class: 'panel-critical', role: 'alert', hidden: true });
+    // The strip's parts are made once and changed in place: rebuilt every minute, a focused button was lost to the page,
+    // and the whole strip was announced again. Only the event line is an alert, so it is read out when the event changes.
+    const criticalTag = h('b', { class: 'panel-critical-tag' });
+    const criticalMain = h('span', { class: 'panel-critical-main', role: 'alert' });
+    const criticalOpen = h('button', { type: 'button', class: 'panel-btn' }, 'Open');
+    const criticalDismiss = h('button', { type: 'button', class: 'panel-btn' }, 'Dismiss');
+    const critical = h('div', { class: 'panel-critical', hidden: true }, criticalTag, criticalMain, criticalOpen, criticalDismiss);
     const overview = h('div', { class: 'panel-overview' });
     const main = h('div', { class: 'panel-main' }, critical, overview);
     app.root.append(h('div', { class: 'panel' }, bar, h('div', { class: 'panel-body' }, side, main)));
@@ -464,6 +470,13 @@ export const panelApp: AppDef = {
 
     let events: CalEvent[] = [];
     const dismissed = new Set<string>();
+    /** The event the strip is showing now. */
+    let criticalFor = '';
+    on(criticalOpen, 'click', () => show('calendar'), signal);
+    on(criticalDismiss, 'click', () => {
+      if (criticalFor) dismissed.add(criticalFor);
+      renderToday();
+    }, signal);
 
     async function readCalendar(): Promise<void> {
       try {
@@ -501,20 +514,18 @@ export const panelApp: AppDef = {
       // opens the calendar, Dismiss hides it until the Panel is next opened).
       const soonRow = today.find(({ event: e, to, done }) => to !== null && to <= SOON_MIN && !done && !dismissed.has(e.uid));
       const soon = soonRow?.event;
+      // Hidden with the keyboard in it (Dismiss pressed, or the event begun and over): the keyboard goes to the Today tile.
+      const hadFocus = critical.contains(document.activeElement);
       critical.hidden = !soon;
+      criticalFor = soon?.uid ?? '';
       if (soon) {
         const to = soonRow?.to ?? 0;
-        const open = h('button', { type: 'button', class: 'panel-btn' }, 'Open');
-        const dismiss = h('button', { type: 'button', class: 'panel-btn' }, 'Dismiss');
-        on(open, 'click', () => show('calendar'), signal);
-        on(dismiss, 'click', () => {
-          dismissed.add(soon.uid);
-          renderToday();
-        }, signal);
-        critical.replaceChildren(
-          h('b', { class: 'panel-critical-tag' }, to <= 0 ? 'ON NOW' : `IN ${to} MIN`),
-          h('span', { class: 'panel-critical-main' }, `Calendar: ${soon.title || '(no title)'} · ${timeLabel(soon)}`),
-          open, dismiss);
+        const tag = to <= 0 ? 'ON NOW' : `IN ${to} MIN`;
+        const line = `Calendar: ${soon.title || '(no title)'} · ${timeLabel(soon)}`;
+        if (criticalTag.textContent !== tag) criticalTag.textContent = tag;
+        if (criticalMain.textContent !== line) criticalMain.textContent = line;
+      } else if (hadFocus) {
+        todayList.closest('.panel-tile')?.querySelector<HTMLElement>('header button')?.focus();
       }
     }
 
@@ -527,19 +538,26 @@ export const panelApp: AppDef = {
       }
     }
 
+    /** What the Focus tile shows now, to draw it again only when that changed (a button kept keeps the keyboard). */
+    let focusDrawn = '';
     function renderFocus(): void {
       const todayKey = dateKey(new Date());
       focusTile.hidden = !shell.hasApp('projects') || !projectList.length;
       const starred = sortProjects(projectList.filter(p => p.focus && !p.finished));
-      focusList.replaceChildren(...starred.map(p => {
-        const n = nextFor(events, p.uid, todayKey);
+      const rows = starred.map(p => {
+        const n = nextFor(events, p.uid, todayKey, hoursMinutes(new Date()));
         const when = n ? (n.next === todayKey ? 'Today' : n.next === addDays(todayKey, 1) ? 'Tomorrow' : dayLabel(n.next)) : '';
         const what = n ? shortTitle(n.event, p) : '';
+        return { uid: p.uid, name: p.name, sub: n ? `Next: ${when} ${n.event.start || 'all day'}${what ? ' · ' + what : ''}` : 'Nothing booked' };
+      });
+      const drawn = JSON.stringify(rows);
+      if (drawn === focusDrawn) return;
+      focusDrawn = drawn;
+      focusList.replaceChildren(...rows.map(r => {
         const b = h('button', { type: 'button', class: 'panel-row panel-row-btn' },
           h('span', { class: 'panel-star', 'aria-hidden': 'true' }, '★'),
-          h('span', { class: 'panel-row-main' }, p.name,
-            h('span', { class: 'panel-sub' }, n ? `Next: ${when} ${n.event.start || 'all day'}${what ? ' · ' + what : ''}` : 'Nothing booked')));
-        on(b, 'click', () => void shell.openApp('projects', `project:${p.uid}`), signal);
+          h('span', { class: 'panel-row-main' }, r.name, h('span', { class: 'panel-sub' }, r.sub)));
+        on(b, 'click', () => void shell.openApp('projects', `project:${r.uid}`), signal);
         return b;
       }));
       if (!starred.length) focusList.append(h('p', { class: 'panel-empty' }, 'Star a project in My Projects to keep it here.'));
@@ -613,6 +631,8 @@ export const panelApp: AppDef = {
       clockZone.textContent = z;
       upValue.textContent = since(Date.now() - opened);
       renderToday();
+      // The Focus tile's day words and its next entry follow the clock too (past midnight, or once an entry is over).
+      renderFocus();
       nextMinute();
     };
     nextMinute();

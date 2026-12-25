@@ -652,7 +652,8 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
       depth = 1;
       (cur ? cur.keep.lines : calendar).push(line.raw);
     } else if (cur) {
-      if (line.name === 'UID') cur.keep.uid = line.value.slice(0, 200);
+      // Kept whole (up to a generous cap): cut at 200, a long UID from elsewhere no longer matched its source after a save.
+      if (line.name === 'UID') cur.keep.uid = line.value.slice(0, 1000);
       else if (line.name === 'SUMMARY') cur.title = unescapeValue(line.value).slice(0, 500);
       // The notes are kept whole (the file itself is capped): cut here, long notes were lost at the next save.
       else if (line.name === 'DESCRIPTION') cur.notes = unescapeValue(line.value);
@@ -706,6 +707,17 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
     } else if (inCalendar && !CALENDAR_OWN.has(line.name)) {
       calendar.push(line.raw);
     }
+  }
+  // A file cut short inside its last event: that event's lines are kept, closed (with any part left open in it), so the
+  // next save does not drop it without a word. It reads as an event from then on, as far as it was written.
+  if (cur) {
+    const open: string[] = [];
+    for (const raw of cur.raw) {
+      const m = /^(BEGIN|END):(.*)$/i.exec(raw);
+      if (m && m[1].toUpperCase() === 'BEGIN') open.push(m[2].trim());
+      else if (m) open.pop();
+    }
+    unread.push(['BEGIN:VEVENT', ...cur.raw, ...open.reverse().map(name => `END:${name}`), 'END:VEVENT']);
   }
   // A moved showing is its own event: the repeat does not also show on the day it was moved from. Nothing about this
   // is written to the file, which says it already.
@@ -795,6 +807,9 @@ export function writeIcs(events: CalEvent[], previous?: string | null): string {
     // Skipped or added days the file wrote floating beside a floating start follow the start into its zone.
     const floatingStart = !!k && !timeKept && !!e.start && k.time.some(raw => /^DTSTART(?![^:]*TZID=)[^:]*:\d{8}T\d{6}\s*$/i.test(raw));
     for (const raw of k?.lines ?? []) out.push(foldLine(floatingStart ? zonedDays(raw, here) : raw));
+    // RFC 5545 asks for one DTSTAMP in every event. One made here gets it now, last, where the file's own lines go, so
+    // it reads back among them and is written back as it was.
+    if (!k) out.push(`DTSTAMP:${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`);
     out.push('END:VEVENT');
   }
   out.push('END:VCALENDAR');
