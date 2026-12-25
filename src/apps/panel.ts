@@ -527,19 +527,26 @@ export const panelApp: AppDef = {
       }
     }
 
+    /** What the Focus tile shows now, to draw it again only when that changed (a button kept keeps the keyboard). */
+    let focusDrawn = '';
     function renderFocus(): void {
       const todayKey = dateKey(new Date());
       focusTile.hidden = !shell.hasApp('projects') || !projectList.length;
       const starred = sortProjects(projectList.filter(p => p.focus && !p.finished));
-      focusList.replaceChildren(...starred.map(p => {
+      const rows = starred.map(p => {
         const n = nextFor(events, p.uid, todayKey, hoursMinutes(new Date()));
         const when = n ? (n.next === todayKey ? 'Today' : n.next === addDays(todayKey, 1) ? 'Tomorrow' : dayLabel(n.next)) : '';
         const what = n ? shortTitle(n.event, p) : '';
+        return { uid: p.uid, name: p.name, sub: n ? `Next: ${when} ${n.event.start || 'all day'}${what ? ' · ' + what : ''}` : 'Nothing booked' };
+      });
+      const drawn = JSON.stringify(rows);
+      if (drawn === focusDrawn) return;
+      focusDrawn = drawn;
+      focusList.replaceChildren(...rows.map(r => {
         const b = h('button', { type: 'button', class: 'panel-row panel-row-btn' },
           h('span', { class: 'panel-star', 'aria-hidden': 'true' }, '★'),
-          h('span', { class: 'panel-row-main' }, p.name,
-            h('span', { class: 'panel-sub' }, n ? `Next: ${when} ${n.event.start || 'all day'}${what ? ' · ' + what : ''}` : 'Nothing booked')));
-        on(b, 'click', () => void shell.openApp('projects', `project:${p.uid}`), signal);
+          h('span', { class: 'panel-row-main' }, r.name, h('span', { class: 'panel-sub' }, r.sub)));
+        on(b, 'click', () => void shell.openApp('projects', `project:${r.uid}`), signal);
         return b;
       }));
       if (!starred.length) focusList.append(h('p', { class: 'panel-empty' }, 'Star a project in My Projects to keep it here.'));
@@ -613,6 +620,8 @@ export const panelApp: AppDef = {
       clockZone.textContent = z;
       upValue.textContent = since(Date.now() - opened);
       renderToday();
+      // The Focus tile's day words and its next entry follow the clock too (past midnight, or once an entry is over).
+      renderFocus();
       nextMinute();
     };
     nextMinute();

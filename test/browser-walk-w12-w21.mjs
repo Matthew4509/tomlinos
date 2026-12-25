@@ -159,6 +159,93 @@ await step('W21-P1-3: the window list tells a screen reader which row is chosen 
   eq(await page.evaluate(() => document.activeElement?.classList.contains('tm-list')), true, 'the focus stays on the list');
 });
 
+// ---- Contacts (W15) ----
+
+await step('W15-P1-2: a .vcf that holds no cards says nothing could be read from it, not "No contacts yet"', async () => {
+  await openApp('terminal');
+  await termWin().locator('.term-in').waitFor();
+  await term('echo these are notes, not cards > Notes.vcf');
+  await term('open Notes.vcf');
+  const w = page.locator('.win', { has: page.locator('.contacts-app') });
+  await w.waitFor();
+  const empty = w.locator('.people .hint.pad');
+  await empty.waitFor();
+  const words = await empty.innerText();
+  ok(/No contacts could be read from “Notes\.vcf”/.test(words), `the list says "${words}"`);
+});
+
+// ---- My account (W20) ----
+
+await step('W20-P1-2: the PIN tile says the Reader screensaver asks for the password, not the PIN', async () => {
+  await openApp('my account');
+  const w = page.locator('.win', { has: page.locator('.account') });
+  await w.getByRole('button', { name: 'Set a PIN...' }).click();
+  await w.locator('.acct-form input[autocomplete=current-password]').fill(PASS);
+  await w.locator('.acct-form input[maxlength="4"]').fill('4821');
+  await w.getByRole('button', { name: 'Save PIN' }).click();
+  const pinTile = w.locator('.acct-tile', { has: page.locator('h2', { hasText: 'Screen PIN' }) });
+  await pinTile.locator('.acct-state', { hasText: /^Set\.$/ }).waitFor();
+  const words = await pinTile.innerText();
+  ok(/Reader screensaver.*user name and password/.test(words), 'the tile does not say the Reader asks for the password: ' + words.replace(/\s+/g, ' '));
+});
+
+// ---- Panel (W17). Last: it puts a fake clock on the page. ----
+
+const item = (w, name) => {
+  const stem = name.replace(/\.\w+$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return w.locator('.item', { has: page.locator('.item-name', { hasText: new RegExp(`^${stem}(\\.\\w+)?$`) }) });
+};
+/** Puts these files in Documents through Files' Upload, as a person would. */
+async function upload(files) {
+  const dir = tempDir('tomlinos-walk-w12-w21-');
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+  await page.keyboard.press('Control+Alt+e');
+  const w = page.locator('.win.active');
+  await w.locator('.item', { hasText: 'Documents' }).first().dblclick();
+  await page.waitForTimeout(400);
+  const chooser = page.waitForEvent('filechooser');
+  await w.getByRole('button', { name: 'Upload' }).click();
+  (await chooser).setFiles(Object.keys(files).map(n => join(dir, n)));
+  await page.waitForTimeout(600);
+  if (await D().count()) await D().getByRole('button', { name: /Replace|Overwrite|Yes/ }).first().click().catch(() => undefined);
+  for (const n of Object.keys(files)) await item(w, n).first().waitFor({ timeout: 15000 });
+  await w.locator('.win-close').first().click();
+}
+const ics = (...events) => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//walk//EN', ...events.flatMap(e => ['BEGIN:VEVENT', ...e, 'END:VEVENT']), 'END:VCALENDAR', ''].join('\r\n');
+
+await step('W17-P1-1: the Focus tile follows the minute tick: past midnight "Tomorrow 09:00" becomes "Today 09:00", and an entry that is over is no longer Next', async () => {
+  await upload({
+    'Calendar.ics': ics(
+      ['UID:t9@walk', 'SUMMARY:Project call', 'DTSTART:20261226T090000', 'DTEND:20261226T093000', 'X-TOMLINOS-PROJECT:p1'],
+      ['UID:late@walk', 'SUMMARY:Late check', 'DTSTART:20261225T235000', 'DTEND:20261225T235500', 'X-TOMLINOS-PROJECT:p2'],
+    ),
+    'Projects.json': JSON.stringify([
+      { uid: 'p1', name: 'Starred one', site: '', notes: '', focus: true, finished: false, created: 1 },
+      { uid: 'p2', name: 'Starred two', site: '', notes: '', focus: true, finished: false, created: 2 },
+    ]),
+  });
+  await page.clock.install({ time: new Date(2026, 11, 25, 23, 46) });
+  await page.reload();
+  await page.locator('#desktop .item').first().waitFor({ timeout: 20000 });
+  await openApp('panel');
+  const panel = page.locator('.win', { has: page.locator('.panel-app') });
+  const one = panel.locator('.panel-focus .panel-row', { hasText: 'Starred one' });
+  const two = panel.locator('.panel-focus .panel-row', { hasText: 'Starred two' });
+  await one.waitFor({ timeout: 15000 });
+  ok(/Next: Tomorrow 09:00/.test(await one.innerText()), 'before midnight: ' + (await one.innerText()));
+  ok(/Next: Today 23:50/.test(await two.innerText()), 'before midnight: ' + (await two.innerText()));
+  // Time passes in steps of 4 minutes with a mouse move between, so the screen saver never starts.
+  for (let i = 0; i < 4; i++) {
+    await page.clock.runFor(i < 3 ? 240_000 : 150_000);
+    await page.mouse.move(400 + i, 300);
+  }
+  await page.waitForTimeout(500);
+  const after = (await one.innerText()).replace(/\s+/g, ' ');
+  ok(/Next: Today 09:00/.test(after), 'after midnight the Focus tile still reads: ' + after);
+  const over = (await two.innerText()).replace(/\s+/g, ' ');
+  ok(!/23:50/.test(over), 'the entry that is over is still Next: ' + over);
+});
+
 await closeAll();
 await browser.close();
 if (problems.length) console.log('page errors:\n  ' + problems.join('\n  '));
