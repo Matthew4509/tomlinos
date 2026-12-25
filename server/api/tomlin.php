@@ -292,19 +292,23 @@ function tomlin_drop_pairing(string $dir, array &$pairings, string $pairId): voi
 }
 
 /**
- * How many seconds a poll with nothing to hand out is held, waiting for a request: the home PC's "wait", 20 at most.
- * None on PHP's own test server, which answers one call at a time (the browser's request would wait behind the held
- * call). DESKTOP_TOMLIN_HOLD sets it outright: 0 for a host that must not hold a call, a number for the tests.
+ * How many seconds a poll with nothing to hand out is held, waiting for a request: the home PC's "wait", but no more
+ * than config.php's 'tomlin_hold' (0, no hold, when it is not set: holding keeps a PHP process busy per home PC). None
+ * on PHP's own test server, which answers one call at a time (the browser's request would wait behind the held call).
+ * DESKTOP_TOMLIN_HOLD sets the most outright, for the tests.
  */
-function tomlin_hold(mixed $wait): int
+function tomlin_hold(mixed $wait, mixed $configured): int
 {
     $asked = is_int($wait) ? max(0, min(20, $wait)) : 0;
     $set = getenv('DESKTOP_TOMLIN_HOLD');
     if ($set !== false && $set !== '') {
         return min($asked, max(0, (int) $set));
     }
+    if (PHP_SAPI === 'cli-server') {
+        return 0;
+    }
 
-    return PHP_SAPI === 'cli-server' ? 0 : $asked;
+    return min($asked, is_int($configured) ? max(0, min(20, $configured)) : 0);
 }
 
 /** The link a home PC's token names, or 401: it was removed (or never was). */
@@ -622,7 +626,7 @@ try {
     if ($op === 'poll') {
         $body = tomlin_body(8192);
         $version = $body['version'] ?? null;
-        $hold = tomlin_hold($body['wait'] ?? 0);
+        $hold = tomlin_hold($body['wait'] ?? 0, $config['tomlin_hold'] ?? 0);
         $hash = '';
         $look = static function (string $dir) use ($body, $version, $hold, &$hash): array {
             tomlin_sweep($dir);

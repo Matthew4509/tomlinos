@@ -26,6 +26,12 @@ return [
     // DESKTOP_TOMLIN_LINK=1.
     'tomlin_link' => getenv('DESKTOP_TOMLIN_LINK') === '1',
 
+    // How long a home PC's call to that link may be held open, waiting for a request to hand it (seconds, 0 to 20).
+    // Held, a request reaches the home PC the moment it is made, but each linked PC keeps one PHP process busy all the
+    // time, and a shared host gives an account only a few. 0 (the default): no call is held; the home PC asks again
+    // every second while TOMLIN is in use, and every few seconds otherwise.
+    'tomlin_hold' => 0,
+
     // The name shown in authenticator apps next to the six-digit codes.
     'site_name' => 'TOMLIN OS',
 

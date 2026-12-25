@@ -514,3 +514,11 @@ test('S2-22: a request refused because twenty are waiting does not use up the ho
   assert.equal(counted, 20);
   assert.equal((await web('owner', 'remove', { tokenHash })).status, 200);
 });
+
+test('T-server-api-8: holding a home PC\'s call is a line of config.php, off unless set (each held call keeps a PHP process busy)', () => {
+  const example = readFileSync(join(import.meta.dirname, '..', 'server', 'config.example.php'), 'utf8');
+  assert.match(example, /'tomlin_hold' => 0,/);
+  const door = readFileSync(join(import.meta.dirname, '..', 'server', 'api', 'tomlin.php'), 'utf8');
+  assert.match(door, /tomlin_hold\(\$body\['wait'\] \?\? 0, \$config\['tomlin_hold'\] \?\? 0\)/);
+  assert.match(door, /return min\(\$asked, is_int\(\$configured\) \? max\(0, min\(20, \$configured\)\) : 0\);/);
+});
