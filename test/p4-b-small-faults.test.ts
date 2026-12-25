@@ -66,7 +66,8 @@ test('photo editor: the selection size is what the mask holds', () => {
 
 test('photo editor: the size readout comes from the rounded edges and is cleared on cancel and undo', () => {
   const src = read('src/apps/photoedit.ts');
-  const drag = between(src, "} else if ((t === 'rselect' || t === 'eselect') && selBox) {", 'drawOverlay();');
+  // The box selections' drag, in the table of what each tool does with the pointer (boxSelectActs).
+  const drag = between(src, 'const boxSelectActs = ', 'drawOverlay();');
   assert.match(drag, /rectSize\(/, 'the readout uses the same rounding as the mask');
   assert.doesNotMatch(drag, /Math\.round\(w\)/, 'no rounding of the width alone');
   const cancel = between(src, 'function cancelTransform', '\n  }\n');
@@ -76,8 +77,8 @@ test('photo editor: the size readout comes from the rounded edges and is cleared
 });
 
 test('photo editor: the Text window says "Alignment" on a row of its own', () => {
-  const src = read('src/apps/photoedit.ts');
-  const ask = between(src, 'async function askText', 'async function editText');
+  const src = read('src/apps/photoedit/dialogs.ts');
+  const ask = between(src, 'export async function askTextSpec', 'export async function askNewPicture');
   assert.doesNotMatch(ask, /Line up/, 'the two-word label that wrapped is gone');
   assert.match(ask, /'aria-label': 'Alignment'/);
   assert.match(ask, /h\('div', \{ class: 'pe-row3' \}, h\('label', \{\}, 'Alignment ', align\)\)/, 'Alignment is alone on its row');

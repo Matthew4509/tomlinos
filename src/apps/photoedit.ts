@@ -24,7 +24,7 @@ import { createDocWindow, type DocSnapshot, type DocTarget } from '../shell/docw
 import { createRecovery } from '../shell/recovery.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
 import { factsOf, openedFile, overOpened, type OpenedFile } from './photoedit/fileinfo.ts';
-import { BLUR, convolve3, floodFill, hexToRgba, keepShape, mixPixel, rgbToHex, SHARPEN } from './photoedit/pixels.ts';
+import { BLUR, convolve3, floodFill, hexToRgba, mixPixel, rgbToHex, SHARPEN } from './photoedit/pixels.ts';
 import { desaturate, invert, sepia } from './photoedit/colour.ts';
 import { Doc, makeCanvas, makeLayer, makeMask, maskToAlpha, paintText, surfaceOf, textBounds, type Layer } from './photoedit/doc.ts';
 import { clipRect, group, PixelPatch, TILE, unionRect, type HistoryMark, type Rect } from './photoedit/history.ts';
@@ -33,17 +33,17 @@ import { blurSharpenDab, cloneDab, DabPath, dabRect, dodgeBurnDab, healDab, make
 import { blendInfo, copyName, moveItem, nextName, noRoomForLayer } from './photoedit/layers.ts';
 import { buildOra, MAX_SIDE, openOra, OraProblem, thumbSize, type OraLayer, type TextOutline, type TextSpec } from './photoedit/ora.ts';
 import { boxBounds, corners, dragBox, HANDLES, handlePoint, hitHandle, isIdentity, type Box, type Handle } from './photoedit/transform.ts';
-import { autoOutline, FONT_FAMILIES } from './photoedit/text.ts';
+import { FONT_FAMILIES } from './photoedit/text.ts';
 import { adjust, ADJUST_TITLES, type AdjustKind } from './photoedit/adjust-ui.ts';
 import { FILTER_TITLES, runFilterWindow, type FilterKind } from './photoedit/filter-ui.ts';
 import { layersPanel } from './photoedit/layers-ui.ts';
+import { askCanvasTo, askNewPicture, askResizeTo, askTextSpec } from './photoedit/dialogs.ts';
 import { barsOn, carryBars, keepBarsOn, memePanel, readBars, readSavedBars, savedBars, type BarsSettings } from './photoedit/meme.ts';
 
 const MAX_FILE = 60 * 1024 * 1024;
 /** Beyond this many pixels a picture is refused (about 200 MB once decoded, for one layer). */
 const MAX_PIXELS = MAX_PICTURE_PIXELS;
 /** The most letters a text layer holds. */
-const MAX_TEXT = 10000;
 const SAVE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', ora: 'image/openraster' };
 const OPEN_EXTS = ['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'avif', 'bmp', 'svg', 'ico', 'ora'];
 /** The kinds Save as offers, in the window's list. */
@@ -1429,52 +1429,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
 
   // ---- Text ----
   async function askText(spec: TextSpec | null, at: Point): Promise<TextSpec | null> {
-    const t: TextSpec = spec ?? { text: '', family: FONT_FAMILIES[0][0], size: 32, colour: colour.value, bold: false, italic: false, align: 'left', x: Math.round(at.x), y: Math.round(at.y), ...outlineChosen() };
-    // The box stops at the limit and says so, so no typed letter is dropped unseen.
-    const words = h('textarea', { class: 'field pe-textarea', rows: 4, 'aria-label': 'Words', maxlength: MAX_TEXT }, t.text);
-    const full = h('p', { class: 'hint' });
-    const fullHint = () => (full.textContent = words.value.length >= MAX_TEXT ? 'Text holds up to 10,000 letters.' : '');
-    fullHint();
-    on(words, 'input', fullHint, app.signal);
-    const family = h('select', { class: 'field', 'aria-label': 'Font' }, ...FONT_FAMILIES.map(([name]) => h('option', { value: name, selected: name === t.family }, name)));
-    const sizeIn = h('input', { type: 'number', class: 'field num', min: 4, max: 2000, value: t.size, 'aria-label': 'Text size' });
-    const col = h('input', { type: 'color', value: t.colour, 'aria-label': 'Text colour' });
-    const bold = h('input', { type: 'checkbox', checked: t.bold, 'aria-label': 'Bold' });
-    const italic = h('input', { type: 'checkbox', checked: t.italic, 'aria-label': 'Italic' });
-    const align = h('select', { class: 'field', 'aria-label': 'Alignment' }, ...([['left', 'Left'], ['center', 'Centre'], ['right', 'Right']] as const).map(([v, l]) => h('option', { value: v, selected: v === t.align }, l)));
-    // The outline: on or off, its colour, and its width (left empty, a twelfth of the size, shown as the hint).
-    const oOn = h('input', { type: 'checkbox', checked: !!t.outline, 'aria-label': 'Outline round the letters' });
-    const oCol = h('input', { type: 'color', value: t.outline?.colour ?? outlineCol.value, 'aria-label': 'Outline colour' });
-    const oW = h('input', { type: 'number', class: 'field num', min: 1, max: 20, value: t.outline?.width ? t.outline.width : '', 'aria-label': 'Outline width in pixels (empty: a twelfth of the text size)' });
-    const autoHint = () => (oW.placeholder = `auto (${autoOutline(Number(sizeIn.value) || t.size)})`);
-    autoHint();
-    on(sizeIn, 'input', autoHint, app.signal);
-    const preset = h('button', { type: 'button', class: 'tool wide', title: 'White letters with a black outline: sets both colours' }, 'White with black outline');
-    on(preset, 'click', () => {
-      col.value = '#ffffff';
-      oOn.checked = true;
-      oCol.value = '#000000';
-    }, app.signal);
-    const widthOk = () => oW.value.trim() === '' || (Number(oW.value) >= 1 && Number(oW.value) <= 20);
-    const ok = await shell.dialogs.ask({
-      title: spec ? 'Change the text' : 'Text',
-      body: h('div', { class: 'pe-form' }, words, full,
-        h('div', { class: 'pe-row3' }, h('label', {}, 'Font ', family), h('label', {}, 'Size ', sizeIn)),
-        h('div', { class: 'pe-row3' }, h('label', {}, 'Colour ', col), h('label', {}, bold, ' Bold'), h('label', {}, italic, ' Italic')),
-        h('div', { class: 'pe-row3' }, h('label', {}, 'Alignment ', align)),
-        h('div', { class: 'pe-row3' }, h('label', {}, oOn, ' Outline'), h('label', {}, 'Colour ', oCol), h('label', {}, 'Width ', oW), preset)),
-      buttons: [{ label: spec ? 'Change' : 'Add', value: true, primary: true }, { label: 'Cancel', value: false }],
-      cancel: false,
-      primaryEnabled: () => words.value.trim() !== '' && Number(sizeIn.value) >= 4 && Number(sizeIn.value) <= 2000 && widthOk(),
-      focus: () => words,
-    });
-    if (!ok) return null;
-    // Text already longer than the limit (from a saved file) is cut, and the person is told.
-    if (words.value.length > MAX_TEXT) note(`The text was cut to its first 10,000 letters: a text layer holds up to 10,000.`);
-    const out: TextSpec = { ...t, text: words.value.slice(0, MAX_TEXT), family: family.value, size: Math.round(Number(sizeIn.value)), colour: col.value, bold: bold.checked, italic: italic.checked, align: align.value as TextSpec['align'] };
-    delete out.outline;
-    if (oOn.checked) out.outline = { colour: oCol.value, width: oW.value.trim() ? Math.round(Number(oW.value)) : 0 };
-    return out;
+    return askTextSpec(shell, app.signal, spec ?? { text: '', family: FONT_FAMILIES[0][0], size: 32, colour: colour.value, bold: false, italic: false, align: 'left', x: Math.round(at.x), y: Math.round(at.y), ...outlineChosen() }, !!spec, outlineCol.value, note);
   }
   /** Changes the words of this text layer (Layer > Change the text, or a click on its words). */
   async function editText(layer: Layer) {
@@ -1964,68 +1919,16 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   async function askNew() {
     settle();
     if (!(await guard())) return;
-    const w = h('input', { type: 'number', class: 'field num', min: 1, max: 10000, value: 800, 'aria-label': 'Width' });
-    const hh = h('input', { type: 'number', class: 'field num', min: 1, max: 10000, value: 600, 'aria-label': 'Height' });
-    const white = h('input', { type: 'checkbox', checked: true });
-    const why = h('p', { class: 'hint' });
-    const sizeOk = () => [w, hh].every(i => Number(i.value) >= 1 && Number(i.value) <= 10000) && Number(w.value) * Number(hh.value) <= MAX_PIXELS;
-    const say = () => {
-      const n = Number(w.value) * Number(hh.value);
-      why.textContent = n > MAX_PIXELS
-        ? `That is ${Math.round(n / 1e6)} million pixels. Photo Editor holds up to ${MAX_PIXELS / 1e6} million (for example 8,000 × 6,000), so a picture it makes can always be opened again.`
-        : 'Up to 10,000 pixels on a side.';
-    };
-    const ab = new AbortController();
-    for (const i of [w, hh]) i.addEventListener('input', say, { signal: ab.signal });
-    say();
-    const ok = await shell.dialogs.ask({
-      title: 'New picture',
-      body: h('div', { class: 'pe-form' }, h('label', {}, 'Width (pixels) ', w), h('label', {}, 'Height (pixels) ', hh), why, h('label', {}, white, ' White background (untick for see-through)')),
-      buttons: [{ label: 'Create', value: true, primary: true }, { label: 'Cancel', value: false }],
-      cancel: false,
-      primaryEnabled: sizeOk,
-    });
-    ab.abort();
-    if (ok && sizeOk()) blank(Math.round(Number(w.value)), Math.round(Number(hh.value)), white.checked);
+    const got = await askNewPicture(shell);
+    if (got) blank(got.w, got.h, got.white);
   }
 
   async function askResize() {
     settle();
-    const w = h('input', { type: 'number', class: 'field num', min: 1, max: 20000, value: doc.width, 'aria-label': 'Width' });
-    const hh = h('input', { type: 'number', class: 'field num', min: 1, max: 20000, value: doc.height, 'aria-label': 'Height' });
-    const lock = h('input', { type: 'checkbox', checked: true });
-    const pct = h('span', { class: 'pe-num' });
-    const sync = (from: 'w' | 'h') => {
-      // While the typed box is empty or 0 the other box is left alone (Resize stays off until both hold a size).
-      const typed = Number((from === 'w' ? w : hh).value);
-      if (!(typed >= 1)) {
-        pct.textContent = '';
-        return;
-      }
-      if (lock.checked) {
-        const [nw, nh] = keepShape(doc.width, doc.height, from === 'w' ? typed : null, from === 'h' ? typed : null);
-        w.value = String(nw);
-        hh.value = String(nh);
-      }
-      pct.textContent = `${Math.round((Number(w.value) / doc.width) * 100)}%`;
-    };
-    const ab = new AbortController();
-    w.addEventListener('input', () => sync('w'), { signal: ab.signal });
-    hh.addEventListener('input', () => sync('h'), { signal: ab.signal });
-    sync('w');
-    const room = () => Number(w.value) * Number(hh.value) <= MAX_PIXELS && !noRoomForLayer(Number(w.value), Number(hh.value), doc.withMasks().length - 1, maskCount());
-    const ok = await shell.dialogs.ask({
-      title: 'Resize picture',
-      body: h('div', { class: 'pe-form' }, h('label', {}, 'Width ', w), h('label', {}, 'Height ', hh), h('label', {}, lock, ' Keep the shape'), pct,
-        doc.layers.length > 1 ? h('p', { class: 'hint' }, `Every layer (${doc.layers.length}) is resized.`) : null),
-      buttons: [{ label: 'Resize', value: true, primary: true }, { label: 'Cancel', value: false }],
-      cancel: false,
-      primaryEnabled: () => [w, hh].every(i => Number(i.value) >= 1 && Number(i.value) <= 20000) && room(),
-    });
-    ab.abort();
-    if (!ok) return;
-    const nw = Math.round(Number(w.value));
-    const nh = Math.round(Number(hh.value));
+    const got = await askResizeTo(shell, { w: doc.width, h: doc.height }, doc.layers.length, roomAt);
+    if (!got) return;
+    const nw = got.w;
+    const nh = got.h;
     everyLayer('Resize', nw, nh, (c, src) => {
       // Halving in steps keeps a big reduction smooth instead of grainy.
       let from: HTMLCanvasElement = src;
@@ -2041,35 +1944,12 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
 
   async function askCanvasSize() {
     settle();
-    const w = h('input', { type: 'number', class: 'field num', min: 1, max: 20000, value: doc.width, 'aria-label': 'New width' });
-    const hh = h('input', { type: 'number', class: 'field num', min: 1, max: 20000, value: doc.height, 'aria-label': 'New height' });
-    let anchor = 4;
-    const grid = h('div', { class: 'pe-anchor', role: 'radiogroup', 'aria-label': 'Where the picture stays' });
-    const cells = Array.from({ length: 9 }, (_, i) => {
-      const b = h('button', { type: 'button', role: 'radio', 'aria-checked': String(i === anchor), 'aria-label': ['Top left', 'Top', 'Top right', 'Left', 'Middle', 'Right', 'Bottom left', 'Bottom', 'Bottom right'][i] }, i === anchor ? '●' : '');
-      b.addEventListener('click', () => {
-        anchor = i;
-        cells.forEach((c, j) => {
-          c.setAttribute('aria-checked', String(j === i));
-          c.textContent = j === i ? '●' : '';
-        });
-      });
-      return b;
-    });
-    grid.append(...cells);
-    const ok = await shell.dialogs.ask({
-      title: 'Canvas size',
-      body: h('div', { class: 'pe-form' }, h('label', {}, 'Width ', w), h('label', {}, 'Height ', hh), h('div', {}, 'Where the picture stays:'), grid,
-        h('p', { class: 'hint' }, 'Adds see-through space round the picture, or cuts its edges, without stretching it.')),
-      buttons: [{ label: 'Change', value: true, primary: true }, { label: 'Cancel', value: false }],
-      cancel: false,
-      primaryEnabled: () => [w, hh].every(i => Number(i.value) >= 1 && Number(i.value) <= 20000) && Number(w.value) * Number(hh.value) <= MAX_PIXELS && !noRoomForLayer(Number(w.value), Number(hh.value), doc.withMasks().length - 1, maskCount()),
-    });
-    if (!ok) return;
-    const nw = Math.round(Number(w.value)), nh = Math.round(Number(hh.value));
-    const ax = anchor % 3, ay = Math.floor(anchor / 3);
-    const ox = Math.round(((nw - doc.width) * ax) / 2), oy = Math.round(((nh - doc.height) * ay) / 2);
-    resizeCanvas('Canvas size', nw, nh, ox, oy);
+    const got = await askCanvasTo(shell, { w: doc.width, h: doc.height }, roomAt);
+    if (got) resizeCanvas('Canvas size', got.w, got.h, got.ox, got.oy);
+  }
+  /** Whether every layer (and mask) still has room at this size: Resize and Canvas size are allowed only then. */
+  function roomAt(w: number, hh: number): boolean {
+    return w * hh <= MAX_PIXELS && !noRoomForLayer(w, hh, doc.withMasks().length - 1, maskCount());
   }
   function resizeCanvas(label: string, nw: number, nh: number, ox: number, oy: number) {
     const canvases = new Map<Layer, HTMLCanvasElement>();

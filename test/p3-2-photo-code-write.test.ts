@@ -31,8 +31,8 @@ test('photo editor: Escape cancels a text drag and puts the layer back', () => {
 });
 
 test('photo editor: the words box holds 10,000 letters and says so when text is cut', () => {
-  const src = read('src/apps/photoedit.ts');
-  const ask = between(src, 'async function askText', 'async function editText');
+  const src = read('src/apps/photoedit/dialogs.ts');
+  const ask = between(src, 'export async function askTextSpec', 'export async function askNewPicture');
   assert.match(ask, /h\('textarea', \{[^}]*maxlength: MAX_TEXT/, 'the box itself stops at the limit');
   assert.match(src, /const MAX_TEXT = 10000;/);
   assert.match(ask, /10,000/, 'the limit is said in plain words');
@@ -41,11 +41,11 @@ test('photo editor: the words box holds 10,000 letters and says so when text is 
 });
 
 test('photo editor: Resize leaves the other box alone while a box is empty or 0', () => {
-  const src = read('src/apps/photoedit.ts');
-  const sync = between(src, 'async function askResize', 'const room = ');
+  const src = read('src/apps/photoedit/dialogs.ts');
+  const sync = between(src, 'export async function askResizeTo', 'const room = ');
   assert.match(sync, /if \(!\(typed >= 1\)\)/, 'an empty or 0 box skips the linked-box sum');
   // The Resize button stays off until both boxes hold a size.
-  assert.match(between(src, 'async function askResize', 'ab.abort();'), /primaryEnabled: \(\) => \[w, hh\]\.every\(i => Number\(i\.value\) >= 1/);
+  assert.match(between(src, 'export async function askResizeTo', 'ab.abort();'), /primaryEnabled: \(\) => \[w, hh\]\.every\(i => Number\(i\.value\) >= 1/);
 });
 
 test('light code: encodingLabel names the file\'s own encoding and a UTF-8 BOM', () => {
