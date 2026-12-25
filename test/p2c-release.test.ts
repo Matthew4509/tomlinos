@@ -11,7 +11,7 @@ import { tempDir } from './tmp.ts';
 // @ts-expect-error: plain JavaScript tools, no type declarations
 import { checkBuild, releaseSteps, zipFile } from '../tools/release.mjs';
 // @ts-expect-error: plain JavaScript tools, no type declarations
-import { isLeftOut, leftOutPaths, readHiddenApps, staticImportsOfLeftOut } from '../tools/package.mjs';
+import { fromTemplate, isLeftOut, leftOutPaths, readHiddenApps, staticImportsOfLeftOut } from '../tools/package.mjs';
 // @ts-expect-error: plain JavaScript tools, no type declarations
 import { writeZip } from '../tools/zip.mjs';
 
@@ -93,8 +93,7 @@ test('a file that ships and loads a left-out file at start is found; one opened 
   assert.deepEqual(staticImportsOfLeftOut(files, out), ['app/shell/bad.js -> app/apps/planetziods/engine.js', 'app/shell/side.js -> app/apps/planetziods.js']);
 });
 
-test('T-tools-10: the live .htaccess and INSTALL.txt come from tools/templates, with the generated header list and the version filled in', async () => {
-  const { fromTemplate } = await import('../tools/package.mjs');
+test('T-tools-10: the live .htaccess and INSTALL.txt come from tools/templates, with the generated header list and the version filled in', () => {
   const block = '<IfModule mod_headers.c>\n  Header always set X-Test "1"\n</IfModule>\n';
   const htaccess = fromTemplate('htaccess.txt', { headers: block });
   assert.ok(htaccess.includes(`</IfModule>\n${block}\n# Store apps run in a sandboxed frame`), 'the headers sit after the rewrite rules');
