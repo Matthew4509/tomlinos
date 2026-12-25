@@ -5,14 +5,16 @@ import type { Bus } from '../core/bus.ts';
 import { formatSize } from '../core/format.ts';
 import type { FileSystem } from '../fs/fs.ts';
 import { FsError } from '../fs/fs.ts';
-import { nameKey, parentPath } from '../fs/names.ts';
+import { baseName, nameKey, parentPath } from '../fs/names.ts';
 import { changeFile } from './jsonfile.ts';
 
 export const MAX_RECORD_FILE = 4 * 1024 * 1024;
 
 /**
  * A file's text: UTF-8, or UTF-16 (as some programs on Windows save a .vcf), told by its byte-order mark or, without
- * one, by the zero bytes every plain letter has in UTF-16. A byte-order mark is not part of the text.
+ * one, by the zero bytes every plain letter has in UTF-16. A byte-order mark is not part of the text. Bytes that are
+ * not UTF-8, with no mark, are Windows-1252 from an older program (Outlook writes its .vcf so): read that way, so names
+ * like "Jürgen" are not turned into replacement marks and then saved over the whole file.
  */
 export function decodeText(bytes: Uint8Array): string {
   let encoding = 'utf-8';
@@ -28,6 +30,13 @@ export function decodeText(bytes: Uint8Array): string {
     for (let i = 0; i < n; i++) if (!bytes[i]) i % 2 ? odd++ : even++;
     if (odd === n / 2 && !even) encoding = 'utf-16le';
     else if (even === n / 2 && !odd) encoding = 'utf-16be';
+  }
+  if (encoding === 'utf-8' && from === 0) {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      return new TextDecoder('windows-1252').decode(bytes);
+    }
   }
   return new TextDecoder(encoding).decode(bytes.subarray(from));
 }
@@ -73,6 +82,12 @@ export function recordFile<T>(fs: FileSystem, path: string, parse: (text: string
           throw new FsError(`No records could be read from “${name}”, so it was not saved over. It is safe where it is; it may be in a form this app does not read.`);
         }
         const written = write(apply(list), text);
+        // Never written bigger than this app opens: the file would then be refused at the next open, and every change
+        // after it, with nothing to be done from here.
+        const size = new TextEncoder().encode(written).length;
+        if (size > MAX_RECORD_FILE) {
+          throw new FsError(`This change would make “${name || baseName(path)}” ${formatSize(size)}, more than this app opens (${formatSize(MAX_RECORD_FILE)}), so it was not saved. Remove some pictures or old entries first.`);
+        }
         // Read from what was written, so what the app holds has the ids the next read will give.
         return { id, text: written, result: parse(written) };
       });

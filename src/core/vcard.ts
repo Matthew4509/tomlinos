@@ -350,7 +350,8 @@ function readVcf(text: string): { contacts: Contact[]; unread: string[][]; group
         if (omitted) cur.birthday = `--${m![2]}-${m![3]}`;
         else if (m) cur.birthday = `${m[1]}-${m[2]}-${m[3]}`;
         else if (noYear) cur.birthday = `--${noYear[1]}-${noYear[2]}`;
-      } else if (line.name === 'NOTE') cur.notes = v.slice(0, 20000);
+      // A note is kept whole (the file itself is capped): cut here, a long note was lost at the next save.
+      } else if (line.name === 'NOTE') cur.notes = v;
       else if (!field) keep.lines.push(line.raw);
       if ((line.name === 'KIND' || line.name === 'X-ADDRESSBOOKSERVER-KIND') && value.trim().toLowerCase() === 'group') group = true;
       // Its place in the group card's lines, which start with BEGIN:VCARD.

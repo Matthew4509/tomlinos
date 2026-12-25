@@ -75,6 +75,26 @@ export function formChanges(opened: FormValues | null, now: FormValues): Partial
   return Object.fromEntries(FORM_FIELDS.filter(changed).map(f => [f, typed[f]]));
 }
 
+/** The words for each field of the form, for a message that names them. */
+const FIELD_WORDS: Record<FormField, string> = {
+  name: 'name', description: 'description', org: 'company', title: 'job title', groups: 'groups', favourite: 'star',
+  phones: 'phone numbers', emails: 'email addresses', address: 'address', birthday: 'birthday', notes: 'notes',
+};
+
+/**
+ * The single-value fields this form changed that another window also changed since the form opened, to something
+ * else: saving would put this form's text over theirs without a word. Lists (phones, emails, groups) are merged
+ * instead (saveOnto), so they never clash.
+ */
+export function clashingFields(now: Contact, opened: FormValues, changes: Partial<Contact>): string[] {
+  const there = formValues(now);
+  const typed = (f: FormField): string => {
+    const v = (changes as Record<string, unknown>)[f];
+    return f === 'favourite' ? (v ? '1' : '') : String(v ?? '');
+  };
+  return FORM_FIELDS.filter(f => !['phones', 'emails', 'groups'].includes(f) && f in changes && there[f] !== opened[f] && there[f] !== typed(f)).map(f => FIELD_WORDS[f]);
+}
+
 /**
  * The contact Save writes: the changed fields put onto the contact as the file holds it now. A list (phones, emails,
  * groups) is not replaced whole: what this form took out is taken out and what it added is added, so a number another
@@ -445,8 +465,10 @@ export const contactsApp: AppDef = {
       if (!existing && show.kind === 'group') c.groups = [show.name];
       if (!existing && show.kind === 'favourites') c.favourite = true;
       // The longest each field may be: what the file reader keeps (src/core/vcard.ts), so nothing typed here is cut
-      // quietly the next time the file is read.
-      const field = (label: string, value: string, multi = false, max?: number) => {
+      // quietly the next time the file is read; never less than the field already holds, so opening and saving a
+      // contact never cuts what it had.
+      const field = (label: string, value: string, multi = false, cap?: number) => {
+        const max = cap === undefined ? undefined : Math.max(cap, value.length);
         if (!multi) return h('input', { type: 'text', class: 'field', value, maxlength: max, 'aria-label': label });
         const area = h('textarea', { class: 'field', rows: 2, maxlength: max, 'aria-label': label });
         area.value = value;
@@ -535,6 +557,9 @@ export const contactsApp: AppDef = {
           const now = list.find(x => x.uid === uid);
           // An edit of a contact someone deleted meanwhile (another window) is refused, not quietly put back.
           if (existing && !now) throw new FsError('This contact was deleted in another window, so your changes were not saved. Choose New contact to add it again.');
+          // The same field changed here and in another window since this form opened: not quietly written over.
+          const clash = existing && now && opened ? clashingFields(now, opened, changes) : [];
+          if (clash.length) throw new FsError(`This contact's ${clash.join(', ')} ${clash.length === 1 ? 'was' : 'were'} changed in another window since you started editing, so your changes were not saved. They are still in the form: copy what you want to keep, choose Cancel to see the newer version, then edit again.`);
           const saved = saveOnto(now ?? c, existing ? opened : null, changes);
           if (saved.phones.length > 20 || saved.emails.length > 20) throw new FsError('With the numbers or addresses added in another window, this contact would have more than 20 phone numbers or email addresses. Take some out, then save again.');
           return [...list.filter(x => x.uid !== uid), saved];
