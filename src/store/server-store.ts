@@ -132,7 +132,17 @@ export class ServerStore implements Store {
     // Only that marked answer means "not there". A 404 is not: the store never sends one when asked this way, so it
     // comes from something else (a host's "not found" page while its files are swapped in an update, a proxy), and
     // taken as "not there" it would let a settings file start again from empty over the person's real one.
-    const res = await this.send(`${this.api}?key=${encodeURIComponent(key)}&absent=empty`, { method: 'GET' });
+    return this.recordOf(await this.send(`${this.api}?key=${encodeURIComponent(key)}&absent=empty`, { method: 'GET' }));
+  }
+
+  /** As get, sending the version held: the server answers 304, with no body, when the record still has it. */
+  async getIfChanged(key: string, version: string): Promise<StoreRecord | null | 'same'> {
+    const res = await this.send(`${this.api}?key=${encodeURIComponent(key)}&absent=empty`, { method: 'GET', headers: { 'If-None-Match': version } });
+    if (res.status === 304) return 'same';
+    return this.recordOf(res);
+  }
+
+  private async recordOf(res: Response): Promise<StoreRecord | null> {
     if (!res.ok) throw await this.failure(res);
     if (isStoreAbsent(res)) {
       await res.arrayBuffer().catch(() => undefined);

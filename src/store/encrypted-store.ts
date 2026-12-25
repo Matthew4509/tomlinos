@@ -118,7 +118,17 @@ export class EncryptedStore implements Store {
 
   async get(key: string): Promise<StoreRecord | null> {
     const record = await this.inner.get(key);
-    if (!record) return null;
+    return record ? this.opened(key, record) : null;
+  }
+
+  /** A version held still current is 'same': the copy the caller holds was opened when it was read. */
+  async getIfChanged(key: string, version: string): Promise<StoreRecord | null | 'same'> {
+    const record = await this.inner.getIfChanged(key, version);
+    return record === 'same' || record === null ? record : this.opened(key, record);
+  }
+
+  /** A record as read from the server, opened when it is sealed. */
+  private async opened(key: string, record: StoreRecord): Promise<StoreRecord> {
     if (isSealed(record.data)) {
       // Sealed, and this page has no key: encryption may have been turned on elsewhere. Catch up once before refusing.
       if (!this.fileKey && this.recheck) await this.recheck();

@@ -1,6 +1,7 @@
 <?php
 // The desktop's file store API. Two operations, for the signed-in person's own files only:
 //   GET  store.php?key=<key>   one record: its blob as the body, its version in X-Store-Version; 404 if absent
+//        (with If-None-Match: <version>, the version the page holds: 304 and no body when the record still has it)
 //        (&absent=empty: a record that is not there is a 200 with X-Store-Absent: 1 and no body instead, so the page's
 //        console does not print a 404 for an ordinary "not there yet", such as the top folder at a new account's start)
 //   POST store.php?op=commit   a batch of puts and deletes, applied all-or-nothing (see lib/store.php)
@@ -34,6 +35,14 @@ try {
         $key = query_str('key');
         if (!store_valid_key($key)) {
             api_fail(400, 'That is not a file-store key.');
+        }
+        // The page already holds this version (it reads a folder fresh to see a change made elsewhere): "not changed",
+        // and none of the record's bytes are sent again.
+        $known = (string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '');
+        if (strlen($known) === STORE_VERSION_LEN && store_reading($dataDir, static fn (): ?string => store_version($dataDir, $key)) === $known) {
+            http_response_code(304);
+            header('X-Store-Version: ' . $known);
+            exit;
         }
         $record = store_reading($dataDir, static fn (): ?array => store_get($dataDir, $key));
         if ($record === null) {

@@ -306,6 +306,28 @@ function store_get(string $dataDir, string $key): ?array
     return [substr($raw, 0, STORE_VERSION_LEN), substr($raw, STORE_VERSION_LEN)];
 }
 
+/** Only a record's version stamp (its first bytes), or null when it is not there: to answer "not changed" cheaply. */
+function store_version(string $dataDir, string $key): ?string
+{
+    $path = store_path($dataDir, $key);
+    $fh = @fopen($path, 'rb');
+    if ($fh === false) {
+        store_unreadable_if_there($path, $key);
+
+        return null;
+    }
+    try {
+        $version = (string) fread($fh, STORE_VERSION_LEN);
+    } finally {
+        fclose($fh);
+    }
+    if (strlen($version) < STORE_VERSION_LEN) {
+        throw new RuntimeException("record $key is damaged (shorter than its version stamp)");
+    }
+
+    return $version;
+}
+
 /** Throws StoreUnreadable when a record that could not be opened is there all the same (see StoreUnreadable). */
 function store_unreadable_if_there(string $path, string $key): void
 {

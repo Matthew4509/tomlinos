@@ -179,3 +179,57 @@ test('T-platform-2: a change still waiting for the server is told as slow, and t
   assert.deepEqual(heard, [true, false]);
   assert.equal(await fs.exists('/b.txt'), true);
 });
+
+test('T-platform-4: a folder read fresh is asked "has it changed?" and its copy is kept when not; a change elsewhere is still seen', async () => {
+  class AskingStore extends MemoryStore {
+    sent = 0;
+    unchanged = 0;
+    override async get(key: string) {
+      const r = await super.get(key);
+      if (r) this.sent++;
+      return r;
+    }
+    async getIfChanged(key: string, version: string) {
+      const r = await super.get(key);
+      if (r?.version === version) {
+        this.unchanged++;
+        return 'same' as const;
+      }
+      if (r) this.sent++;
+      return r;
+    }
+  }
+  const store = new AskingStore();
+  const fs = new FileSystem(store);
+  await fs.mkdir('/Docs');
+  await fs.writeFile('/Docs/a.txt', new Uint8Array([1]));
+  await fs.stat('/Docs/a.txt');
+  const sentBefore = store.sent;
+  for (let i = 0; i < 3; i++) assert.equal((await fs.stat('/Docs/a.txt'))?.size, 1);
+  assert.equal(store.sent, sentBefore, 'no folder bytes were sent again while nothing changed');
+  assert.ok(store.unchanged >= 3);
+  // Another window (its own FileSystem on the same store) changes the file: this one sees it.
+  const other = new FileSystem(store);
+  await other.writeFile('/Docs/a.txt', new Uint8Array([1, 2, 3]));
+  assert.equal((await fs.stat('/Docs/a.txt'))?.size, 3);
+  assert.deepEqual([...await fs.readFile('/Docs/a.txt')], [1, 2, 3]);
+});
+
+test('T-platform-4: a big folder in parts is kept only while its head and every part are unchanged', async () => {
+  class AskingStore extends MemoryStore {
+    async getIfChanged(key: string, version: string) {
+      const r = await super.get(key);
+      return r?.version === version ? ('same' as const) : r;
+    }
+  }
+  const store = new AskingStore();
+  const fs = new FileSystem(store);
+  await fs.mkdir('/Big');
+  for (let i = 0; i < 250; i++) await fs.writeFile(`/Big/f${i}.txt`, new Uint8Array([i % 256]));
+  assert.equal((await fs.list('/Big')).length, 250);
+  const other = new FileSystem(store);
+  await other.remove(['/Big/f3.txt']);
+  const names = (await fs.list('/Big')).map(e => e.name);
+  assert.equal(names.length, 249);
+  assert.ok(!names.includes('f3.txt'));
+});

@@ -26,6 +26,8 @@ export interface Store {
   /** What the person is told the files are kept in, e.g. "this desktop's server". */
   readonly label: string;
   get(key: string): Promise<StoreRecord | null>;
+  /** As get, for a record whose `version` the caller holds: 'same' when it still has that version (no bytes sent). */
+  getIfChanged?(key: string, version: string): Promise<StoreRecord | null | 'same'>;
   /** Returns the new version of every key written ("" for a deleted key). Throws StoreConflict or StoreError. */
   commit(ops: StoreOp[]): Promise<Record<string, string>>;
   /** A store with a storage limit: what one record counts against it, from the store itself (its bytes plus `stamp`,

@@ -105,6 +105,30 @@ test('L13 store: the desktop\'s own reads ask with absent=empty and read the ans
   assert.match(seen[0], /[?&]absent=empty(&|$)/);
 });
 
+test('T-platform-4: a record asked for with the version the page holds is answered 304 with no body; a changed one in full', { skip: noPhp }, async () => {
+  const { ServerStore } = await import('../src/store/server-store.ts');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((url: string, init: RequestInit) =>
+    realFetch(`${BASE}/${String(url)}`, { ...init, headers: { ...(init.headers as Record<string, string>), Cookie: cookie } })) as typeof fetch;
+  try {
+    const store = new ServerStore('api/store.php');
+    const key = randomUUID();
+    const v1 = (await store.commit([{ op: 'put', key, expect: '', data: new Uint8Array([1, 2, 3]) }]))[key];
+    assert.equal(await store.getIfChanged(key, v1), 'same');
+    const raw = await realFetch(`${BASE}/api/store.php?key=${encodeURIComponent(key)}&absent=empty`, { headers: { 'X-Desktop-Store': '1', Cookie: cookie, 'If-None-Match': v1 } });
+    assert.equal(raw.status, 304);
+    assert.equal((await raw.arrayBuffer()).byteLength, 0, 'no bytes sent again');
+    const v2 = (await store.commit([{ op: 'put', key, expect: v1, data: new Uint8Array([4, 5]) }]))[key];
+    const changed = await store.getIfChanged(key, v1);
+    assert.ok(changed !== 'same' && changed !== null);
+    assert.equal(changed.version, v2);
+    assert.deepEqual([...changed.data], [4, 5]);
+    assert.equal(await store.getIfChanged(randomUUID(), v1), null, 'not there is still "not there"');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('T-system-apps-1: the store says what one record counts against the limit, from its own constants', { skip: noPhp }, async () => {
   const { readFileSync } = await import('node:fs');
   const lib = readFileSync('server/lib/store.php', 'utf8');

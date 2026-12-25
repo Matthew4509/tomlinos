@@ -574,10 +574,17 @@ export class FileSystem {
 
   /** As loadFolder, but null when the folder's record is gone. A part that cannot be read is FolderDamaged. */
   async loadFolderIfThere(key: string, fresh = false): Promise<Loaded | null> {
-    const cached = !fresh && this.cache.get(key);
-    if (cached) return cached;
+    const cached = this.cache.get(key);
+    if (cached && !fresh) return cached;
+    // Read fresh, but the copy held may still be current: asked "has it changed?", the store sends no bytes when not.
+    let first: StoreRecord | null | undefined;
+    if (cached && this.store.getIfChanged) {
+      const head = await this.store.getIfChanged(key, cached.version);
+      if (head === 'same' && await this.partsSame(cached)) return cached;
+      if (head !== 'same') first = head;
+    }
     for (let attempt = 1; ; attempt++) {
-      const record = await this.store.get(key);
+      const record = first !== undefined && attempt === 1 ? first : await this.store.get(key);
       if (!record) return key === ROOT_KEY ? this.createRoot() : null;
       const loaded = await this.withParts(key, record);
       if (loaded) return loaded;
@@ -587,6 +594,21 @@ export class FileSystem {
       if (attempt < 3 && again?.version !== record.version) continue;
       throw new FolderDamaged(key);
     }
+  }
+
+  /** Whether every part of a folder held still has the version it was read at (asked a few at a time). */
+  private async partsSame(held: Loaded): Promise<boolean> {
+    const parts = held.segs.slice(1);
+    let next = 0;
+    let same = true;
+    const asker = async (): Promise<void> => {
+      while (same && next < parts.length) {
+        const seg = parts[next++];
+        if ((await this.store.getIfChanged!(seg.key, seg.version)) !== 'same') same = false;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PART_READS_AT_ONCE, parts.length) }, asker));
+    return same;
   }
 
   /** The folder whose head record is this, with its parts read; null when one of them is not there. */
