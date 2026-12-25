@@ -4,7 +4,7 @@
 // Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -12,13 +12,13 @@ import { get as httpGet } from 'node:http';
 import { join } from 'node:path';
 import { codeKeys, joinCodes, newCode, sealRequest, webAsk, webFinish } from '../src/apps/tomlin/crypto.ts';
 import { specAnswer, specCodeKeys } from './tomlin-home.ts';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { PHP, hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 
 const noPhp = !hasPhp && 'no PHP';
-// 3776: not used by any other test.
-const PORT = 3776;
-const BASE = `http://127.0.0.1:${PORT}`;
+let PORT = 0;
+let BASE = '';
 const root = join(import.meta.dirname, '..');
 const stage = tempDir('desktop-harden-tomlin-');
 const web = join(stage, 'public_html');
@@ -64,14 +64,10 @@ before(async () => {
   for (const name of ['tomlin.php', 'auth.php']) {
     writeFileSync(join(web, 'api', name), `<?php\n// Door only: the real code lives outside the web root.\nrequire __DIR__ . '/../../tomlinos/api/${name}';\n`);
   }
-  await portFree(PORT);
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.DESKTOP_TOMLIN_LINK;
   delete env.DESKTOP_DATA_DIR;
-  php = spawn(PHP, ['-d', 'log_errors=1', '-d', `error_log=${errorLog}`, '-d', 'display_errors=0', '-S', `127.0.0.1:${PORT}`, '-t', web], { env, stdio: 'ignore', cwd: stage });
-  for (let i = 0; i < 50; i++) {
-    try { await fetch(`${BASE}/api/tomlin.php?op=poll`, { method: 'POST' }); break; } catch { await new Promise(r => setTimeout(r, 100)); }
-  }
+  ({ proc: php, port: PORT, base: BASE } = await startPhp({ args: ['-d', 'log_errors=1', '-d', `error_log=${errorLog}`, '-d', 'display_errors=0'], docroot: web, router: null, wholeEnv: env, cwd: stage, probe: '/api/tomlin.php?op=poll', probeMethod: 'POST' }));
 });
 
 after(() => {

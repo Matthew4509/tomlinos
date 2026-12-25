@@ -10,10 +10,11 @@
 import { randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PHP, extFlags, hasPhp, portFree } from './php-bin.ts';
+import { extFlags, hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 import { parseVcf, writeVcf } from '../src/core/vcard.ts';
 import { sorter } from '../src/apps/contacts.ts';
@@ -27,8 +28,7 @@ const { startFakeMail, USER, PASS } = (await import(new URL('./fake-mail.mjs', i
 };
 
 const noPhp = !hasPhp && 'no PHP';
-const PORT = 3976;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = tempDir('desktop-p2-pim-');
 const errorLog = join(data, 'php-error.log');
 let php: ChildProcess | undefined;
@@ -52,20 +52,8 @@ const account = { user: USER, password: PASS, imap: { host: '127.0.0.1', port: 3
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
   fake = await startFakeMail({ imap: 3977, smtp: 3978 });
-  php = spawn(PHP, [...extFlags('openssl', 'mbstring', 'curl'), '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', `error_log=${errorLog}`, '-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], {
-    env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models-dir'), DESKTOP_MAIL_ALLOW_HOSTS: '127.0.0.1:3977,127.0.0.1:3978', DESKTOP_MAIL_ALLOW_PLAIN: '1' },
-    stdio: 'ignore',
-  });
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      break;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
+  ({ proc: php, base: BASE } = await startPhp({ args: [...extFlags('openssl', 'mbstring', 'curl'), '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', `error_log=${errorLog}`], env: { DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models-dir'), DESKTOP_MAIL_ALLOW_HOSTS: '127.0.0.1:3977,127.0.0.1:3978', DESKTOP_MAIL_ALLOW_PLAIN: '1' } }));
   const set = await call('auth.php?op=setup', { name: 'owner', password: randomUUID() });
   assert.equal(set.status, 200, set.text);
 });

@@ -4,17 +4,16 @@
 // Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { HomeLink, HomeSaid, type Door, type KeyStore } from '../src/apps/tomlin/link.ts';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 
 const noPhp = !hasPhp && 'no PHP';
-// 3774: not used by any other test.
-const PORT = 3774;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = tempDir('desktop-tomlin-off-');
 let php: ChildProcess;
 let cookie = '';
@@ -24,20 +23,9 @@ const HOME_OPS = ['pair-ask', 'pair-answer', 'poll', 'answer', 'bye'];
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
   const env: NodeJS.ProcessEnv = { ...process.env, DESKTOP_DATA_DIR: data };
   delete env.DESKTOP_TOMLIN_LINK;
-  php = spawn(PHP, ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { env, stdio: 'ignore' });
-  let up = false;
-  for (let i = 0; i < 50 && !up; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      up = true;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
-  if (!up) throw new Error('PHP test server did not start');
+  ({ proc: php, base: BASE } = await startPhp({ wholeEnv: env }));
   const res = await fetch(`${BASE}/api/auth.php?op=setup`, { method: 'POST', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'owner', password: 'tomlin-off-passphrase-1' }) });
   assert.equal(res.status, 200);
   cookie = (res.headers.get('set-cookie') ?? '').split(';')[0];

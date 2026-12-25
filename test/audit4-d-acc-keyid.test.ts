@@ -4,7 +4,7 @@
 // Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,13 +13,12 @@ import { FilesVault } from '../src/auth/files.ts';
 import { keyId, newFileKey, newRecoveryKey, recoveryParts, unwrapWithPassword, unwrapWithRecovery, wrapWithPassword, wrapWithRecovery } from '../src/auth/vault.ts';
 import { EncryptedStore } from '../src/store/encrypted-store.ts';
 import { ServerStore } from '../src/store/server-store.ts';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 
 const noPhp = !hasPhp && 'no PHP';
-// 3719: not used by any other test.
-const PORT = 3719;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = tempDir('desktop-d-acc-keyid-');
 let php: ChildProcess | null = null;
 const OWNER = { name: 'owner', password: randomUUID() };
@@ -71,13 +70,7 @@ function record(name: string): any {
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  php = spawn(PHP, ['-d', 'log_errors=1', '-d', `error_log=${join(data, 'php-error.log')}`, '-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models') }, stdio: 'ignore' });
-  let up = false;
-  for (let i = 0; i < 50 && !up; i++) {
-    try { await realFetch(`${BASE}/storage.json`); up = true; } catch { await new Promise(r => setTimeout(r, 100)); }
-  }
-  assert.ok(up, 'PHP test server did not start');
+  ({ proc: php, base: BASE } = await startPhp({ args: ['-d', 'log_errors=1', '-d', `error_log=${join(data, 'php-error.log')}`], env: { DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models') } }));
   await owner.run(() => owner.api.setup(OWNER.name, OWNER.name, OWNER.password));
 });
 

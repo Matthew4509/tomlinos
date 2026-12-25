@@ -15,7 +15,8 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { PHP, hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { xmlText } from '../src/apps/reader-epub.ts';
 import { cleanPlaces, PLACE_ID } from '../src/apps/reader.ts';
 import { addSubtitles } from '../src/apps/player.ts';
@@ -26,8 +27,7 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 
 // ---- 1 and 2: books.php against the real PHP server -----------------------------------------------------------------
 
-const PORT = 3442;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const parent = join(tmpdir(), 'tomlinos-p2-apps');
 mkdirSync(parent, { recursive: true });
 const data = mkdtempSync(join(parent, 'media-'));
@@ -38,18 +38,9 @@ const BOOK = '*** START OF THE PROJECT GUTENBERG EBOOK SAMPLE ***\nA few words o
 
 before(async () => {
   if (!hasPhp) return;
-  await portFree(PORT);
   mkdirSync(join(data, 'books-cache'), { recursive: true });
   writeFileSync(join(data, 'books-cache', 'pg77.txt'), BOOK);
-  php = spawn(PHP, ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data }, stdio: 'ignore' });
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      break;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
+  ({ proc: php, base: BASE } = await startPhp({ env: { DESKTOP_DATA_DIR: data } }));
   const res = await fetch(`${BASE}/api/auth.php?op=setup`, {
     method: 'POST',
     headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json' },

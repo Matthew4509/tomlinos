@@ -8,17 +8,16 @@
 import { standInDocument, StandInElement } from './dom-stand-in.ts';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { PHP, extFlags, hasPhp, portFree } from './php-bin.ts';
+import { extFlags, hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 import type { AuthApi, AuthStatus } from '../src/auth/api.ts';
 
 const noPhp = !hasPhp && 'no PHP';
-// 3847: not used by any other test.
-const PORT = 3847;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = tempDir('tomlinos-lock-look-');
 const PASS = randomBytes(18).toString('base64url');
 let php: ChildProcess | null = null;
@@ -38,20 +37,7 @@ async function call(op: string, body: unknown = {}): Promise<{ status: number; j
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  php = spawn(PHP, [...extFlags('openssl', 'mbstring'), '-d', 'display_errors=0', '-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], {
-    cwd: join(import.meta.dirname, '..'),
-    env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models-dir'), DESKTOP_TEST_CAPTCHA: '1', DESKTOP_TOMLIN_LINK: '0' },
-    stdio: 'ignore',
-  });
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      break;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
+  ({ proc: php, base: BASE } = await startPhp({ args: [...extFlags('openssl', 'mbstring'), '-d', 'display_errors=0'], env: { DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models-dir'), DESKTOP_TEST_CAPTCHA: '1', DESKTOP_TOMLIN_LINK: '0' }, cwd: join(import.meta.dirname, '..') }));
   const set = await call('setup', { name: 'owner', display: 'Jo Bloggs', password: PASS });
   assert.equal(set.status, 200, JSON.stringify(set.json));
 });

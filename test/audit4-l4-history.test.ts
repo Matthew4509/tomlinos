@@ -11,14 +11,13 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 
 const noPhp = !hasPhp && 'no PHP';
 const noWin = process.platform !== 'win32' && 'holds a file with Windows file sharing';
-// 3426: not used by any other test.
-const PORT = 3426;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = tempDir('desktop-l4-history-');
 const A = join(data, 'accounts');
 const USERS = join(A, 'users.json');
@@ -73,21 +72,7 @@ const forgetBrakes = () => {
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  php = spawn(PHP, ['-d', 'display_errors=0', '-d', 'log_errors=1', '-d', `error_log=${join(data, 'php-error.log')}`, '-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], {
-    env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models') },
-    stdio: 'ignore',
-  });
-  let up = false;
-  for (let i = 0; i < 50 && !up; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      up = true;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
-  if (!up) throw new Error('PHP test server did not start');
+  ({ proc: php, base: BASE } = await startPhp({ args: ['-d', 'display_errors=0', '-d', 'log_errors=1', '-d', `error_log=${join(data, 'php-error.log')}`], env: { DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models') } }));
   const made = await call('setup', { name: owner.name, password: owner.password });
   assert.equal(made.status, 200, made.text);
   owner.id = made.json.user.id;

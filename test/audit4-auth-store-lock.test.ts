@@ -16,14 +16,13 @@ import { FilesVault } from '../src/auth/files.ts';
 import { base32Decode } from '../src/core/totp.ts';
 import { EncryptedStore } from '../src/store/encrypted-store.ts';
 import { ServerStore } from '../src/store/server-store.ts';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 
 const noPhp = !hasPhp && 'no PHP';
 const noWin = process.platform !== 'win32' && 'holds a file with Windows file sharing';
-// 3466: not used by any other test.
-const PORT = 3466;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = tempDir('desktop-auth-store-lock-');
 let php: ChildProcess | null = null;
 const OWNER = { name: 'owner', password: randomUUID() };
@@ -115,13 +114,7 @@ async function busy(what: string, res: Response): Promise<void> {
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  php = spawn(PHP, ['-d', 'log_errors=1', '-d', `error_log=${join(data, 'php-error.log')}`, '-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { cwd: join(import.meta.dirname, '..'), env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models') }, stdio: 'ignore' });
-  let up = false;
-  for (let i = 0; i < 50 && !up; i++) {
-    try { await realFetch(`${BASE}/storage.json`); up = true; } catch { await new Promise(r => setTimeout(r, 100)); }
-  }
-  assert.ok(up, 'PHP test server did not start');
+  ({ proc: php, base: BASE } = await startPhp({ args: ['-d', 'log_errors=1', '-d', `error_log=${join(data, 'php-error.log')}`], env: { DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models') }, cwd: join(import.meta.dirname, '..') }));
   await owner.run(() => owner.api.setup(OWNER.name, OWNER.name, OWNER.password));
 });
 

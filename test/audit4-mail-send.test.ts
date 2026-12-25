@@ -14,7 +14,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, rmdirSync } from 'node:fs';
 import { connect, createServer, type Server } from 'node:net';
 import { join } from 'node:path';
-import { PHP, extFlags, hasPhp, portFree } from './php-bin.ts';
+import { extFlags, hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 
 type Msg = { uid: number; raw: string; flags: Set<string>; date: Date };
@@ -28,8 +29,7 @@ const { startFakeMail, USER, PASS } = (await import(new URL('./fake-mail.mjs', i
 
 const noPhp = !hasPhp && 'no PHP';
 const noWin = process.platform !== 'win32' && 'holds a file with Windows file sharing';
-const PORT = 3730;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = tempDir('desktop-audit4-mail-send-');
 const ALLOW = [3731, 3732, 3733, 3734, 3735, 3736, 3737].map(p => `127.0.0.1:${p}`).join(',');
 let php: ChildProcess;
@@ -82,7 +82,6 @@ async function hold(path: string, seconds = 20): Promise<() => Promise<void>> {
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
   plus = await startFakeMail({ imap: 3731, smtp: 3732 });
   older = await startFakeMail({ imap: 3734, smtp: 3735, caps: '' });
   loose = await startFakeMail({ imap: 3736, smtp: 3737, caps: '', searchHeader: false });
@@ -104,18 +103,7 @@ before(async () => {
     client.on('close', () => up.end());
   });
   await new Promise<void>(r => relay.listen(3733, '127.0.0.1', r));
-  php = spawn(PHP, [...extFlags('openssl', 'mbstring', 'curl'), '-d', 'display_errors=0', '-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], {
-    env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models-dir'), DESKTOP_TEST_CAPTCHA: '1', DESKTOP_MAIL_ALLOW_HOSTS: ALLOW, DESKTOP_MAIL_ALLOW_PLAIN: '1' },
-    stdio: 'ignore',
-  });
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      break;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
+  ({ proc: php, base: BASE } = await startPhp({ args: [...extFlags('openssl', 'mbstring', 'curl'), '-d', 'display_errors=0'], env: { DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models-dir'), DESKTOP_TEST_CAPTCHA: '1', DESKTOP_MAIL_ALLOW_HOSTS: ALLOW, DESKTOP_MAIL_ALLOW_PLAIN: '1' } }));
   const set = await call('auth.php?op=setup', { name: 'owner', password: randomUUID() });
   assert.equal(set.status, 200, set.text);
   ownerId = set.json.user.id;

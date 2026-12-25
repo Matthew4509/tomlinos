@@ -16,15 +16,15 @@ import { HomeLink, type Door } from '../src/apps/tomlin/link.ts';
 import { filesKeyStore as keyStoreOver } from '../src/apps/tomlin.ts';
 import { FileSystem } from '../src/fs/fs.ts';
 import { MemoryStore } from '../src/store/memory-store.ts';
-import { PHP, extFlags, hasPhp, portFree } from './php-bin.ts';
+import { PHP, extFlags, hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 import { StandInHome } from './tomlin-home.ts';
 
 const noPhp = !hasPhp && 'no PHP';
 const noWin = process.platform !== 'win32' && 'holds a file with Windows file sharing';
-// 3530: kept for this audit's own server (3530-3539).
-const PORT = 3530;
-const BASE = `http://127.0.0.1:${PORT}`;
+let PORT = 0;
+let BASE = '';
 const data = tempDir('desktop-audit3-server-');
 const A = join(data, 'accounts');
 const PASS = 'copper-meadow-lantern-82';
@@ -131,19 +131,7 @@ async function signIn(jar: Jar, name: string, password: string): Promise<Answer>
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  php = spawn(PHP, [...extFlags('openssl', 'mbstring', 'curl'), '-d', 'display_errors=0', '-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], {
-    env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models-dir'), DESKTOP_TEST_CAPTCHA: '1', DESKTOP_TOMLIN_LINK: '1' },
-    stdio: 'ignore',
-  });
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      break;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
+  ({ proc: php, port: PORT, base: BASE } = await startPhp({ args: [...extFlags('openssl', 'mbstring', 'curl'), '-d', 'display_errors=0'], env: { DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models-dir'), DESKTOP_TEST_CAPTCHA: '1', DESKTOP_TOMLIN_LINK: '1' } }));
   const set = await call(owner, 'auth.php?op=setup', { name: 'owner', password: PASS });
   assert.equal(set.status, 200, set.text);
   ownerId = set.json.user.id;
@@ -267,18 +255,12 @@ test('SRV3 guard: one person cannot reach another\'s files, by id or by a path t
 });
 
 test('SRV3 guard: 20 saves at once never take a person past the storage or file-count limit', { skip: noPhp }, async () => {
-  // A second server with a 1 MB quota and 30 files each (3531).
-  const port = 3531;
+  // A second server with a 1 MB quota and 30 files each.
   const small = tempDir('desktop-audit3-quota-');
-  await portFree(port);
-  const server = spawn(PHP, ['-d', 'display_errors=0', '-S', `127.0.0.1:${port}`, '-t', 'public', 'server/dev-router.php'], {
-    env: { ...process.env, DESKTOP_DATA_DIR: small, DESKTOP_QUOTA_MB: '1', DESKTOP_MAX_FILES: '30' }, stdio: 'ignore',
-  });
+  const { proc: server, base } = await startPhp({ args: ['-d', 'display_errors=0'], env: { DESKTOP_DATA_DIR: small, DESKTOP_QUOTA_MB: '1', DESKTOP_MAX_FILES: '30' } });
   try {
     const at = (p: string, jar: Jar, body?: Uint8Array | object, headers: Record<string, string> = {}) =>
-      fetch(`http://127.0.0.1:${port}/api/${p}`, { method: body ? 'POST' : 'GET', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json', Cookie: jar.c, ...headers }, body: body instanceof Uint8Array ? (body as BodyInit) : body ? JSON.stringify(body) : undefined });
-    let up = false;
-    for (let i = 0; i < 50 && !up; i++) up = await fetch(`http://127.0.0.1:${port}/storage.json`).then(() => true, () => false) || (await new Promise(r => setTimeout(r, 100)), false);
+      fetch(`${base}/api/${p}`, { method: body ? 'POST' : 'GET', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json', Cookie: jar.c, ...headers }, body: body instanceof Uint8Array ? (body as BodyInit) : body ? JSON.stringify(body) : undefined });
     const jar: Jar = { c: '' };
     const set = await at('auth.php?op=setup', jar, { name: 'owner', password: PASS });
     jar.c = (set.headers.get('set-cookie') ?? '').split(';')[0];

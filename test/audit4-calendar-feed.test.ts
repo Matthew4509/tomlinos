@@ -4,14 +4,15 @@
 import { randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { icsWhole, parseIcs } from '../src/core/ical.ts';
 import { cutFeedNote } from '../src/apps/calendar-sources.ts';
-import { PHP, extFlags, hasPhp, portFree } from './php-bin.ts';
+import { extFlags, hasPhp, portFree } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 
 const ics = (...lines: string[]) => ['BEGIN:VCALENDAR', 'VERSION:2.0', ...lines, 'END:VCALENDAR', ''].join('\r\n');
 const EVENT = ['BEGIN:VEVENT', 'UID:e1', 'DTSTART:20261201T090000Z', 'SUMMARY:Hello', 'END:VEVENT'];
@@ -50,10 +51,8 @@ test('the note says the last copy is kept on a refresh, and that nothing was add
 
 // ---- the server ------------------------------------------------------------------------------------------------------
 const noPhp = !hasPhp && 'no PHP';
-// 3720 and 3721: not used by any other test.
-const PORT = 3720;
 const SITE = 3721;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const STAND_IN = `http://127.0.0.1:${SITE}`;
 const data = mkdtempSync(join(tmpdir(), 'desktop-calendar-feed-'));
 let php: ChildProcess;
@@ -80,7 +79,6 @@ async function fetchCal(url: string): Promise<{ status: number; json: any }> {
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
   await portFree(SITE);
   site = createServer((req, res) => {
     const body = FEEDS[req.url ?? ''];
@@ -88,18 +86,7 @@ before(async () => {
     res.writeHead(200, { 'Content-Type': 'text/calendar' }).end(body);
   });
   await new Promise<void>(r => site.listen(SITE, '127.0.0.1', r));
-  php = spawn(PHP, [...extFlags('openssl', 'curl', 'mbstring'), '-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], {
-    env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_TEST_CAPTCHA: '1', DESKTOP_ICAL_ALLOW_HOSTS: `127.0.0.1:${SITE}`, DESKTOP_ICAL_TIMEOUT: '3' },
-    stdio: 'ignore',
-  });
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      break;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
+  ({ proc: php, base: BASE } = await startPhp({ args: [...extFlags('openssl', 'curl', 'mbstring')], env: { DESKTOP_DATA_DIR: data, DESKTOP_TEST_CAPTCHA: '1', DESKTOP_ICAL_ALLOW_HOSTS: `127.0.0.1:${SITE}`, DESKTOP_ICAL_TIMEOUT: '3' } }));
   const res = await fetch(`${BASE}/api/auth.php?op=setup`, { method: 'POST', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'robin', password: randomUUID() }) });
   assert.equal(res.status, 200);
   cookie = (res.headers.get('set-cookie') ?? '').split(';')[0];

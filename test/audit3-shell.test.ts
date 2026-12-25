@@ -6,7 +6,7 @@
 // Run: node --test test/audit3-shell.test.ts   (PHP_BIN, or php on the PATH, for the server tests)
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +15,8 @@ import { FileSystem } from '../src/fs/fs.ts';
 import { MemoryStore } from '../src/store/memory-store.ts';
 import { StoreError, type StoreRecord } from '../src/store/store.ts';
 import { Session, SESSION_PATH } from '../src/shell/session.ts';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 
 const root = join(import.meta.dirname, '..');
 // Session.touch() waits with window.setTimeout: the page's timers are Node's here.
@@ -164,8 +165,7 @@ test('holds: every bundle in public/vendor has a credit that names its package l
 // ---- The accounts API, on the real PHP server ----------------------------------------------------------------------------
 
 const noPhp = !hasPhp;
-const PORT = 3510;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const TEMP = join(process.env.AUDIT_TMP ?? tmpdir(), 'tomlin-audit3-shell');
 mkdirSync(TEMP, { recursive: true });
 const data = mkdtempSync(join(existsSync(TEMP) ? TEMP : tmpdir(), 'node-'));
@@ -233,20 +233,7 @@ const owner = new Client();
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  php = spawn(PHP, ['-d', 'opcache.enable=0', '-d', 'display_errors=0', '-S', `127.0.0.1:${PORT}`, '-t', 'out', 'server/dev-router.php'], {
-    cwd: root,
-    env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_TEST_CAPTCHA: '1', DESKTOP_MAIL_LOG: join(data, 'mail.log') },
-    stdio: 'ignore',
-  });
-  for (let i = 0; i < 80; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      break;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
+  ({ proc: php, base: BASE } = await startPhp({ args: ['-d', 'opcache.enable=0', '-d', 'display_errors=0'], docroot: 'out', env: { DESKTOP_DATA_DIR: data, DESKTOP_TEST_CAPTCHA: '1', DESKTOP_MAIL_LOG: join(data, 'mail.log') }, cwd: root }));
   const s = await owner.call('setup', { name: 'sampleowner', display: 'Sample Owner', password: OWNER_PASS });
   assert.equal(s.status, 200, JSON.stringify(s.json));
   ownerId = s.json.user.id;

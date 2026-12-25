@@ -4,23 +4,22 @@
 // Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { codeKeys, joinCodes, newCode as oneCode, sealRequest, webAsk, webFinish, type LinkKeys } from '../src/apps/tomlin/crypto.ts';
 
 /** The joined code of a linking: the browser's code, then the home PC's. */
 const newCode = (): string => joinCodes(oneCode(), oneCode());
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 import { specAnswer, specCodeKeys, specOpen, specSeal, u } from './tomlin-home.ts';
 
 const specOpenText = (key: Uint8Array, box: string, aad: string): string => JSON.parse(specOpen(key, box, aad) ?? '{}')?.data?.text ?? '';
 
 const noPhp = !hasPhp && 'no PHP';
-// 3771: not used by any other test.
-const PORT = 3771;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = tempDir('desktop-tomlin-server-');
 let php: ChildProcess;
 const cookies: Record<string, string> = {};
@@ -60,18 +59,7 @@ const poll = (token: string) => home('poll', { v: 1, token, name: 'Workshop PC',
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  php = spawn(PHP, ['-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_TOMLIN_LINK: '1' }, stdio: 'ignore' });
-  let up = false;
-  for (let i = 0; i < 50 && !up; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      up = true;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
-  if (!up) throw new Error('PHP test server did not start');
+  ({ proc: php, base: BASE } = await startPhp({ env: { DESKTOP_DATA_DIR: data, DESKTOP_TOMLIN_LINK: '1' } }));
   const auth = async (op: string, body: unknown, cookie = '') => {
     const res = await fetch(`${BASE}/api/auth.php?op=${op}`, { method: 'POST', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: JSON.stringify(body) });
     assert.equal(res.status, 200, `${op}: ${res.status}`);
@@ -88,8 +76,8 @@ after(() => {
 });
 
 // ---- A held poll: a second PHP server on the same data folder, as a real host answers several calls at once ----
-// 3773: not used by any other test. The home PC asks this one; the browser keeps asking the first.
-const HELD = 'http://127.0.0.1:3773';
+// The home PC asks this one; the browser keeps asking the first.
+let HELD = '';
 let held: ChildProcess | undefined;
 async function heldPoll(token: string, wait: number): Promise<{ status: number; json: any; ms: number }> {
   const from = Date.now();
@@ -98,16 +86,7 @@ async function heldPoll(token: string, wait: number): Promise<{ status: number; 
 }
 
 test('a held poll: a request reaches the home PC the moment it is asked, not at its next look', { skip: noPhp }, async () => {
-  await portFree(3773);
-  held = spawn(PHP, ['-S', '127.0.0.1:3773', '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_TOMLIN_LINK: '1', DESKTOP_TOMLIN_HOLD: '20' }, stdio: 'ignore' });
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${HELD}/storage.json`);
-      break;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
+  ({ proc: held, base: HELD } = await startPhp({ env: { DESKTOP_DATA_DIR: data, DESKTOP_TOMLIN_LINK: '1', DESKTOP_TOMLIN_HOLD: '20' } }));
   const { keys, token } = await linked();
   const tokenHash = keys.tokenHash;
   // Nothing waiting: held for the "wait" the home PC gave, then answered with nothing. No wait asked: at once.

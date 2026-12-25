@@ -11,15 +11,14 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { PHP, extFlags, hasPhp, portFree } from './php-bin.ts';
+import { extFlags, hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 import { encodeCommit } from '../src/store/server-store.ts';
 
 const noPhp = !hasPhp && 'no PHP';
 const noWin = process.platform !== 'win32' && 'holds a file with Windows file sharing';
-// 3465: not used by any other test.
-const PORT = 3465;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = tempDir('tomlinos-store-lock-');
 const PASS = randomBytes(18).toString('base64url');
 let php: ChildProcess | null = null;
@@ -75,20 +74,7 @@ async function hold(path: string, seconds = 20): Promise<() => Promise<void>> {
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  php = spawn(PHP, [...extFlags('openssl', 'mbstring'), '-d', 'display_errors=0', '-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], {
-    cwd: join(import.meta.dirname, '..'),
-    env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models-dir'), DESKTOP_TEST_CAPTCHA: '1', DESKTOP_TOMLIN_LINK: '0' },
-    stdio: 'ignore',
-  });
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(`${BASE}/storage.json`);
-      break;
-    } catch {
-      await new Promise(r => setTimeout(r, 100));
-    }
-  }
+  ({ proc: php, base: BASE } = await startPhp({ args: [...extFlags('openssl', 'mbstring'), '-d', 'display_errors=0'], env: { DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models-dir'), DESKTOP_TEST_CAPTCHA: '1', DESKTOP_TOMLIN_LINK: '0' }, cwd: join(import.meta.dirname, '..') }));
   const set = await call('auth.php?op=setup', { method: 'POST', body: JSON.stringify({ name: 'owner', password: PASS }) });
   assert.equal(set.status, 200, await set.text());
 });
