@@ -144,7 +144,10 @@ export class DialogLayer {
       const primaryAt = options.buttons.findIndex(b => b.primary);
       if (primaryAt >= 0) options.primaryButton?.(buttons[primaryAt]);
       refresh();
-      const target = options.focus?.() ?? buttons[options.buttons.findIndex(b => b.primary && !b.danger)] ?? buttons[buttons.length - 1];
+      // A greyed-out primary button (its answer not worked out yet, as in a filter window) cannot take the focus, and
+      // then Escape and Tab would go past the dialog: the last button that can take it does instead (Cancel).
+      const primary = buttons[options.buttons.findIndex(b => b.primary && !b.danger)];
+      const target = options.focus?.() ?? (primary && !primary.disabled ? primary : [...buttons].reverse().find(b => !b.disabled));
       (target ?? dialog).focus();
       if (!options.focus && target instanceof HTMLInputElement) target.select();
     });
