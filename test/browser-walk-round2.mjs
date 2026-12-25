@@ -446,6 +446,33 @@ await step('W18-P1-3: a message that arrives while Chat is minimised on that con
   eq(after, [0], 'unread once Chat is back on screen');
 });
 
+
+// ---- Settings (W19), two tabs of one sign-in ----
+
+await step('W19-P1-3: a background and Recycle Bin days chosen in one tab show in a second tab without a reload', async () => {
+  const pageTwo = await context.newPage();
+  try {
+    await pageTwo.goto(BASE);
+    await pageTwo.locator('#desktop .item').first().waitFor({ timeout: 20000 });
+    await openAppOn(pageTwo, 'settings');
+    const two = pageTwo.locator('.win', { has: pageTwo.locator('.settings') }).last();
+    await two.getByLabel('Days to keep deleted items').waitFor();
+    await openApp('settings');
+    const one = page.locator('.win', { has: page.locator('.settings') }).last();
+    await one.locator('.swatch[data-colour="#2f7f86"]').click();
+    await one.getByLabel('Clear old items').selectOption('days');
+    await one.getByLabel('Days to keep deleted items').fill('45');
+    await one.getByLabel('Days to keep deleted items').press('Enter');
+    await one.getByLabel('Days to keep deleted items').blur();
+    await page.waitForTimeout(3000);
+    const colour = await pageTwo.evaluate(() => getComputedStyle(document.getElementById('wallpaper')).backgroundColor);
+    eq(colour, 'rgb(47, 127, 134)', 'the second tab\'s background (teal)');
+    eq(await two.getByLabel('Days to keep deleted items').inputValue(), '45', 'the second tab\'s Settings says');
+  } finally {
+    await pageTwo.close();
+  }
+});
+
 // ---- (new steps go above this line) ----
 
 await closeAll();

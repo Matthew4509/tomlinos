@@ -80,6 +80,7 @@ export class DesktopShell implements Shell {
   readonly changes = new Bus<string[]>();
   readonly clipboardChanged = new Bus<void>();
   readonly lockChanged = new Bus<boolean>();
+  readonly settingsTaken = new Bus<string[]>();
   account: Account | null = null;
   lock!: LockScreen;
   clipboard: Clipboard | null = null;
@@ -414,6 +415,14 @@ export class DesktopShell implements Shell {
     await this.applyWallpaper();
   }
 
+  /** Takes up the settings another tab saved (Session.adoptSettings): the background is drawn again, Settings told. */
+  async takeUpSettings(): Promise<void> {
+    const taken = await this.session.adoptSettings();
+    if (!taken?.length) return;
+    if (taken.includes('wallpaper')) await this.applyWallpaper();
+    this.settingsTaken.emit(taken);
+  }
+
   async applyWallpaper(): Promise<void> {
     const mine = ++this.wallpaperGeneration;
     const wp = this.session.data.wallpaper;
@@ -539,6 +548,8 @@ export async function startDesktop(root: HTMLElement, store: Store, account: Acc
       // This tab's remembered folders may be out of date now: read afresh rather than find out at the next save.
       shell.fs.forgetAll();
       shell.changes.emit(event.data);
+      // The settings may have been saved there: the background and what Settings shows are taken up here too.
+      if (event.data.some((p: string) => p.toLowerCase() === '/system')) void shell.takeUpSettings();
     };
   }
 

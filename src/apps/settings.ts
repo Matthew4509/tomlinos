@@ -341,6 +341,14 @@ export const settingsApp: AppDef = {
     shell.changes.on(paths => {
       if (paths.some(p => p === '/Pictures' || p.startsWith('/Pictures/'))) void drawPictures();
     }, app.signal);
+    // Settings saved in another tab and taken up here (shell.takeUpSettings): shown, instead of the values read at open.
+    shell.settingsTaken.on(() => {
+      drawSwatches();
+      void drawPictures();
+      showBin();
+      aiPick.value = String(shell.session.data.aiHistoryDays);
+      paintStorage();
+    }, app.signal);
     await drawPictures();
   },
 };

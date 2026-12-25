@@ -110,6 +110,8 @@ export interface Shell {
   readonly clipboardChanged: Bus<void>;
   /** True when the screen locks (screensaver, Lock now), false when it unlocks. Apps pause anything that runs. */
   readonly lockChanged: Bus<boolean>;
+  /** Told which settings another tab saved and this one took up ("wallpaper", "bin.days"...), for Settings to show. */
+  readonly settingsTaken: Bus<string[]>;
   /** null when files are kept in this browser (no accounts there). */
   readonly account: Account | null;
   /** Set only when an app runs as a program on its own, outside the desktop (src/shell/native.ts). */

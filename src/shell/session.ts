@@ -484,6 +484,39 @@ export class Session {
     return true;
   }
 
+  /**
+   * Takes up what Settings shows as saved now by another tab (the background, the Recycle Bin's rules and limit, the
+   * AI-chat rule), when told the settings changed, so this tab does not keep the old ones until it is reloaded. A value
+   * this page changed and has not yet saved stays this page's. Returns the settings that changed here ("wallpaper",
+   * "bin.days"...), or null when the saved ones could not be read just now. Nothing is written.
+   */
+  async adoptSettings(): Promise<string[] | null> {
+    if (!this.loaded) return null;
+    let saved: SessionData;
+    try {
+      saved = parseSession(JSON.parse(await this.fs.readText(SESSION_PATH)));
+    } catch {
+      return null;
+    }
+    const now = Session.parts(this.raw);
+    const theirs = Session.parts(saved);
+    const record = this.raw as unknown as Record<string, unknown>;
+    const taken: string[] = [];
+    for (const k of Object.keys(theirs)) {
+      if (!(k === 'wallpaper' || k.startsWith('bin.') || k === 'aiHistoryDays')) continue;
+      if (now[k] !== this.base[k]) continue; // changed here, not yet saved: this page's choice stands
+      if (now[k] === theirs[k]) {
+        this.base[k] = theirs[k];
+        continue;
+      }
+      if (k.startsWith('bin.')) (this.raw.bin as unknown as Record<string, unknown>)[k.slice(4)] = (saved.bin as unknown as Record<string, unknown>)[k.slice(4)];
+      else record[k] = (saved as unknown as Record<string, unknown>)[k];
+      this.base[k] = theirs[k];
+      taken.push(k);
+    }
+    return taken;
+  }
+
   setView(path: string, prefs: ViewPrefs): void {
     delete this.data.views[path];
     this.data.views[path] = prefs;
