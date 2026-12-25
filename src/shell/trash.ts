@@ -71,6 +71,17 @@ function mendMeta(text: string): Meta | null {
   return items.length ? { v: 1, items } : null;
 }
 
+/** An item put back: its name now and the folder it went to. */
+export interface Restored {
+  name: string;
+  to: string;
+  /** Not the folder it came from: that folder is gone, or where it came from is not known (unknown). */
+  fallback: boolean;
+  unknown: boolean;
+  /** Its name was taken there, so it came back with " (2)" added. */
+  renamed: boolean;
+}
+
 export interface Failure {
   name: string;
   reason: string;
@@ -305,10 +316,10 @@ export class RecycleBin {
    * there gets " (2)" added. Returns where each ended up. Folders go back before what was inside them, so a file and
    * its folder restored together end up together again.
    */
-  async restore(slots: string[]): Promise<{ restored: Array<{ name: string; to: string; fallback: boolean; unknown: boolean }>; failures: Failure[] }> {
+  async restore(slots: string[]): Promise<{ restored: Restored[]; failures: Failure[] }> {
     // Read strictly: a list that could not be read would send everything to Documents as "location unknown".
     const meta = await this.meta.read();
-    const restored: Array<{ name: string; to: string; fallback: boolean; unknown: boolean }> = [];
+    const restored: Restored[] = [];
     const failures: Failure[] = [];
     const done: string[] = [];
     // Items with no line in the list: where their slot's own note says they came from.
@@ -341,13 +352,22 @@ export class RecycleBin {
         await this.dropOrigin(slot);
         done.push(slot);
         // unknown: no record of where it came from, as against a known folder that is gone.
-        restored.push({ name: moved?.name ?? inside.name, to: dest, fallback, unknown: !from });
+        restored.push({ name: moved?.name ?? inside.name, to: dest, fallback, unknown: !from, renamed: !!moved && moved.name !== inside.name });
       } catch (error) {
         failures.push({ name, reason: error instanceof Error ? error.message : String(error) });
       }
     }
-    if (done.length) await this.changeMeta(m => void (m.items = m.items.filter(i => !done.includes(i.slot)), forget(m, done)));
+    if (done.length) await this.dropLines(done);
     return { restored, failures };
+  }
+
+  /**
+   * Takes the lines of items restored or destroyed out of the list. The items have gone from the bin whatever happens
+   * here, and the slots are what the bin shows, so a list that could not be saved (the server busy, say) is not a
+   * failed restore or delete: the lines left behind name slots that are gone, and the bin never shows them.
+   */
+  private async dropLines(slots: string[]): Promise<void> {
+    await this.changeMeta(m => void (m.items = m.items.filter(i => !slots.includes(i.slot)), forget(m, slots))).catch(() => {});
   }
 
   /** Destroys items for good. The caller has already asked the person. */
@@ -363,7 +383,7 @@ export class RecycleBin {
         failures.push({ name: this.known.get(slot) ?? 'An item', reason: error instanceof Error ? error.message : String(error) });
       }
     }
-    if (gone.length) await this.changeMeta(m => void (m.items = m.items.filter(i => !gone.includes(i.slot)), forget(m, gone)));
+    if (gone.length) await this.dropLines(gone);
     return { failures };
   }
 

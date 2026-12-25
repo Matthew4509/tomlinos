@@ -33,8 +33,9 @@ export class RowPicks {
 
   pick(key: string, mods: Mods): void {
     this.cursor = key;
-    if (mods.shiftKey && this.anchor) {
-      const keys = this.keys();
+    const keys = this.keys();
+    // An anchor whose row has gone (restored or deleted) starts no run: the click is taken as a plain pick.
+    if (mods.shiftKey && this.anchor && keys.includes(this.anchor)) {
       const a = keys.indexOf(this.anchor);
       const b = keys.indexOf(key);
       this.selected.clear();
@@ -64,10 +65,12 @@ export class RowPicks {
     this.selected.clear();
   }
 
-  /** Forgets picks whose rows are gone (after the list was read again). */
+  /** Forgets picks whose rows are gone (after the list was read again), and an anchor or cursor on such a row. */
   keep(): void {
     const now = new Set(this.keys());
     for (const k of [...this.selected]) if (!now.has(k)) this.selected.delete(k);
+    if (this.anchor !== null && !now.has(this.anchor)) this.anchor = null;
+    if (this.cursor !== null && !now.has(this.cursor)) this.cursor = null;
   }
 }
 

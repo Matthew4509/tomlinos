@@ -5,6 +5,7 @@ import { formatDate, formatSize, plural } from '../core/format.ts';
 import { icon } from '../shell/icons.ts';
 import { fileTypeOf } from '../shell/filetypes.ts';
 import { bindContextMenu } from '../shell/menu.ts';
+import { coalesced } from '../shell/coalesce.ts';
 import { selectableList } from '../shell/selectable.ts';
 import { TRASH_DIR, type BinItem } from '../shell/trash.ts';
 import type { AppDef } from '../shell/types.ts';
@@ -37,15 +38,22 @@ export const recycleBinApp: AppDef = {
     });
     const selected = picking.picks.selected;
 
-    async function refresh(): Promise<void> {
+    // The last read of the bin failed: the window says so, never "empty", and offers to read it again.
+    let unread = false;
+    const retryBtn = h('button', { type: 'button', class: 'btn' }, 'Try again');
+    on(retryBtn, 'click', () => void refresh(), app.signal);
+
+    async function load(): Promise<void> {
       const mine = ++generation;
       try {
         const next = await shell.bin.list();
         if (mine !== generation) return;
         items = next;
+        unread = false;
       } catch (error) {
         if (mine !== generation) return;
         items = [];
+        unread = true;
         await shell.report('Could not read the Recycle Bin', error);
       }
       picking.picks.keep();
@@ -53,6 +61,9 @@ export const recycleBinApp: AppDef = {
       mendNote.hidden = !shell.bin.mendNote;
       render();
     }
+    // Read once more after the read on its way, however many changes come meanwhile: a delete of many items makes
+    // several changes to the bin for each one, and a full read for each made every delete slower the more it held.
+    const refresh = coalesced(load, () => TRASH_DIR);
 
     function render(): void {
       const rows = items.map(item => {
@@ -68,7 +79,10 @@ export const recycleBinApp: AppDef = {
         return row;
       });
       const head = h('div', { class: 'bin-head', 'aria-hidden': 'true' }, h('span', {}, 'Name'), h('span', {}, 'Deleted from'), h('span', {}, 'Deleted'), h('span', {}, 'Size'));
-      list.replaceChildren(head, ...rows, ...(items.length ? [] : [h('p', { class: 'fv-empty', role: 'status' }, 'The Recycle Bin is empty.')]));
+      const none = unread
+        ? h('div', { class: 'fv-empty', role: 'status' }, h('p', {}, 'The Recycle Bin could not be read just now, so what it holds is not shown. Nothing in it was deleted.'), retryBtn)
+        : h('p', { class: 'fv-empty', role: 'status' }, 'The Recycle Bin is empty.');
+      list.replaceChildren(head, ...rows, ...(items.length ? [] : [none]));
       paintButtons();
     }
 
@@ -89,7 +103,7 @@ export const recycleBinApp: AppDef = {
       restoreBtn.disabled = selected.size === 0;
       deleteBtn.disabled = selected.size === 0;
       emptyBtn.disabled = items.length === 0;
-      statusEl.textContent = selected.size ? `${plural(selected.size, 'item')} selected` : plural(items.length, 'item');
+      statusEl.textContent = selected.size ? `${plural(selected.size, 'item')} selected` : unread ? 'Could not read the Recycle Bin' : plural(items.length, 'item');
     }
 
     async function restore(slots: string[]): Promise<void> {

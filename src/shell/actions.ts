@@ -239,25 +239,38 @@ export class FileActions {
     if (still.length) await this.restoreFromBin(still);
   }
 
+  /** Slots a restore is putting back now: a second press of Restore (a double-click, Enter twice) leaves them to it. */
+  private restoring = new Set<string>();
+
   async restoreFromBin(slots: string[]): Promise<void> {
+    slots = slots.filter(s => !this.restoring.has(s));
+    if (!slots.length) return;
+    for (const s of slots) this.restoring.add(s);
     try {
       const { restored, failures } = await this.shell.bin.restore(slots);
       const moved = restored.filter(r => r.fallback);
+      const names = (list: typeof restored) => list.map(m => `“${m.name}”`).join(', ');
+      // Several put back at once: the ones whose names were taken are named, as one put back alone is.
+      const renamed = restored.length > 1 ? restored.filter(r => r.renamed) : [];
+      const renamedWords = renamed.length ? `${names(renamed)} came back under ${renamed.length === 1 ? 'a new name, as its name was' : 'new names, as their names were'} taken.` : '';
       if (moved.length) {
         // Two reasons, said apart: the folder it came from is gone, or where it came from was never known.
         const gone = moved.filter(m => !m.unknown);
         const unknown = moved.filter(m => m.unknown);
-        const names = (list: typeof moved) => list.map(m => `“${m.name}”`).join(', ');
+        const put = (list: typeof moved) => (list.length === 1 ? 'it was' : 'they were');
         await this.shell.dialogs.alert('Restored to a different folder', [
-          gone.length ? `The original folder of ${names(gone)} is gone, so it was put in ${gone[0].to.slice(1)}.` : '',
-          unknown.length ? `Where ${names(unknown)} came from is not known, so it was put in ${unknown[0].to.slice(1)}.` : '',
+          gone.length ? `The original ${gone.length === 1 ? 'folder' : 'folders'} of ${names(gone)} ${gone.length === 1 ? 'is' : 'are'} gone, so ${put(gone)} put in ${gone[0].to.slice(1)}.` : '',
+          unknown.length ? `Where ${names(unknown)} came from is not known, so ${put(unknown)} put in ${unknown[0].to.slice(1)}.` : '',
+          renamedWords,
         ].filter(Boolean).join(' '));
       } else if (restored.length) {
-        this.shell.toast(restored.length === 1 ? `Restored “${restored[0].name}”.` : `Restored ${plural(restored.length, 'item')}.`);
+        this.shell.toast(restored.length === 1 ? `Restored “${restored[0].name}”.` : `Restored ${plural(restored.length, 'item')}.${renamedWords ? ' ' + renamedWords : ''}`);
       }
       if (failures.length) await this.failed('Some items could not be restored', failures);
     } catch (error) {
       await this.shell.report('Could not restore', error);
+    } finally {
+      for (const s of slots) this.restoring.delete(s);
     }
   }
 
