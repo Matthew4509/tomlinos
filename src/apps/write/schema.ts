@@ -8,9 +8,11 @@
 import { cleanFace, cssFamily } from '../../core/fonts.ts';
 import { linkHref, NUMBER_KINDS, NUMBER_SHAPES, readListMark, STYLE_IDS, type StyleId } from './model.ts';
 import { imageByUrl, imageUrl } from './images.ts';
+import type { ProseMirrorBundle } from './prosemirror-types.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-export type PM = Record<string, any>;
+/** The ProseMirror bundle: only the names it exports (prosemirror-types.ts). */
+export type PM = ProseMirrorBundle;
 
 /**
  * Word's "single" line spacing is the typeface's own line height, about 1.15 times the type size for Calibri; CSS's

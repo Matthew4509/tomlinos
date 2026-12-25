@@ -1,9 +1,10 @@
 // Which colouring Light Code uses for which file, by extension. `make` builds the CodeMirror language from the
-// bundle; the bundle has no type file, so it is passed in as a plain object.
+// bundle, passed in (its names are checked by codemirror-types.ts).
 import { extensionOf } from '../../shell/filetypes.ts';
+import type { CodeMirrorBundle } from './codemirror-types.ts';
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-export type Bundle = Record<string, any>;
+/** The CodeMirror bundle: only the names it exports (codemirror-types.ts). */
+export type Bundle = CodeMirrorBundle;
 
 export interface Lang {
   id: string;
