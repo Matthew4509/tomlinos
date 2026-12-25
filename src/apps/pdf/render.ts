@@ -217,6 +217,8 @@ class Run {
   private pictures = new Map<Stream, Map<unknown, Map<string, CanvasImageSource | null>>>();
   private keptPixels = 0;
   private lastY: number | null = null;
+  /** Where the last letter read on the current line ended (text space x), to tell a word gap from letters set close. */
+  private lastEnd: number | null = null;
 
   private doc: PdfDocument;
   private ctx: CanvasRenderingContext2D;
@@ -534,10 +536,20 @@ class Run {
       // A two-byte font with no map from its codes to letters: its letters cannot be drawn in a system face.
       if (!ch && font.twoByte) this.note ??= 'Some text on this page is in a font this viewer cannot read, so it is not shown.';
       const trm = mul([s.size * s.hScale, 0, 0, s.size, 0, s.rise], this.tm);
-      if (ch && s.mode !== 3 && ch.trim() !== '') {
+      let read = false;
+      // Mode 3 (invisible) letters are words too: a scanner lays its OCR words over a scanned page that way. They are
+      // read and placed for Find and the screen reader; mode 3 paints nothing (below).
+      if (ch && ch.trim() !== '') {
+        read = true;
         // Start a new line of extracted text when the baseline moves.
         const y = Math.round(this.tm[5]);
-        if (this.lastY !== null && y !== this.lastY && this.text.length && !this.text[this.text.length - 1].endsWith('\n')) this.add('\n');
+        const last = this.text.length ? this.text[this.text.length - 1] : '';
+        if (this.lastY !== null && y !== this.lastY && this.text.length && !last.endsWith('\n')) this.add('\n');
+        else if (this.lastY === y && this.lastEnd !== null && this.text.length && !last.endsWith(' ') && !last.endsWith('\n')) {
+          // Two words placed apart on one line (a Td or Tm move, no space letter): a gap of more than a quarter of the
+          // letter size is a space; letters set close (kerning, a word in pieces) stay together.
+          if (this.tm[4] - this.lastEnd > 0.25 * s.size * Math.hypot(this.tm[0], this.tm[1])) this.add(' ');
+        }
         this.lastY = y;
         ctx.save();
         ctx.transform(trm[0], trm[1], trm[2], trm[3], trm[4], trm[5]);
@@ -563,6 +575,7 @@ class Run {
       }
       const advance = ((width / 1000) * s.size + s.charSpace + (step === 1 && code === 32 ? s.wordSpace : 0)) * s.hScale;
       this.tm = mul([1, 0, 0, 1, advance, 0], this.tm);
+      if (read || ch === ' ') this.lastEnd = this.tm[4];
     }
   }
 
