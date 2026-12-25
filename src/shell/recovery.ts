@@ -267,7 +267,8 @@ export function createRecovery(shell: Shell, signal: AbortSignal, o: RecoveryOpt
       // Another device cannot be asked. A copy whose note was written lately may be one a window there is keeping
       // (its note is written again every two minutes), or one whose page has just stopped: it is offered, saying so.
       const noteWritten = new Map(entries.filter(e => e.name.endsWith('.note.json')).map(e => [e.name, e.modified]));
-      recent = left.filter(e => Date.now() - (noteWritten.get(noteOf(e.name, o.ext)) ?? 0) < IN_USE_MS).length;
+      // A note dated more than that ahead was written by a clock that ran fast: it is not taken as lately.
+      recent = left.filter(e => Math.abs(Date.now() - (noteWritten.get(noteOf(e.name, o.ext)) ?? 0)) < IN_USE_MS).length;
     } catch {
       // No folder yet: nothing was left behind.
     }

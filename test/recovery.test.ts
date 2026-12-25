@@ -247,3 +247,23 @@ test('a Write copy is a Word document that opens again with its words, heading a
   assert.ok(JSON.stringify(read.doc).includes('"type":"image"'), 'the picture comes back');
   assert.deepEqual(read.dropped, []);
 });
+
+// Walks W4-P2-4 and W11-P2-4 (December 2026): a note dated ahead (written by a clock that ran fast) was "kept in the
+// last few minutes" for ever, so the offer always said to choose Later. One a few minutes ahead still counts.
+test('W11-P2-4: a copy whose note is dated well ahead is not called "kept in the last few minutes"', async () => {
+  for (const [ahead, recent] of [[365 * 24 * 3600 * 1000, false], [60 * 1000, true]] as const) {
+    const { shell, files, folders, asked } = fakeShell({ answer: null });
+    folders.add('/System/sheet-recovery');
+    files.set('/System/sheet-recovery/old1.sheet', { data: '{}', modified: Date.now() });
+    files.set('/System/sheet-recovery/old1.note.json', { data: JSON.stringify({ label: 'Rota.sheet', path: null }), modified: Date.now() + ahead });
+    const life = new AbortController();
+    const r = createRecovery(shell, life.signal, app({ state: { unsaved: false, version: 1, text: '' } }));
+    try {
+      await withPage(() => r.offer(false));
+      assert.equal(asked.length, 1);
+      assert.equal(/kept in the last few minutes/.test(asked[0]), recent, `${ahead} ms ahead: ${asked[0]}`);
+    } finally {
+      life.abort();
+    }
+  }
+});
