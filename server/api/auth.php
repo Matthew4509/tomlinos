@@ -13,6 +13,8 @@ declare(strict_types=1);
 require __DIR__ . '/../lib/http.php';
 require __DIR__ . '/../lib/auth.php';
 require __DIR__ . '/../lib/captcha.php';
+require __DIR__ . '/../lib/frontpage.php';
+require __DIR__ . '/../lib/sitemail.php';
 require __DIR__ . '/../lib/store.php';
 
 api_headers();
