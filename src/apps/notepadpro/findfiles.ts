@@ -5,6 +5,7 @@ import type { FileSystem } from '../../fs/fs.ts';
 import { joinPath } from '../../fs/names.ts';
 import { extensionOf } from '../../shell/filetypes.ts';
 import { LANGS } from './languages.ts';
+import { readCodeFile } from './filetext.ts';
 
 export interface FindOptions {
   matchCase: boolean;
@@ -117,15 +118,22 @@ export async function findInFolder(fs: FileSystem, folder: string, query: string
         out.stopped = `Stopped after ${MAX_FILES} files. Search a smaller folder to see the rest.`;
         return false;
       }
-      out.files++;
-      let text: string;
+      // Read as Light Code opens it (UTF-8, UTF-16 with or without its mark, or Windows-1252 from an older program),
+      // with line endings as the editor holds them (\n only), so a hit's offsets select the same text there. A file
+      // that is not text is skipped, and counted as searched only once it was read.
+      let file: ReturnType<typeof readCodeFile>;
       try {
-        // Line endings as the editor holds them (\n only), so a hit's offsets select the same text there.
-        text = new TextDecoder('utf-8', { fatal: true }).decode(await fs.readFile(child)).replace(/\r\n?/g, '\n');
+        file = readCodeFile(await fs.readFile(child));
       } catch {
+        // A file that could not be read just now is passed over, as before, not the end of the search.
+        file = null;
+      }
+      if (!file || file.odd === 'binary') {
         out.skipped++;
         continue;
       }
+      out.files++;
+      const text = file.text;
       const hits = await search(text, query, options, MAX_HITS - total);
       if (signal.aborted) return false;
       if (hits.length) {

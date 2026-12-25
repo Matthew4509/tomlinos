@@ -111,6 +111,8 @@ export function filesPanel<T extends OpenTab>(ctx: FilesContext<T>): FilesPanel 
       return;
     }
     fNote.textContent = 'Searching...';
+    // The button greys out while it searches: the keyboard stays in the panel (the find box), so Escape still stops it.
+    if (document.activeElement === fGo) fQuery.focus();
     fGo.disabled = true;
     try {
       const search = (text: string, q: string, options: FindOptions, limit: number) => filesRunner.run<Hit[]>({ kind: 'search', text, query: q, options, limit }, SEARCH_MS);
@@ -159,7 +161,15 @@ export function filesPanel<T extends OpenTab>(ctx: FilesContext<T>): FilesPanel 
     }
   }
 
-  async function replaceOpen() {
+  /** A Replace in open files under way: a second press (a double click) waits for it rather than asking twice. */
+  let replacing = false;
+  function replaceOpen(): Promise<void> {
+    if (replacing) return Promise.resolve();
+    replacing = true;
+    return replaceInOpenTabs().finally(() => (replacing = false));
+  }
+
+  async function replaceInOpenTabs() {
     try {
       makePattern(fQuery.value, findOptions());
     } catch (error) {

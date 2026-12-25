@@ -29,7 +29,8 @@ export function runJob(job: RegexJob): Hit[] | FoundMatch[][] | 'empty' | true {
     if (re.test('')) return 'empty';
     return job.texts.map(text => {
       re.lastIndex = 0;
-      return [...text.matchAll(re)].map(m => ({ index: m.index ?? 0, parts: [...m], groups: m.groups ? { ...m.groups } : undefined }));
+      // Empty matches are passed over, as Find in files passes over them, so Replace changes only what Find showed.
+      return [...text.matchAll(re)].filter(m => m[0] !== '').map(m => ({ index: m.index ?? 0, parts: [...m], groups: m.groups ? { ...m.groups } : undefined }));
     });
   }
   const re = new RegExp(job.source, job.flags);
