@@ -67,3 +67,28 @@ test('W1-P2-1: after signing in with the sign-in front, the tab says TOMLIN OS, 
   await signedIn;
   assert.equal(doc.title, 'TOMLIN OS');
 });
+
+test('W1-P2-2: minimising the only window from its Minimise button puts the keyboard on its taskbar button, not the page', async () => {
+  const { WindowManager } = await import('../src/shell/windows.ts');
+  const d = standInDocument as unknown as { querySelectorAll?: (s: string) => unknown };
+  d.querySelectorAll ??= (s: string) => standInDocument.body.querySelectorAll(s);
+  const host = standInDocument.createElement('div');
+  standInDocument.body.append(host);
+  const wm = new WindowManager(host as unknown as HTMLElement, { savePrefs: () => {}, savedPrefs: () => undefined, menu: () => {}, confirmClose: async () => 'discard' });
+  const win = wm.create({ key: 'notes', appId: 'notes', title: 'Light Notes', icon: 'text', size: [400, 300] });
+  // The taskbar's button for it (src/shell/taskbar.ts draws one per window, again on every change).
+  const tasks = standInDocument.createElement('div');
+  standInDocument.body.append(tasks);
+  wm.changed.on(() => {
+    const b = standInDocument.createElement('button');
+    b.classList.add('task');
+    b.setAttribute('data-win', String(win.id));
+    tasks.replaceChildren(b);
+  });
+  const min = (win.el as unknown as StandInElement).querySelectorAll('button').find(b => /minimi[sz]e/i.test(b.getAttribute('aria-label') ?? b.getAttribute('title') ?? ''))!;
+  assert.ok(min, 'the Minimise button');
+  min.focus();
+  min.dispatchEvent(new Event('click'));
+  const active = standInDocument.activeElement!;
+  assert.ok(active.classList.contains('task') && active.getAttribute('data-win') === String(win.id), `the focus is on ${active.tagName}.${[...(active.getAttribute('class') ?? '').split(' ')].join('.')}`);
+});

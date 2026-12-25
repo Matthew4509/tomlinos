@@ -283,11 +283,22 @@ export class WindowManager {
 
   minimise(win: Win): void {
     if (win.fixed || !this.wins.has(win.id)) return;
+    // Asked before it is hidden: a hidden window loses the focus to the page.
+    const hadFocus = win.el.contains(document.activeElement);
     this.hide(win);
     win.el.classList.remove('active');
     const next = this.front();
-    if (next) this.focus(next);
-    else this.changed.emit();
+    if (next) {
+      this.focus(next);
+      return;
+    }
+    this.changed.emit();
+    // No window left in front: the keyboard goes to the window's own taskbar button (drawn again just now), so it is
+    // not dropped to the page, and Enter there brings the window back.
+    if (hadFocus) {
+      const button = [...document.querySelectorAll<HTMLElement>(`[data-win="${win.id}"]`)].find(b => b.classList.contains('task'));
+      button?.focus({ preventScroll: true });
+    }
   }
 
   /** Minimises, remembering whether it was maximised. */
