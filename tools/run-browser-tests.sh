@@ -96,6 +96,9 @@ run_suite() {
     audit-aimodels) script=test/browser-audit-aimodels.mjs; extra=("$DATA-models" 3191) ;;
     # These two need no server: they serve out/ to the browser themselves and take a folder for their pictures.
     menubar|toolbars) script=test/browser-$suite.mjs; extra=() ;;
+    # These two take a scratch folder for the files they make (and the media one the server's data folder too).
+    audit4-archive) script=test/browser-$suite.mjs; extra=("$DATA-scratch") ;;
+    audit4-l9-media) script=test/browser-$suite.mjs; extra=("$DATA" "$DATA-scratch") ;;
     *) script=test/browser-$suite.mjs; extra=() ;;
   esac
   local failed=0
@@ -118,7 +121,7 @@ run_suite() {
   echo "$failed" > "$LOGS/$suite.failed"
   echo "   done: $suite: $summary"
   # The data folder goes with its run (the log above is kept): left behind, every run added one.
-  rm -rf "$DATA" "$DATA-models" "$DATA-pins.json"
+  rm -rf "$DATA" "$DATA-models" "$DATA-pins.json" "$DATA-scratch"
   sleep 1
 }
 
