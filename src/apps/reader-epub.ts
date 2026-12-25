@@ -3,11 +3,17 @@
 // only its text is kept. Every page is parsed through the page's one Trusted Types policy (src/core/inert.ts) into a
 // document that is never shown, so nothing in it runs or loads.
 import { ArchiveError, readZip } from '../core/unzip.ts';
-import { parseInert } from '../core/inert.ts';
+import { MAX_NESTING, nestsDeeper, parseInert } from '../core/inert.ts';
 
 export interface PlainBook { title: string; author: string; text: string }
 
 const MAX_BOOK_TEXT = 20 * 1024 * 1024;
+/**
+ * The most markup the pages of one book may unpack to in all. Each page is parsed in one go on the page's one thread,
+ * so a book of many big pages with few words (which add little to the text kept) would hold the desktop again and
+ * again: past this the rest of the book is not read, and the text says so.
+ */
+export const MAX_BOOK_MARKUP = 32 * 1024 * 1024;
 /**
  * The most one file of the book may unpack to. A page is parsed in one go on the page's one thread (about a fifth of a
  * second a megabyte of dense markup), so a bigger one would hold the whole desktop still. It is checked on the size
@@ -96,17 +102,18 @@ export function pageText(doc: Document): string {
  * The book's title, author and words. A reason it cannot be read is in plain words; a fault inside the browser is kept
  * for the console and the person is told only that the book could not be read.
  */
-export async function epubToText(bytes: Uint8Array, fallbackTitle: string): Promise<PlainBook> {
+export async function epubToText(bytes: Uint8Array, fallbackTitle: string, signal?: AbortSignal): Promise<PlainBook> {
   try {
-    return await readBook(bytes, fallbackTitle);
+    return await readBook(bytes, fallbackTitle, signal);
   } catch (error) {
     if (error instanceof BookError || error instanceof ArchiveError) throw error;
+    if (signal?.aborted) throw new BookError('The book was not read: its window was closed.');
     console.error('Reader: an EPUB book could not be read:', error);
     throw new BookError('This book could not be read. It may be damaged, or not an EPUB book.');
   }
 }
 
-async function readBook(bytes: Uint8Array, fallbackTitle: string): Promise<PlainBook> {
+async function readBook(bytes: Uint8Array, fallbackTitle: string, signal?: AbortSignal): Promise<PlainBook> {
   const entries = new Map(readZip(bytes).filter(e => !e.folder).map(e => [e.parts.join('/'), e]));
   const decode = async (path: string): Promise<string | null> => {
     const entry = entries.get(path);
@@ -131,17 +138,37 @@ async function readBook(bytes: Uint8Array, fallbackTitle: string): Promise<Plain
   }
   const pages: string[] = [];
   let size = 0;
+  let markup = 0;
+  // A page the contents list names more than once is read once (a list can name one big page hundreds of times).
+  const read = new Set<string>();
   for (const ref of Array.from(opf.getElementsByTagNameNS('*', 'itemref'))) {
     if (size > MAX_BOOK_TEXT) {
       pages.push(`[The rest of this book is not shown: it is longer than the Reader holds (${megabytes(MAX_BOOK_TEXT)} of text).]`);
       break;
     }
     await breathe();
+    // The window was closed: the rest is not read.
+    signal?.throwIfAborted();
     const path = manifest.get(ref.getAttribute('idref') ?? '');
-    const page = path ? await decode(path) : null;
+    if (!path || read.has(path)) continue;
+    read.add(path);
+    if (markup + (entries.get(path)?.size ?? 0) > MAX_BOOK_MARKUP) {
+      pages.push(`[The rest of this book is not shown: its pages are bigger than the Reader reads (${megabytes(MAX_BOOK_MARKUP)} in all).]`);
+      break;
+    }
+    const page = await decode(path);
     if (!page) continue;
+    markup += page.length;
+    // Tags nested thousands deep take the HTML parser many seconds (the square of the depth): such a page is refused.
+    const tooDeep = (xml: boolean) => {
+      if (nestsDeeper(page, MAX_NESTING, xml)) throw new BookError(`This book has a page the Reader cannot read: “${path}” has tags inside tags more than ${MAX_NESTING.toLocaleString('en-GB')} deep.`);
+    };
+    tooDeep(true);
     let doc = parseInert(page, 'application/xhtml+xml');
-    if (doc.getElementsByTagName('parsererror').length) doc = parseInert(page, 'text/html');
+    if (doc.getElementsByTagName('parsererror').length) {
+      tooDeep(false);
+      doc = parseInert(page, 'text/html');
+    }
     const text = pageText(doc);
     if (!text) continue;
     pages.push(text);

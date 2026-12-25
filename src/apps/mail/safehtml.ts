@@ -4,7 +4,7 @@
 // Pictures from the web are not loaded: they would tell the sender when and where the mail was read. Pictures sent
 // inside the mail (cid:, or written into the message itself as data:) are shown from their own bytes, through a blob:
 // address the caller makes; nothing is fetched.
-import { parseInert } from '../../core/inert.ts';
+import { nestsDeeper, parseInert, withoutTags } from '../../core/inert.ts';
 import { isLocalAddress, webAddress } from '../../core/urls.ts';
 
 const KEEP = new Set([
@@ -112,11 +112,19 @@ export function preStrip(html: string): string {
 }
 
 /**
+ * A mail whose tags nest thousands deep would hold the whole desktop still while the browser parses it (the time grows
+ * with the square of the depth): its words are read with every tag taken out instead.
+ */
+function flatIfDeep(html: string): string {
+  return nestsDeeper(html) ? withoutTags(html) : html;
+}
+
+/**
  * `inline` maps a cid (without <>) to an address of that picture's bytes (a blob: URL the caller made); `embed` turns
  * a picture written into the mail (data:) into such an address, or gives null to leave it out.
  */
 export function safeHtml(html: string, doc: Document, inline: Map<string, string> = new Map(), embed?: (type: string, data: Uint8Array) => string | null): SafeResult {
-  const parsed = parseInert(preStrip(html));
+  const parsed = parseInert(flatIfDeep(preStrip(html)));
   const frag = doc.createDocumentFragment();
   let blocked = 0;
   let unshown = 0;
@@ -197,7 +205,7 @@ const PARA = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'ta
  * safeHtml is; nothing runs or loads.
  */
 export function htmlToText(html: string): string {
-  const parsed = parseInert(preStrip(html));
+  const parsed = parseInert(flatIfDeep(preStrip(html)));
   let out = '';
   let count = 0;
   const atLineStart = () => out === '' || out.endsWith('\n');

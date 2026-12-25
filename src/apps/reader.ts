@@ -252,7 +252,8 @@ export const readerApp: AppDef = {
       const title = splitExtension(name)[0];
       if (extensionOf(name) === 'epub') {
         const { epubToText } = await import('./reader-epub.ts');
-        return { ...(await epubToText(await fs.readFile(filePath), title)), key };
+        // Closing the window stops the reading (a big book is read page by page on the desktop's own thread).
+        return { ...(await epubToText(await fs.readFile(filePath), title, signal)), key };
       }
       // A saved book is named "Title - Author.txt".
       const cut = title.lastIndexOf(' - ');

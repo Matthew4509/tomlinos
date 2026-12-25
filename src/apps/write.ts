@@ -7,7 +7,7 @@
 // loaded only when a Write window opens. Pasted text keeps its basic formatting; nothing in it ever runs.
 import { css, h, on, svg } from '../core/dom.ts';
 import { formatSize } from '../core/format.ts';
-import { inertMarkup, parseInert } from '../core/inert.ts';
+import { inertMarkup, nestsDeeper, parseInert, withoutTags } from '../core/inert.ts';
 import { pictureTooBig } from '../core/imagesize.ts';
 import { baseName, joinPath, parentPath, splitExtension, uniqueName } from '../fs/names.ts';
 import type { MenuItem } from '../shell/menu.ts';
@@ -752,6 +752,8 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     transformPastedHTML: (html: string) => {
       // Lists from Word stay lists and code stays code (tidyPasted), worked on in an inert copy.
       const safe = pastedHtml(html);
+      // Tags nested thousands deep would hold the whole desktop still while they are parsed: only the words are pasted.
+      if (nestsDeeper(safe)) return withoutTags(safe);
       try {
         const copy = parseInert(safe);
         tidyPasted(copy);

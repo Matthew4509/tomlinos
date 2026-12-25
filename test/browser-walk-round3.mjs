@@ -4,6 +4,7 @@
 //   node test/browser-walk-round3.mjs [http://127.0.0.1:3720] [screenshot folder]
 // ONLY=<words> runs just the steps whose names hold them (and the set-up). Every request not to the server is refused.
 import { chromium } from 'playwright-core';
+import { crc32, deflateRawSync } from 'node:zlib';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:3720';
 const SHOTS = process.argv[3] ?? null;
@@ -162,6 +163,126 @@ await step('W25-P0-1: a video whose subtitles show 3,000 lines at once plays wit
   const status = await playerWin().locator('.statusbar').innerText();
   ok(stall < 1500, `the page stood still for ${stall} ms`);
   ok(/crowd\.vtt not shown: 3,000 lines show at the same moment/.test(status), 'status: ' + status);
+});
+
+// ---- Reader (W26) ----
+
+/** A zip of [name, text or bytes] files, each deflated. */
+function makeZip(files) {
+  const locals = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, content] of files) {
+    const nameBuf = Buffer.from(name);
+    const raw = Buffer.isBuffer(content) ? content : Buffer.from(content);
+    const data = deflateRawSync(raw);
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(0x800, 6); head.writeUInt16LE(8, 8);
+    head.writeUInt16LE(0x6000, 10); head.writeUInt16LE(0x5a21, 12);
+    head.writeUInt32LE(crc32(raw), 14); head.writeUInt32LE(data.length, 18); head.writeUInt32LE(raw.length, 22); head.writeUInt16LE(nameBuf.length, 26);
+    locals.push(head, nameBuf, data);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0x800, 8); c.writeUInt16LE(8, 10);
+    c.writeUInt16LE(0x6000, 12); c.writeUInt16LE(0x5a21, 14);
+    c.writeUInt32LE(crc32(raw), 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(nameBuf.length, 28); c.writeUInt32LE(offset, 42);
+    central.push(c, nameBuf);
+    offset += 30 + nameBuf.length + data.length;
+  }
+  const cd = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, end]);
+}
+/** An EPUB book: its pages (name to body markup) in the order `spine` gives (by number), or as listed. */
+function epub(title, pages, spine) {
+  const names = Object.keys(pages);
+  const container = '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>';
+  const opf = `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${title}</dc:title></metadata><manifest>${names.map((n, i) => `<item id="c${i}" href="${n}" media-type="application/xhtml+xml"/>`).join('')}</manifest><spine>${(spine ?? names.map((_, i) => i)).map(i => `<itemref idref="c${i}"/>`).join('')}</spine></package>`;
+  const xhtml = body => `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>${body}</body></html>`;
+  return makeZip([['mimetype', 'application/epub+zip'], ['META-INF/container.xml', container], ['OEBPS/content.opf', opf], ...names.map(n => [`OEBPS/${n}`, xhtml(pages[n])])]);
+}
+const readerWin = () => page.locator('.win', { has: page.locator('.reader-app-frame') }).last();
+const RF = () => page.frameLocator('.reader-app-frame').last();
+const readerWhere = async () => [await RF().locator('.r-chapter-title').textContent(), await RF().locator('.r-count').textContent()];
+
+await step('W26-P0-1: minimising and restoring the Reader keeps the page: the count stays a number and Next turns one page', async () => {
+  await openApp('reader');
+  await RF().locator('.r-tile', { hasText: 'Sherlock' }).first().click({ timeout: 20000 });
+  await RF().locator('.r-tile-book', { hasText: 'The Sign of the Four' }).first().click();
+  await RF().locator('.r-count', { hasText: /Page/ }).waitFor({ timeout: 20000 });
+  await RF().locator('.r-side-book .r-chapter').nth(2).click();
+  await page.waitForTimeout(500);
+  await RF().locator('.r-page-btn.is-next').click();
+  await page.waitForTimeout(500);
+  const before = await readerWhere();
+  ok(/^Page 2 of \d+/.test(before[1]), 'not on page 2 before: ' + before[1]);
+  await readerWin().getByRole('button', { name: 'Minimise' }).click();
+  await page.waitForTimeout(600);
+  await page.locator('.task.minimised').first().click();
+  await page.waitForTimeout(1000);
+  const after = await readerWhere();
+  eq(after, before, 'where the Reader is after restoring');
+  await RF().locator('.r-page-btn.is-next').click();
+  await page.waitForTimeout(500);
+  const next = await readerWhere();
+  eq(next[0], before[0], 'the chapter after Next');
+  ok(/^Page 3 of /.test(next[1]), 'after Next: ' + next[1]);
+});
+
+await step('W26-P0-2: a 2 KB EPUB whose page nests 60,000 tags deep is refused in plain words, without the desktop standing still', async () => {
+  await fsWrite('/Documents/Deep Nest.epub', [...epub('Deep Nest', { 'd.xhtml': '<div>'.repeat(60000) + 'Deep words' + '</div>'.repeat(60000) + '<p>After the nest.</p>' })]);
+  await watchStalls();
+  await openInExplorer('Documents', 'Deep Nest.epub');
+  const said = RF().getByText(/tags inside tags more than 1,000 deep/).first();
+  await said.waitFor({ timeout: 30000 });
+  const stall = await longestStall();
+  ok(stall < 1500, `the page stood still for ${stall} ms`);
+});
+
+await step('W26-P0-3: an EPUB naming one big empty page 300 times opens at once, and its words show', async () => {
+  const empty = '<i></i>'.repeat(1_000_000);
+  await fsWrite('/Documents/Empty Pages.epub', [...epub('Empty Pages', { 'e.xhtml': empty, 'w.xhtml': '<p>The only words.</p>' }, [...Array(300).fill(0), 1])]);
+  await watchStalls();
+  const t0 = Date.now();
+  await openInExplorer('Documents', 'Empty Pages.epub');
+  await RF().getByText('The only words.').first().waitFor({ timeout: 30000 });
+  const took = Date.now() - t0;
+  const stall = await longestStall();
+  ok(took < 15000, `it took ${took} ms to open`);
+  ok(stall < 4000, `the page stood still for ${stall} ms`);
+});
+
+await step('W26-P0-3: closing the Reader while a book of many big pages is read stops the reading', async () => {
+  const big = n => `<i>${n}</i>`.repeat(1_000_000);
+  await fsWrite('/Documents/Many Big Pages.epub', [...epub('Many Big Pages', Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`p${i}.xhtml`, big(i)])))]);
+  await openInExplorer('Documents', 'Many Big Pages.epub');
+  await readerWin().waitFor();
+  await page.waitForTimeout(1500);
+  await readerWin().locator('.win-close').click();
+  await page.waitForTimeout(500);
+  await watchStalls();
+  await page.waitForTimeout(6000);
+  const stall = await longestStall();
+  ok(stall < 500, `6 s after the Reader closed the page still stood still for ${stall} ms`);
+});
+
+// ---- Write (the W26-P0-2 sibling) ----
+
+await step('W26-P0-2 sibling: pasting HTML nested 60,000 deep into Write pastes its words without the desktop standing still', async () => {
+  await openApp('write');
+  const editor = page.locator('.win', { has: page.locator('.ProseMirror') }).last().locator('.ProseMirror');
+  await editor.waitFor({ timeout: 20000 });
+  await editor.click();
+  await watchStalls();
+  await editor.evaluate(el => {
+    const data = new DataTransfer();
+    data.setData('text/html', '<div>'.repeat(60000) + 'Deep pasted words' + '</div>'.repeat(60000));
+    data.setData('text/plain', 'Deep pasted words');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await editor.getByText('Deep pasted words').waitFor({ timeout: 30000 });
+  const stall = await longestStall();
+  ok(stall < 1500, `the page stood still for ${stall} ms`);
 });
 
 // ---- (new steps go above this line) ----
