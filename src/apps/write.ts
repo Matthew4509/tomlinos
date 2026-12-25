@@ -28,7 +28,7 @@ import { markdownLoses, readMarkdown, writeMarkdown } from './write/markdown.ts'
 import { readOdt } from './write/odt.ts';
 import { readRtf } from './write/rtf.ts';
 import { headerFooterDialog, marginsDialog, paragraphDialog, pictureSizeDialog, tableDialog } from './write/dialogs.ts';
-import { addPicture, picture } from './write/images.ts';
+import { addPicture, noteCopied, picture, pictureHolder } from './write/images.ts';
 import { drawFurniture, frameOf, GAP, measure, pageOfCursor, sameSpacers, spacerDecorations } from './write/measure.ts';
 import {
   countWords, decodeText, defaultPage, docFromText, DocumentProblem, EMPTY_DOC, LINE_CHOICES, linkHref, MARGIN_PRESETS, pageBox, PAPERS, plainText, STYLE_IDS, STYLES, textLoses,
@@ -667,6 +667,12 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     }
   }
 
+  // The pictures this window has had in its document: let go when it closes, if no other window has them.
+  const pictures = pictureHolder(app.signal);
+  const holdPictures = (content: any) => content.descendants((n: any) => {
+    if (n.type.name === 'image' && n.attrs.src) pictures.add(n.attrs.src);
+  });
+  holdPictures(doc);
   const state = pm.EditorState.create({
     doc,
     plugins: [
@@ -733,6 +739,15 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       openInNewTab(new URL(safe));
       return true;
     },
+    // What is copied or cut keeps its pictures, even if this window closes before they are pasted.
+    transformCopied: (slice: any) => {
+      const ids: string[] = [];
+      slice.content.descendants((n: any) => {
+        if (n.type.name === 'image' && n.attrs.src) ids.push(n.attrs.src);
+      });
+      noteCopied(ids);
+      return slice;
+    },
     // Pasted HTML is read from a copy that never runs or loads anything; style blocks and comments are dropped first.
     transformPastedHTML: (html: string) => {
       // Lists from Word stay lists and code stays code (tidyPasted), worked on in an inert copy.
@@ -775,6 +790,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       const pageNow: PageSetup = next.doc.attrs.page ?? basePage;
       if (pageNow !== page) page = pageNow;
       if (tr.docChanged) {
+        for (const step of tr.steps) if (step.slice) holdPictures(step.slice.content);
         scheduleLayout();
         refresh();
       }

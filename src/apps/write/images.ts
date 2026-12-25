@@ -1,7 +1,9 @@
 // The pictures in Write documents. The document itself holds only a short id for each picture ("p3"); the bytes
 // live here, once, shown through a blob: address (the desktop's pages allow pictures from blob: and from itself, never
 // data: addresses or outside sites). Shared by every Write window on the page, so a picture copied from one document
-// pastes into another. A .docx keeps each picture as its own file inside (word/media/).
+// pastes into another. A .docx keeps each picture as its own file inside (word/media/). A picture is let go (its
+// bytes and its address) once the last window that has had it in its document closes, unless it is in the last
+// thing copied from a Write window (it may still be pasted).
 import { imageSize } from '../../core/imagesize.ts';
 
 export type PictureType = 'image/png' | 'image/jpeg' | 'image/gif';
@@ -37,6 +39,37 @@ export function addPicture(bytes: Uint8Array): string | null {
   store.set(id, { bytes, type, url, w: size.width, h: size.height });
   byUrl.set(url, id);
   return id;
+}
+
+/** Each open window's pictures: every one that has been in its document (its Undo can bring one back). */
+const holders = new Set<Set<string>>();
+/** The pictures in the last thing copied or cut from a Write window. */
+let copied = new Set<string>();
+
+/**
+ * The pictures one window holds: add to it every picture that comes into its document. When `signal` ends (the
+ * window closes), each of them no other open window holds, and not just copied, is let go.
+ */
+export function pictureHolder(signal: AbortSignal): Set<string> {
+  const held = new Set<string>();
+  holders.add(held);
+  signal.addEventListener('abort', () => {
+    holders.delete(held);
+    for (const id of held) {
+      if (copied.has(id) || [...holders].some(other => other.has(id))) continue;
+      const p = store.get(id);
+      if (!p) continue;
+      URL.revokeObjectURL(p.url);
+      store.delete(id);
+      byUrl.delete(p.url);
+    }
+  }, { once: true });
+  return held;
+}
+
+/** The pictures in what was just copied or cut: kept while it is the last thing copied, whichever window closes. */
+export function noteCopied(ids: Iterable<string>): void {
+  copied = new Set(ids);
 }
 
 export const picture = (id: string): Picture | undefined => store.get(id);
