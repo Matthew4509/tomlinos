@@ -1,0 +1,139 @@
+// Faults from the app walk (25 Dec 2026), second round of fixes, that only show in a real Chrome: each step is named by
+// its fault ID and failed before its fix. Needs the dev server on a FRESH, EMPTY data folder (the first step sets up the
+// owner), and `npm run build` done.
+//   node test/browser-walk-round2.mjs [http://127.0.0.1:3138] [screenshot folder]
+// ONLY=<words> runs just the steps whose names hold them (and the set-up).
+import { chromium } from 'playwright-core';
+
+const BASE = process.argv[2] ?? 'http://127.0.0.1:3138';
+const SHOTS = process.argv[3] ?? null;
+const CHROME = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const PASS = 'orchard-lantern-harbour-58';
+let passed = 0;
+const failures = [];
+
+const ONLY = process.env.ONLY ?? '';
+async function step(name, fn) {
+  if (ONLY && !name.includes(ONLY) && !name.startsWith('set up')) return;
+  try {
+    await fn();
+    passed++;
+    console.log('  ok   ' + name);
+  } catch (error) {
+    failures.push(name);
+    await shot('fail-' + failures.length).catch(() => {});
+    console.log('  FAIL ' + name + '\n       ' + String(error.message).split('\n')[0].slice(0, 600));
+  }
+  await page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
+  await closeAll().catch(() => {});
+}
+const eq = (a, b, what) => {
+  if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`);
+};
+const ok = (v, what) => {
+  if (!v) throw new Error(what);
+};
+
+const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+const page = await context.newPage();
+page.setDefaultTimeout(10000);
+const problems = [];
+page.on('pageerror', e => problems.push('pageerror: ' + e.message));
+const shot = async name => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
+const D = () => page.locator('.dialog');
+
+async function closeAll() {
+  for (let i = 0; i < 60; i++) {
+    const dialog = D();
+    if (await dialog.count()) {
+      await dialog.first().getByRole('button', { name: /without saving|Do not save|Discard|Cancel|Close anyway|OK/ }).first().click({ timeout: 2000 }).catch(() => dialog.first().getByRole('button').last().click());
+      continue;
+    }
+    if (!(await page.locator('.win').count())) return;
+    await page.evaluate(() => document.querySelectorAll('.win .win-close').forEach(b => b.click()));
+    await page.waitForTimeout(200);
+  }
+}
+const openApp = async label => {
+  if (!(await page.locator('.start-filter').isVisible())) await page.locator('.start-btn').click();
+  await page.locator('.start-filter').fill(label);
+  await page.locator(`.start-menu [data-label="${label}"]`).first().click();
+};
+/** Writes a file straight into the person's store, as a test set-up (not through an app). */
+const fsWrite = (path, text) =>
+  page.evaluate(
+    async ([p, t]) => {
+      const { FileSystem } = await import('/app/fs/fs.js');
+      const { ServerStore } = await import('/app/store/server-store.js');
+      const fs = new FileSystem(new ServerStore('api/store.php'));
+      await fs.ensureFolder(p.slice(0, p.lastIndexOf('/')) || '/');
+      await fs.writeText(p, t);
+    },
+    [path, text],
+  );
+const fsRead = path =>
+  page.evaluate(async p => {
+    const { FileSystem } = await import('/app/fs/fs.js');
+    const { ServerStore } = await import('/app/store/server-store.js');
+    const fs = new FileSystem(new ServerStore('api/store.php'));
+    return (await fs.exists(p)) ? fs.readText(p) : null;
+  }, path);
+
+console.log('Walk fixes, round 2, against ' + BASE);
+await page.goto(BASE);
+
+await step('set up the owner', async () => {
+  await page.locator('.gate h1', { hasText: 'Set up this desktop' }).waitFor({ timeout: 20000 });
+  await page.getByLabel('Your name').fill('Sample Owner');
+  await page.locator('.gate input.gate-input').last().fill(PASS);
+  if (await page.locator('.gate-encrypt').count()) await page.locator('.gate-encrypt').uncheck();
+  await page.locator('.gate-go').click();
+  await page.locator('.gate .check-row input').check({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.locator('#desktop .item').first().waitFor({ timeout: 20000 });
+});
+
+// ---- Light Code (W12) ----
+
+const lcWin = () => page.locator('.win', { has: page.locator('.npp') }).last();
+const lcSelected = () =>
+  lcWin()
+    .locator('.cm-editor')
+    .evaluate(async el => {
+      const v = (await import('/vendor/codemirror.js')).EditorView.findFromDOM(el);
+      const s = v.state.selection.main;
+      return v.state.sliceDoc(s.from, s.to);
+    });
+
+await step('W12-P2-2: a Find in files hit clicked in a tab with changes not saved selects the match, not the old offsets', async () => {
+  await fsWrite('/Documents/w12/edit.txt', 'xx needle yy\n');
+  await openApp('light code');
+  await lcWin().locator('.cm-content').waitFor({ timeout: 20000 });
+  await lcWin().locator('.cm-content').click();
+  await page.keyboard.press('Control+o');
+  await D().last().waitFor();
+  await page.waitForTimeout(400);
+  if (!(await D().last().getByText('edit.txt', { exact: true }).count())) await D().last().getByText('w12', { exact: true }).first().dblclick();
+  await D().last().getByText('edit.txt', { exact: true }).first().dblclick();
+  await lcWin().locator('.npp-tab-name', { hasText: 'edit.txt' }).waitFor({ timeout: 15000 });
+  await lcWin().locator('.cm-content').click();
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.type('NEW LINE\n');
+  await page.keyboard.press('Control+Shift+F');
+  await lcWin().locator('input[aria-label="Find in files"]').fill('needle');
+  await lcWin().getByRole('button', { name: 'Find all' }).click();
+  await page.waitForFunction(() => !/Searching/.test(document.querySelector('.npp-found-note')?.textContent ?? ''), null, { timeout: 30000 });
+  await lcWin().locator('.npp-found-file', { hasText: 'edit.txt' }).locator('.npp-found-hit').first().click();
+  await page.waitForTimeout(500);
+  eq(await lcSelected(), 'needle', 'the text chosen in the edited tab');
+});
+
+// ---- (new steps go above this line) ----
+
+await closeAll();
+await browser.close();
+if (problems.length) console.log('page errors:\n  ' + problems.join('\n  '));
+console.log(`\n${passed} passed, ${failures.length} failed`);
+for (const f of failures) console.log('  - ' + f);
+process.exit(failures.length ? 1 : 0);

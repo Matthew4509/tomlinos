@@ -69,6 +69,21 @@ export function searchText(text: string, query: string, options: FindOptions, li
   return hits;
 }
 
+/**
+ * Where a hit found in a file's saved text is in the text open now (a tab with changes not yet saved, `now` being the
+ * same search of that text): the match whose line reads the same, nearest the line it was on; else the match nearest
+ * that line; null when the text holds none.
+ */
+export function relocateHit(was: Hit, now: readonly Hit[]): Hit | null {
+  const nearest = (list: readonly Hit[]) =>
+    list.reduce<Hit | null>((best, h) => {
+      if (!best) return h;
+      const d = Math.abs(h.line - was.line) - Math.abs(best.line - was.line);
+      return d < 0 || (d === 0 && Math.abs(h.col - was.col) < Math.abs(best.col - was.col)) ? h : best;
+    }, null);
+  return nearest(now.filter(h => h.text === was.text)) ?? nearest(now);
+}
+
 /** Files whose names say they are text (the same list the text apps open). */
 const TEXT_EXT = /\.(txt|md|markdown|log|ini|cfg|conf|json|xml|html?|js|mjs|cjs|ts|tsx|jsx|css|scss|php|py|rb|go|rs|java|c|h|cpp|hpp|cs|sh|bash|ps1|bat|sql|ya?ml|toml|csv|tsv|s|asm|ics|vcf|url|svg)$/i;
 

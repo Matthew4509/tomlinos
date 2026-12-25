@@ -8,7 +8,7 @@ import { pickFolder } from '../../shell/filepicker.ts';
 import { errorWords } from '../../shell/dialogs.ts';
 import type { AppHandle } from '../../shell/types.ts';
 import type { EditorState, EditorView } from './codemirror-types.ts';
-import { findInFolder, makePattern, type FileHits, type FindOptions, type Hit } from './findfiles.ts';
+import { findInFolder, makePattern, MAX_HITS, relocateHit, type FileHits, type FindOptions, type Hit } from './findfiles.ts';
 import type { FoundMatch } from './regexjob.ts';
 import { RegexRunner, SupersededError, TOO_SLOW, TooSlowError } from './regexguard.ts';
 
@@ -116,7 +116,8 @@ export function filesPanel<T extends OpenTab>(ctx: FilesContext<T>): FilesPanel 
     fGo.disabled = true;
     try {
       const search = (text: string, q: string, options: FindOptions, limit: number) => filesRunner.run<Hit[]>({ kind: 'search', text, query: q, options, limit }, SEARCH_MS);
-      const done = await findInFolder(shell.fs, fFolder.textContent!, query, findOptions(), ctl.signal, showFile, search);
+      const options = findOptions();
+      const done = await findInFolder(shell.fs, fFolder.textContent!, query, options, ctl.signal, f => showFile(f, query, options), search);
       if (ctl.signal.aborted) return;
       const hits = done.results.reduce((n, f) => n + f.hits.length, 0);
       fNote.textContent = [
@@ -132,21 +133,50 @@ export function filesPanel<T extends OpenTab>(ctx: FilesContext<T>): FilesPanel 
     }
   }
 
-  function showFile(f: FileHits) {
+  function showFile(f: FileHits, query: string, options: FindOptions) {
     const group = h('div', { class: 'npp-found-file', role: 'listitem' }, h('div', { class: 'npp-found-path' }, `${f.path} (${f.hits.length})`));
     for (const hit of f.hits) {
       const row = h('button', { type: 'button', class: 'npp-found-hit' }, h('span', { class: 'npp-found-ln' }, `${hit.line}:`), h('span', {}, hit.text));
-      on(row, 'click', () => void goTo(f.path, hit.start, hit.end), signal);
+      on(row, 'click', () => void goTo(f.path, hit, query, options), signal);
       group.append(row);
     }
     fList.append(group);
   }
 
-  async function goTo(path: string, start: number, end: number) {
+  /** Its own worker, so finding a hit again in an open tab never stops a search still under way. */
+  let againRunner: RegexRunner | null = null;
+  signal.addEventListener('abort', () => againRunner?.close(), { once: true });
+
+  /**
+   * The search ran over the saved file: in a tab with changes not yet saved the match may have moved (a line added
+   * above it), so the same search is made of the tab's text and the match whose line reads the same, nearest where it
+   * was, is the one (relocateHit). In a tab with no changes that is the very same match.
+   */
+  async function whereNow(text: string, hit: Hit, query: string, options: FindOptions): Promise<Hit | null> {
+    againRunner ??= new RegexRunner();
+    const now = await againRunner.run<Hit[]>({ kind: 'search', text, query, options, limit: MAX_HITS }, SEARCH_MS);
+    return relocateHit(hit, now);
+  }
+
+  async function goTo(path: string, hit: Hit, query: string, options: FindOptions) {
     await ctx.openPath(path);
     if (ctx.active()?.path !== path) return;
+    let at: Hit | null;
+    try {
+      at = await whereNow(view().state.doc.toString(), hit, query, options);
+    } catch (error) {
+      if (error instanceof SupersededError) return;
+      fNote.textContent = error instanceof TooSlowError ? TOO_SLOW : errorWords(error, 'That match could not be found again.');
+      return;
+    }
+    // The tab may have been changed or left meanwhile.
+    if (ctx.active()?.path !== path) return;
+    if (!at) {
+      fNote.textContent = `“${query}” is no longer in ${path}: the open tab was changed since the search.`;
+      return;
+    }
     const len = view().state.doc.length;
-    view().dispatch({ selection: { anchor: Math.min(start, len), head: Math.min(end, len) }, scrollIntoView: true });
+    view().dispatch({ selection: { anchor: Math.min(at.start, len), head: Math.min(at.end, len) }, scrollIntoView: true });
     view().focus();
   }
 
