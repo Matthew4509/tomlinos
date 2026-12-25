@@ -19,7 +19,7 @@ import { helpMenu } from './classic-menus.ts';
 import { CONTACTS_PATH } from './contacts.ts';
 import { askEntry } from './projects/entry-ui.ts';
 import {
-  DEFAULT_ACTIONS, MAX_ACTIONS, PROJECTS_PATH, ProjectsDamaged, SettingsClash, actionProblem, andList, cleanSettings, clockTime, entryTitle, mendProjects, moveAction, newProject, nextFor, parseProjects,
+  DEFAULT_ACTIONS, MAX_ACTIONS, PROJECTS_PATH, ProjectsDamaged, SettingsClash, actionProblem, andList, cleanSettings, clockTime, entryTitle, mendProjects, moveAction, newProject, nextFor, parseProjects, startOn,
   projectEntries, readSettings, removeAction, shortTitle, siteHref, sortProjects, writeProjects, saveSettings as keepSettings, type Project, type ProjectSettings,
 } from './projects/data.ts';
 
@@ -342,7 +342,7 @@ export const projectsApp: AppDef = {
       const n = nextFor(eventsOf(p.uid), p.uid, today(), clockTime(new Date()));
       if (!n) return h('span', { class: 'proj-next none' }, 'Nothing booked');
       const what = short(n.event, p);
-      return h('span', { class: 'proj-next' }, `Next: ${dayWord(n.next, today())} ${n.event.start || 'all day'}${what ? ' · ' + what : ''}`);
+      return h('span', { class: 'proj-next' }, `Next: ${dayWord(n.next, today())} ${startOn(n.event, n.next) || 'all day'}${what ? ' · ' + what : ''}`);
     }
 
     function actionButtons(p: Project): HTMLElement {

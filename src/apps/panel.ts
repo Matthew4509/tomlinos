@@ -20,7 +20,7 @@ import { joinPath } from '../fs/names.ts';
 import { dayName, listPads, padLabel, PAD_FOLDER, readPad, savePadFile } from './panel/scratchpad.ts';
 import { endsIn, latestRun, standing } from './panel/today.ts';
 import { saveOver } from '../shell/savefile.ts';
-import { clockTime as hoursMinutes, nextFor, parseProjects, PROJECTS_PATH, shortTitle, sortProjects, type Project } from './projects/data.ts';
+import { clockTime as hoursMinutes, nextFor, parseProjects, PROJECTS_PATH, shortTitle, sortProjects, startOn, type Project } from './projects/data.ts';
 
 interface Section {
   id: string;
@@ -548,7 +548,7 @@ export const panelApp: AppDef = {
         const n = nextFor(events, p.uid, todayKey, hoursMinutes(new Date()));
         const when = n ? (n.next === todayKey ? 'Today' : n.next === addDays(todayKey, 1) ? 'Tomorrow' : dayLabel(n.next)) : '';
         const what = n ? shortTitle(n.event, p) : '';
-        return { uid: p.uid, name: p.name, sub: n ? `Next: ${when} ${n.event.start || 'all day'}${what ? ' · ' + what : ''}` : 'Nothing booked' };
+        return { uid: p.uid, name: p.name, sub: n ? `Next: ${when} ${startOn(n.event, n.next) || 'all day'}${what ? ' · ' + what : ''}` : 'Nothing booked' };
       });
       const drawn = JSON.stringify(rows);
       if (drawn === focusDrawn) return;

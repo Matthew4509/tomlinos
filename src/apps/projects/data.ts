@@ -423,6 +423,14 @@ export function projectEntries(events: CalEvent[], projectUid: string, today: st
 export const clockTime = (d: Date): string => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 /**
+ * The time here of an entry's showing on `day`, as Calendar and the Today tile give it: for a repeat written in another
+ * time zone, that day's (a clock change there moves it), not its first showing's. '' for an all-day entry.
+ */
+export function startOn(e: CalEvent, day: string): string {
+  return eventsShownOn([e], day)[0]?.start ?? e.start;
+}
+
+/**
  * The next thing booked for a project, for its row: the soonest showing on or after today; null when none. Given the
  * time now ("HH:MM"), a showing today that is already over is passed by (a repeat goes on to its next day).
  */
