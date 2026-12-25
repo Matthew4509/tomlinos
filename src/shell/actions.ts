@@ -145,7 +145,7 @@ export class FileActions {
       } catch (error) {
         // Storage full before anything could be moved (the bin's own folder could not be made): nothing went.
         if (!isStorageFull(error)) throw error;
-        put = { slots: [], failures: toBin.map(p => ({ name: baseName(p), reason: error instanceof Error ? error.message : String(error), full: p })) };
+        put = { slots: [], failures: toBin.map(p => ({ name: baseName(p), path: p, reason: error instanceof Error ? error.message : String(error), full: p })) };
       }
       const { slots } = put;
       let failures = put.failures;
@@ -171,8 +171,11 @@ export class FileActions {
       done.binned = slots.length;
       done.kept -= slots.length;
       if (slots.length) {
-        // The one that went: not allowed[0], which may have been too big for the Bin, nor one that failed to move.
-        const moved = slots.length === 1 ? (toBin.find(p => !failures.some(f => f.name === baseName(p))) ?? toBin[0]) : '';
+        // The one that went: not allowed[0], which may have been too big for the Bin, nor one that failed to move (a
+        // storage-full one included, also once deleted for good). Told apart by path: from a search, two items of one
+        // name are two items.
+        const stayed = new Set(put.failures.map(f => f.path ?? f.full));
+        const moved = slots.length === 1 ? (toBin.find(p => !stayed.has(p)) ?? toBin[0]) : '';
         this.shell.toast(
           slots.length === 1 ? `Moved “${baseName(moved)}” to the Recycle Bin.` : `Moved ${plural(slots.length, 'item')} to the Recycle Bin.`,
           { label: 'Undo', run: () => void this.undoDelete(slots) },

@@ -85,6 +85,8 @@ export interface Restored {
 export interface Failure {
   name: string;
   reason: string;
+  /** put(): the path of the item that stayed where it was, so it is told apart from another of the same name. */
+  path?: string;
   /** put(): the item's path, when it stayed where it was because storage is full (it can still be deleted for good). */
   full?: string;
 }
@@ -293,7 +295,7 @@ export class RecycleBin {
           },
         );
       } catch (error) {
-        failures.push({ name, reason: error instanceof Error ? error.message : String(error), ...(isStorageFull(error) ? { full: path } : {}) });
+        failures.push({ name, path, reason: error instanceof Error ? error.message : String(error), ...(isStorageFull(error) ? { full: path } : {}) });
       } finally {
         this.filling.delete(slot);
       }
