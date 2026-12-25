@@ -203,6 +203,66 @@ await step('W14-P1-1: opening a Calendar.ics cut short part way through its last
   await fsWrite('/Documents/Calendar.ics', 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//walk//EN\r\nEND:VCALENDAR\r\n');
 });
 
+
+// ---- Contacts (W15) ----
+
+const vcard = (...cards) => cards.map(c => ['BEGIN:VCARD', 'VERSION:3.0', ...c, 'END:VCARD'].join('\r\n')).join('\r\n') + '\r\n';
+const contactsWin = () => page.locator('.win', { has: page.locator('.contacts-app') }).last();
+async function openContacts(text) {
+  await fsWrite('/Documents/Contacts.vcf', text);
+  await openApp('contacts');
+  await contactsWin().locator('.person-row').first().waitFor({ timeout: 15000 });
+  return contactsWin();
+}
+
+await step('W15-P1-1: choosing another person while a save is slow asks nothing, and that person is shown after the save', async () => {
+  const w = await openContacts(vcard(['UID:a@walk', 'FN:Ann Able', 'N:Able;Ann;;;'], ['UID:b@walk', 'FN:Bob Brown', 'N:Brown;Bob;;;']));
+  await w.locator('.person-row', { hasText: 'Ann Able' }).click();
+  await page.keyboard.press('F2');
+  await w.getByLabel('Job title').fill('Gardener');
+  await page.route(/store\.php/, async route => {
+    if (route.request().method() === 'POST') await new Promise(r => setTimeout(r, 2500));
+    await route.continue();
+  });
+  await w.locator('.person').getByRole('button', { name: 'Save' }).click();
+  await page.waitForTimeout(300);
+  await w.locator('.person-row', { hasText: 'Bob Brown' }).click();
+  await page.waitForTimeout(400);
+  const asked = (await D().count()) ? (await D().last().innerText()).replace(/\s+/g, ' ') : '';
+  if (asked) await D().last().getByRole('button', { name: 'Discard' }).click();
+  eq(asked, '', 'what was asked while the save was on its way');
+  await page.waitForTimeout(3500);
+  eq(await w.locator('.person h2').innerText(), 'Bob Brown', 'the card shown after the save');
+  ok(/Gardener/.test(await fsRead('/Documents/Contacts.vcf')), 'the change was saved');
+});
+
+await step('W15-P2-4: a birthday given without a year can be removed in the form', async () => {
+  const w = await openContacts(vcard(['UID:c@walk', 'FN:Cass Cole', 'N:Cole;Cass;;;', 'BDAY:--0415']));
+  await w.locator('.person-row', { hasText: 'Cass Cole' }).click();
+  ok(/April/.test(await w.locator('.person-facts').innerText()), 'the birthday shows before');
+  await page.keyboard.press('F2');
+  await w.getByLabel(/Remove the birthday/).check();
+  await w.locator('.person').getByRole('button', { name: 'Save' }).click();
+  await w.locator('.person h2', { hasText: 'Cass Cole' }).waitFor();
+  ok(!/BDAY/.test(await fsRead('/Documents/Contacts.vcf')), 'the file still holds a birthday');
+  ok(!/April/.test(await w.locator('.person').innerText()), 'the card still shows a birthday');
+});
+
+await step('W15-P2-5: the filter strip is one Tab stop, and the arrow keys move along it', async () => {
+  const w = await openContacts(vcard(['UID:d@walk', 'FN:Dee Dale', 'N:Dale;Dee;;;', 'CATEGORIES:Work']));
+  const buttons = w.locator('.contacts-filters button');
+  const stops = await buttons.evaluateAll(bs => bs.filter(b => b.tabIndex >= 0).map(b => b.textContent));
+  eq(stops.length, 1, 'Tab stops in the strip (' + stops.join(', ') + ')');
+  await buttons.first().focus();
+  await page.keyboard.press('ArrowRight');
+  const at = await page.evaluate(() => document.activeElement?.textContent ?? '');
+  ok(/Favourites/.test(at), 'ArrowRight moved to: ' + at);
+  await page.keyboard.press('End');
+  ok(await buttons.last().evaluate(b => document.activeElement === b), 'End goes to the last');
+  await page.keyboard.press('Home');
+  ok(await buttons.first().evaluate(b => document.activeElement === b), 'Home goes to the first');
+});
+
 // ---- (new steps go above this line) ----
 
 await closeAll();

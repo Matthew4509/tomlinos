@@ -198,9 +198,14 @@ export const contactsApp: AppDef = {
     let formOpen = false;
     /** True while a save is under way (the bar's commands wait for it). */
     let saving = false;
+    /** Set while a Save from the form is on its way, until the card has been drawn again after it. */
+    let formSave: Promise<void> | null = null;
     const isDirty = () => !!formDirty?.();
     /** True when it is fine to leave the form (it holds nothing unsaved, or the person chose to discard it). */
     async function leaveForm(): Promise<boolean> {
+      // A save on its way is waited for: once saved, nothing is left to lose (and the person chosen meanwhile is shown
+      // after the saved one, not before); if it failed, the form is still there and is asked about.
+      while (formSave) await formSave;
       if (!isDirty()) return true;
       const ok = await shell.dialogs.confirm({ title: 'Discard your changes?', text: 'This contact has changes that are not saved. If you leave, they are lost.', ok: 'Discard', danger: true, cancel: 'Keep editing' });
       if (ok) {
@@ -284,17 +289,33 @@ export const contactsApp: AppDef = {
       const shows: Show[] = [{ kind: 'all' }, { kind: 'favourites' }, ...allGroups(people).map(name => ({ kind: 'group', name }) as Show)];
       // The one shown is always among the buttons, even a group nobody is in any more.
       if (!shows.some(s => sameShow(s, show))) shows.push(show);
+      // Drawn anew: the keyboard, if it was in the strip, goes to the one now shown, not to the page.
+      const hadFocus = filters.contains(document.activeElement);
       filters.replaceChildren(...shows.map(s => {
         const n = people.filter(p => shownBy(p, s)).length;
         const on = sameShow(s, show);
-        const b = h('button', { type: 'button', class: 'contacts-filter', 'aria-pressed': String(on), title: on && s.kind !== 'all' ? 'Show everyone again' : `Show ${showName(s) === 'All' ? 'everyone' : showName(s)}` },
+        // One Tab stop for the strip (the one shown); the arrow keys move along it (below).
+        const b = h('button', { type: 'button', class: 'contacts-filter', 'aria-pressed': String(on), tabindex: on ? 0 : -1, title: on && s.kind !== 'all' ? 'Show everyone again' : `Show ${showName(s) === 'All' ? 'everyone' : showName(s)}` },
           s.kind === 'favourites' ? h('span', { class: 'contacts-star', 'aria-hidden': 'true' }, '★') : null,
           showName(s), h('span', { class: 'contacts-filter-count' }, String(n)));
         // Pressing the one that is on goes back to All.
         b.addEventListener('click', () => setShow(on ? { kind: 'all' } : s));
         return b;
       }));
+      if (hadFocus) filters.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
     }
+    // Left and Right (Home, End) move along the strip, as in a toolbar; Enter or Space presses the button.
+    on(filters, 'keydown', (event: KeyboardEvent) => {
+      const buttons = [...filters.querySelectorAll<HTMLElement>('.contacts-filter')];
+      const at = buttons.indexOf(document.activeElement as HTMLElement);
+      if (at < 0 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+      const to = event.key === 'ArrowRight' ? (at + 1) % buttons.length : event.key === 'ArrowLeft' ? (at - 1 + buttons.length) % buttons.length
+        : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : -1;
+      if (to < 0) return;
+      event.preventDefault();
+      for (const b of buttons) b.tabIndex = b === buttons[to] ? 0 : -1;
+      buttons[to].focus();
+    }, app.signal);
 
     function drawList(): void {
       const q = find.value.trim();
@@ -491,6 +512,9 @@ export const contactsApp: AppDef = {
       const emailIn = field('Email addresses (one per line)', shown.emails, true);
       const addrIn = field('Address', shown.address, true, 500);
       const bdayIn = h('input', { type: 'date', class: 'field', value: shown.birthday, 'aria-label': 'Birthday' });
+      // A birthday the date box cannot show (one given without a year): kept as it is, unless this is ticked.
+      const oddBirthday = existing && c.birthday && !isDate(c.birthday) ? c.birthday : '';
+      const clearBirthday = h('input', { type: 'checkbox' });
       const notesIn = field('Notes', shown.notes, true, 20000);
       const problem = h('p', { class: 'dialog-problem', role: 'alert' });
       const saveBtn = h('button', { type: 'button', class: 'btn primary' }, 'Save');
@@ -511,6 +535,7 @@ export const contactsApp: AppDef = {
         h('label', { class: 'form-row' }, 'Emails ', emailIn),
         h('label', { class: 'form-row' }, 'Address ', addrIn),
         h('label', { class: 'form-row' }, 'Birthday ', bdayIn),
+        ...(oddBirthday ? [h('label', { class: 'form-check' }, clearBirthday, `Remove the birthday ${birthdayText(oddBirthday)} (it has no year, so the box above cannot show it)`)] : []),
         h('label', { class: 'form-row' }, 'Notes ', notesIn),
         problem,
         h('div', { class: 'row-buttons' }, saveBtn, cancel, existing ? del : null),
@@ -528,7 +553,7 @@ export const contactsApp: AppDef = {
       });
       const opened = existing ? formValues(existing) : read();
       const was = JSON.stringify(read());
-      formDirty = () => JSON.stringify(read()) !== was;
+      formDirty = () => JSON.stringify(read()) !== was || clearBirthday.checked;
       card.addEventListener('input', () => app.setDirty(isDirty()), { signal });
       card.addEventListener('change', () => app.setDirty(isDirty()), { signal });
       nameIn.focus();
@@ -552,9 +577,20 @@ export const contactsApp: AppDef = {
       saveBtn.addEventListener('click', async () => {
         const changes = formChanges(existing ? opened : null, { ...read(), groups: typedGroups() });
         if (typeof changes === 'string') return void (problem.textContent = changes);
+        // The box left empty and the birthday it could not show ticked to go: taken out (a date put in replaces it).
+        if (clearBirthday.checked && !bdayIn.value) changes.birthday = '';
         // Only the fields changed in the form are saved, onto the contact as the file holds it now: a change made in
         // another window since the form opened is kept, and a field not touched here keeps its own line in the file.
         const uid = c.uid;
+        const done = saveForm(uid, changes);
+        formSave = done;
+        try {
+          await done;
+        } finally {
+          if (formSave === done) formSave = null;
+        }
+      }, { signal });
+      async function saveForm(uid: string, changes: Partial<Contact>): Promise<void> {
         if (await save(list => {
           const now = list.find(x => x.uid === uid);
           // An edit of a contact someone deleted meanwhile (another window) is refused, not quietly put back.
@@ -574,7 +610,7 @@ export const contactsApp: AppDef = {
           drawFilters();
           pick(uid, true);
         }
-      }, { signal });
+      }
       cancel.addEventListener('click', () => {
         drawCard();
         (rowOf(chosen) ?? find).focus();
