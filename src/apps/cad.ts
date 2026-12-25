@@ -6,6 +6,7 @@
 // be hidden, moved to another row or docked left or right by its grip, or from View > Toolbars, and is kept per person. No ribbon. Shapes are kept as exact lines, arcs, circles, ellipses
 // and curves in millimetres or inches; the drawing is saved as a .tcad file (JSON).
 import { fromBase64, toBase64 } from '../core/base64.ts';
+import { pictureTooBig } from '../core/imagesize.ts';
 import { css, h, on } from '../core/dom.ts';
 import { baseName, joinPath, parentPath } from '../fs/names.ts';
 import type { MenuItem } from '../shell/menu.ts';
@@ -1211,6 +1212,8 @@ export const cadApp: AppDef = {
     }
     /** A picture file as the JPEG kept in the drawing: its longer side at most PHOTO_SIDE pixels. */
     async function photoFrom(raw: Uint8Array): Promise<{ jpeg: string; px: number; py: number }> {
+      const tooBig = pictureTooBig(raw);
+      if (tooBig) throw new CadProblem(tooBig);
       let bitmap: ImageBitmap;
       try {
         bitmap = await createImageBitmap(new Blob([raw as Uint8Array<ArrayBuffer>]));

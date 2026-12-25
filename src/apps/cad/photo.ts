@@ -3,6 +3,8 @@
 // as a JPEG and is never written to a DXF; printing leaves it out unless asked.
 // No browser needed here: reading the picture's pixels is the window's job (cad.ts).
 import { P, add, angleOf, cross, dist, mul, perp, rotatePt, sub, type Box, type Pt } from './geom.ts';
+import { fromBase64 } from '../../core/base64.ts';
+import { pictureTooBig } from '../../core/imagesize.ts';
 
 export interface Photo {
   /** The picture as a JPEG, in base64 (no "data:" in front). */
@@ -303,6 +305,9 @@ export function readPhoto(v: unknown): Photo | null {
   // All of it is checked: one wrong character would stop the picture loading (and the drawing area with it).
   if (typeof o.jpeg !== 'string' || o.jpeg.length > 40_000_000 || o.jpeg.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(o.jpeg)) return null;
   if (!finite(o.px) || !finite(o.py) || o.px < 1 || o.py < 1 || o.px > 20000 || o.py > 20000) return null;
+  // The JPEG's own size, not only the one the file gives beside it: one saying it is bigger than the desktop decodes
+  // (pictureTooBig) would need gigabytes once shown.
+  if (pictureTooBig(fromBase64(o.jpeg))) return null;
   if (!isPt(o.at) || !isPt(o.u) || Math.hypot(o.u.x, o.u.y) < 1e-12) return null;
   const opacity = finite(o.opacity) ? Math.min(1, Math.max(0.1, o.opacity)) : 0.5;
   // A damaged outline only loses the outline (the whole picture shows), not the photo.

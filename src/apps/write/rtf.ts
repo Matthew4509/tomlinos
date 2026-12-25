@@ -3,7 +3,7 @@
 // typeface, size, colour and highlight; line breaks, tabs, page breaks; bullets and numbers (WordPad's and Word's);
 // tables; PNG and JPEG pictures. Read only: Write saves it as a Word document. Our own reader; no browser needed except
 // to keep the pictures (images.ts). An .rtf is read character by character, never with patterns that could run long.
-import { addPicture } from './images.ts';
+import { addPicture, pictureOverSize, TOO_BIG_PICTURES } from './images.ts';
 import { fontPt, spacePt } from './docx.ts';
 import { DocumentProblem, linkHref, readListMark, STYLES, type MarkJSON, type NodeJSON } from './model.ts';
 
@@ -347,7 +347,7 @@ export function readRtf(bytes: Uint8Array): RtfRead {
     for (let i = 0; i < data.length; i++) data[i] = parseInt(hex.substr(i * 2, 2), 16);
     const id = addPicture(data);
     if (!id) {
-      dropped.add('pictures that could not be read');
+      dropped.add(pictureOverSize(data) ? TOO_BIG_PICTURES : 'pictures that could not be read');
       return;
     }
     const w = pict.w ? Math.round(((pict.w / 15) * pict.sx) / 100) : null;

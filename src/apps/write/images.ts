@@ -4,7 +4,7 @@
 // pastes into another. A .docx keeps each picture as its own file inside (word/media/). A picture is let go (its
 // bytes and its address) once the last window that has had it in its document closes, unless it is in the last
 // thing copied from a Write window (it may still be pasted).
-import { imageSize } from '../../core/imagesize.ts';
+import { imageSize, MAX_PICTURE_PIXELS } from '../../core/imagesize.ts';
 
 export type PictureType = 'image/png' | 'image/jpeg' | 'image/gif';
 
@@ -29,11 +29,24 @@ export function pictureType(b: Uint8Array): PictureType | null {
   return null;
 }
 
-/** Keeps a picture and gives its id; null when the bytes are not a PNG, JPEG or GIF this can show. */
+/** What a document's reader says it left out for a picture over MAX_PICTURE_PIXELS (see pictureTooBig). */
+export const TOO_BIG_PICTURES = `pictures too big to open here (over ${MAX_PICTURE_PIXELS / 1e6} million pixels)`;
+
+/** Whether these bytes are a PNG, JPEG or GIF that says it is over MAX_PICTURE_PIXELS (addPicture refuses it). */
+export function pictureOverSize(bytes: Uint8Array): boolean {
+  const size = pictureType(bytes) ? imageSize(bytes) : null;
+  return !!size && size.width * size.height > MAX_PICTURE_PIXELS;
+}
+
+/**
+ * Keeps a picture and gives its id; null when the bytes are not a PNG, JPEG or GIF this can show, or say it is bigger
+ * than the desktop decodes (the shared pictureTooBig limit): no address is made for a picture the browser would need
+ * gigabytes to show.
+ */
 export function addPicture(bytes: Uint8Array): string | null {
   const type = pictureType(bytes);
   const size = imageSize(bytes);
-  if (!type || !size || size.width < 1 || size.height < 1) return null;
+  if (!type || !size || size.width < 1 || size.height < 1 || size.width * size.height > MAX_PICTURE_PIXELS) return null;
   const id = `p${next++}`;
   const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
   store.set(id, { bytes, type, url, w: size.width, h: size.height });

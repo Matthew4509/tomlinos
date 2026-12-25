@@ -10,7 +10,7 @@
 import { ArchiveError, readZip } from '../../core/unzip.ts';
 import { child, children, escapeAttr, escapeXml, parseXml, XML_HEAD, XmlProblem, type XmlEl } from '../../core/xml.ts';
 import { zipDeflate, type ZipEntry } from '../../core/zip.ts';
-import { addPicture, EXTENSION, picture, type Picture } from './images.ts';
+import { addPicture, EXTENSION, picture, pictureOverSize, TOO_BIG_PICTURES, type Picture } from './images.ts';
 import {
   cleanPage, defaultPage, depthKind, DocumentProblem, linkHref, NUMBER_KINDS, PAPERS, PX_PER_IN, STYLES, type HeaderLine, type NumberKind, type NumberShape, type MarkJSON, type NodeJSON, type PageSetup, type Paper, type StyleId,
 } from './model.ts';
@@ -1385,7 +1385,7 @@ export async function readDocx(bytes: Uint8Array): Promise<DocxRead> {
     const data = await readBytes(resolve(rel.target));
     if (!data) return null;
     const id = addPicture(data);
-    if (!id) rd.dropped.add('pictures in a kind Write cannot show (such as EMF or WMF drawings)');
+    if (!id) rd.dropped.add(pictureOverSize(data) ? TOO_BIG_PICTURES : 'pictures in a kind Write cannot show (such as EMF or WMF drawings)');
     return id;
   };
 

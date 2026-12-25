@@ -12,6 +12,7 @@ import { errorWords } from '../shell/dialogs.ts';
 import { h, on } from '../core/dom.ts';
 import { infoTip } from '../shell/infotip.ts';
 import { formatSize, plural } from '../core/format.ts';
+import { pictureTooBig } from '../core/imagesize.ts';
 import { writeChosen } from '../shell/docwindow.ts';
 import { pickSave } from '../shell/filepicker.ts';
 import { extensionOf, fileTypeOf } from '../shell/filetypes.ts';
@@ -434,12 +435,18 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     const m = open.msg;
     const line = (label: string, value: string) => (value ? h('div', { class: 'mail-hline' }, h('span', {}, label), h('span', {}, value)) : null);
     const pics = new Map<string, string>();
-    const blobUrl = (type: string, data: Uint8Array) => {
+    // A picture that says it is bigger than the desktop decodes (pictureTooBig) gets no address: it is not shown in the
+    // text (its alt words stand in), and one sent as part of the message is offered as a file below instead.
+    const blobUrl = (type: string, data: Uint8Array): string | null => {
+      if (pictureTooBig(data)) return null;
       const u = URL.createObjectURL(new Blob([data as BlobPart], { type }));
       urls.push(u);
       return u;
     };
-    for (const a of m.attachments) if (a.cid && PICTURE.test(a.type)) pics.set(a.cid, blobUrl(a.type, a.data));
+    for (const a of m.attachments) {
+      const u = a.cid && PICTURE.test(a.type) ? blobUrl(a.type, a.data) : null;
+      if (u) pics.set(a.cid!, u);
+    }
     const body = h('div', { class: 'mail-text' });
     let blockedNote: HTMLElement | null = null;
     const showText = () => body.replaceChildren(...linkify(m.text ?? '(This message has no text.)'));
@@ -490,7 +497,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     const isDraft = open.folder === folders.find(f => f.use === 'drafts')?.raw;
     const carryOn = isDraft ? h('button', { type: 'button', class: 'tool wide', title: 'Open this draft to carry on writing it' }, '✎ Continue writing') : null;
     if (carryOn) on(carryOn, 'click', () => compose('draft'), app.signal);
-    const files = m.attachments.filter(a => !shownPicture(a));
+    const files = m.attachments.filter(a => !shownPicture(a) || !pics.has(a.cid!));
     const chips = files.map(a => {
       const b = h('button', { type: 'button', class: 'mail-att', title: `Save “${a.name}” to your files` }, `📎 ${a.name} (${formatSize(a.data.length)})`);
       on(b, 'click', () => void saveAttachment(a.name, a.data), app.signal);

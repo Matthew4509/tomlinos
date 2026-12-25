@@ -6,7 +6,7 @@
 // keep the pictures (images.ts).
 import { ArchiveError, readZip } from '../../core/unzip.ts';
 import { child, children, parseXml, unescapeXml, XmlProblem, type XmlEl } from '../../core/xml.ts';
-import { addPicture } from './images.ts';
+import { addPicture, pictureOverSize, TOO_BIG_PICTURES } from './images.ts';
 import { fontPt, spacePt } from './docx.ts';
 import { cleanPage, defaultPage, DocumentProblem, linkHref, PAPERS, STYLES, type HeaderLine, type MarkJSON, type NodeJSON, type PageSetup, type Paper, type StyleId } from './model.ts';
 import { lengthPt, readColour } from './schema.ts';
@@ -373,7 +373,7 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
           const data = /^https?:/i.test(href) ? null : await readBytes(href);
           const id = data ? addPicture(data) : null;
           if (!id) {
-            dropped.add('pictures in a kind Write cannot show (or linked from outside the file)');
+            dropped.add(data && pictureOverSize(data) ? TOO_BIG_PICTURES : 'pictures in a kind Write cannot show (or linked from outside the file)');
             break;
           }
           const w = lengthPt(attr(part, 'svg:width'));
