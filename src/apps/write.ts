@@ -15,14 +15,17 @@ import { pickFile, pickSave, savePdfAs, type FileTypeChoice } from '../shell/fil
 import { createDocWindow, writeChosen } from '../shell/docwindow.ts';
 import { createRecovery } from '../shell/recovery.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
-import { decodeText as decodeRecordText, MAX_RECORD_FILE } from '../shell/recordfile.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { FONT_FACES, FONT_SIZES } from '../core/fonts.ts';
 import { headerChangeLoses, headingsOf, keptLeftOut, readDocx, RELATION_ATTRS, writeDocx, type DocxSource } from './write/docx.ts';
-import { CONTACT_COLUMNS, contactsList, fieldsIn, mergeAll, rowsList, tableList, TEMPLATES, type MergeList } from './write/merge.ts';
+import { fieldsIn, mergeAll, TEMPLATES, type MergeList } from './write/merge.ts';
+import { mailMerge } from './write/mailmerge.ts';
 import { pageAt } from './write/layout.ts';
-import { findAll, findPlugin, replaceAll, type FindState } from './write/find.ts';
+import { findPlugin } from './write/find.ts';
+import { findBar } from './write/find-bar.ts';
+import { ribbonParts } from './write/ribbon-parts.ts';
+import { statusBar } from './write/status-bar.ts';
 import { pdfCannotShow } from '../core/pdf.ts';
 import { markdownLoses, readMarkdown, writeMarkdown } from './write/markdown.ts';
 import { readOdt } from './write/odt.ts';
@@ -37,7 +40,7 @@ import {
 import { openInNewTab } from './link.ts';
 import { pdfOf, printPreview, snapshot } from './write/print.ts';
 import { buildSchema, htmlIsOnlyPicture, pastedHtml, tidyPasted, type PM } from './write/schema.ts';
-import type { Attrs, Command, DecorationSet, EditorState, EditorView, Fragment, Mark, MarkType, NodeType, NodeViewConstructor, PMNode, Selection, Transaction } from './write/prosemirror-types.ts';
+import type { Attrs, Command, DecorationSet, EditorState, EditorView, Fragment, Mark, MarkType, NodeType, NodeViewConstructor, PMNode, Transaction } from './write/prosemirror-types.ts';
 import { classicBar, type BarItem, type ClassicBar } from '../shell/menubar.ts';
 import { fromMenuItems, helpMenu } from './classic-menus.ts';
 
@@ -64,14 +67,6 @@ const PICTURE_CHOICES: FileTypeChoice[] = [
   { label: 'GIF picture', ext: ['gif'] },
   { label: 'WebP picture', ext: ['webp'] },
   { label: 'Bitmap picture', ext: ['bmp'] },
-];
-/** Mail merge lists: every list Write reads first, then each kind. */
-const LIST_TYPES: FileTypeChoice[] = [
-  { label: 'All lists', ext: ['xlsx', 'sheet', 'csv', 'tsv'] },
-  { label: 'Excel workbook', ext: ['xlsx'] },
-  { label: 'Spreadsheet', ext: ['sheet'] },
-  { label: 'CSV (comma separated)', ext: ['csv'] },
-  { label: 'Tab separated', ext: ['tsv'] },
 ];
 
 /**
@@ -117,8 +112,6 @@ function textTooBig(text: string): string | null {
 /** A picture bigger than this is refused when inserted (Word documents with many photos get large quickly). */
 const MAX_PICTURE_BYTES = 15 * 1024 * 1024;
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2];
-/** Documents shorter than this (about 25 pages) have their words counted on every change. */
-const COUNT_AT_ONCE = 100_000;
 /** A document with more blocks than this is measured after a pause in the typing, not on every key. */
 const LONG_DOC_BLOCKS = 1200;
 const LONG_DOC_PAUSE_MS = 400;
@@ -312,9 +305,9 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   let folderHint: string | null = null;
   /** The page each heading is on, in order (for the contents page and a .docx's contents). */
   let headingPages: number[] = [];
-  // Mail merge: the list chosen, and the row shown while previewing (-1: the fields show their names).
+  // Mail merge: the list chosen (mailmerge.ts has the rest).
   let mergeList: MergeList | null = null;
-  let previewAt = -1;
+  const merge = mailMerge({ shell, view: () => view, nodes: schema.nodes, list: () => mergeList, setList: (list: MergeList) => (mergeList = list), refreshFields: () => refreshFields() });
   /** The editor, once made (its own parts are drawn while it is being made). */
   let viewRef: EditorView | null = null;
   let startDoc: NodeJSON = EMPTY_DOC;
@@ -633,7 +626,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     constructor(node: PMNode) {
       this.node = node;
       this.dom = h('span', { class: 'wp-field', contenteditable: 'false', 'data-field': node.attrs.name }, `«${node.attrs.name}»`);
-      showField(this.dom);
+      merge.showField(this.dom);
     }
     update(node: PMNode): boolean {
       if (node.type !== this.node.type || node.attrs.name !== this.node.attrs.name) return false;
@@ -948,15 +941,8 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     view.focus();
   }
 
-  function showField(el: HTMLElement): void {
-    const name = el.getAttribute('data-field') ?? '';
-    const row = mergeList && previewAt >= 0 ? mergeList.rows[previewAt] : null;
-    const value = row ? row[name] ?? Object.entries(row).find(([k]) => k.toLowerCase().replace(/[\s_.-]/g, '') === name.toLowerCase().replace(/[\s_.-]/g, ''))?.[1] : undefined;
-    el.textContent = row ? value ?? '' : `«${name}»`;
-    el.classList.toggle('wp-field-shown', !!row);
-  }
   function refreshFields(): void {
-    for (const el of dom.querySelectorAll<HTMLElement>('.wp-field')) showField(el);
+    for (const el of dom.querySelectorAll<HTMLElement>('.wp-field')) merge.showField(el);
     scheduleLayout();
   }
 
@@ -1628,86 +1614,8 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   }
 
   // ---- Mail merge ---------------------------------------------------------------------------------------------------
+  // The letters (choosing the list, the fields and the preview are in mailmerge.ts).
 
-  /** Letters from a list: the people in Contacts. */
-  async function listFromContacts(): Promise<void> {
-    // Contacts keeps everyone in this one file (the Contacts app's own), read as Contacts reads it (UTF-8 or UTF-16).
-    const path = '/Documents/Contacts.vcf';
-    let text: string;
-    try {
-      const entry = await shell.fs.stat(path);
-      if (!entry) {
-        await shell.dialogs.alert('No contacts yet', 'Contacts keeps its people in Documents/Contacts.vcf, and there is no such file yet. Add people in Contacts first, or choose a spreadsheet.');
-        return;
-      }
-      if (entry.kind !== 'file') throw new Error('Documents/Contacts.vcf is a folder, not a file.');
-      if (entry.size > MAX_RECORD_FILE) throw new Error(`Documents/Contacts.vcf is ${formatSize(entry.size)}; letters take a contacts file of up to ${formatSize(MAX_RECORD_FILE)}.`);
-      text = decodeRecordText(await shell.fs.readFile(path));
-    } catch (error) {
-      await shell.dialogs.alert('Contacts could not be read', `Write could not read Documents/Contacts.vcf: ${error instanceof Error ? error.message : String(error)} Nothing was changed.`);
-      return;
-    }
-    useList(contactsList(text));
-  }
-  /** Letters from a list: a spreadsheet (.xlsx, .sheet, .csv), its first row naming the columns. */
-  async function listFromSheet(): Promise<void> {
-    const chosen = await pickFile(shell, { title: 'Choose a list (a spreadsheet)', folder: '/Documents', accept: ['xlsx', 'sheet', 'csv', 'tsv'], ok: 'Use it', types: LIST_TYPES });
-    if (!chosen) {
-      view.focus();
-      return;
-    }
-    try {
-      const { Workbook, parseDelimited } = await import('./sheet/workbook.ts');
-      const wb = new Workbook();
-      const bytes = await shell.fs.readFile(chosen);
-      // A CSV or TSV is read as text: going through a spreadsheet would make 02134 into 2134, 1,234.50 into 1234.5, a
-      // date into another form, and work out a value that starts with "=".
-      let list: MergeList;
-      if (/\.(csv|tsv)$/i.test(chosen)) {
-        list = rowsList(parseDelimited(decodeText(bytes).text, /\.tsv$/i.test(chosen) ? '\t' : undefined), baseName(chosen));
-      } else {
-        if (/\.xlsx$/i.test(chosen)) {
-          const { openXlsx } = await import('./sheet/xlsx.ts');
-          await openXlsx(wb, bytes);
-        } else wb.load(JSON.parse(new TextDecoder('utf-8').decode(bytes)));
-        list = tableList(wb.exportText(0, wb.usedRange(0), '\t'), baseName(chosen));
-      }
-      if (!list.rows.length) {
-        await shell.dialogs.alert('That list is empty', `“${baseName(chosen)}” has no rows under its first row (the first row names the columns).`);
-        return;
-      }
-      useList(list);
-    } catch (error) {
-      await shell.report('Could not read that list', error);
-    }
-  }
-  function useList(list: MergeList): void {
-    mergeList = list;
-    previewAt = -1;
-    listLabel.textContent = `${list.from}: ${list.rows.length.toLocaleString()} ${list.rows.length === 1 ? 'row' : 'rows'}`;
-    refreshFields();
-    shell.toast(`${list.from}: ${list.rows.length.toLocaleString()} ${list.rows.length === 1 ? 'row' : 'rows'}. Insert fields where their values go, then make the letters.`);
-    view.focus();
-  }
-  function insertField(name: string): void {
-    view.dispatch(view.state.tr.replaceSelectionWith(nodes.field.create({ name })).scrollIntoView());
-    view.focus();
-  }
-  async function otherField(): Promise<void> {
-    const name = await shell.dialogs.prompt({ title: 'Insert a field', label: 'The column’s name, as in the first row of the list', ok: 'Insert' });
-    if (name && name.trim()) insertField(name.trim().slice(0, 40));
-    else view.focus();
-  }
-  function preview(step: number): void {
-    if (!mergeList?.rows.length) {
-      void shell.dialogs.alert('Choose a list first', 'Mailings > From Contacts, or From a spreadsheet: the preview shows each row’s values in the fields.');
-      return;
-    }
-    previewAt = step === 0 ? (previewAt >= 0 ? -1 : 0) : Math.max(0, Math.min(mergeList.rows.length - 1, (previewAt < 0 ? 0 : previewAt) + step));
-    previewLabel.textContent = previewAt >= 0 ? `Row ${previewAt + 1} of ${mergeList.rows.length}` : 'Field names';
-    refreshFields();
-    view.focus();
-  }
   /** What a PDF of these letters shows, read from a sheet made for them and gone again straight after. */
   function lettersSnapshot(merged: NodeJSON) {
     const mountOff = h('div', { class: 'wp-doc-host' });
@@ -1780,188 +1688,16 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     }
   }
 
-  // ---- Find and replace --------------------------------------------------------------------------------------------------
+  // ---- Find and replace ----
 
-  const findInput = h('input', { type: 'text', class: 'field wp-find-input', 'aria-label': 'Find', placeholder: 'Find', spellcheck: false, autocomplete: 'off' });
-  const replaceInput = h('input', { type: 'text', class: 'field wp-find-input', 'aria-label': 'Replace with', placeholder: 'Replace with', spellcheck: false, autocomplete: 'off' });
-  const caseBox = h('input', { type: 'checkbox' });
-  const wordBox = h('input', { type: 'checkbox' });
-  const findCount = h('span', { class: 'wp-find-count', role: 'status', 'aria-live': 'polite' });
-  const findButton = (text: string, title: string, run: () => void): HTMLButtonElement => {
-    const b = h('button', { type: 'button', class: 'btn', title }, text);
-    on(b, 'click', run, app.signal);
-    return b;
-  };
-  const replaceRow = h('div', { class: 'wp-find-row' }, replaceInput,
-    findButton('Replace', 'Replace this one, then go to the next', () => replaceOne()),
-    findButton('Replace all', 'Replace every one', () => replaceEvery()));
-  const findPanel = h('div', { class: 'wp-find-panel', role: 'search', hidden: true },
-    h('div', { class: 'wp-find-row' }, findInput,
-      findButton('▲', 'Previous (Shift+Enter)', () => go(-1)), findButton('▼', 'Next (Enter)', () => go(1)), findCount,
-      h('label', { class: 'chart-check' }, caseBox, ' Match case'), h('label', { class: 'chart-check' }, wordBox, ' Whole words'),
-      findButton('×', 'Close (Esc)', () => closeFind())),
-    replaceRow);
-  const findState = (): FindState => finder.key.getState(view.state)!;
-  const showCount = () => {
-    const s = findState();
-    findCount.textContent = !s.query ? '' : s.hits.length ? `${s.current + 1} of ${s.hits.length.toLocaleString()}` : 'Not found';
-  };
-  /** Searches again (each change to the words or the ticks), starting from the cursor. */
-  function runFind(): void {
-    const opts = { matchCase: caseBox.checked, wholeWord: wordBox.checked };
-    const query = findInput.value;
-    const hits = findAll(view.state.doc, query, opts);
-    const from = view.state.selection.from;
-    const current = hits.length ? Math.max(0, hits.findIndex(x => x.from >= from)) : -1;
-    view.dispatch(view.state.tr.setMeta(finder.key, { query, opts, hits, current }).setMeta('addToHistory', false));
-    landed = false;
-    showCount();
-  }
-  /** False until the first Next after a new search: that one goes to the place already marked, not the one after it. */
-  let landed = false;
-  /** The next (1) or previous (-1) place, chosen in the text and scrolled to. */
-  function go(step: number): void {
-    const s = findState();
-    if (!s.hits.length) {
-      showCount();
-      return;
-    }
-    const current = s.current < 0 ? 0 : !landed ? s.current : (s.current + step + s.hits.length) % s.hits.length;
-    landed = true;
-    const hit = s.hits[current];
-    view.dispatch(view.state.tr.setMeta(finder.key, { ...s, current }).setSelection(pm.TextSelection.create(view.state.doc, hit.from, hit.to)).scrollIntoView());
-    showCount();
-  }
-  function replaceOne(): void {
-    const s = findState();
-    if (!s.hits.length) return;
-    const hit = s.hits[Math.max(0, s.current)];
-    const sel = view.state.selection;
-    // The first press goes to the place; the next replaces it (as in Word).
-    if (sel.from !== hit.from || sel.to !== hit.to) {
-      go(s.current < 0 ? 1 : 0);
-      return;
-    }
-    view.dispatch(replaceAll(view.state, [hit], replaceInput.value));
-    const after = findState();
-    const next = after.hits.findIndex(x => x.from >= hit.from + replaceInput.value.length);
-    view.dispatch(view.state.tr.setMeta(finder.key, { ...after, current: next >= 0 ? next - 1 : after.hits.length - 1 }));
-    go(1);
-  }
-  function replaceEvery(): void {
-    const s = findState();
-    if (!s.hits.length) return;
-    // Every place, not only the ones marked (marking stops at MOST_HITS): the count said is the count replaced.
-    const every = findAll(view.state.doc, s.query, s.opts, Number.MAX_SAFE_INTEGER);
-    const n = every.length;
-    view.dispatch(replaceAll(view.state, every, replaceInput.value));
-    showCount();
-    shell.toast(`Replaced ${n.toLocaleString()} ${n === 1 ? 'place' : 'places'}.`);
-  }
-  function openFind(replace: boolean): void {
-    findPanel.hidden = false;
-    replaceRow.hidden = !replace;
-    const { from, to } = view.state.selection;
-    const picked = view.state.doc.textBetween(from, to, ' ');
-    if (picked && picked.length < 100 && !picked.includes('\n')) findInput.value = picked;
-    findInput.focus();
-    findInput.select();
-    runFind();
-  }
-  function closeFind(): void {
-    findPanel.hidden = true;
-    view.dispatch(view.state.tr.setMeta(finder.key, { query: '', opts: { matchCase: false, wholeWord: false }, hits: [], current: -1 }).setMeta('addToHistory', false));
-    view.focus();
-  }
-  on(findInput, 'input', runFind, app.signal);
-  on(caseBox, 'change', runFind, app.signal);
-  on(wordBox, 'change', runFind, app.signal);
-  on(findPanel, 'keydown', (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && e.target === findInput) {
-      e.preventDefault();
-      go(e.shiftKey ? -1 : 1);
-    } else if (e.key === 'Enter' && e.target === replaceInput) {
-      e.preventDefault();
-      replaceOne();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      closeFind();
-    }
-  }, app.signal);
+  const find = findBar(pm, view, finder.key, app.signal, text => shell.toast(text));
+  const openFind = (replace: boolean) => find.open(replace);
+  const findPanel = find.el;
 
   // ---- The ribbon --------------------------------------------------------------------------------------------------------
 
-  const btn = (face: string | Node, title: string, run: () => void, cls = ''): HTMLButtonElement => {
-    const b = h('button', { type: 'button', class: `rb ${cls}`.trim(), title, 'aria-label': title }, face);
-    // The editor keeps its selection while a button is pressed.
-    on(b, 'mousedown', (e: MouseEvent) => e.preventDefault(), app.signal);
-    on(b, 'click', () => {
-      syncCursor(view);
-      run();
-    }, app.signal);
-    return b;
-  };
-  const group = (name: string, ...kids: Node[]): HTMLElement => h('div', { class: 'rgroup', role: 'group', 'aria-label': name }, h('div', { class: 'rgroup-items' }, ...kids), h('div', { class: 'rgroup-name' }, name));
-  const sized = (width: number, g: HTMLElement): HTMLElement => {
-    css(g.querySelector<HTMLElement>('.rgroup-items')!, { 'max-width': width });
-    return g;
-  };
-  const menuBtn = (face: string | Node, title: string, items: () => MenuItem[], cls = 'text-rb'): HTMLButtonElement => {
-    const b = btn(h('span', {}, face, h('span', { class: 'rb-caret', 'aria-hidden': 'true' }, ' ▾')), title, () => {
-      const r = b.getBoundingClientRect();
-      shell.menus.show(items(), r.left, r.bottom, { returnFocus: b, anchor: b, onClose: () => view.focus() });
-    }, cls);
-    b.setAttribute('aria-haspopup', 'true');
-    return b;
-  };
-
-  // Colour boxes (text colour, highlight, cell shading): a grid of swatches under the button.
-  let palette: HTMLElement | null = null;
-  const closePalette = () => {
-    palette?.remove();
-    palette = null;
-  };
-  const paletteBtn = (face: string, title: string, colours: Array<[string, string]>, noneLabel: string, swatch: string, pick: (hex: string | null) => void): HTMLButtonElement => {
-    const b = h('button', { type: 'button', class: 'rb wide-rb', title, 'aria-label': title, 'aria-haspopup': 'true' }, h('span', { class: 'rb-a' }, face), h('span', { class: 'rb-swatch' }), h('span', { class: 'rb-caret', 'aria-hidden': 'true' }, '▾'));
-    css(b.querySelector<HTMLElement>('.rb-swatch')!, { background: swatch });
-    on(b, 'mousedown', (e: MouseEvent) => e.preventDefault(), app.signal);
-    on(b, 'click', () => {
-      if (palette) {
-        closePalette();
-        return;
-      }
-      const boxEl = h('div', { class: 'palette', role: 'menu', 'aria-label': title });
-      const none = h('button', { type: 'button', class: 'palette-none', role: 'menuitem' }, noneLabel);
-      on(none, 'mousedown', (e: MouseEvent) => e.preventDefault(), app.signal);
-      on(none, 'click', () => {
-        closePalette();
-        pick(null);
-      }, app.signal);
-      const grid = h('div', { class: 'palette-grid' });
-      for (const [name, hex] of colours) {
-        const sw = h('button', { type: 'button', class: 'palette-sw', role: 'menuitem', title: name, 'aria-label': name });
-        css(sw, { background: hex });
-        on(sw, 'mousedown', (e: MouseEvent) => e.preventDefault(), app.signal);
-        on(sw, 'click', () => {
-          closePalette();
-          css(b.querySelector<HTMLElement>('.rb-swatch')!, { background: hex });
-          b.dataset.colour = hex;
-          pick(hex);
-        }, app.signal);
-        grid.append(sw);
-      }
-      boxEl.append(none, grid);
-      app.root.append(boxEl);
-      const r = b.getBoundingClientRect();
-      const host = app.root.getBoundingClientRect();
-      css(boxEl, { left: Math.max(0, Math.min(r.left - host.left, host.width - 190)), top: r.bottom - host.top });
-      palette = boxEl;
-      (grid.firstElementChild as HTMLElement | null)?.focus();
-    }, app.signal);
-    b.dataset.colour = swatch;
-    return b;
-  };
+  const parts = ribbonParts(shell.menus, app.root, app.signal, () => syncCursor(view), () => view.focus());
+  const { btn, group, sized, menuBtn, paletteBtn, closePalette } = parts;
 
   /**
    * Cut or Copy from a button or the menu: the browser's own cut or copy, which runs the editor's clipboard path as
@@ -2125,13 +1861,6 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
 
   // Review and Mailings.
   const spellBtn = btn('Spelling', 'Spelling: words the browser does not know are underlined (on or off, kept for next time)', () => void setSpell(!spell), 'text-rb');
-  const listLabel = h('span', { class: 'wp-tip' }, 'No list chosen');
-  const previewLabel = h('span', { class: 'wp-tip' }, 'Field names');
-  const fieldItems = (): MenuItem[] => [
-    ...(mergeList?.columns ?? CONTACT_COLUMNS).map(c => ({ label: c, action: () => insertField(c) })),
-    { separator: true },
-    { label: 'Another name...', action: () => void otherField() },
-  ];
   // View > Classic / Modern.
   const classicBtn = btn('Classic', 'Classic: a menu bar and a row of small buttons, as word processors looked before the ribbon', () => void setLook('classic'), 'text-rb');
   const modernBtn = btn('Modern', 'Modern: the ribbon, with its tabs', () => void setLook('modern'), 'text-rb');
@@ -2163,9 +1892,9 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     }
     if (t === 'mailings') {
       return [
-        sized(250, group('List', btn('From Contacts', 'One letter for each person in Contacts', () => void listFromContacts(), 'text-rb'), btn('From a spreadsheet...', 'One letter for each row of a spreadsheet (its first row names the columns)', () => void listFromSheet(), 'text-rb'), listLabel)),
-        group('Fields', menuBtn('Insert field', 'Insert a field: filled in from each row', fieldItems)),
-        sized(220, group('Preview', btn('◂', 'Previous row', () => preview(-1)), btn('Preview', 'Show a row’s values in the fields (press again for the field names)', () => preview(0), 'text-rb'), btn('▸', 'Next row', () => preview(1)), previewLabel)),
+        sized(250, group('List', btn('From Contacts', 'One letter for each person in Contacts', () => void merge.fromContacts(), 'text-rb'), btn('From a spreadsheet...', 'One letter for each row of a spreadsheet (its first row names the columns)', () => void merge.fromSheet(), 'text-rb'), merge.listLabel)),
+        group('Fields', menuBtn('Insert field', 'Insert a field: filled in from each row', merge.fieldItems)),
+        sized(220, group('Preview', btn('◂', 'Previous row', () => merge.preview(-1)), btn('Preview', 'Show a row’s values in the fields (press again for the field names)', () => merge.preview(0), 'text-rb'), btn('▸', 'Next row', () => merge.preview(1)), merge.previewLabel)),
         group('Finish', btn('Letters as a document', 'Make one letter per row in a new document, saved where you choose', () => void makeLetters(false), 'text-rb'), btn('Letters as a PDF', 'Make one letter per row in one PDF, saved where you choose', () => void makeLetters(true), 'text-rb')),
       ];
     }
@@ -2266,7 +1995,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     }
   }, app.signal);
   on(ribbon, 'keydown', (e: KeyboardEvent) => {
-    if (e.key === 'Escape' && look === 'modern' && !palette) {
+    if (e.key === 'Escape' && look === 'modern' && !parts.palette()) {
       e.preventDefault();
       view.focus();
     }
@@ -2291,48 +2020,15 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
 
   // ---- Status bar ------------------------------------------------------------------------------------------------------
 
-  const pageLabel = h('span', {});
-  const wordsLabel = h('span', {});
-  const zoomOut = btn('−', 'Zoom out', () => zoomBy(-1), 'zoom-btn');
-  const zoomIn = btn('+', 'Zoom in', () => zoomBy(1), 'zoom-btn');
-  const zoomLabel = btn('100%', 'Zoom: press for the page’s width', pageWidth, 'zoom-label');
-  const status = h('div', { class: 'statusbar sheet-status wp-status', role: 'status' }, pageLabel, wordsLabel, h('span', { class: 'spacer' }), zoomOut, zoomLabel, zoomIn);
+  const status = statusBar(view, btn, zoomBy, pageWidth, () => Math.min(pageCount, pageOfCursor(view, paper, box())), () => pageCount);
   function setZoom(z: number): void {
     zoom = Math.round(z * 100) / 100;
-    zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    status.showZoom(zoom);
     scheduleLayout();
     view.focus();
   }
-  let wordsFor: PMNode | null = null;
-  let wordsTimer = 0;
   let statusTimer = 0;
-  let wordsAll = 0;
-  let wordsSel: Selection | null = null;
-  /** The words of the whole document; with words chosen, "12 of 345 words" (as Word shows it). */
-  function showWords(): void {
-    const sel = view.state.selection;
-    const chosen = sel.empty ? -1 : countWords(view.state.doc.textBetween(sel.from, sel.to, '\n', ' '));
-    wordsLabel.textContent = chosen >= 0
-      ? `${chosen.toLocaleString()} of ${wordsAll.toLocaleString()} ${wordsAll === 1 ? 'word' : 'words'}`
-      : `${wordsAll.toLocaleString()} ${wordsAll === 1 ? 'word' : 'words'}`;
-  }
-  function countNow(): void {
-    wordsTimer = 0;
-    wordsAll = countWords(view.state.doc.textBetween(0, view.state.doc.content.size, '\n', ' '));
-    showWords();
-  }
-  function syncStatus(): void {
-    pageLabel.textContent = `Page ${Math.min(pageCount, pageOfCursor(view, paper, box()))} of ${pageCount}`;
-    if (wordsSel !== view.state.selection && wordsFor === view.state.doc && !wordsTimer) showWords();
-    wordsSel = view.state.selection;
-    if (wordsFor !== view.state.doc) {
-      wordsFor = view.state.doc;
-      if (wordsTimer) clearTimeout(wordsTimer);
-      // Counting a long document takes long enough to feel in the typing: it waits for a short pause.
-      if (view.state.doc.content.size < COUNT_AT_ONCE) countNow();
-      else wordsTimer = window.setTimeout(countNow, 300);
-    }
-  }
+  const syncStatus = (): void => status.sync();
 
   // ---- Keeping the toolbar in step with the cursor ------------------------------------------------------------------------
 
@@ -2536,13 +2232,13 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
         { label: 'Word count...', action: () => void wordCount() },
         { separator: true },
         { label: 'Letters (mail merge)', submenu: () => [
-          { label: 'List from Contacts', action: () => void listFromContacts() },
-          { label: 'List from a spreadsheet...', action: () => void listFromSheet() },
-          { label: 'Insert field', submenu: () => fromMenuItems(fieldItems()) },
+          { label: 'List from Contacts', action: () => void merge.fromContacts() },
+          { label: 'List from a spreadsheet...', action: () => void merge.fromSheet() },
+          { label: 'Insert field', submenu: () => fromMenuItems(merge.fieldItems()) },
           { separator: true },
-          { label: 'Previous row', action: () => preview(-1) },
-          { label: 'Preview (field names or values)', action: () => preview(0) },
-          { label: 'Next row', action: () => preview(1) },
+          { label: 'Previous row', action: () => merge.preview(-1) },
+          { label: 'Preview (field names or values)', action: () => merge.preview(0) },
+          { label: 'Next row', action: () => merge.preview(1) },
           { separator: true },
           { label: 'Letters as a document', action: () => void makeLetters(false) },
           { label: 'Letters as a PDF', action: () => void makeLetters(true) },
@@ -2621,7 +2317,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
 
   // ---- Put together -------------------------------------------------------------------------------------------------------
 
-  app.root.append(tabsRow, ribbon, findPanel, scroller, status, sizeList);
+  app.root.append(tabsRow, ribbon, findPanel, scroller, status.el, sizeList);
   if (look === 'classic') applyLook('classic');
   setZoom(scroller.clientWidth && scroller.clientWidth < box().w + 32 ? Math.max(0.3, (scroller.clientWidth - 32) / box().w) : 1);
   refresh();
@@ -2663,22 +2359,23 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     } else if (ctrl && !event.shiftKey && !event.altKey && (k === 'f' || k === 'h')) {
       event.preventDefault();
       openFind(k === 'h');
-    } else if (event.key === 'Escape' && palette) {
+    } else if (event.key === 'Escape' && parts.palette()) {
       closePalette();
       view.focus();
     } else if (event.key === 'Escape' && !findPanel.hidden && dom.contains(event.target as Node) && !document.querySelector('.dialog, .menu')) {
       // Escape in the page closes the Find bar too (as it does in the bar itself), and the marks go.
       event.preventDefault();
-      closeFind();
+      find.close();
     }
   }, app.signal);
   on(document, 'pointerdown', (event: PointerEvent) => {
+    const palette = parts.palette();
     if (palette && event.target instanceof Node && !palette.contains(event.target) && !(event.target as Element).closest?.('.wide-rb')) closePalette();
   }, app.signal);
   app.signal.addEventListener('abort', () => {
     if (layoutFrame) cancelAnimationFrame(layoutFrame);
     if (layoutTimer) clearTimeout(layoutTimer);
-    if (wordsTimer) clearTimeout(wordsTimer);
+    status.stop();
     if (statusTimer) clearTimeout(statusTimer);
     view.destroy();
   });
