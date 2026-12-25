@@ -652,7 +652,8 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
       depth = 1;
       (cur ? cur.keep.lines : calendar).push(line.raw);
     } else if (cur) {
-      if (line.name === 'UID') cur.keep.uid = line.value.slice(0, 200);
+      // Kept whole (up to a generous cap): cut at 200, a long UID from elsewhere no longer matched its source after a save.
+      if (line.name === 'UID') cur.keep.uid = line.value.slice(0, 1000);
       else if (line.name === 'SUMMARY') cur.title = unescapeValue(line.value).slice(0, 500);
       // The notes are kept whole (the file itself is capped): cut here, long notes were lost at the next save.
       else if (line.name === 'DESCRIPTION') cur.notes = unescapeValue(line.value);
@@ -795,6 +796,9 @@ export function writeIcs(events: CalEvent[], previous?: string | null): string {
     // Skipped or added days the file wrote floating beside a floating start follow the start into its zone.
     const floatingStart = !!k && !timeKept && !!e.start && k.time.some(raw => /^DTSTART(?![^:]*TZID=)[^:]*:\d{8}T\d{6}\s*$/i.test(raw));
     for (const raw of k?.lines ?? []) out.push(foldLine(floatingStart ? zonedDays(raw, here) : raw));
+    // RFC 5545 asks for one DTSTAMP in every event. One made here gets it now, last, where the file's own lines go, so
+    // it reads back among them and is written back as it was.
+    if (!k) out.push(`DTSTAMP:${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`);
     out.push('END:VEVENT');
   }
   out.push('END:VCALENDAR');
