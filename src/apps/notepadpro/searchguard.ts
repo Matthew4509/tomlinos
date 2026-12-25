@@ -3,29 +3,29 @@
 // query is held back, unusable, until a worker has run it over the text within a time limit; only then is it let
 // through. Typing in the text holds it again, as new text can make a pattern slow. A held query has the panel's own
 // fields (so the panel keeps what was typed in it) but counts as not valid, so CodeMirror never runs it.
+import type { EditorState, Extension, SearchQuery, Text, TransactionSpec } from './codemirror-types.ts';
 import type { Bundle } from './languages.ts';
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-type Query = any;
-type Doc = any;
+type Query = SearchQuery;
+type Doc = Text;
 
 /** How CodeMirror runs a pattern query: its flags, and line by line unless the pattern can reach past a line end. */
 export function probeOf(q: Query): { source: string; flags: string; lines: boolean } {
-  const source: string = q.search;
+  const source = q.search;
   return { source, flags: 'gmu' + (q.caseSensitive ? '' : 'i'), lines: !/\\[sWDnr]|\n|\r|\[\^/.test(source) };
 }
 
 /** Does CodeMirror run this query as a pattern? */
-export const isPattern = (q: Query) => !!q && q.regexp && q.valid;
+export const isPattern = (q: Query | null | undefined): q is Query => !!q && q.regexp && q.valid;
 
 const keyOf = (q: Query) => `${q.caseSensitive ? 1 : 0}${q.search}`;
 
 export interface SearchGuard {
-  extension: unknown;
+  extension: Extension;
   /** Lets `q` through for `doc` (after the worker ran it in time): call with the view's dispatch. */
-  approve(dispatch: (spec: unknown) => void, q: Query, doc: Doc): void;
+  approve(dispatch: (spec: TransactionSpec) => void, q: Query, doc: Doc): void;
   /** The query last asked for (held or not). */
-  wanted(state: any): Query | null;
+  wanted(state: EditorState): Query | null;
 }
 
 /**
@@ -36,21 +36,21 @@ export function searchGuard(cm: Bundle, check: (q: Query, doc: Doc) => void, cle
   const approveEffect = cm.StateEffect.define();
   const held = new WeakSet<object>();
   let passed: { key: string; doc: Doc } | null = null;
-  const wanted = cm.StateField.define({
+  const wanted = cm.StateField.define<Query | null>({
     create: () => null,
-    update(value: Query, tr: any) {
+    update(value, tr) {
       for (const e of tr.effects) if (e.is(cm.setSearchQuery) && !held.has(e.value)) value = e.value;
       return value;
     },
   });
-  const hold = (q: Query) => {
-    const copy = Object.assign(Object.create(Object.getPrototypeOf(q)), q, { valid: false });
+  const hold = (q: Query): Query => {
+    const copy: Query = Object.assign(Object.create(Object.getPrototypeOf(q)), q, { valid: false });
     held.add(copy);
     return copy;
   };
-  const filter = cm.EditorState.transactionFilter.of((tr: any) => {
-    if (tr.effects.some((e: any) => e.is(approveEffect))) return tr;
-    let q: Query = null;
+  const filter = cm.EditorState.transactionFilter.of(tr => {
+    if (tr.effects.some(e => e.is(approveEffect))) return tr;
+    let q: Query | null | undefined = null;
     for (const e of tr.effects) if (e.is(cm.setSearchQuery) && !held.has(e.value)) q = e.value;
     if (!q && tr.docChanged) q = tr.startState.field(wanted, false);
     else if (q && !isPattern(q)) cleared();
@@ -65,6 +65,6 @@ export function searchGuard(cm: Bundle, check: (q: Query, doc: Doc) => void, cle
       passed = { key: keyOf(q), doc };
       dispatch({ effects: [cm.setSearchQuery.of(q), approveEffect.of(null)] });
     },
-    wanted: (state: any) => state.field(wanted, false) ?? null,
+    wanted: state => state.field(wanted, false) ?? null,
   };
 }

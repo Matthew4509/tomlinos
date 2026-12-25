@@ -19,6 +19,7 @@ import { codeTabKey } from './notepadpro/tabkey.ts';
 import { CODE_COPIES } from './notepad/recovery.ts';
 import { createRecovery, type Recovery } from '../shell/recovery.ts';
 import { langById, langFor, LANGS, type Bundle } from './notepadpro/languages.ts';
+import type { Decoration, EditorState, EditorView, GutterMarker, RangeSet, Text } from './notepadpro/codemirror-types.ts';
 import { changedBlocks, layoutMarkdown, parseInSlices, toDom, type MarkdownParser } from './notepadpro/markdown.ts';
 import { APPS } from './catalog.ts';
 import { createDocWindow, type DocWindow } from '../shell/docwindow.ts';
@@ -54,24 +55,22 @@ export function loadCodeMirror(): Promise<Bundle> {
   return loading;
 }
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 /** The size last worked out for a text (texts never change: a change makes a new one), and how it was to be saved. */
 const sizes = new WeakMap<object, { how: string; size: number }>();
 /** The size already worked out for this text, saved this way, if it has been. */
-function knownSize(doc: any, d: { eol: Eol; bom: boolean; encoding: Encoding }): number | undefined {
+function knownSize(doc: Text, d: { eol: Eol; bom: boolean; encoding: Encoding }): number | undefined {
   const known = sizes.get(doc);
   return known?.how === `${d.eol}|${d.bom}|${d.encoding}` ? known.size : undefined;
 }
 /** The file's size once saved: the bytes Save writes in the tab's own encoding, each line ending as written, and the BOM if it has one. */
-function savedSize(doc: any, d: { eol: Eol; bom: boolean; encoding: Encoding }): number {
+function savedSize(doc: Text, d: { eol: Eol; bom: boolean; encoding: Encoding }): number {
   // Going over every line costs about a quarter of a second in a file of millions of lines, so a caret moved with
   // the text unchanged uses the size worked out before.
   const how = `${d.eol}|${d.bom}|${d.encoding}`;
   const known = knownSize(doc, d);
   if (known !== undefined) return known;
   function* pieces() {
-    for (const iter = doc.iter(); !iter.next().done;) yield iter.lineBreak ? '\n' : (iter.value as string);
+    for (const iter = doc.iter(); !iter.next().done;) yield iter.lineBreak ? '\n' : iter.value;
   }
   const size = codeFileSize(pieces(), d.eol, d.bom, d.encoding);
   sizes.set(doc, { how, size });
@@ -106,9 +105,9 @@ interface Doc {
   id: number;
   path: string | null;
   name: string;
-  state: any;
+  state: EditorState;
   /** The text as last saved or opened, to tell whether there are changes. */
-  saved: any;
+  saved: Text;
   eol: Eol;
   savedEol: Eol;
   /** The file started with the invisible UTF-8 mark (a BOM): it goes back on saving. */
@@ -168,15 +167,15 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   const zoomBox = new cm.Compartment();
 
   // Bookmarks: a set of line markers that moves with the text.
-  const toggleMark = cm.StateEffect.define({ map: (pos: number, mapping: any) => mapping.mapPos(pos) });
+  const toggleMark = cm.StateEffect.define<number>({ map: (pos, mapping) => mapping.mapPos(pos) });
   const markGutter = new (class extends cm.GutterMarker {
     toDOM() {
       return h('span', { class: 'npp-mark', 'aria-hidden': 'true' }, '●');
     }
   })();
-  const marks = cm.StateField.define({
+  const marks = cm.StateField.define<RangeSet<GutterMarker>>({
     create: () => cm.RangeSet.empty,
-    update(set: any, tr: any) {
+    update(set, tr) {
       set = set.map(tr.changes);
       for (const e of tr.effects) {
         if (!e.is(toggleMark)) continue;
@@ -184,19 +183,19 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
         set.between(e.value, e.value, () => {
           has = true;
         });
-        set = has ? set.update({ filter: (from: number) => from !== e.value }) : set.update({ add: [markGutter.range(e.value)] });
+        set = has ? set.update({ filter: from => from !== e.value }) : set.update({ add: [markGutter.range(e.value)] });
       }
       return set;
     },
   });
   const markLine = cm.Decoration.line({ class: 'npp-marked' });
-  const markDecos = cm.EditorView.decorations.compute([marks], (state: any) => {
-    const b = new cm.RangeSetBuilder();
+  const markDecos = cm.EditorView.decorations.compute([marks], state => {
+    const b = new cm.RangeSetBuilder<Decoration>();
     const it = state.field(marks).iter();
     for (; it.value; it.next()) b.add(it.from, it.from, markLine);
     return b.finish();
   });
-  const markers = (state: any): number[] => {
+  const markers = (state: EditorState): number[] => {
     const out: number[] = [];
     const it = state.field(marks).iter();
     for (; it.value; it.next()) out.push(it.from);
@@ -236,7 +235,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   // ---- Menu bar and toolbar: every command the old button row had, and the editor's own (Undo, Go to line...) ----
   const has = () => !!active;
   /** Runs a CodeMirror command on the text, with the keyboard back in it. */
-  const onView = (command: (v: any) => unknown) => () => {
+  const onView = (command: (v: EditorView) => unknown) => () => {
     if (!active) return;
     view.focus();
     command(view);
@@ -406,7 +405,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   function extensions(lang: string) {
     return [
       keys, guard.extension,
-      cm.lineNumbers(), cm.highlightActiveLineGutter(), cm.gutter({ class: 'npp-marks', markers: (v: any) => v.state.field(marks) }),
+      cm.lineNumbers(), cm.highlightActiveLineGutter(), cm.gutter({ class: 'npp-marks', markers: v => v.state.field(marks) }),
       cm.foldGutter(), cm.highlightSpecialChars(), cm.history(), cm.drawSelection(), cm.dropCursor(), cm.indentOnInput(),
       cm.syntaxHighlighting(cm.defaultHighlightStyle, { fallback: true }), cm.bracketMatching(), cm.closeBrackets(),
       cm.rectangularSelection(), cm.crosshairCursor(), cm.highlightActiveLine(), cm.highlightSelectionMatches(),
@@ -416,7 +415,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       wrapBox.of(wrap ? cm.EditorView.lineWrapping : []),
       spaceBox.of(spaces ? cm.highlightWhitespace() : []),
       zoomBox.of(fontTheme(zoom)),
-      cm.EditorView.updateListener.of((u: any) => {
+      cm.EditorView.updateListener.of(u => {
         if (u.docChanged || u.selectionSet) refresh(u.docChanged);
       }),
       cm.EditorView.contentAttributes.of({ 'aria-label': 'Text', spellcheck: 'false', autocapitalize: 'off' }),
@@ -518,7 +517,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     const line = state.doc.lineAt(sel.head);
     // Columns count letters (an emoji is one), and the size is the file's size on saving, in its own encoding, line endings included.
     const col = [...line.text.slice(0, sel.head - line.from)].length + 1;
-    const chosen = state.selection.ranges.reduce((n: number, r: any) => n + (r.to - r.from), 0);
+    const chosen = state.selection.ranges.reduce((n, r) => n + (r.to - r.from), 0);
     const count = markers(state).length;
     // In a text of many lines the size follows once typing pauses (its sum goes over every line): a key, or a caret
     // moved straight after it, shows the size from before until then.

@@ -1,7 +1,7 @@
 // Which colouring Light Code uses for which file, by extension. `make` builds the CodeMirror language from the
 // bundle, passed in (its names are checked by codemirror-types.ts).
 import { extensionOf } from '../../shell/filetypes.ts';
-import type { CodeMirrorBundle } from './codemirror-types.ts';
+import type { CodeMirrorBundle, Extension } from './codemirror-types.ts';
 
 /** The CodeMirror bundle: only the names it exports (codemirror-types.ts). */
 export type Bundle = CodeMirrorBundle;
@@ -10,7 +10,7 @@ export interface Lang {
   id: string;
   label: string;
   exts: string[];
-  make(cm: Bundle): unknown;
+  make(cm: Bundle): Extension;
 }
 
 export const LANGS: Lang[] = [
