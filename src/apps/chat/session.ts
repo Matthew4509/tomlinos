@@ -15,14 +15,6 @@ import {
 export const KEY_PATH = '/System/chat-key.json';
 export const MAX_TEXT = 4000;
 const POLL_MS = 4000;
-/** While nothing changes, each wait is twice the last, up to this; a change, a message sent, unlocking or coming back
- *  to the tab brings it back to POLL_MS. */
-export const IDLE_POLL_MS = 32_000;
-
-/** The wait before the next look: back to the shortest after a change, twice as long (up to the longest) after none. */
-export function nextPoll(wait: number, changed: boolean): number {
-  return changed ? POLL_MS : Math.min(IDLE_POLL_MS, wait * 2);
-}
 
 export interface Person {
   id: string;
@@ -101,9 +93,6 @@ export class ChatSession {
   private users = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private locked = false;
-  /** The wait before the next look (nextPoll), and the last answer, to tell whether anything changed. */
-  private wait = POLL_MS;
-  private lastAnswer = '';
   private refreshing: Promise<void> | null = null;
 
   static for(shell: Shell): ChatSession {
@@ -120,10 +109,6 @@ export class ChatSession {
       this.locked = locked;
       if (!locked) this.kick();
     });
-    // Back to the tab after a long wait: looked at again at once.
-    globalThis.document?.addEventListener?.('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && this.users > 0) this.kick();
-    });
   }
 
   /** Something is showing chat until `signal` aborts: poll while anything is. */
@@ -139,19 +124,7 @@ export class ChatSession {
     this.kick();
   }
 
-  /** The next look in POLL_MS, however long the wait had grown. */
-  private soon(): void {
-    this.wait = POLL_MS;
-    if (!this.timer) return;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      void this.tick();
-    }, POLL_MS);
-  }
-
   private kick(): void {
-    this.wait = POLL_MS;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     void this.tick();
@@ -163,7 +136,7 @@ export class ChatSession {
     if (this.users > 0 && !this.timer) this.timer = setTimeout(() => {
       this.timer = null;
       void this.tick();
-    }, this.wait);
+    }, POLL_MS);
   }
 
   me(): Person | null {
@@ -242,9 +215,6 @@ export class ChatSession {
       await this.start();
       const before = this.state?.convs ?? null;
       const state = await this.api.call<StateAnswer>('state');
-      const answer = JSON.stringify(state);
-      this.wait = nextPoll(this.wait, answer !== this.lastAnswer);
-      this.lastAnswer = answer;
       this.state = state;
       await this.syncGeneral();
       if (before) {
@@ -449,8 +419,6 @@ export class ChatSession {
     if (!k || !me) throw new Error(this.blocked(conv) ?? 'Chat is still starting.');
     const sealed = await sealMessage(k.key, conv, me, k.epoch, text);
     await this.api.call('send', { body: { conv, epoch: k.epoch, ...sealed } });
-    // A reply may come soon: the next looks are quick again.
-    this.soon();
     await this.load(conv);
     const info = this.state?.convs[conv];
     if (info) info.unread = 0;

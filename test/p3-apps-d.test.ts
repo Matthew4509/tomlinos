@@ -81,16 +81,3 @@ test('T-chat-ai-5: the AI pane says what it is doing in one state, with the shar
   assert.match(src, /const elsewhere = \(\) => live\.busy && !busy\(\);/);
   assert.doesNotMatch(src, /let (busy|asking|stopAsked|claudeStop)\b/, 'no loose flags beside it');
 });
-
-test('T-chat-ai-2: with nothing new, Chat looks less and less often (up to about half a minute), and quickly again after a change', async () => {
-  const { nextPoll, IDLE_POLL_MS } = await import('../src/apps/chat/session.ts');
-  let wait = 4000;
-  const waits: number[] = [];
-  for (let i = 0; i < 5; i++) waits.push(wait = nextPoll(wait, false));
-  assert.deepEqual(waits, [8000, 16000, 32000, 32000, 32000]);
-  assert.equal(IDLE_POLL_MS, 32000);
-  assert.equal(nextPoll(wait, true), 4000);
-  const src = read('src/apps/chat/session.ts');
-  assert.match(src, /this\.soon\(\);\n\s+await this\.load\(conv\);/, 'sending makes the next look quick');
-  assert.match(src, /'visibilitychange'/, 'coming back to the tab looks at once');
-});
