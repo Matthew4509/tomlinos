@@ -424,6 +424,7 @@ function auth_totp_check(string $secret, string $code, int $lastStep, ?int $now 
     }
     $key = auth_base32_decode($secret);
     $step = intdiv($now ?? time(), AUTH_TOTP_STEP);
+    $lastStep = auth_totp_last($lastStep, $now);
     foreach ([$step - 1, $step, $step + 1] as $s) {
         if ($s > $lastStep && hash_equals(auth_totp($key, $s), $code)) {
             return $s;
@@ -431,6 +432,16 @@ function auth_totp_check(string $secret, string $code, int $lastStep, ?int $now 
     }
 
     return null;
+}
+
+/**
+ * The last step used, as far as it can be believed. One more than five minutes ahead of this clock was not used at
+ * this clock's time (a clock that once ran fast, or an imported users.json): believed, it would refuse every right code
+ * until that day. No code of the steps around now was used then, so none can be used twice by passing it over.
+ */
+function auth_totp_last(int $lastStep, ?int $now = null): int
+{
+    return $lastStep > intdiv(($now ?? time()) + AUTH_CLOCK_AHEAD, AUTH_TOTP_STEP) ? 0 : $lastStep;
 }
 
 function auth_totp_uri(string $secret, string $name, string $issuer): string
@@ -630,7 +641,7 @@ function auth_totp_use(string $dataDir, string $userId, int $step): bool
 {
     return auth_locked($dataDir, static function () use ($dataDir, $userId, $step): bool {
         $users = auth_users($dataDir);
-        if (!isset($users[$userId]) || $step <= (int) ($users[$userId]['totp']['last'] ?? 0)) {
+        if (!isset($users[$userId]) || $step <= auth_totp_last((int) ($users[$userId]['totp']['last'] ?? 0))) {
             return false;
         }
         $users[$userId]['totp']['last'] = $step;
