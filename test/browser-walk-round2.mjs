@@ -4,6 +4,7 @@
 //   node test/browser-walk-round2.mjs [http://127.0.0.1:3138] [screenshot folder]
 // ONLY=<words> runs just the steps whose names hold them (and the set-up).
 import { chromium } from 'playwright-core';
+import { startFakeMail, USER as MAIL_USER, PASS as MAIL_PASS } from './fake-mail.mjs';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:3138';
 const SHOTS = process.argv[3] ?? null;
@@ -34,6 +35,8 @@ const ok = (v, what) => {
   if (!v) throw new Error(what);
 };
 
+const fake = await startFakeMail({ imap: 3143, smtp: 3587 });
+fake.boxes.Drafts = { validity: 9, next: 1, msgs: [] };
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
 const page = await context.newPage();
@@ -127,6 +130,60 @@ await step('W12-P2-2: a Find in files hit clicked in a tab with changes not save
   await lcWin().locator('.npp-found-file', { hasText: 'edit.txt' }).locator('.npp-found-hit').first().click();
   await page.waitForTimeout(500);
   eq(await lcSelected(), 'needle', 'the text chosen in the edited tab');
+});
+
+
+// ---- Mail (W13), against the stand-in mail server (test/fake-mail.mjs) on its fixed ports ----
+
+const mailWin = () => page.locator('.win', { has: page.locator('.mail') });
+const composeWin = () => page.locator('.win', { has: page.locator('.compose') }).last();
+const deliveredWith = s => fake.delivered.filter(d => d.raw.includes(`Subject: ${s}`));
+
+async function mailReady() {
+  await openApp('mail');
+  const w = mailWin();
+  await Promise.race([w.locator('.mail-setup').waitFor({ timeout: 20000 }), w.locator('.mail-row').first().waitFor({ timeout: 20000 })]);
+  if (await w.locator('.mail-setup').isVisible()) {
+    await w.getByLabel('Email address', { exact: true }).fill(MAIL_USER);
+    await w.getByLabel('Provider', { exact: true }).selectOption('other');
+    await w.getByLabel('Password', { exact: true }).fill(MAIL_PASS);
+    if (!(await w.locator('.mail-adv').evaluate(d => d.open))) await w.locator('.mail-adv summary').click();
+    const servers = w.locator('.mail-servers');
+    await servers.getByLabel('Server').nth(0).fill('127.0.0.1');
+    await servers.getByLabel('Port').nth(0).fill('3143');
+    await servers.getByLabel('Security').nth(0).selectOption('none');
+    await servers.getByLabel('Server').nth(1).fill('127.0.0.1');
+    await servers.getByLabel('Port').nth(1).fill('3587');
+    await servers.getByLabel('Security').nth(1).selectOption('none');
+    await w.getByRole('button', { name: 'Test and save' }).click();
+  }
+  await w.locator('.mail-row').first().waitFor({ timeout: 20000 });
+  await w.getByRole('button', { name: '✉ New' }).click();
+  await composeWin().locator('.compose-text').waitFor();
+  return composeWin();
+}
+
+await step('W13-P2-5: the subject box takes no more than the 500 letters a draft keeps', async () => {
+  const c = await mailReady();
+  await c.getByLabel('Subject').fill('');
+  await c.getByLabel('Subject').pressSequentially('s'.repeat(520), { delay: 0 });
+  eq((await c.getByLabel('Subject').inputValue()).length, 500, 'letters in the subject box');
+});
+
+await step('W13-P2-6: Send pressed while a draft is being saved sends once the save is done, instead of doing nothing', async () => {
+  const c = await mailReady();
+  await c.getByLabel('To').fill('after@example.org');
+  await c.getByLabel('Subject').fill('Sent after the draft');
+  await c.locator('.compose-text').fill('Hello.');
+  await page.route(/mail\.php\?op=draft/, async route => {
+    await new Promise(r => setTimeout(r, 2000));
+    await route.continue();
+  });
+  await c.getByRole('button', { name: /Save draft/ }).click();
+  await c.locator('.statusbar', { hasText: 'Saving in Drafts' }).waitFor();
+  await c.getByRole('button', { name: 'Send', exact: true }).click();
+  for (let i = 0; i < 60 && !deliveredWith('Sent after the draft').length; i++) await page.waitForTimeout(250);
+  eq(deliveredWith('Sent after the draft').length, 1, 'messages delivered');
 });
 
 // ---- (new steps go above this line) ----

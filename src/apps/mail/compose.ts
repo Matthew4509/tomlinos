@@ -155,7 +155,8 @@ export const composeApp: AppDef = {
     const to = input('To', draft.to.join(', '));
     const cc = input('Cc', draft.cc.join(', '));
     const bcc = input('Bcc', draft.bcc.join(', '));
-    const subject = h('input', { type: 'text', class: 'field', value: draft.subject, 'aria-label': 'Subject' });
+    // 500 letters: what the server keeps of a subject (a longer one was cut short in Drafts without a word).
+    const subject = h('input', { type: 'text', class: 'field', value: draft.subject, 'aria-label': 'Subject', maxlength: 500 });
     const text = h('textarea', { class: 'compose-text', 'aria-label': 'Message' });
     text.value = draft.text;
     const sendBtn = h('button', { type: 'button', class: 'btn primary' }, 'Send');
@@ -229,9 +230,15 @@ export const composeApp: AppDef = {
         attachments: draft.attachments.map(a => ({ name: a.name, type: a.type, data: toBase64(a.data) })),
       };
     };
-    async function saveDraft() {
-      if (sending || !draftsFolder) return;
-      sending = true;
+    /** A Save draft on its way: a second one waits for it, and Send goes once it is done instead of doing nothing. */
+    let savingDraft: Promise<void> | null = null;
+    function saveDraft(): Promise<void> {
+      if (savingDraft) return savingDraft;
+      if (sending || !draftsFolder) return Promise.resolve();
+      savingDraft = saveDraftOnce().finally(() => (savingDraft = null));
+      return savingDraft;
+    }
+    async function saveDraftOnce() {
       draftBtn.disabled = true;
       status.textContent = 'Saving in Drafts...';
       try {
@@ -250,7 +257,6 @@ export const composeApp: AppDef = {
       } catch (error) {
         status.textContent = `Not saved: ${errorWords(error, 'something went wrong.')}`;
       } finally {
-        sending = false;
         draftBtn.disabled = false;
       }
     }
@@ -258,6 +264,13 @@ export const composeApp: AppDef = {
       if (sending) return;
       sending = true;
       try {
+        if (savingDraft) {
+          // The draft first (its Drafts copy is then removed once the message has gone), then the message.
+          sendBtn.disabled = true;
+          status.textContent = 'Saving in Drafts first, then sending...';
+          await savingDraft;
+          sendBtn.disabled = false;
+        }
         await sendOnce();
       } finally {
         sending = false;

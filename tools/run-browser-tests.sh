@@ -60,7 +60,7 @@ if [ "${SUITES:-}" = "all" ]; then
 fi
 ALL_SUITES=(${SUITES:-$DEFAULT_SUITES})
 # The suites that start a stand-in on a fixed port of this computer: they share one lane.
-FIXED_PORTS=" aichat apps audit-aimodels audit-assistant audit-chat audit-mail audit-panel audit3-ai audit3-calendar audit3-mail audit4-calendar-feed calendar-subs "
+FIXED_PORTS=" aichat apps audit-aimodels audit-assistant audit-chat audit-mail audit-panel audit3-ai audit3-calendar audit3-mail audit4-calendar-feed calendar-subs walk-round2 "
 
 run_suite() {
   local suite=$1 port=$2
