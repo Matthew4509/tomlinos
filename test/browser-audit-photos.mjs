@@ -345,7 +345,8 @@ await step('PH-P0-3 an SVG with a foreignObject (HTML inside) is shown, 80 × 40
 
 await step('fit: a 3000 × 2000 picture fits inside the window; Full size scrolls to every corner', async () => {
   await openPic('o-big.png');
-  await waitStatus(/^3000 × 2000/, 'big');
+  // Thousands separators, as the refusal messages write sizes (walk W8-P2-3).
+  await waitStatus(/^3,000 × 2,000/, 'big');
   const fit = await V().evaluate(w => {
     const v = w.querySelector('.photo-view').getBoundingClientRect();
     const i = w.querySelector('.photo-img').getBoundingClientRect();
