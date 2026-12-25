@@ -6,6 +6,8 @@
 import { icsWhole, parseIcs, type CalEvent } from '../core/ical.ts';
 import { AuthFailure } from '../net/fetchjson.ts';
 import { publicHolidays, publicNotKnown, regionOf, schoolHolidays, hasSchoolData, type Holiday } from '../core/holidays.ts';
+import type { FileSystem } from '../fs/fs.ts';
+import { MAX_RECORD_FILE, decodeText } from '../shell/recordfile.ts';
 
 export const SETTINGS_PATH = '/System/calendar.json';
 export const SUBSCRIPTIONS_FOLDER = '/System/calendar-subscriptions';
@@ -306,5 +308,40 @@ export function holidayNotes(settings: CalendarSettings['holidays'], year: numbe
 /** The years a month view needs (the month's own, and the one either side for weeks that run over). */
 export function yearsAround(year: number): number[] {
   return [year - 1, year, year + 1];
+}
+
+/** Where a subscription's last copy is kept. */
+export const subscriptionCopy = (id: string): string => `${SUBSCRIPTIONS_FOLDER}/${id}.ics`;
+
+/**
+ * The events of the other calendars Calendar shows beside the person's own, for the years around `year` (the Panel's
+ * Today tile): each subscribed calendar that is shown, from its last copy, and the public and school holidays switched
+ * on. The settings are read here; a copy that cannot be read is left out, as Calendar leaves it out until a refresh.
+ */
+export async function otherCalendars(fs: FileSystem, year: number): Promise<{ settings: CalendarSettings; events: CalEvent[] }> {
+  let settings = readSettings(null);
+  try {
+    if (await fs.stat(SETTINGS_PATH)) settings = readSettings(await fs.readText(SETTINGS_PATH));
+  } catch {
+    // Not readable just now: only the person's own calendar is shown, as with no settings.
+  }
+  const events: CalEvent[] = [];
+  for (const s of settings.subscriptions) {
+    if (!s.shown) continue;
+    try {
+      const entry = await fs.stat(subscriptionCopy(s.id));
+      if (entry && entry.kind === 'file' && entry.size <= MAX_RECORD_FILE) events.push(...parseIcs(decodeText(await fs.readFile(subscriptionCopy(s.id)))));
+    } catch {
+      // No copy yet, or not readable now: the next refresh brings one.
+    }
+  }
+  const hol = settings.holidays;
+  const r = regionOf(hol.region);
+  if (r) {
+    const years = yearsAround(year);
+    if (hol.publicOn && hol.publicShown) events.push(...publicEvents(r.code, years));
+    if (hol.schoolOn && hol.schoolShown) events.push(...schoolEvents(r.code, years).events);
+  }
+  return { settings, events };
 }
 

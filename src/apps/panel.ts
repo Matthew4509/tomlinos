@@ -11,6 +11,8 @@ import { h, on } from '../core/dom.ts';
 import { readLocalJson } from '../core/local.ts';
 import { addDays, dateKey, dayLabel, eventsShownOn, occursOn, parseIcs, timeLabel, type CalEvent } from '../core/ical.ts';
 import { CALENDAR_PATH } from './calendar-words.ts';
+import { otherCalendars, SUBSCRIPTIONS_FOLDER } from './calendar-sources.ts';
+import { decodeText, MAX_RECORD_FILE } from '../shell/recordfile.ts';
 import type { Entry } from '../fs/fs.ts';
 import { icon, type IconName } from '../shell/icons.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
@@ -20,7 +22,7 @@ import { joinPath } from '../fs/names.ts';
 import { dayName, listPads, padLabel, PAD_FOLDER, readPad, savePadFile } from './panel/scratchpad.ts';
 import { endsIn, latestRun, standing } from './panel/today.ts';
 import { saveOver } from '../shell/savefile.ts';
-import { clockTime as hoursMinutes, nextFor, parseProjects, PROJECTS_PATH, shortTitle, sortProjects, startOn, type Project } from './projects/data.ts';
+import { andList, clockTime as hoursMinutes, nextFor, parseProjects, PROJECTS_PATH, shortTitle, sortProjects, startOn, type Project } from './projects/data.ts';
 
 interface Section {
   id: string;
@@ -468,7 +470,11 @@ export const panelApp: AppDef = {
     padSaved = { name: padName.value, text: '' };
     void paintPads();
 
+    /** The person's own calendar (the Focus tile's entries come from it), and everything Calendar shows (the Today tile). */
     let events: CalEvent[] = [];
+    let shownEvents: CalEvent[] = [];
+    /** The last read failed: what shows is from the read before (or nothing), and the tile says so. */
+    let calendarUnread = false;
     const dismissed = new Set<string>();
     /** The event the strip is showing now. */
     let criticalFor = '';
@@ -478,23 +484,33 @@ export const panelApp: AppDef = {
       renderToday();
     }, signal);
 
+    /** Whether something that could not be read is there at all: one not there is no failure, only nothing yet. */
+    const isThere = (path: string) => shell.fs.exists(path).catch(() => true);
+
     async function readCalendar(): Promise<void> {
       try {
-        events = parseIcs(await shell.fs.readText(CALENDAR_PATH));
+        const entry = await shell.fs.stat(CALENDAR_PATH);
+        // Read as Calendar reads it (UTF-16 and older Windows text too), and never a file bigger than it opens.
+        events = entry?.kind === 'file' && entry.size <= MAX_RECORD_FILE ? parseIcs(decodeText(await shell.fs.readFile(CALENDAR_PATH))) : [];
+        calendarUnread = false;
       } catch {
-        events = [];
+        calendarUnread = await isThere(CALENDAR_PATH);
+        if (!calendarUnread) events = [];
       }
+      // What Calendar shows beside it: the subscribed calendars shown, and the holidays switched on.
+      const other = await otherCalendars(shell.fs, new Date().getFullYear());
+      shownEvents = [...(other.settings.own.shown ? events : []), ...other.events];
     }
 
     function renderToday(): void {
       const now = new Date();
       const todayKey = dateKey(now);
-      const today = dayRows(events, todayKey, now);
+      const today = dayRows(shownEvents, todayKey, now);
       // Today, then the next days that have anything on them, each under its day. The list scrolls inside the tile.
       const rows: HTMLElement[] = [];
       for (let i = 0; i < UPCOMING_DAYS; i++) {
         const key = addDays(todayKey, i);
-        const on_ = i === 0 ? today : dayRows(events, key, now).map(r => ({ ...r, to: null, live: false, done: false }));
+        const on_ = i === 0 ? today : dayRows(shownEvents, key, now).map(r => ({ ...r, to: null, live: false, done: false }));
         if (!on_.length && i > 0) continue;
         const [y, m, d] = key.split('-').map(Number);
         const label = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : new Date(y, m - 1, d).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
@@ -508,6 +524,12 @@ export const panelApp: AppDef = {
         }
       }
       if (rows.length <= 2 && !today.length) rows.push(h('p', { class: 'panel-empty' }, `Nothing in the next ${UPCOMING_DAYS} days either.`));
+      // A read that failed is said, never shown as an empty day.
+      if (calendarUnread) {
+        const note = h('p', { class: 'panel-empty' }, shownEvents.length ? 'The calendar could not be read just now, so this may be out of date.' : 'The calendar could not be read just now, so its events are not shown.');
+        if (shownEvents.length) rows.unshift(note);
+        else rows.splice(0, rows.length, note);
+      }
       todayList.replaceChildren(...rows);
 
       // The strip across the top: an event starting within 15 minutes, or on now (a critical strip; one click
@@ -530,11 +552,14 @@ export const panelApp: AppDef = {
     }
 
     let projectList: Project[] = [];
+    let projectsUnread = false;
     async function readProjects(): Promise<void> {
       try {
-        projectList = parseProjects(await shell.fs.readText(PROJECTS_PATH));
+        projectList = (await shell.fs.stat(PROJECTS_PATH)) ? parseProjects(await shell.fs.readText(PROJECTS_PATH)) : [];
+        projectsUnread = false;
       } catch {
-        projectList = [];
+        projectsUnread = await isThere(PROJECTS_PATH);
+        if (!projectsUnread) projectList = [];
       }
     }
 
@@ -542,7 +567,7 @@ export const panelApp: AppDef = {
     let focusDrawn = '';
     function renderFocus(): void {
       const todayKey = dateKey(new Date());
-      focusTile.hidden = !shell.hasApp('projects') || !projectList.length;
+      focusTile.hidden = !shell.hasApp('projects') || (!projectList.length && !projectsUnread);
       const starred = sortProjects(projectList.filter(p => p.focus && !p.finished));
       const rows = starred.map(p => {
         const n = nextFor(events, p.uid, todayKey, hoursMinutes(new Date()));
@@ -550,7 +575,7 @@ export const panelApp: AppDef = {
         const what = n ? shortTitle(n.event, p) : '';
         return { uid: p.uid, name: p.name, sub: n ? `Next: ${when} ${startOn(n.event, n.next) || 'all day'}${what ? ' · ' + what : ''}` : 'Nothing booked' };
       });
-      const drawn = JSON.stringify(rows);
+      const drawn = JSON.stringify([rows, projectsUnread]);
       if (drawn === focusDrawn) return;
       focusDrawn = drawn;
       focusList.replaceChildren(...rows.map(r => {
@@ -560,28 +585,44 @@ export const panelApp: AppDef = {
         on(b, 'click', () => void shell.openApp('projects', `project:${r.uid}`), signal);
         return b;
       }));
-      if (!starred.length) focusList.append(h('p', { class: 'panel-empty' }, 'Star a project in My Projects to keep it here.'));
+      if (projectsUnread) focusList.append(h('p', { class: 'panel-empty' }, starred.length ? 'My Projects could not be read just now, so this may be out of date.' : 'My Projects could not be read just now, so the starred projects are not shown.'));
+      else if (!starred.length) focusList.append(h('p', { class: 'panel-empty' }, 'Star a project in My Projects to keep it here.'));
     }
 
+    /** What the Recent files tile shows now, to draw it again only when that changed (a row kept keeps the keyboard). */
+    let recentDrawn = '';
     async function renderRecent(): Promise<void> {
       const found: Array<{ folder: string; entry: Entry }> = [];
+      const unread: string[] = [];
       for (const folder of RECENT_FOLDERS) {
         try {
           for (const entry of await shell.fs.list(folder)) if (entry.kind === 'file') found.push({ folder, entry });
         } catch {
-          // A folder that is not there is simply not looked in.
+          // A folder that is not there is simply not looked in; one that is there but could not be read is said.
+          if (await isThere(folder)) unread.push(folder.slice(1));
         }
       }
       found.sort((a, b) => b.entry.modified - a.entry.modified);
-      recentList.replaceChildren(...found.slice(0, 6).map(({ folder, entry }) => {
-        const b = h('button', { type: 'button', class: 'panel-row panel-row-btn' },
+      const shown = found.slice(0, 6);
+      const drawn = JSON.stringify([shown.map(f => [f.folder, f.entry.name, f.entry.modified]), unread]);
+      if (drawn === recentDrawn) return;
+      recentDrawn = drawn;
+      // Drawn anew with the keyboard on a row: it stays on that file's row, or the first one, never the page.
+      const had = recentList.contains(document.activeElement) ? ((document.activeElement as HTMLElement).dataset.key ?? '') : null;
+      recentList.replaceChildren(...shown.map(({ folder, entry }) => {
+        const b = h('button', { type: 'button', class: 'panel-row panel-row-btn', 'data-key': `${folder}/${entry.name}` },
           h('span', { class: 'panel-row-main' }, entry.name, h('span', { class: 'panel-sub' }, `${folder.slice(1)} · ${new Date(entry.modified).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`)));
         // One click, Enter or Space opens it, as any other button; the second click of a double-click is not a second open.
         on(b, 'click', (e: MouseEvent) => e.detail < 2 && void shell.openPath(`${folder}/${entry.name}`), signal);
         b.title = 'Open';
         return b;
       }));
-      if (!found.length) recentList.append(h('p', { class: 'panel-empty' }, 'No files yet in Desktop, Documents, Pictures, Music or Videos.'));
+      if (unread.length) recentList.append(h('p', { class: 'panel-empty' }, `${andList(unread)} could not be read just now, so ${found.length ? 'this may leave some out' : 'no files are shown'}.`));
+      else if (!found.length) recentList.append(h('p', { class: 'panel-empty' }, 'No files yet in Desktop, Documents, Pictures, Music or Videos.'));
+      if (had !== null) {
+        const rows = [...recentList.querySelectorAll<HTMLElement>('button')];
+        (rows.find(b => b.dataset.key === had) ?? rows[0] ?? recentList.closest('.panel-tile')?.querySelector<HTMLElement>('header button'))?.focus();
+      }
     }
 
     // One refresh at a time; a change seen during one is read again right after it, so the tiles never stay stale.
@@ -609,7 +650,7 @@ export const panelApp: AppDef = {
     }
 
     shell.changes.on(paths => {
-      if (current === 'overview' && paths.some(p => p === '/Documents' || RECENT_FOLDERS.includes(p))) void refreshOverview();
+      if (current === 'overview' && paths.some(p => p === '/Documents' || RECENT_FOLDERS.includes(p) || p.toLowerCase() === SUBSCRIPTIONS_FOLDER.toLowerCase())) void refreshOverview();
       if (paths.includes(PAD_FOLDER)) {
         void paintPads();
         void reloadPad();

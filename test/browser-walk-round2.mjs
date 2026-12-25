@@ -296,6 +296,69 @@ await step('W16-P1-2: a booking whose answer was lost is checked against the cal
   ok(!/Nothing booked/.test(next), 'the row says: ' + next);
 });
 
+
+// ---- Panel (W17) ----
+
+const panelWin = () => page.locator('.win', { has: page.locator('.panel-app') }).last();
+const panelTile = name => panelWin().locator('.panel-tile', { has: page.locator('h3', { hasText: name }) });
+const two = n => String(n).padStart(2, '0');
+const todayIcs = () => { const d = new Date(); return `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}`; };
+const allDayIcs = (uid, title) => `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//walk//EN\r\nBEGIN:VEVENT\r\nUID:${uid}\r\nDTSTART;VALUE=DATE:${todayIcs()}\r\nSUMMARY:${title}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+const fsWriteBytes = (path, bytes) =>
+  page.evaluate(
+    async ([p, b]) => {
+      const { FileSystem } = await import('/app/fs/fs.js');
+      const { ServerStore } = await import('/app/store/server-store.js');
+      const fs = new FileSystem(new ServerStore('api/store.php'));
+      await fs.ensureFolder(p.slice(0, p.lastIndexOf('/')));
+      await fs.writeFile(p, new Uint8Array(b));
+    },
+    [path, bytes],
+  );
+/** What another tab saying "these folders changed" does: the desktop reads them again. */
+const otherTabChanged = paths => page.evaluate(ps => new BroadcastChannel('tomlinos-changes').postMessage(ps), paths);
+
+await step('W17-P1-3: the Today tile shows what Calendar shows: a Calendar.ics saved in UTF-16, and a subscribed calendar', async () => {
+  const text = allDayIcs('u16@walk', 'Sixteen bit day');
+  await fsWriteBytes('/Documents/Calendar.ics', [0xff, 0xfe, ...[...text].flatMap(c => [c.charCodeAt(0), 0])]);
+  await fsWrite('/System/calendar-subscriptions/w17club.ics', allDayIcs('club@walk', 'Club night'));
+  await fsWrite('/System/calendar.json', JSON.stringify({ own: { colour: 'blue', shown: true }, subscriptions: [{ id: 'w17club', name: 'Club', url: 'https://example.org/club.ics', colour: 'green', shown: true, every: 168, fetched: Date.now(), problem: '' }], holidays: { region: '', publicOn: false, schoolOn: false, publicColour: 'red', schoolColour: 'green', publicShown: true, schoolShown: true } }));
+  await openApp('panel');
+  const today = panelTile('Today');
+  await today.locator('.panel-day').first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(800);
+  const words = (await today.innerText()).replace(/\s+/g, ' ');
+  ok(/Sixteen bit day/.test(words), 'the UTF-16 calendar is not on the tile: ' + words);
+  ok(/Club night/.test(words), 'the subscribed calendar is not on the tile: ' + words);
+});
+
+await step('W17-P1-4: a calendar read that fails is said on the Today tile, not shown as an empty day', async () => {
+  await fsWrite('/Documents/Calendar.ics', allDayIcs('real@walk', 'Real meeting'));
+  await openApp('panel');
+  const today = panelTile('Today');
+  await today.locator('.panel-row', { hasText: 'Real meeting' }).waitFor({ timeout: 15000 });
+  await page.route(/api\/store\.php\?key=/, r => (r.request().method() === 'GET' && !/key=%2F&/.test(r.request().url()) ? r.fulfill({ status: 503, body: 'busy' }) : r.continue()));
+  await otherTabChanged(['/Documents']);
+  await page.waitForTimeout(2000);
+  const words = (await today.innerText()).replace(/\s+/g, ' ');
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  ok(!/Nothing on the calendar today/.test(words), 'a refused read is shown as an empty day: ' + words);
+  ok(/could not be read/.test(words), 'the tile does not say the calendar could not be read: ' + words);
+});
+
+await step('W17-P1-5 (c): the keyboard on a Recent files row stays in the tile when the tile is drawn again', async () => {
+  await fsWrite('/Documents/first.txt', 'one');
+  await openApp('panel');
+  const recent = panelTile('Recent files');
+  await recent.locator('button.panel-row-btn').first().waitFor({ timeout: 15000 });
+  await recent.locator('button.panel-row-btn').first().focus();
+  await fsWrite('/Documents/second.txt', 'two');
+  await otherTabChanged(['/Documents']);
+  await recent.locator('button.panel-row-btn', { hasText: 'second.txt' }).waitFor({ timeout: 10000 });
+  const where = await page.evaluate(() => (document.activeElement === document.body ? 'the page body' : document.activeElement?.closest('.panel-tile')?.querySelector('h3')?.textContent ?? document.activeElement?.className));
+  eq(where, 'Recent files', 'where the keyboard is after the redraw');
+});
+
 // ---- (new steps go above this line) ----
 
 await closeAll();
