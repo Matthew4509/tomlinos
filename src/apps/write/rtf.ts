@@ -355,119 +355,122 @@ export function readRtf(bytes: Uint8Array): RtfRead {
     runs.push({ type: 'image', attrs: { src: id, width: w, height: h, alt: '' } });
   };
 
+  /** What each control word does (one not here may be a symbol, SYMBOLS; any other is passed over). */
+  type Ctl = (param: number | null, on: boolean, c: Chars) => void;
+  const each = (words: string[], fn: Ctl): Record<string, Ctl> => Object.fromEntries(words.map(w => [w, fn]));
+  const CONTROLS: Record<string, Ctl> = {
+    ansicpg: (param) => {
+      if (param && param > 0) {
+        codepageNo = param;
+        codepage = codePageLabel(param);
+      }
+    },
+    fcharset: (param) => {
+      // A font's own character set (in the font table): 0 (ANSI), 1 (default) and ones not listed follow \ansicpg.
+      if (st.dest === 'fonttbl' && param !== null && CHARSETS[param]) fontSets.set(fontNo, CHARSETS[param]);
+    },
+    cpg: (param) => {
+      // A font's own code page, which some files give instead of (or as well as) its character set.
+      if (st.dest === 'fonttbl' && param && param > 0) fontSets.set(fontNo, codePageLabel(param));
+    },
+    deff: (param) => {
+      defFont = param ?? 0;
+      st.chars.font = defFont;
+    },
+    uc: (param) => { st.uc = Math.max(0, param ?? 1); },
+    u: (param) => {
+      flushBytes();
+      const code = (param ?? 0) < 0 ? (param ?? 0) + 65536 : param ?? 0;
+      addText(String.fromCharCode(code));
+      skipChars = st.uc;
+    },
+    // Paragraphs.
+    par: () => { endParagraph(); },
+    pard: () => {
+      // Word writes \pard inside a list item's number ({\listtext\pard...}): that one belongs to the number only.
+      if (st.dest !== 'listmark') para = plainPara();
+    },
+    ql: () => { para.align = null; },
+    qc: () => { para.align = 'center'; },
+    qr: () => { para.align = 'right'; },
+    ...each(['qj', 'qd'], () => { para.align = 'justify'; }),
+    ...each(['li', 'lin'], (param) => { para.li = param ?? 0; }),
+    fi: (param) => { para.fi = param ?? 0; },
+    sb: (param) => { para.sb = Math.max(0, param ?? 0); },
+    sa: (param) => { para.sa = Math.max(0, param ?? 0); },
+    sl: (param) => { para.sl = Math.abs(param ?? 0); },
+    slmult: (_param, on) => { para.slmult = on; },
+    intbl: () => { para.inTable = true; },
+    ls: () => { para.list = true; },
+    ilvl: (param) => { para.level = Math.max(0, Math.min(8, param ?? 0)); },
+    ...each(['pnlvlblt', 'pnlvlbody', 'pnlvlcont'], () => { para.list = true; }),
+    line: () => { flushBytes(); if (st.dest === 'text') runs.push({ type: 'hard_break' }); },
+    tab: () => { flushBytes(); addText('\t'); },
+    page: () => {
+      endParagraph();
+      closeTable();
+      blocks.push({ type: 'page_break' });
+    },
+    sect: () => { endParagraph(); closeTable(); blocks.push({ type: 'page_break' }); },
+    // Tables.
+    trowd: () => { edges = []; pendingEdges = []; merges = []; pendingMerges = []; vmerge = null; },
+    clvmgf: () => { vmerge = 'first'; },
+    clvmrg: () => { vmerge = 'joined'; },
+    cellx: (param) => {
+      pendingEdges.push(param ?? 0);
+      edges = pendingEdges;
+      pendingMerges.push(vmerge);
+      merges = pendingMerges;
+      vmerge = null;
+    },
+    cell: () => { endCell(); },
+    // A cell of a table inside a table cell: Write has no tables inside RTF table cells, so each inner cell's words
+    // are a paragraph of their own in the outer cell, not run together with the next.
+    nestcell: () => {
+      endParagraph();
+      dropped.add('tables inside table cells (their cells are shown as lines of the outer cell)');
+    },
+    row: () => { endRow(); },
+    // Characters.
+    plain: () => {
+      if (st.dest !== 'listmark') st.chars = plainChars(defSize, defFont);
+    },
+    b: (_param, on, c) => { c.bold = on; },
+    i: (_param, on, c) => { c.italic = on; },
+    ...each(['ul', 'uld', 'uldb', 'ulw', 'ulth', 'uldash'], (_param, on, c) => { c.underline = on; }),
+    ulnone: (_param, _on, c) => { c.underline = false; },
+    ...each(['strike', 'striked'], (_param, on, c) => { c.strike = on; }),
+    super: (_param, _on, c) => { c.vert = 'super'; },
+    sub: (_param, _on, c) => { c.vert = 'sub'; },
+    nosupersub: (_param, _on, c) => { c.vert = null; },
+    v: (_param, on, c) => { c.hidden = on; },
+    f: (param, _on, c) => {
+      if (st.dest === 'fonttbl') fontNo = param ?? 0;
+      else c.font = param ?? defFont;
+    },
+    fs: (param, _on, c) => { c.size = Math.max(2, param ?? defSize); },
+    cf: (param, _on, c) => { c.colour = param ?? 0; },
+    ...each(['highlight', 'cb', 'chcbpat'], (param, _on, c) => { c.highlight = param ?? 0; }),
+    red: (param) => { colour.r = param ?? 0; colour.set = true; },
+    green: (param) => { colour.g = param ?? 0; colour.set = true; },
+    blue: (param) => { colour.b = param ?? 0; colour.set = true; },
+    // Pictures.
+    pngblip: () => { pict.kind = 'png'; },
+    jpegblip: () => { pict.kind = 'jpeg'; },
+    ...each(['wmetafile', 'emfblip', 'macpict', 'dibitmap', 'wbitmap'], () => { pict.kind = 'other'; }),
+    picwgoal: (param) => { pict.w = param ?? 0; },
+    pichgoal: (param) => { pict.h = param ?? 0; },
+    picscalex: (param) => { pict.sx = param ?? 100; },
+    picscaley: (param) => { pict.sy = param ?? 100; },
+  };
   const control = (word: string, param: number | null): void => {
     const on = param === null || param !== 0;
-    const c = st.chars;
-    switch (word) {
-      case 'ansicpg':
-        if (param && param > 0) {
-          codepageNo = param;
-          codepage = codePageLabel(param);
-        }
-        break;
-      case 'fcharset':
-        // A font's own character set (in the font table): 0 (ANSI), 1 (default) and ones not listed follow \ansicpg.
-        if (st.dest === 'fonttbl' && param !== null && CHARSETS[param]) fontSets.set(fontNo, CHARSETS[param]);
-        break;
-      case 'cpg':
-        // A font's own code page, which some files give instead of (or as well as) its character set.
-        if (st.dest === 'fonttbl' && param && param > 0) fontSets.set(fontNo, codePageLabel(param));
-        break;
-      case 'deff':
-        defFont = param ?? 0;
-        st.chars.font = defFont;
-        break;
-      case 'uc': st.uc = Math.max(0, param ?? 1); break;
-      case 'u': {
-        flushBytes();
-        const code = (param ?? 0) < 0 ? (param ?? 0) + 65536 : param ?? 0;
-        addText(String.fromCharCode(code));
-        skipChars = st.uc;
-        break;
-      }
-      // Paragraphs.
-      case 'par': endParagraph(); break;
-      case 'pard':
-        // Word writes \pard inside a list item's number ({\listtext\pard...}): that one belongs to the number only.
-        if (st.dest !== 'listmark') para = plainPara();
-        break;
-      case 'ql': para.align = null; break;
-      case 'qc': para.align = 'center'; break;
-      case 'qr': para.align = 'right'; break;
-      case 'qj': case 'qd': para.align = 'justify'; break;
-      case 'li': case 'lin': para.li = param ?? 0; break;
-      case 'fi': para.fi = param ?? 0; break;
-      case 'sb': para.sb = Math.max(0, param ?? 0); break;
-      case 'sa': para.sa = Math.max(0, param ?? 0); break;
-      case 'sl': para.sl = Math.abs(param ?? 0); break;
-      case 'slmult': para.slmult = on; break;
-      case 'intbl': para.inTable = true; break;
-      case 'ls': para.list = true; break;
-      case 'ilvl': para.level = Math.max(0, Math.min(8, param ?? 0)); break;
-      case 'pnlvlblt': case 'pnlvlbody': case 'pnlvlcont': para.list = true; break;
-      case 'line': flushBytes(); if (st.dest === 'text') runs.push({ type: 'hard_break' }); break;
-      case 'tab': flushBytes(); addText('\t'); break;
-      case 'page':
-        endParagraph();
-        closeTable();
-        blocks.push({ type: 'page_break' });
-        break;
-      case 'sect': endParagraph(); closeTable(); blocks.push({ type: 'page_break' }); break;
-      // Tables.
-      case 'trowd': edges = []; pendingEdges = []; merges = []; pendingMerges = []; vmerge = null; break;
-      case 'clvmgf': vmerge = 'first'; break;
-      case 'clvmrg': vmerge = 'joined'; break;
-      case 'cellx':
-        pendingEdges.push(param ?? 0);
-        edges = pendingEdges;
-        pendingMerges.push(vmerge);
-        merges = pendingMerges;
-        vmerge = null;
-        break;
-      case 'cell': endCell(); break;
-      // A cell of a table inside a table cell: Write has no tables inside RTF table cells, so each inner cell's words
-      // are a paragraph of their own in the outer cell, not run together with the next.
-      case 'nestcell':
-        endParagraph();
-        dropped.add('tables inside table cells (their cells are shown as lines of the outer cell)');
-        break;
-      case 'row': endRow(); break;
-      // Characters.
-      case 'plain': if (st.dest !== 'listmark') st.chars = plainChars(defSize, defFont); break;
-      case 'b': c.bold = on; break;
-      case 'i': c.italic = on; break;
-      case 'ul': case 'uld': case 'uldb': case 'ulw': case 'ulth': case 'uldash': c.underline = on; break;
-      case 'ulnone': c.underline = false; break;
-      case 'strike': case 'striked': c.strike = on; break;
-      case 'super': c.vert = 'super'; break;
-      case 'sub': c.vert = 'sub'; break;
-      case 'nosupersub': c.vert = null; break;
-      case 'v': c.hidden = on; break;
-      case 'f':
-        if (st.dest === 'fonttbl') fontNo = param ?? 0;
-        else c.font = param ?? defFont;
-        break;
-      case 'fs': c.size = Math.max(2, param ?? defSize); break;
-      case 'cf': c.colour = param ?? 0; break;
-      case 'highlight': case 'cb': case 'chcbpat': c.highlight = param ?? 0; break;
-      case 'red': colour.r = param ?? 0; colour.set = true; break;
-      case 'green': colour.g = param ?? 0; colour.set = true; break;
-      case 'blue': colour.b = param ?? 0; colour.set = true; break;
-      // Pictures.
-      case 'pngblip': pict.kind = 'png'; break;
-      case 'jpegblip': pict.kind = 'jpeg'; break;
-      case 'wmetafile': case 'emfblip': case 'macpict': case 'dibitmap': case 'wbitmap': pict.kind = 'other'; break;
-      case 'picwgoal': pict.w = param ?? 0; break;
-      case 'pichgoal': pict.h = param ?? 0; break;
-      case 'picscalex': pict.sx = param ?? 100; break;
-      case 'picscaley': pict.sy = param ?? 100; break;
-      default:
-        // Without this, "pages 3\endash 5" read as "pages 35", and Save wrote that into the new file.
-        if (Object.hasOwn(SYMBOLS, word)) {
-          flushBytes();
-          addText(SYMBOLS[word]);
-        }
-        break;
+    const run = Object.hasOwn(CONTROLS, word) ? CONTROLS[word] : null;
+    if (run) return run(param, on, st.chars);
+    // Without this, "pages 3\endash 5" read as "pages 35", and Save wrote that into the new file.
+    if (Object.hasOwn(SYMBOLS, word)) {
+      flushBytes();
+      addText(SYMBOLS[word]);
     }
   };
 
