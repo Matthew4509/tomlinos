@@ -168,14 +168,15 @@ export class MailClient {
 
   test = () => this.call<{ imap: { ok: boolean; error?: string; folders?: number }; smtp: { ok: boolean; error?: string } }>('test');
   folders = () => this.call<{ folders: FolderRow[] }>('folders');
-  list = (folder: string, before = 0, q = '', signal?: AbortSignal) => this.call<{ total: number; more: boolean; rows: HeadRow[] }>('list', { folder, before, q }, signal);
+  /** `validity`: the folder's numbering (IMAP UIDVALIDITY); the changes below send it back, so a folder renumbered since is not changed by number. */
+  list = (folder: string, before = 0, q = '', signal?: AbortSignal) => this.call<{ total: number; validity: number; more: boolean; rows: HeadRow[] }>('list', { folder, before, q }, signal);
   message = (folder: string, uid: number) => this.call<{ raw: string }>('message', { folder, uid });
-  flag = (folder: string, uids: number[], flag: 'seen' | 'flagged', on: boolean) => this.call('flag', { folder, uids, flag, on });
-  move = (folder: string, uids: number[], to: string) => this.call('move', { folder, uids, to });
-  remove = (folder: string, uids: number[], trash: string) => this.call<{ forGood: boolean }>('delete', { folder, uids, trash });
+  flag = (folder: string, uids: number[], flag: 'seen' | 'flagged', on: boolean, validity = 0) => this.call('flag', { folder, uids, flag, on, validity });
+  move = (folder: string, uids: number[], to: string, validity = 0) => this.call('move', { folder, uids, to, validity });
+  remove = (folder: string, uids: number[], trash: string, validity = 0) => this.call<{ forGood: boolean }>('delete', { folder, uids, trash, validity });
   send = (m: Record<string, unknown>) => this.call<{ sent: boolean; recipients: number; copy: string; note?: string }>('send', { from: this.acct.email, fromName: this.acct.name, providerSavesSent: this.acct.providerSavesSent, ...m });
   /** Keeps a message being written in `folder` (Drafts), in place of the copy numbered `replace`; answers the new copy's number. */
-  draft = (m: Record<string, unknown>) => this.call<{ saved: boolean; uid: number }>('draft', { from: this.acct.email, fromName: this.acct.name, ...m });
+  draft = (m: Record<string, unknown>) => this.call<{ saved: boolean; uid: number; validity: number }>('draft', { from: this.acct.email, fromName: this.acct.name, ...m });
 }
 
 /** base64 of bytes, and back (shared with every app). */

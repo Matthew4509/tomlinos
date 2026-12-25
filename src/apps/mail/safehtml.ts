@@ -245,7 +245,19 @@ export function htmlToText(html: string): string {
         brk(PARA.has(tag) ? 2 : 1);
       }
       if ((tag === 'td' || tag === 'th') && !atLineStart()) out += ' ';
+      const before = out.length;
       walk(el, depth + 1, pre || tag === 'pre');
+      if (tag === 'a') {
+        // A link's address is kept after its words ("the plan (https://...)"), as plain-text mail writes it, unless
+        // the words already are the address: a reply, a forward or a carried-on draft keeps where the link went.
+        const href = (el.getAttribute('href') ?? '').trim();
+        const shown = out.slice(before).trim();
+        const address = /^mailto:/i.test(href) ? href.slice(7).split('?')[0] : /^https?:\/\//i.test(href) ? href : '';
+        if (address && shown && !shown.includes(address)) {
+          trimEnd();
+          out += ` (${address})`;
+        }
+      }
       if (block) {
         trimEnd();
         brk(PARA.has(tag) ? 2 : 1);

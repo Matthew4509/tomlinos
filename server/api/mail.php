@@ -178,20 +178,23 @@ try {
             api_json(['raw' => base64_encode($imap->message($msgUid, !empty($body['peek'])))]);
 
         case 'flag':
-            $open()->select(mail_folder($body));
+            [, $validity] = $open()->select(mail_folder($body));
+            mail_same_numbering($body, $validity);
             $flag = body_str($body, 'flag') === 'flagged' ? '\\Flagged' : '\\Seen';
             $imap->flag(mail_uids($body), $flag, !empty($body['on']));
             api_json(['ok' => true]);
 
         case 'move':
-            $open()->select(mail_folder($body));
+            [, $validity] = $open()->select(mail_folder($body));
+            mail_same_numbering($body, $validity);
             $imap->move(mail_uids($body), mail_folder($body, 'to'));
             api_json(['ok' => true]);
 
         case 'delete':
             $folder = mail_folder($body);
             $trash = body_str($body, 'trash');
-            $open()->select($folder);
+            [, $validity] = $open()->select($folder);
+            mail_same_numbering($body, $validity);
             if ($trash === '' || $trash === $folder) {
                 $imap->destroy(mail_uids($body));
                 api_json(['ok' => true, 'forGood' => true]);
@@ -326,8 +329,23 @@ function mail_sent_copy(string $message, array $bcc): string
 }
 
 /**
+ * A folder renumbered on the mail server since the page listed it (a new UIDVALIDITY: after a move or a repair there)
+ * gives every message number the page holds to another message, so a change by number is refused, with nothing
+ * changed. `validity` is the numbering the page saw; an older page that does not send it is checked as before.
+ */
+function mail_same_numbering(array $body, int $validity): void
+{
+    $known = mail_int($body['validity'] ?? 0);
+    if ($known > 0 && $known !== $validity) {
+        api_fail(409, 'This folder was renumbered on the mail server since it was shown, so nothing was changed. Open the folder again and try once more.', ['renumbered' => true]);
+    }
+}
+
+/**
  * Keeps the message being written in Drafts (marked as a draft), in place of the copy saved before it (`replace`, its
- * number in that folder), and answers with the new copy's number.
+ * number in that folder, under the numbering `validity`), and answers with the new copy's number and the numbering.
+ * The old copy is deleted only when the folder's numbering is still the one it was numbered under: a renumbered Drafts
+ * would give its number to another draft, so then the old copy is kept (a duplicate, not a loss).
  */
 function mail_draft(array $body, callable $open): never
 {
@@ -343,14 +361,17 @@ function mail_draft(array $body, callable $open): never
     // message would be deleted for good at the next save. A copy that cannot be found is answered as 0, and then the
     // old copy is kept (a duplicate, not a loss).
     $new = $given !== null && $given[0] === $validity && in_array($given[1], $uids, true) ? $given[1] : mail_find_own($imap, $message, $uids);
-    if ($old > 0 && $new > 0 && $old !== $new && in_array($old, $uids, true)) {
+    // An older page sends no numbering: its old copy is replaced as before.
+    $known = mail_int($body['validity'] ?? 0);
+    $sameNumbering = $known === 0 || $known === $validity;
+    if ($old > 0 && $new > 0 && $old !== $new && $sameNumbering && in_array($old, $uids, true)) {
         try {
             $imap->destroy([$old]);
         } catch (MailError) {
             // The new copy is saved; the old one stays, and is only a duplicate.
         }
     }
-    api_json(['saved' => true, 'uid' => $new]);
+    api_json(['saved' => true, 'uid' => $new, 'validity' => $validity]);
 }
 
 /**

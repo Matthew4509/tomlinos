@@ -211,7 +211,9 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
   let rows: Row[] = [];
   let more = false;
   let selected: number | null = null;
-  let open: { uid: number; msg: Message; folder: string } | null = null;
+  let open: { uid: number; msg: Message; folder: string; validity: number } | null = null;
+  /** The shown folder's numbering (IMAP UIDVALIDITY) from its last listing: sent back with every change by number. */
+  let shownValidity = 0;
   let query = '';
   /** Messages in the folder (or matching the search), as the server counted them; -1 before the first answer. */
   let total = -1;
@@ -397,6 +399,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
       const before = how === 'older' && rows.length ? Math.min(...rows.map(r => r.uid)) : 0;
       const res = await client.list(folder.raw, before, query, ctl.signal);
       if (ctl.signal.aborted) return;
+      shownValidity = typeof res.validity === 'number' ? res.validity : 0;
       const got = res.rows.map(toRow);
       if (how === 'again') ({ rows, more } = keepOlder(rows, more, got, res.more));
       else {
@@ -567,7 +570,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     try {
       const res = await client.message(f, uid);
       if (moved()) return;
-      open = { uid, msg: parseMessage(fromBase64(res.raw)), folder: f };
+      open = { uid, msg: parseMessage(fromBase64(res.raw)), folder: f, validity: shownValidity };
       const row = rows.find(r => r.uid === uid);
       if (row && !row.seen) {
         row.seen = true;
@@ -616,10 +619,14 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
         draft.bcc = m.bcc.map(showAddress);
         draft.subject = m.subject;
         draft.text = plain.replace(/(\r?\n)+$/, '');
-        draft.attachments = files();
+        // A draft keeps everything it had: the pictures shown within its text come along as attachments, since this
+        // window writes plain text (a draft from another mail program would otherwise lose them when saved over).
+        draft.attachments = m.attachments.map(a => ({ name: a.name, type: a.type, data: a.data }));
+        if (m.html) shell.toast('This draft was written with formatting in another mail program. It carries on here as plain text: its links are kept as addresses and its pictures as attachments.');
         draft.inReplyTo = m.inReplyTo || undefined;
         draft.references = m.references || undefined;
         draft.draftUid = open.uid;
+        draft.draftValidity = open.validity;
       } else if (kind === 'forward') {
         draft.subject = replySubject(m.subject, true);
         draft.text = `\n\n---------- Forwarded message ----------\nFrom: ${m.from.map(showAddress).join(', ')}\nDate: ${m.date?.toLocaleString() ?? ''}\nSubject: ${m.subject}\nTo: ${m.to.map(showAddress).join(', ')}\n\n${plain}`;
@@ -767,13 +774,14 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     if (!folder || selected === null) return;
     const uid = selected;
     const from = folder;
+    const fromValidity = shownValidity;
     // Found now: once the answer comes, another folder may be shown, with a message of the same number.
     const row = rows.find(r => r.uid === uid);
     const trash = folders.find(f => f.use === 'trash');
     const forGood = !trash || trash === folder;
     if (forGood && !(await shell.dialogs.confirm({ title: 'Delete for good?', text: trash ? 'This message is already in Deleted. Delete it for good? It cannot be brought back.' : 'This mailbox has no Deleted folder, so the message would be deleted for good. It cannot be brought back.', ok: 'Delete for good', danger: true }))) return;
     try {
-      await client.remove(from.raw, [uid], forGood ? '' : trash!.raw);
+      await client.remove(from.raw, [uid], forGood ? '' : trash!.raw, fromValidity);
       const done = forGood ? 'Deleted for good.' : 'Moved to Deleted.';
       const i = row ? gone(from, row, forGood ? null : trash!) : -1;
       if (!shows(from)) {
@@ -797,9 +805,10 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
   async function toggleRead() {
     const row = rows.find(r => r.uid === selected);
     const from = folder;
+    const fromValidity = shownValidity;
     if (!row || !from) return;
     try {
-      await client.flag(from.raw, [row.uid], 'seen', !row.seen);
+      await client.flag(from.raw, [row.uid], 'seen', !row.seen, fromValidity);
       settleSeen(live(from), row, !row.seen);
       paintFolders();
       if (!shows(from)) return; // another folder is open now: its list and counts are not this message's
@@ -813,9 +822,10 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
   async function toggleFlag() {
     const row = rows.find(r => r.uid === selected);
     const from = folder;
+    const fromValidity = shownValidity;
     if (!row || !from) return;
     try {
-      await client.flag(from.raw, [row.uid], 'flagged', !row.flagged);
+      await client.flag(from.raw, [row.uid], 'flagged', !row.flagged, fromValidity);
       row.flagged = !row.flagged;
       if (shows(from)) paintList();
     } catch (error) {
@@ -831,10 +841,11 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
       action: async () => {
         const uid = selected;
         const from = folder;
+        const fromValidity = shownValidity;
         if (uid === null || !from) return;
         const row = rows.find(x => x.uid === uid);
         try {
-          await client.move(from.raw, [uid], f.raw);
+          await client.move(from.raw, [uid], f.raw, fromValidity);
           if (row) gone(from, row, f);
           if (!shows(from)) {
             paintFolders(); // another folder is open now: only the counts change

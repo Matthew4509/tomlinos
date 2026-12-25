@@ -23,6 +23,8 @@ export interface Draft {
   attachments: Array<{ name: string; type: string; data: Uint8Array }>;
   /** The copy of this message in Drafts it was opened from: replaced when saved again, removed once sent. */
   draftUid?: number;
+  /** The Drafts folder's numbering that number belongs to (IMAP UIDVALIDITY), so a renumbered folder is never changed by it. */
+  draftValidity?: number;
 }
 
 /** The most attached in one message: mail servers limit the ENCODED message (Gmail: 25 MB), and encoding adds a third, so about 18 MB of files is the real ceiling. It also keeps the server within a 128 MB PHP memory limit while it builds the message. */
@@ -216,9 +218,12 @@ export const composeApp: AppDef = {
       try {
         // What is sent now is what counts as saved: words typed while it is on its way stay unsaved.
         const sentNow = snapshot();
-        const res = await client.draft({ ...fields(), folder: draftsFolder, replace: draft.draftUid ?? 0 });
+        const res = await client.draft({ ...fields(), folder: draftsFolder, replace: draft.draftUid ?? 0, validity: draft.draftValidity ?? 0 });
         if (res?.saved !== true) throw new Error("the server did not say the draft was saved. Try again.");
-        if (res.uid > 0) draft.draftUid = res.uid;
+        if (res.uid > 0) {
+          draft.draftUid = res.uid;
+          draft.draftValidity = res.validity;
+        }
         original = sentNow;
         title();
         status.textContent = `Saved in Drafts at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`;
@@ -257,7 +262,7 @@ export const composeApp: AppDef = {
         const res = await client.send({ ...all, sentFolder: sent, sendId });
         if (res?.sent !== true) throw new Error("the server did not say the message was sent.");
         // Sent: its copy in Drafts has done its job. (If that fails, the draft stays; the message has gone either way.)
-        if (draft.draftUid && draftsFolder) await client.remove(draftsFolder, [draft.draftUid], '').catch(() => undefined);
+        if (draft.draftUid && draftsFolder) await client.remove(draftsFolder, [draft.draftUid], '', draft.draftValidity ?? 0).catch(() => undefined);
         shell.toast(`Sent to ${plural(res.recipients, 'address', 'addresses')}.${res.copy.startsWith('failed') ? ' (A copy could not be put in Sent.)' : ''}${typeof res.note === 'string' && res.note ? ` ${res.note}` : ''}`);
         app.setDirty(false);
         app.close();
