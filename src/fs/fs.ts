@@ -284,13 +284,13 @@ function partKeysIn(text: string): string[] {
 /** Entries put back together from several records: the same record once, and a name used twice made unique. */
 function uniqueEntries(list: Entry[]): Entry[] {
   const ids = new Set<string>();
-  const names: string[] = [];
+  const taken = new Set<string>();
   const out: Entry[] = [];
   for (const e of list) {
     if (ids.has(e.id)) continue;
     ids.add(e.id);
-    const name = names.some(n => nameKey(n) === nameKey(e.name)) ? uniqueName(e.name, names, e.kind === 'folder') : e.name;
-    names.push(name);
+    const name = uniqueNameAmong(e.name, taken, e.kind === 'folder');
+    taken.add(nameKey(name));
     out.push(name === e.name ? e : { ...e, name });
   }
   return out;
@@ -326,23 +326,35 @@ function entryFinder(folder: FolderRecord): { find: (name: string) => Entry | un
  * would copy that folder's whole list for each). A name not found is looked up again through c.entry, which says why.
  */
 async function entriesAt(c: Change, paths: string[]): Promise<Entry[]> {
+  return (await placedAt(c, paths)).map(p => p.entry);
+}
+
+/** entriesAt with the key of the folder each entry is in (moving thousands of items: see move). */
+async function placedAt(c: Change, paths: string[]): Promise<Array<{ path: string; parent: string; entry: Entry }>> {
   const finders = new Map<string, ReturnType<typeof entryFinder>>();
-  const entries: Entry[] = [];
+  const keys = new Map<string, string>();
+  const out: Array<{ path: string; parent: string; entry: Entry }> = [];
   for (const path of paths) {
     const name = baseName(path);
-    let found: Entry | undefined;
+    let found: { path: string; parent: string; entry: Entry } | undefined;
     if (name) {
-      const parent = await c.folderKey(parentPath(path));
+      const up = parentPath(path);
+      let parent = keys.get(up);
+      if (parent === undefined) {
+        parent = await c.folderKey(up);
+        keys.set(up, parent);
+      }
       let finder = finders.get(parent);
       if (!finder) {
         finder = entryFinder(await c.folder(parent));
         finders.set(parent, finder);
       }
-      found = finder.find(name);
+      const entry = finder.find(name);
+      if (entry) found = { path, parent, entry };
     }
-    entries.push(found ?? (await c.entry(path)).entry);
+    out.push(found ?? { path, ...(await c.entry(path)) });
   }
-  return entries;
+  return out;
 }
 
 /** A big copy's files in batches of at most COPY_FILES_AT_ONCE files and COPY_BYTES_AT_ONCE bytes (a bigger file alone). */
@@ -1028,24 +1040,35 @@ export class FileSystem {
       const ancestors = await this.ancestorKeys(c, toFolder);
       const moved: Entry[] = [];
       const changed = new Set([joinPath(toFolder)]);
-      for (const path of outermost(paths)) {
-        const { parent, entry } = await c.entry(path);
+      // Thousands of items at once: each folder they leave is read once and written once, and the names in the folder
+      // they go to are looked up in one finder and one set kept up to date, not gone through again for each item.
+      const dest = await c.folder(destKey);
+      const names = entryFinder(dest);
+      const taken = new Set(dest.entries.map(e => nameKey(e.name)));
+      const leaving = new Map<string, Set<string>>();
+      for (const { path, parent, entry } of await placedAt(c, outermost(paths))) {
         if (parent === destKey) continue;
         if (entry.kind === 'folder' && ancestors.includes(entry.id)) {
           throw new FsError(`"${entry.name}" cannot be moved into itself or one of its own folders.`);
         }
-        const from = await c.folder(parent);
-        from.entries = from.entries.filter(e => e.id !== entry.id);
-        c.saveFolder(parent, from);
-        const dest = await c.folder(destKey);
-        const clash = findEntry(dest, entry.name);
+        let ids = leaving.get(parent);
+        if (!ids) leaving.set(parent, (ids = new Set()));
+        ids.add(entry.id);
+        const clash = names.find(entry.name);
         if (clash && !options.keepBoth) throw new FsError(takenMessage(clash, `"${toFolder}" already has something called "${clash.name}".`) + ' Nothing was moved.');
-        const placed = clash ? { ...entry, name: uniqueName(entry.name, dest.entries.map(e => e.name), entry.kind === 'folder') } : entry;
+        const placed = clash ? { ...entry, name: uniqueNameAmong(entry.name, taken, entry.kind === 'folder') } : entry;
         dest.entries.push(placed);
-        c.saveFolder(destKey, dest);
+        names.add(placed);
+        taken.add(nameKey(placed.name));
         moved.push({ ...placed });
         changed.add(parentPath(path));
       }
+      for (const [parent, ids] of leaving) {
+        const from = await c.folder(parent);
+        from.entries = from.entries.filter(e => !ids.has(e.id));
+        c.saveFolder(parent, from);
+      }
+      if (moved.length) c.saveFolder(destKey, dest);
       return { result: moved, changed: [...changed] };
     });
   }

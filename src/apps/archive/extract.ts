@@ -3,7 +3,7 @@
 // get " (2)" rather than one writing over the other; folders nested deeper than MAX_DEPTH, files locked with a
 // password and damaged files are left out and counted; the files of one folder go in batches, one save each. The
 // window (../archive.ts) chooses the folder, shows the progress and the Stop button, and says how it went.
-import { joinPath, nameKey, uniqueName } from '../../fs/names.ts';
+import { joinPath, nameKey, uniqueNameAmong } from '../../fs/names.ts';
 import { ArchiveError, type ArchiveEntry } from '../../core/unzip.ts';
 
 /** Folders inside folders an extract makes, at most: a deeper entry is left out (and said), not a near-endless walk. */
@@ -54,15 +54,17 @@ export async function extractEntries(
   // The names given out in each folder (files and folders alike): two entries whose names come to the same one there
   // ("a.txt" and "A.TXT", "q?.txt" and "q_.txt", "café" written two ways, a file "x" and a folder "x/") get " (2)"
   // rather than one writing over the other or the extract stopping.
-  const given = new Map<string, string[]>();
+  const given = new Map<string, Set<string>>();
   // Each folder in the archive (by its folded path) -> the name it was given on disk.
   const folderNames = new Map<string, string>();
   run.target = (await fs.mkdir(joinPath(folder, name))).name;
   const root = (run.root = joinPath(folder, run.target));
   const giveName = (dir: string[], wanted: string, isFolder: boolean, shownAs: string): string => {
-    const names = given.get(keyOf(dir)) ?? [];
-    const got = uniqueName(wanted, names, isFolder);
-    names.push(got);
+    // Kept as name keys, one set per folder: an archive of thousands of files in one folder is not gone through again
+    // for each.
+    const names = given.get(keyOf(dir)) ?? new Set<string>();
+    const got = uniqueNameAmong(wanted, names, isFolder);
+    names.add(nameKey(got));
     given.set(keyOf(dir), names);
     if (got !== wanted) run.renamed.push(`${shownAs} came out as “${got}”`);
     return got;
