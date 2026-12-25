@@ -73,7 +73,8 @@ export const taskManagerApp: AppDef = {
     appsPane.append(headRow, list, h('div', { class: 'row-buttons' }, switchBtn, endBtn),
       h('h3', { class: 'tm-jobs-head', id: `${app.id}-jobs-head` }, 'Background jobs'), jobsList);
     const titleOf = (id: string) => shell.apps().find(a => a.id === id)?.title ?? id;
-    const stateOf = (w: Win) => (w.dirty ? 'Not saved' : w.state === 'min' ? 'Minimised' : 'Running');
+    // A window whose close is under way (its question open, or a save on its way) says so, so End task is seen to work.
+    const stateOf = (w: Win) => (w.closing ? 'Closing...' : w.dirty ? 'Not saved' : w.state === 'min' ? 'Minimised' : 'Running');
     /** The other windows, in the order shown. */
     const shown = (): Win[] => {
       const wins = shell.windows.list().filter(w => w.id !== app.id);
@@ -105,7 +106,7 @@ export const taskManagerApp: AppDef = {
       }
       // Rebuild only when something shown here changed: bringing a window to the front also announces a change, and
       // rebuilding then would swap the row under the pointer between its press and its click.
-      const now = JSON.stringify([chosen, sortBy, sortUp, wins.map(w => [w.id, w.title, w.state, w.dirty])]);
+      const now = JSON.stringify([chosen, sortBy, sortUp, wins.map(w => [w.id, w.title, w.state, w.dirty, !!w.closing])]);
       if (now === drawn) return;
       drawn = now;
       list.replaceChildren(...wins.map(w => {
@@ -192,6 +193,7 @@ export const taskManagerApp: AppDef = {
       }
       const run = shell.windows.close(w);
       clock.note(run);
+      paintApps();
       await run;
       paintApps();
       keepFocus();
