@@ -35,8 +35,10 @@ test('sheet: a CSV saved through Save as is checked against the same limit', () 
 
 test('photo editor: the Text tool opens its box after the press, not inside the pointerdown handler', () => {
   const src = read('src/apps/photoedit.ts');
-  const line = src.split('\n').find(l => /if \(t === 'text'\)/.test(l));
-  assert.ok(line, 'the Text tool branch is there');
-  assert.doesNotMatch(line!, /return void textAt\(p\);/, 'textAt is called straight from pointerdown: the press then moves the keyboard to the picture');
-  assert.match(line!, /setTimeout/);
+  // The Text tool's entry in the table of what each tool does with the pointer (TOOL_ACTS).
+  const start = src.indexOf('\n    text: {');
+  assert.ok(start > 0, 'the Text tool entry is there');
+  const entry = src.slice(start, src.indexOf('\n    },', start));
+  assert.doesNotMatch(entry, /^\s*(return )?(void )?textAt\(p\)/m, 'textAt is called straight from the press: the press then moves the keyboard to the picture');
+  assert.match(entry, /setTimeout\(\(\) => void textAt\(p\), 0\)/);
 });

@@ -1506,120 +1506,50 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
 
   // ---- Pointer ----
   /** A press being dragged; `kind` is the tool it started with (a key can change the tool before it ends). */
-  let drag: { kind: Tool; start: Point; last: Point; moved: boolean; scroll?: { x: number; y: number; cx: number; cy: number } } | null = null;
+  type Drag = { kind: Tool; start: Point; last: Point; moved: boolean; scroll?: { x: number; y: number; cx: number; cy: number } };
+  let drag: Drag | null = null;
   let spaceHeld = false;
-
-  on(over, 'pointerdown', async (e: PointerEvent) => {
-    if (e.button !== 0) return;
-    // A canvas cannot take the keyboard itself; the picture area does, so the tool keys work after a click.
-    stage.focus({ preventScroll: true });
-    // A press that never got its release (the pointer went elsewhere) ends here first.
-    finishGesture();
-    const p = toImage(e);
-    // While the Meme panel is open, a press picks, moves or stretches a text box (Space still moves the view).
-    if (meme.isOpen && !spaceHeld) {
-      meme.pointerDown(p);
-      over.setPointerCapture(e.pointerId);
-      return;
-    }
-    const t = spaceHeld ? 'hand' : tool;
-    if (t === 'hand') {
-      drag = { kind: 'hand', start: p, last: p, moved: false, scroll: { x: stage.scrollLeft, y: stage.scrollTop, cx: e.clientX, cy: e.clientY } };
-      over.setPointerCapture(e.pointerId);
-      return;
-    }
-    if (t === 'picker') {
-      const [r, g, b, a] = doc.display.getContext('2d')!.getImageData(Math.floor(p.x), Math.floor(p.y), 1, 1).data;
-      if (a) (e.altKey ? colour2 : colour).value = rgbToHex(r, g, b);
-      return;
-    }
-    // The words box opens once the press is over: opened now, the press would then move the keyboard back to the
-    // picture, so typed letters would pick tools and Escape would not reach the box.
-    if (t === 'text') return void setTimeout(() => void textAt(p), 0);
-    if (t === 'fill') {
-      if (!editable()) return;
-      const r = doc.selBounds ?? doc.full;
-      const alpha = opacity.value / 100;
-      const [fr, fg, fb] = hexToRgba(colour.value);
-      doc.changePixels('Fill', px => {
-        const before = alpha < 1 ? px.data.slice() : null;
-        const n = floodFill(px, p.x - r.x, p.y - r.y, [fr, fg, fb, 255], tolerance.value);
-        if (!n || !before) return;
-        // Less than full opacity: mix the fill over what was there, counting colour by how solid it was.
-        const after = px.data.slice();
-        px.data.set(before);
-        for (let i = 0; i < after.length; i += 4) {
-          if (after[i] !== before[i] || after[i + 1] !== before[i + 1] || after[i + 2] !== before[i + 2] || after[i + 3] !== before[i + 3]) mixPixel(px.data, i, fr, fg, fb, 255, alpha);
-        }
-      }, r);
-      return;
-    }
-    if (t === 'wand') {
-      settle();
-      const layer = doc.paint.ctx.getImageData(0, 0, doc.width, doc.height);
-      finishSelection(wandMask({ data: layer.data, width: doc.width, height: doc.height }, p.x, p.y, tolerance.value, joined.checked), howOf(e), 'Magic wand');
-      return;
-    }
-    if ((t === 'clone' || t === 'heal') && (e.altKey || e.ctrlKey)) {
-      cloneSrc = { x: p.x, y: p.y };
-      cloneOffset = null;
-      setTool(t);
-      return;
-    }
-    if (t === 'lasso') {
-      if (!lasso) lasso = { pts: [p], how: howOf(e), dragging: true, downAt: p, fresh: true };
-      else {
-        const s = lasso.pts[0];
-        if (lasso.pts.length >= 3 && Math.hypot(s.x - p.x, s.y - p.y) * zoom < 8) return closeLasso();
-        lasso.pts.push(p);
-        lasso.dragging = true;
-        lasso.downAt = p;
-      }
-      over.setPointerCapture(e.pointerId);
-      showLasso(null);
-      return;
-    }
-    if (t === 'move') {
-      if (doc.active.text && !doc.active.locked && !doc.onMask) {
-        textDrag = { layer: doc.active, spec: { ...doc.active.text }, at: p };
-        over.setPointerCapture(e.pointerId);
-        return;
-      }
-      if (!xf && !startTransform()) return;
-      const hnd = hitHandle(xf!.box, p, 7 / zoom);
-      xf!.drag = { handle: hnd, at: p, start: { ...xf!.box } };
-      over.setPointerCapture(e.pointerId);
-      return;
-    }
-    if (t === 'rselect' || t === 'eselect') settle();
-    over.setPointerCapture(e.pointerId);
-    drag = { kind: t, start: p, last: p, moved: false };
-    if (t === 'crop') {
-      cropBox = { x: p.x, y: p.y, w: 0, h: 0 };
-      cropBar.hidden = true;
-      return;
-    }
-    if (t === 'rselect' || t === 'eselect') {
-      selBox = { a: p, b: p, how: howOf(e) };
-      return;
-    }
-    if (t === 'brush' || t === 'eraser') {
+  /**
+   * What each tool does with the pointer. `press` takes a press the tool deals with whole (a click, or a drag it keeps
+   * itself) and says true; otherwise the pointer is captured, `drag` is set, and `begin` starts the tool's drag.
+   * `drag` follows the pointer while the button is down; `end` finishes it (let go, or another command first).
+   */
+  interface ToolActs {
+    press?(e: PointerEvent, p: Point): boolean;
+    begin?(e: PointerEvent, p: Point): void;
+    drag?(e: PointerEvent, p: Point, d: Drag): void;
+    end?(d: Drag): void;
+  }
+  const paintActs = (t: 'brush' | 'eraser'): ToolActs => ({
+    begin(e, p) {
       if (!editable()) return void (drag = null);
       touched = [];
       tileSet.clear();
       doc.beginPending(strokeCanvas, opacity.value / 100, t === 'eraser' && !doc.onMask ? 'destination-out' : 'source-over');
       stroke = { path: new DabPath(Math.max(0.5, (size.value * spacing.value) / 100)), diameter: size.value };
       strokeTo(p, pressureOf(e));
-      return;
-    }
-    if (SHAPES.includes(t) || t === 'gradient') {
-      if (!editable()) return void (drag = null);
-      touched = [];
-      tileSet.clear();
-      doc.beginPending(strokeCanvas, opacity.value / 100, 'source-over');
-      return;
-    }
-    if (RETOUCH.includes(t)) {
+    },
+    drag(e) {
+      if (!stroke) return;
+      for (const ev of e.getCoalescedEvents?.() ?? [e]) strokeTo(toImage(ev), pressureOf(ev));
+    },
+    end() {
+      if (!stroke) return;
+      stroke = null;
+      doc.commitPending(t === 'eraser' ? 'Eraser' : 'Brush', touched);
+    },
+  });
+  const retouchActs = (t: 'clone' | 'heal' | 'smudge' | 'dodge' | 'blur'): ToolActs => ({
+    press(e, p) {
+      if ((t === 'clone' || t === 'heal') && (e.altKey || e.ctrlKey)) {
+        cloneSrc = { x: p.x, y: p.y };
+        cloneOffset = null;
+        setTool(t);
+        return true;
+      }
+      return false;
+    },
+    begin(e, p) {
       if ((t === 'clone' || t === 'heal') && !cloneSrc) {
         note('First Alt+click (or Ctrl+click) where to copy from.');
         shell.toast('Alt+click (or Ctrl+click) where to copy from first.');
@@ -1640,7 +1570,248 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
         stroke: memory, carry: t === 'smudge' ? makeCarry(pix, p.x, p.y, size.value / 2) : null, radius: size.value / 2,
       };
       retouchTo(p, pressureOf(e));
+    },
+    drag(e) {
+      if (!retouch) return;
+      for (const ev of e.getCoalescedEvents?.() ?? [e]) retouchTo(toImage(ev), pressureOf(ev));
+    },
+  });
+  /** Shapes and the gradient draw on the stroke canvas while dragged; letting go makes them one undo step. */
+  const pendingBegin = () => {
+    if (!editable()) return void (drag = null);
+    touched = [];
+    tileSet.clear();
+    doc.beginPending(strokeCanvas, opacity.value / 100, 'source-over');
+  };
+  const shapeActs = (t: 'line' | 'arrow' | 'rect' | 'ellipse'): ToolActs => ({
+    begin: pendingBegin,
+    drag(e, p, d) {
+      if (!doc.pending) return;
+      const pend = doc.pending;
+      const prev = pend.bounds;
+      if (prev) strokeCtx.clearRect(prev.x, prev.y, prev.w, prev.h);
+      pend.bounds = clipRect(drawShape(strokeCtx, t, d.start, constrain(t, d.start, p, e.shiftKey)), doc.width, doc.height);
+      queueRender(unionRect(prev, pend.bounds));
+    },
+    end(d) {
+      if (doc.pending && d.moved) {
+        const b = doc.pending.bounds;
+        if (b) markTouched(b);
+        doc.commitPending(t === 'line' ? 'Line' : t === 'arrow' ? 'Arrow' : t === 'rect' ? 'Rectangle' : 'Ellipse', touched);
+      } else doc.cancelPending();
+    },
+  });
+  const boxSelectActs = (t: 'rselect' | 'eselect'): ToolActs => ({
+    press() {
+      settle();
+      return false;
+    },
+    begin(e, p) {
+      selBox = { a: p, b: p, how: howOf(e) };
+    },
+    drag(e, p) {
+      if (!selBox) return;
+      selBox.b = constrain('rect', selBox.a, p, e.shiftKey && selBox.how === 'replace');
+      const sb = selBox;
+      preview = (c, px) => {
+        c.lineWidth = px;
+        c.strokeStyle = '#000000';
+        c.setLineDash([4 * px, 4 * px]);
+        c.beginPath();
+        const x = Math.min(sb.a.x, sb.b.x), y = Math.min(sb.a.y, sb.b.y), w = Math.abs(sb.b.x - sb.a.x), hh = Math.abs(sb.b.y - sb.a.y);
+        if (t === 'eselect') c.ellipse(x + w / 2, y + hh / 2, w / 2, hh / 2, 0, 0, Math.PI * 2);
+        else c.rect(x, y, w, hh);
+        c.stroke();
+        c.setLineDash([]);
+        // The size the selection will have: each edge rounded as the mask rounds it.
+        const size = rectSize(doc.width, doc.height, { x, y, w, h: hh });
+        where.textContent = `${size.w} × ${size.h}`;
+      };
+      drawOverlay();
+    },
+    end(d) {
+      if (!selBox) return;
+      const sb = selBox;
+      selBox = null;
+      preview = null;
+      if (!d.moved) {
+        // A click without a drag lets go of the selection (as in GIMP).
+        if (sb.how === 'replace') doc.setSelection('Select none', null);
+        drawOverlay();
+      } else {
+        const r = { x: Math.min(sb.a.x, sb.b.x), y: Math.min(sb.a.y, sb.b.y), w: Math.abs(sb.b.x - sb.a.x), h: Math.abs(sb.b.y - sb.a.y) };
+        finishSelection(t === 'eselect' ? ellipseMask(doc.width, doc.height, r) : rectMask(doc.width, doc.height, r), sb.how, t === 'eselect' ? 'Ellipse selection' : 'Rectangle selection');
+      }
+    },
+  });
+  const TOOL_ACTS: Record<Tool, ToolActs> = {
+    hand: {
+      press(e, p) {
+        drag = { kind: 'hand', start: p, last: p, moved: false, scroll: { x: stage.scrollLeft, y: stage.scrollTop, cx: e.clientX, cy: e.clientY } };
+        over.setPointerCapture(e.pointerId);
+        return true;
+      },
+      drag(e, _p, d) {
+        if (!d.scroll) return;
+        stage.scrollLeft = d.scroll.x - (e.clientX - d.scroll.cx);
+        stage.scrollTop = d.scroll.y - (e.clientY - d.scroll.cy);
+      },
+    },
+    picker: {
+      press(e, p) {
+        const [r, g, b, a] = doc.display.getContext('2d')!.getImageData(Math.floor(p.x), Math.floor(p.y), 1, 1).data;
+        if (a) (e.altKey ? colour2 : colour).value = rgbToHex(r, g, b);
+        return true;
+      },
+    },
+    text: {
+      // The words box opens once the press is over: opened now, the press would then move the keyboard back to the
+      // picture, so typed letters would pick tools and Escape would not reach the box.
+      press(_e, p) {
+        setTimeout(() => void textAt(p), 0);
+        return true;
+      },
+    },
+    fill: {
+      press(_e, p) {
+        if (!editable()) return true;
+        const r = doc.selBounds ?? doc.full;
+        const alpha = opacity.value / 100;
+        const [fr, fg, fb] = hexToRgba(colour.value);
+        doc.changePixels('Fill', px => {
+          const before = alpha < 1 ? px.data.slice() : null;
+          const n = floodFill(px, p.x - r.x, p.y - r.y, [fr, fg, fb, 255], tolerance.value);
+          if (!n || !before) return;
+          // Less than full opacity: mix the fill over what was there, counting colour by how solid it was.
+          const after = px.data.slice();
+          px.data.set(before);
+          for (let i = 0; i < after.length; i += 4) {
+            if (after[i] !== before[i] || after[i + 1] !== before[i + 1] || after[i + 2] !== before[i + 2] || after[i + 3] !== before[i + 3]) mixPixel(px.data, i, fr, fg, fb, 255, alpha);
+          }
+        }, r);
+        return true;
+      },
+    },
+    wand: {
+      press(e, p) {
+        settle();
+        const layer = doc.paint.ctx.getImageData(0, 0, doc.width, doc.height);
+        finishSelection(wandMask({ data: layer.data, width: doc.width, height: doc.height }, p.x, p.y, tolerance.value, joined.checked), howOf(e), 'Magic wand');
+        return true;
+      },
+    },
+    lasso: {
+      press(e, p) {
+        if (!lasso) lasso = { pts: [p], how: howOf(e), dragging: true, downAt: p, fresh: true };
+        else {
+          const s = lasso.pts[0];
+          if (lasso.pts.length >= 3 && Math.hypot(s.x - p.x, s.y - p.y) * zoom < 8) {
+            closeLasso();
+            return true;
+          }
+          lasso.pts.push(p);
+          lasso.dragging = true;
+          lasso.downAt = p;
+        }
+        over.setPointerCapture(e.pointerId);
+        showLasso(null);
+        return true;
+      },
+    },
+    move: {
+      press(e, p) {
+        if (doc.active.text && !doc.active.locked && !doc.onMask) {
+          textDrag = { layer: doc.active, spec: { ...doc.active.text }, at: p };
+          over.setPointerCapture(e.pointerId);
+          return true;
+        }
+        if (!xf && !startTransform()) return true;
+        const hnd = hitHandle(xf!.box, p, 7 / zoom);
+        xf!.drag = { handle: hnd, at: p, start: { ...xf!.box } };
+        over.setPointerCapture(e.pointerId);
+        return true;
+      },
+    },
+    crop: {
+      begin(_e, p) {
+        cropBox = { x: p.x, y: p.y, w: 0, h: 0 };
+        cropBar.hidden = true;
+      },
+      drag(_e, p) {
+        if (!cropBox) return;
+        cropBox.w = p.x - cropBox.x;
+        cropBox.h = p.y - cropBox.y;
+        showCrop();
+      },
+      end() {
+        cropBar.hidden = !cropBox || Math.abs(cropBox.w) < 2 || Math.abs(cropBox.h) < 2;
+        if (cropBar.hidden) endCrop();
+      },
+    },
+    rselect: boxSelectActs('rselect'),
+    eselect: boxSelectActs('eselect'),
+    brush: paintActs('brush'),
+    eraser: paintActs('eraser'),
+    line: shapeActs('line'),
+    arrow: shapeActs('arrow'),
+    rect: shapeActs('rect'),
+    ellipse: shapeActs('ellipse'),
+    gradient: {
+      begin: pendingBegin,
+      drag(_e, p, d) {
+        if (!doc.pending) return;
+        const pend = doc.pending;
+        const prev = pend.bounds;
+        if (prev) strokeCtx.clearRect(prev.x, prev.y, prev.w, prev.h);
+        const a = d.start;
+        drawGradient(strokeCtx, a, p);
+        pend.bounds = doc.full;
+        preview = (c, px) => {
+          c.strokeStyle = '#ffffff';
+          c.lineWidth = 2 * px;
+          c.beginPath();
+          c.moveTo(a.x, a.y);
+          c.lineTo(p.x, p.y);
+          c.stroke();
+        };
+        drawOverlay();
+        queueRender(unionRect(prev, pend.bounds));
+      },
+      end(d) {
+        preview = null;
+        if (doc.pending && d.moved) {
+          markTouched(doc.full);
+          doc.commitPending('Gradient', touched);
+        } else doc.cancelPending();
+        drawOverlay();
+      },
+    },
+    clone: retouchActs('clone'),
+    heal: retouchActs('heal'),
+    smudge: retouchActs('smudge'),
+    dodge: retouchActs('dodge'),
+    blur: retouchActs('blur'),
+  };
+
+  on(over, 'pointerdown', async (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    // A canvas cannot take the keyboard itself; the picture area does, so the tool keys work after a click.
+    stage.focus({ preventScroll: true });
+    // A press that never got its release (the pointer went elsewhere) ends here first.
+    finishGesture();
+    const p = toImage(e);
+    // While the Meme panel is open, a press picks, moves or stretches a text box (Space still moves the view).
+    if (meme.isOpen && !spaceHeld) {
+      meme.pointerDown(p);
+      over.setPointerCapture(e.pointerId);
+      return;
     }
+    const t = spaceHeld ? 'hand' : tool;
+    const acts = TOOL_ACTS[t];
+    if (acts.press?.(e, p)) return;
+    over.setPointerCapture(e.pointerId);
+    drag = { kind: t, start: p, last: p, moved: false };
+    acts.begin?.(e, p);
   }, app.signal);
 
   function hoverCursor(p: Point) {
@@ -1690,56 +1861,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     }
     if (!drag) return;
     if (Math.hypot(p.x - drag.start.x, p.y - drag.start.y) * zoom > 2) drag.moved = true;
-    const t = drag.kind;
-    if (t === 'hand' && drag.scroll) {
-      stage.scrollLeft = drag.scroll.x - (e.clientX - drag.scroll.cx);
-      stage.scrollTop = drag.scroll.y - (e.clientY - drag.scroll.cy);
-    } else if ((t === 'brush' || t === 'eraser') && stroke) {
-      for (const ev of e.getCoalescedEvents?.() ?? [e]) strokeTo(toImage(ev), pressureOf(ev));
-    } else if (RETOUCH.includes(t) && retouch) {
-      for (const ev of e.getCoalescedEvents?.() ?? [e]) retouchTo(toImage(ev), pressureOf(ev));
-    } else if (t === 'crop' && cropBox) {
-      cropBox.w = p.x - cropBox.x;
-      cropBox.h = p.y - cropBox.y;
-      showCrop();
-    } else if ((t === 'rselect' || t === 'eselect') && selBox) {
-      selBox.b = constrain('rect', selBox.a, p, e.shiftKey && selBox.how === 'replace');
-      const sb = selBox;
-      preview = (c, px) => {
-        c.lineWidth = px;
-        c.strokeStyle = '#000000';
-        c.setLineDash([4 * px, 4 * px]);
-        c.beginPath();
-        const x = Math.min(sb.a.x, sb.b.x), y = Math.min(sb.a.y, sb.b.y), w = Math.abs(sb.b.x - sb.a.x), hh = Math.abs(sb.b.y - sb.a.y);
-        if (t === 'eselect') c.ellipse(x + w / 2, y + hh / 2, w / 2, hh / 2, 0, 0, Math.PI * 2);
-        else c.rect(x, y, w, hh);
-        c.stroke();
-        c.setLineDash([]);
-        // The size the selection will have: each edge rounded as the mask rounds it.
-        const size = rectSize(doc.width, doc.height, { x, y, w, h: hh });
-        where.textContent = `${size.w} × ${size.h}`;
-      };
-      drawOverlay();
-    } else if ((SHAPES.includes(t) || t === 'gradient') && doc.pending) {
-      const pend = doc.pending;
-      const prev = pend.bounds;
-      if (prev) strokeCtx.clearRect(prev.x, prev.y, prev.w, prev.h);
-      if (t === 'gradient') {
-        const a = drag.start;
-        drawGradient(strokeCtx, a, p);
-        pend.bounds = doc.full;
-        preview = (c, px) => {
-          c.strokeStyle = '#ffffff';
-          c.lineWidth = 2 * px;
-          c.beginPath();
-          c.moveTo(a.x, a.y);
-          c.lineTo(p.x, p.y);
-          c.stroke();
-        };
-        drawOverlay();
-      } else pend.bounds = clipRect(drawShape(strokeCtx, t, drag.start, constrain(t, drag.start, p, e.shiftKey)), doc.width, doc.height);
-      queueRender(unionRect(prev, pend.bounds));
-    }
+    TOOL_ACTS[drag.kind].drag?.(e, p, drag);
     drag.last = p;
   }, app.signal);
 
@@ -1781,39 +1903,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     if (!drag) return;
     const d = drag;
     drag = null;
-    const t = d.kind;
-    if ((t === 'brush' || t === 'eraser') && stroke) {
-      stroke = null;
-      doc.commitPending(t === 'eraser' ? 'Eraser' : 'Brush', touched);
-    } else if (SHAPES.includes(t)) {
-      if (doc.pending && d.moved) {
-        const b = doc.pending.bounds;
-        if (b) markTouched(b);
-        doc.commitPending(t === 'line' ? 'Line' : t === 'arrow' ? 'Arrow' : t === 'rect' ? 'Rectangle' : 'Ellipse', touched);
-      } else doc.cancelPending();
-    } else if (t === 'gradient') {
-      preview = null;
-      if (doc.pending && d.moved) {
-        markTouched(doc.full);
-        doc.commitPending('Gradient', touched);
-      } else doc.cancelPending();
-      drawOverlay();
-    } else if (t === 'crop') {
-      cropBar.hidden = !cropBox || Math.abs(cropBox.w) < 2 || Math.abs(cropBox.h) < 2;
-      if (cropBar.hidden) endCrop();
-    } else if ((t === 'rselect' || t === 'eselect') && selBox) {
-      const sb = selBox;
-      selBox = null;
-      preview = null;
-      if (!d.moved) {
-        // A click without a drag lets go of the selection (as in GIMP).
-        if (sb.how === 'replace') doc.setSelection('Select none', null);
-        drawOverlay();
-      } else {
-        const r = { x: Math.min(sb.a.x, sb.b.x), y: Math.min(sb.a.y, sb.b.y), w: Math.abs(sb.b.x - sb.a.x), h: Math.abs(sb.b.y - sb.a.y) };
-        finishSelection(t === 'eselect' ? ellipseMask(doc.width, doc.height, r) : rectMask(doc.width, doc.height, r), sb.how, t === 'eselect' ? 'Ellipse selection' : 'Rectangle selection');
-      }
-    }
+    TOOL_ACTS[d.kind].end?.(d);
   }
 
   const endDrag = (e: PointerEvent) => {
