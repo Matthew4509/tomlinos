@@ -27,7 +27,7 @@ test('W25-P0-1: a film.vtt with more lines at once than the cap is left off, and
     shell: {
       fs: {
         stat: async (path: string) => (path.endsWith('.vtt') ? { kind: 'file', size: text.length } : null),
-        readText: async () => text,
+        readFile: async () => new TextEncoder().encode(text),
       },
     },
   } as unknown as AppHandle;

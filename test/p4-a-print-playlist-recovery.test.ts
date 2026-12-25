@@ -50,7 +50,7 @@ function fakeFs(size: number, text: string) {
     reads: () => reads,
     fs: {
       stat: async () => ({ kind: 'file', size }),
-      readText: async () => { reads++; return text; },
+      readFile: async () => { reads++; return new TextEncoder().encode(text); },
     },
   };
 }

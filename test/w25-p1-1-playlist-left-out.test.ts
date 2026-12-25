@@ -38,7 +38,7 @@ test('W25-P1-3: lines ending in a lone CR, CR LF or LF are each their own item',
 });
 
 test('W25-P1-1: readPlaylist gives the counts with the paths', async () => {
-  const fs = { stat: async () => ({ kind: 'file', size: 20 }), readText: async () => 'a.mp3\nhttp://x.invalid/b.mp3\n' };
+  const fs = { stat: async () => ({ kind: 'file', size: 20 }), readFile: async () => new TextEncoder().encode('a.mp3\nhttp://x.invalid/b.mp3\n') };
   const found = await readPlaylist(fs as never, '/Music/two.m3u');
   assert.ok(typeof found !== 'string');
   assert.deepEqual(found.paths, ['/Music/a.mp3']);

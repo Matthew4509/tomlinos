@@ -131,12 +131,25 @@ export function leftOutWords(name: string, lines: PlaylistLines, other: number):
   return words.length ? words.join(' ') : null;
 }
 
+/**
+ * A playlist or subtitle file as text: UTF-8, or, when its bytes are not UTF-8, the Windows code page (Western) that
+ * older Windows programs save them in. A .m3u8 is UTF-8 by its name, so it is always read as UTF-8.
+ */
+export function listText(bytes: Uint8Array, utf8Only = false): string {
+  if (utf8Only) return new TextDecoder().decode(bytes);
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
+}
+
 /** The files a playlist names, or what to say instead when it is too big to read (it is not read then). */
-export async function readPlaylist(fs: Pick<AppHandle['shell']['fs'], 'stat' | 'readText'>, path: string): Promise<PlaylistLines | string> {
+export async function readPlaylist(fs: Pick<AppHandle['shell']['fs'], 'stat' | 'readFile'>, path: string): Promise<PlaylistLines | string> {
   const entry = await fs.stat(path);
   if (!entry || entry.kind !== 'file') return 'This playlist is not there any more.';
   if (entry.size > MAX_PLAYLIST_BYTES) return `This playlist is ${formatSize(entry.size)}. The Player opens playlists up to 1 MB.`;
-  return playlistLines(await fs.readText(path), parentPath(path));
+  return playlistLines(listText(await fs.readFile(path), extensionOf(path) === 'm3u8'), parentPath(path));
 }
 
 /** SubRip (.srt) subtitles in the WebVTT form the browser shows: a header line and dots for the commas in times. */
@@ -329,7 +342,7 @@ export async function addSubtitles(app: AppHandle, videoPath: string, video: HTM
         left ??= `Subtitles ${name} not shown: ${formatSize(entry.size)}, more than the ${formatSize(MAX_SUBTITLE_BYTES)} the player reads`;
         continue;
       }
-      const text = await app.shell.fs.readText(path);
+      const text = listText(await app.shell.fs.readFile(path));
       if (signal.aborted) return null;
       const vtt = ext === 'srt' ? srtToVtt(text) : text;
       // So many lines at once would hold the whole desktop still while they show: the track is left off, and said.
