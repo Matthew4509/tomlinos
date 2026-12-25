@@ -65,29 +65,31 @@ function drawHistogram(c: HTMLCanvasElement, hist: Histogram, ch: Channel, marks
   }
 }
 
-/** Opens one colour window. Resolves when it closes (applied or not). */
-/** `beforeApply` runs just before the change is made (a text layer becomes pixels only then, not on Cancel). */
-export async function adjust(shell: Shell, doc: Doc, kind: AdjustKind, beforeApply: () => void = () => undefined): Promise<boolean> {
-  const layer = doc.paint;
-  const r = clipRect(doc.selBounds ?? doc.full, doc.width, doc.height);
-  if (!r) return false;
-  const original = layer.ctx.getImageData(r.x, r.y, r.w, r.h);
-  // What the histograms count: only the selected pixels when the selection is not a plain rectangle.
-  const sample = doc.selection ? selectedOnly({ data: original.data, width: r.w, height: r.h }, doc.selection, r, doc.width) : { data: original.data, width: r.w, height: r.h };
-  let fn: (p: Pixels) => void = () => undefined;
-  let body: HTMLElement;
+/** A colour window's controls: what it shows, the change it makes, and whether its settings change nothing. */
+interface Adjuster {
+  body: HTMLElement;
+  run: (p: Pixels) => void;
   /** True when the settings change nothing (Apply then does nothing). */
-  let isNone = () => true;
+  isNone: () => boolean;
+  /** Shown on the picture as soon as the window opens (its first settings already change something). */
+  atOnce?: boolean;
+}
 
-  if (kind === 'brightness') {
+/** Each colour window's controls, made from the pixels its histograms count (the selected ones). */
+const ADJUSTERS: Record<AdjustKind, (sample: Pixels) => Adjuster> = {
+  /** Brightness, contrast and colour (saturation), each -100 to 100. */
+  brightness: () => {
     const b = slider('Brightness', -100, 100, 0), c = slider('Contrast', -100, 100, 0), s = slider('Colour', -100, 100, 0);
-    body = h('div', { class: 'pe-form' }, b.row, c.row, s.row);
-    fn = p => {
+    const body = h('div', { class: 'pe-form' }, b.row, c.row, s.row);
+    const run = (p: Pixels) => {
       brightnessContrast(p, b.value, c.value);
       saturation(p, s.value);
     };
-    isNone = () => !b.value && !c.value && !s.value;
-  } else if (kind === 'levels') {
+    const isNone = () => !b.value && !c.value && !s.value;
+    return { body, run, isNone };
+  },
+  /** Levels per channel over a histogram, with Auto and Reset; one colour is applied first, then All. */
+  levels: (sample) => {
     const hist = histogram(sample);
     const levels: Record<Channel, Levels> = { rgb: { ...LEVELS_NONE }, r: { ...LEVELS_NONE }, g: { ...LEVELS_NONE }, b: { ...LEVELS_NONE } };
     const chSel = h('select', { class: 'field', 'aria-label': 'Channel' }, ...CHANNELS.map(([v, l]) => h('option', { value: v }, l)));
@@ -130,21 +132,24 @@ export async function adjust(shell: Shell, doc: Doc, kind: AdjustKind, beforeApp
       show();
       body.dispatchEvent(new Event('input'));
     });
-    body = h('div', { class: 'pe-form' },
+    const body = h('div', { class: 'pe-form' },
       h('label', {}, 'Channel ', chSel), graph,
       h('div', { class: 'pe-row3' }, h('label', {}, 'Dark ', inLow), h('label', {}, 'Middle ', gamma), h('label', {}, 'Light ', inHigh)),
       h('div', { class: 'pe-row3' }, h('label', {}, 'Output from ', outLow), h('label', {}, 'to ', outHigh)),
       h('div', { class: 'pe-row3' }, auto, reset));
     show();
-    fn = p => {
+    const run = (p: Pixels) => {
       // One colour first, then All (as GIMP does).
       for (const c of APPLY_ORDER) {
         const l = levels[c];
         if (!plainLevels(l)) applyTable(p, levelsTable(l), c);
       }
     };
-    isNone = () => CHANNELS.every(([c]) => plainLevels(levels[c]));
-  } else if (kind === 'curves') {
+    const isNone = () => CHANNELS.every(([c]) => plainLevels(levels[c]));
+    return { body, run, isNone };
+  },
+  /** A curve per channel over its histogram: click to add a point, drag it, drag it off or double-click to remove it. */
+  curves: (sample) => {
     const pts: Record<Channel, Array<[number, number]>> = { rgb: [[0, 0], [255, 255]], r: [[0, 0], [255, 255]], g: [[0, 0], [255, 255]], b: [[0, 0], [255, 255]] };
     const chSel = h('select', { class: 'field', 'aria-label': 'Channel' }, ...CHANNELS.map(([v, l]) => h('option', { value: v }, l)));
     const graph = h('canvas', { class: 'pe-curve', width: 256, height: 256, 'aria-label': 'Curve: click to add a point, drag to move it, drag it off the box or double-click it to remove it' });
@@ -241,19 +246,25 @@ export async function adjust(shell: Shell, doc: Doc, kind: AdjustKind, beforeApp
       body.dispatchEvent(new Event('input'));
     });
     chSel.addEventListener('change', draw);
-    body = h('div', { class: 'pe-form' }, h('label', {}, 'Channel ', chSel), graph, h('p', { class: 'hint' }, 'Click to add a point; drag it; double-click a point to remove it.'), h('div', { class: 'pe-row3' }, reset));
+    const body = h('div', { class: 'pe-form' }, h('label', {}, 'Channel ', chSel), graph, h('p', { class: 'hint' }, 'Click to add a point; drag it; double-click a point to remove it.'), h('div', { class: 'pe-row3' }, reset));
     draw();
     const plain = (l: Array<[number, number]>) => l.length === 2 && l[0][0] === 0 && l[0][1] === 0 && l[1][0] === 255 && l[1][1] === 255;
-      fn = p => {
+    const run = (p: Pixels) => {
       for (const c of APPLY_ORDER) if (!plain(pts[c])) applyTable(p, curveTable(pts[c]), c);
     };
-    isNone = () => CHANNELS.every(([c]) => plain(pts[c]));
-  } else if (kind === 'hue') {
+    const isNone = () => CHANNELS.every(([c]) => plain(pts[c]));
+    return { body, run, isNone };
+  },
+  /** Hue, saturation and lightness. */
+  hue: () => {
     const hue = slider('Hue', -180, 180, 0), sat = slider('Saturation', -100, 100, 0), light = slider('Lightness', -100, 100, 0);
-    body = h('div', { class: 'pe-form' }, hue.row, sat.row, light.row);
-    fn = p => hueSaturation(p, hue.value, sat.value, light.value);
-    isNone = () => !hue.value && !sat.value && !light.value;
-  } else if (kind === 'balance') {
+    const body = h('div', { class: 'pe-form' }, hue.row, sat.row, light.row);
+    const run = (p: Pixels) => hueSaturation(p, hue.value, sat.value, light.value);
+    const isNone = () => !hue.value && !sat.value && !light.value;
+    return { body, run, isNone };
+  },
+  /** Colour balance for the shadows, middle tones and highlights. */
+  balance: () => {
     const bal: Balance = { shadows: [0, 0, 0], midtones: [0, 0, 0], highlights: [0, 0, 0] };
     const range = h('select', { class: 'field', 'aria-label': 'Tones' }, h('option', { value: 'shadows' }, 'Shadows'), h('option', { value: 'midtones', selected: true }, 'Middle tones'), h('option', { value: 'highlights' }, 'Highlights'));
     const sl = [slider('Cyan - Red', -100, 100, 0), slider('Magenta - Green', -100, 100, 0), slider('Yellow - Blue', -100, 100, 0)];
@@ -261,32 +272,54 @@ export async function adjust(shell: Shell, doc: Doc, kind: AdjustKind, beforeApp
     const show = () => sl.forEach((s, i) => s.set(bal[key()][i]));
     range.addEventListener('change', show);
     sl.forEach((s, i) => s.input.addEventListener('input', () => (bal[key()][i] = s.value)));
-    body = h('div', { class: 'pe-form' }, h('label', {}, 'Tones ', range), ...sl.map(s => s.row));
-    fn = p => colourBalance(p, bal);
-    isNone = () => [...bal.shadows, ...bal.midtones, ...bal.highlights].every(v => !v);
-  } else if (kind === 'threshold') {
+    const body = h('div', { class: 'pe-form' }, h('label', {}, 'Tones ', range), ...sl.map(s => s.row));
+    const run = (p: Pixels) => colourBalance(p, bal);
+    const isNone = () => [...bal.shadows, ...bal.midtones, ...bal.highlights].every(v => !v);
+    return { body, run, isNone };
+  },
+  /** Threshold: brightness from one level to another turns white, the rest black. */
+  threshold: (sample) => {
     const hist = histogram(sample);
     const graph = h('canvas', { class: 'pe-hist', width: 256, height: 100, 'aria-label': 'Histogram' });
     const low = slider('From', 0, 255, 128), high = slider('To', 0, 255, 255);
     const draw = () => drawHistogram(graph, hist, 'rgb', [low.value, high.value]);
-    body = h('div', { class: 'pe-form' }, graph, low.row, high.row, h('p', { class: 'hint' }, 'Pixels whose brightness is from “From” to “To” turn white; the rest black.'));
+    const body = h('div', { class: 'pe-form' }, graph, low.row, high.row, h('p', { class: 'hint' }, 'Pixels whose brightness is from “From” to “To” turn white; the rest black.'));
     body.addEventListener('input', draw);
     draw();
-    fn = p => threshold(p, low.value, high.value);
-    isNone = () => false;
-  } else if (kind === 'posterise') {
+    const run = (p: Pixels) => threshold(p, low.value, high.value);
+    const isNone = () => false;
+    return { body, run, isNone, atOnce: true };
+  },
+  /** Posterise: how many shades each colour keeps. */
+  posterise: () => {
     const n = slider('Steps', 2, 32, 4);
-    body = h('div', { class: 'pe-form' }, n.row, h('p', { class: 'hint' }, 'How many shades each of red, green and blue keeps.'));
-    fn = p => posterise(p, n.value);
-    isNone = () => false;
-  } else {
+    const body = h('div', { class: 'pe-form' }, n.row, h('p', { class: 'hint' }, 'How many shades each of red, green and blue keeps.'));
+    const run = (p: Pixels) => posterise(p, n.value);
+    const isNone = () => false;
+    return { body, run, isNone, atOnce: true };
+  },
+  /** Desaturate, by luminance, lightness or the average. */
+  desaturate: () => {
     const mode = h('select', { class: 'field', 'aria-label': 'Grey by' },
       h('option', { value: 'luminance' }, 'Luminance (as the eye sees)'), h('option', { value: 'lightness' }, 'Lightness'), h('option', { value: 'average' }, 'Average'));
-    body = h('div', { class: 'pe-form' }, h('label', {}, 'Grey by ', mode));
+    const body = h('div', { class: 'pe-form' }, h('label', {}, 'Grey by ', mode));
     mode.addEventListener('change', () => body.dispatchEvent(new Event('input')));
-    fn = p => desaturate(p, mode.value as GreyMode);
-    isNone = () => false;
-  }
+    const run = (p: Pixels) => desaturate(p, mode.value as GreyMode);
+    const isNone = () => false;
+    return { body, run, isNone, atOnce: true };
+  },
+};
+
+/** Opens one colour window. Resolves when it closes (applied or not). */
+/** `beforeApply` runs just before the change is made (a text layer becomes pixels only then, not on Cancel). */
+export async function adjust(shell: Shell, doc: Doc, kind: AdjustKind, beforeApply: () => void = () => undefined): Promise<boolean> {
+  const layer = doc.paint;
+  const r = clipRect(doc.selBounds ?? doc.full, doc.width, doc.height);
+  if (!r) return false;
+  const original = layer.ctx.getImageData(r.x, r.y, r.w, r.h);
+  // What the histograms count: only the selected pixels when the selection is not a plain rectangle.
+  const sample = doc.selection ? selectedOnly({ data: original.data, width: r.w, height: r.h }, doc.selection, r, doc.width) : { data: original.data, width: r.w, height: r.h };
+  const { body, run: fn, isNone, atOnce } = ADJUSTERS[kind](sample);
 
   // ---- Live preview on the layer (put back when the window closes; Apply then makes it one undo step) ----
   let queued = false;
@@ -306,7 +339,7 @@ export async function adjust(shell: Shell, doc: Doc, kind: AdjustKind, beforeApp
   };
   body.addEventListener('input', preview);
   body.addEventListener('change', preview);
-  if (kind === 'threshold' || kind === 'posterise' || kind === 'desaturate') preview();
+  if (atOnce) preview();
   const ok = await shell.dialogs.ask({
     title: ADJUST_TITLES[kind],
     body,
