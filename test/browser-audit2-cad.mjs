@@ -250,7 +250,7 @@ await step('rule 6: at 375 px the window fits, nothing scrolls sideways, and eve
   const strip = W().locator('.cbar-dock-top');
   const overflows = await strip.evaluate(e => e.scrollWidth > e.clientWidth + 2);
   if (overflows) {
-    const onward = W().locator('.cad-strip-more');
+    const onward = W().locator('.cbar-strip-more');
     ok(await onward.isVisible(), 'the toolbar strip runs on past the edge with nothing to show it');
     const box2 = await onward.boundingBox();
     ok(box2 && box2.x + box2.width <= 376 && box2.width >= 20, `the » is not at the right edge: ${JSON.stringify(box2)}`);
