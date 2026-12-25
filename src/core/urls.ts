@@ -39,8 +39,10 @@ export function linkAddress(text: string): URL | null {
  * (a GET to an /api/ address, say), so a link file that arrived from outside is never followed there.
  */
 export function isThisDesktop(url: URL): boolean {
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host.endsWith('.localhost') || host === '::1' || host === '0.0.0.0') return true;
+  // A trailing dot names the same host ("localhost." is this computer, and the browser keeps the dot); "::" (the
+  // unspecified address) reaches this computer on most systems, as 0.0.0.0 does.
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host === '::1' || host === '::' || host === '0.0.0.0') return true;
   if (/^127\.\d+\.\d+\.\d+$/.test(host) || /^::ffff:(127\.|7f)/.test(host)) return true;
   return typeof location !== 'undefined' && url.host.toLowerCase() === location.host.toLowerCase();
 }
