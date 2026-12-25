@@ -47,7 +47,7 @@ interface Para {
 }
 
 /** What a group is: ordinary text, or one of the parts read differently or skipped. */
-type Dest = 'text' | 'skip' | 'fonttbl' | 'colortbl' | 'pict' | 'listmark' | 'fldinst';
+type Dest = 'text' | 'skip' | 'fonttbl' | 'colortbl' | 'pict' | 'listmark' | 'fldinst' | 'footnote';
 
 interface State {
   dest: Dest;
@@ -149,6 +149,9 @@ export function readRtf(bytes: Uint8Array): RtfRead {
   let fontNo = 0;
   // The code of the field being read ({\*\fldinst HYPERLINK "..."}).
   let fieldCode = '';
+  // The words of the footnote being read ({\footnote ...}), and whether it is an endnote (\ftnalt).
+  let noteText = '';
+  let endnote = false;
 
   const stack: State[] = [];
   let st: State = { dest: 'text', chars: plainChars(defSize, defFont), uc: 1 };
@@ -180,6 +183,10 @@ export function readRtf(bytes: Uint8Array): RtfRead {
       return;
     }
     if (st.chars.hidden) return;
+    if (st.dest === 'footnote') {
+      noteText += text;
+      return;
+    }
     if (st.dest === 'listmark') {
       listMark += text;
       return;
@@ -464,6 +471,18 @@ export function readRtf(bytes: Uint8Array): RtfRead {
     }
   };
 
+  /**
+   * A control word inside a footnote: only what makes its words (letters, symbols, which font decodes them, hidden
+   * text) counts; a paragraph or line break is a space, and nothing changes the paragraph the footnote stands in.
+   */
+  const noteControl = (word: string, param: number | null): void => {
+    if (word === 'par' || word === 'line' || word === 'tab' || word === 'sect' || word === 'page' || word === 'cell' || word === 'row') {
+      flushBytes();
+      noteText += ' ';
+    } else if (word === 'ftnalt') endnote = true;
+    else if (word === 'u' || word === 'uc' || word === 'v' || word === 'f' || word === 'plain' || Object.hasOwn(SYMBOLS, word)) control(word, param);
+  };
+
   /** The first control word of a group can make it a destination of its own. */
   const destination = (word: string, starred: boolean): Dest | null => {
     if (word === 'fonttbl') return 'fonttbl';
@@ -478,9 +497,14 @@ export function readRtf(bytes: Uint8Array): RtfRead {
     }
     // The words in a text box (inside a shape, whose other parts are skipped): kept, as paragraphs of their own.
     if (word === 'shptxt') return 'text';
+    // A footnote: its words become one of Write's footnotes where it stands (an endnote, \ftnalt, is left out).
+    if (word === 'footnote') {
+      noteText = '';
+      endnote = false;
+      return 'footnote';
+    }
     if (SKIP.has(word)) {
       if (word === 'header' || word === 'footer' || word.startsWith('header') || word.startsWith('footer')) dropped.add('headers and footers');
-      if (word === 'footnote') dropped.add('footnotes');
       if (word === 'annotation') dropped.add('comments');
       if (word === 'object') dropped.add('embedded objects');
       return 'skip';
@@ -531,6 +555,13 @@ export function readRtf(bytes: Uint8Array): RtfRead {
         }
         fieldCode = '';
       }
+      if (st.dest === 'footnote' && (stack[stack.length - 1]?.dest ?? 'text') !== 'footnote') {
+        const outer = stack[stack.length - 1];
+        if (endnote) dropped.add('endnotes');
+        else if (outer && outer.dest === 'text') runs.push({ type: 'footnote', attrs: { text: noteText.replace(/\s+/g, ' ').trim(), id: 0 } });
+        noteText = '';
+        endnote = false;
+      }
       st = stack.pop() ?? st;
       groupStart = false;
       i++;
@@ -578,6 +609,10 @@ export function readRtf(bytes: Uint8Array): RtfRead {
           continue;
         }
         if (st.dest === 'skip') continue;
+        if (st.dest === 'footnote') {
+          noteControl(word, param);
+          continue;
+        }
         control(word, param);
         continue;
       }
@@ -596,7 +631,10 @@ export function readRtf(bytes: Uint8Array): RtfRead {
       if (next === '\\' || next === '{' || next === '}') addText(next);
       else if (next === '~') addText(' ');
       else if (next === '_') addText('‑');
-      else if (next === '\n' || next === '\r') endParagraph();
+      else if (next === '\n' || next === '\r') {
+        if (st.dest === 'footnote') noteText += ' ';
+        else endParagraph();
+      }
       continue;
     }
     // Plain text (line breaks in the file itself mean nothing).

@@ -298,6 +298,23 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
       spanDepth--;
     }
   };
+  /** A note's words, its paragraphs run together with a space between, as a footnote in Write holds them. */
+  const noteWords = (body: XmlEl | undefined): string => {
+    const words: string[] = [];
+    const walk = (el: XmlEl) => {
+      for (const part of mixed(el)) {
+        if (typeof part === 'string') words.push(part);
+        else if (part.name === 's' || part.name === 'tab' || part.name === 'line-break') words.push(' ');
+        else if (part.name === 'note' || part.name === 'note-citation' || part.name === 'annotation') continue;
+        else {
+          walk(part);
+          if (part.name === 'p' || part.name === 'h') words.push(' ');
+        }
+      }
+    };
+    if (body) walk(body);
+    return words.join('').replace(/\s+/g, ' ').trim();
+  };
   const inlineParts = async (el: XmlEl, look: TextLook, style: StyleId, into: NodeJSON[]): Promise<void> => {
     const push = (text: string) => {
       if (!text) return;
@@ -340,7 +357,11 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
         case 's': push(KEPT_SPACE.repeat(Math.max(1, Math.min(200, Number(attr(part, 'text:c') ?? 1) || 1)))); break;
         case 'tab': push('\t'); break;
         case 'line-break': into.push({ type: 'hard_break' }); break;
-        case 'note': dropped.add('footnotes and endnotes'); break;
+        // A footnote keeps its words (as Write's footnotes do, without their own formatting); Write has no endnotes.
+        case 'note':
+          if (attr(part, 'text:note-class') === 'endnote') dropped.add('endnotes');
+          else into.push({ type: 'footnote', attrs: { text: noteWords(child(part, 'note-body')), id: 0 } });
+          break;
         case 'annotation': dropped.add('comments'); break;
         case 'frame': {
           const img = child(part, 'image');
