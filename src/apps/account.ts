@@ -150,6 +150,8 @@ class AccountView {
       h('div', { class: 'acct-page' }, h('h2', { class: 'acct-title' }, shown[1]), ...shown[2]()),
     ));
     putBackForms(root, open);
+    // A form kept from the last drawing asks for the two-step code as things are now (turned on or off in a tile below).
+    for (const row of root.querySelectorAll<HTMLElement>('.acct-code-row')) row.hidden = !user.totp;
     if (focused && open.some(o => o.form.contains(focused))) focused.focus({ preventScroll: true });
   }
 
@@ -223,10 +225,24 @@ class AccountView {
             this.draw();
           }
         })
-        .catch(error => {
+        .catch(async error => {
           if (error instanceof AuthFailure && error.signedOut) {
             void this.account?.signOut(error.message);
             return;
+          }
+          // Refused with no code box showing: two-step may have been turned on since this was drawn (in another tab or
+          // on another device). The account is read again, and if so the box is shown, instead of "the code is not right"
+          // for a box that was not there.
+          const account = this.account;
+          if (account && error instanceof AuthFailure && error.status === 403 && form.querySelector('.acct-code-row[hidden]')) {
+            const now = await account.api.status().catch(() => null);
+            if (now?.user) account.setUser(now.user);
+            if (now?.user?.totp) {
+              for (const row of form.querySelectorAll<HTMLElement>('.acct-code-row')) row.hidden = false;
+              problem.textContent = 'Two-step sign-in is on for this account now (it was turned on in another tab or on another device), so the code from your authenticator is needed too. Nothing was changed. Type the code, then try again.';
+              form.querySelector<HTMLInputElement>('.acct-code-row input')?.focus();
+              return;
+            }
           }
           problem.textContent = errorWords(error, String(error));
         })
@@ -243,9 +259,10 @@ class AccountView {
   private identity(user: PublicUser): { nodes: Node[]; password: () => string; code: () => string } {
     const pass = passwordField({ label: 'Your current password', autocomplete: 'current-password', signal: this.app.signal });
     const code = h('input', { type: 'text', class: 'field', autocomplete: 'one-time-code', autocapitalize: 'off', spellcheck: 'false', maxlength: 14 });
-    const nodes: Node[] = [pass.row];
-    if (user.totp) nodes.push(h('label', { class: 'gate-row' }, h('span', { class: 'gate-label' }, 'Two-step code from your authenticator, or a recovery code'), code));
-    return { nodes, password: () => pass.input.value, code: () => code.value.trim() };
+    // Always made, shown while two-step is on: a form kept open across a redraw, or drawn before two-step was turned on
+    // elsewhere, shows the box once that is known (draw, and the failure handling in inlineForm).
+    const codeRow = h('label', { class: 'gate-row acct-code-row', hidden: !user.totp }, h('span', { class: 'gate-label' }, 'Two-step code from your authenticator, or a recovery code'), code);
+    return { nodes: [pass.row, codeRow], password: () => pass.input.value, code: () => (codeRow.hidden ? '' : code.value.trim()) };
   }
 
   // ---- Unlock email ----------------------------------------------------------------------------------------------------

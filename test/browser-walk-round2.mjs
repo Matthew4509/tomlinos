@@ -473,6 +473,62 @@ await step('W19-P1-3: a background and Recycle Bin days chosen in one tab show i
   }
 });
 
+
+// ---- My account (W20), two tabs of one sign-in. Last: it turns two-step sign-in on for the owner. ----
+
+/** The authenticator's code for a base32 secret now (RFC 6238, 30 s, 6 digits). */
+async function totpNow(secret) {
+  const { createHmac } = await import('node:crypto');
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const c of secret.replace(/[\s=]/g, '').toUpperCase()) bits += alphabet.indexOf(c).toString(2).padStart(5, '0');
+  const key = Buffer.from(bits.match(/.{8}/g).map(b => parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const mac = createHmac('sha1', key).update(counter).digest();
+  const at = mac[mac.length - 1] & 15;
+  return String((mac.readUInt32BE(at) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+}
+
+await step('W20-P1-3: a My account window drawn before two-step was turned on in another tab asks for the code, instead of saying the code is wrong', async () => {
+  await openApp('my account');
+  const one = page.locator('.win', { has: page.locator('.account') }).last();
+  await one.getByRole('button', { name: 'Set a PIN...' }).waitFor();
+  const pageTwo = await context.newPage();
+  let recovery = '';
+  try {
+    await pageTwo.goto(BASE);
+    await pageTwo.locator('#desktop .item').first().waitFor({ timeout: 20000 });
+    await openAppOn(pageTwo, 'my account');
+    const two = pageTwo.locator('.win', { has: pageTwo.locator('.account') }).last();
+    const tile = two.locator('.acct-tile', { has: pageTwo.locator('h2', { hasText: 'Two-step' }) });
+    await tile.getByRole('button', { name: 'Turn on...' }).click();
+    await tile.locator('.acct-form input[autocomplete=current-password]').fill(PASS);
+    await tile.getByRole('button', { name: 'Next' }).click();
+    const secret = await tile.locator('.acct-secret').innerText();
+    await tile.locator('.acct-form input[maxlength="6"]').fill(await totpNow(secret));
+    await tile.getByRole('button', { name: 'Turn on', exact: true }).click();
+    await tile.locator('.acct-codes li').first().waitFor();
+    recovery = (await tile.locator('.acct-codes li').first().innerText()).trim();
+  } finally {
+    await pageTwo.close();
+  }
+  // Tab one, drawn before: set a PIN.
+  await one.getByRole('button', { name: 'Set a PIN...' }).click();
+  const form = one.locator('.acct-form');
+  await form.locator('input[autocomplete=current-password]').fill(PASS);
+  await form.locator('input[maxlength="4"]').fill('4821');
+  await form.getByRole('button', { name: 'Save PIN' }).click();
+  await page.waitForTimeout(1500);
+  const said = (await form.locator('.dialog-problem, .acct-problem, [role=alert]').allInnerTexts()).join(' ');
+  ok(!/not right/.test(said), 'it says the code is wrong: ' + said);
+  ok(await form.locator('.acct-code-row').isVisible(), 'no code box shows');
+  await form.locator('.acct-code-row input').fill(recovery);
+  await form.getByRole('button', { name: 'Save PIN' }).click();
+  const pinTile = one.locator('.acct-tile', { has: page.locator('h2', { hasText: 'Screen PIN' }) });
+  await pinTile.locator('.acct-state', { hasText: /^Set\.$/ }).waitFor({ timeout: 10000 });
+});
+
 // ---- (new steps go above this line) ----
 
 await closeAll();
