@@ -407,6 +407,8 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
       for (const u of urls) URL.revokeObjectURL(u);
       if (!app.signal.aborted && mine === printSeq) status.textContent = pageStatus();
     };
+    /** Pages this viewer could not draw: left out of the print (the rest still print), each with its reason. */
+    const missed: Array<{ page: number; why: string }> = [];
     try {
       for (let i = from; i < to; i++) {
         status.textContent = `Getting page ${i + 1} of ${doc.pages.length} ready to print...`;
@@ -414,7 +416,16 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
         const { w, h: ph } = paper[i];
         const scale = scales[i - from];
         const scratch = document.createElement('canvas');
-        await renderPage(doc, page, scratch, scale, going);
+        try {
+          await renderPage(doc, page, scratch, scale, going);
+        } catch (error) {
+          scratch.width = scratch.height = 0;
+          if (!going()) return cancelled();
+          // One page this viewer cannot draw (an unsupported filter, a page past its limits) does not stop the rest.
+          if (!(error instanceof PdfError)) throw error;
+          missed.push({ page: i + 1, why: error.message });
+          continue;
+        }
         if (!going()) { scratch.width = scratch.height = 0; return cancelled(); }
         const blob = await new Promise<Blob | null>(done => scratch.toBlob(done, 'image/png'));
         scratch.width = scratch.height = 0;
@@ -436,6 +447,25 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
       }
       await Promise.all(pictures.map(p => p.decode().catch(() => {})));
       if (!going()) return cancelled();
+      if (missed.length) {
+        const names = missed.length === 1 ? `Page ${missed[0].page}` : `Pages ${missed.slice(0, 8).map(m => m.page).join(', ')}${missed.length > 8 ? ` and ${missed.length - 8} more` : ''}`;
+        // One page: its reason in the viewer's own words, as a sentence of its own.
+        const why = missed.length === 1 ? ` ${missed[0].why.replace(/([^.])$/, '$1.')}` : '';
+        if (!pages.length) {
+          cleanup();
+          printing = false;
+          await shell.dialogs.alert('Could not print the PDF', `${names} could not be drawn by this viewer.${why} There is nothing to print: you can download the PDF from File Explorer and print it from another program.`);
+          return;
+        }
+        endPreparing();
+        const rest = await shell.dialogs.confirm({
+          title: 'Some pages cannot be printed',
+          text: `${names} could not be drawn by this viewer.${why} ${missed.length === 1 ? 'It' : 'They'} would be left out; the other pages print as they are.`,
+          ok: 'Print the rest',
+          cancel: 'Cancel',
+        });
+        if (!rest || !going()) return cancelled();
+      }
       endPreparing();
       style = new CSSStyleSheet();
       style.replaceSync(rules.join('\n'));
