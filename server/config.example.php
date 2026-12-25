@@ -23,7 +23,9 @@ return [
     // The link to TOMLIN on a home PC ("Tomlin - connect to local LLM network", api/tomlin.php). Off until it is ready:
     // while off, every call to its door is refused (503) and nothing is kept. On only for true, 1, '1', 'true', 'on' or
     // 'yes' (any case); anything else, 'false', 'off' and 'no' included, is off. The tests switch it on with
-    // DESKTOP_TOMLIN_LINK=1.
+    // DESKTOP_TOMLIN_LINK=1. Not ready for general use: before it is opened to people, a link's answers must be added
+    // to the end of files (each part now rewrites the whole waiting file) and each link must get its own lock (one lock
+    // now holds every account's link calls behind one slow answer).
     'tomlin_link' => getenv('DESKTOP_TOMLIN_LINK') === '1',
 
     // How long a home PC's call to that link may be held open, waiting for a request to hand it (seconds, 0 to 20).
