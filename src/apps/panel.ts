@@ -20,7 +20,7 @@ import { joinPath } from '../fs/names.ts';
 import { dayName, listPads, padLabel, PAD_FOLDER, readPad, savePadFile } from './panel/scratchpad.ts';
 import { endsIn, latestRun, standing } from './panel/today.ts';
 import { saveOver } from '../shell/savefile.ts';
-import { nextFor, parseProjects, PROJECTS_PATH, shortTitle, sortProjects, type Project } from './projects/data.ts';
+import { clockTime as hoursMinutes, nextFor, parseProjects, PROJECTS_PATH, shortTitle, sortProjects, type Project } from './projects/data.ts';
 
 interface Section {
   id: string;
@@ -532,7 +532,7 @@ export const panelApp: AppDef = {
       focusTile.hidden = !shell.hasApp('projects') || !projectList.length;
       const starred = sortProjects(projectList.filter(p => p.focus && !p.finished));
       focusList.replaceChildren(...starred.map(p => {
-        const n = nextFor(events, p.uid, todayKey);
+        const n = nextFor(events, p.uid, todayKey, hoursMinutes(new Date()));
         const when = n ? (n.next === todayKey ? 'Today' : n.next === addDays(todayKey, 1) ? 'Tomorrow' : dayLabel(n.next)) : '';
         const what = n ? shortTitle(n.event, p) : '';
         const b = h('button', { type: 'button', class: 'panel-row panel-row-btn' },

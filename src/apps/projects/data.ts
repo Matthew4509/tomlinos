@@ -419,7 +419,23 @@ export function projectEntries(events: CalEvent[], projectUid: string, today: st
   return { coming, past };
 }
 
-/** The next thing booked for a project, for its row: the soonest showing on or after today; null when none. */
-export function nextFor(events: CalEvent[], projectUid: string, today: string): { event: CalEvent; next: string } | null {
-  return projectEntries(events, projectUid, today).coming[0] ?? null;
+/** "HH:MM" on this computer's clock, as event times are written. */
+export const clockTime = (d: Date): string => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+/**
+ * The next thing booked for a project, for its row: the soonest showing on or after today; null when none. Given the
+ * time now ("HH:MM"), a showing today that is already over is passed by (a repeat goes on to its next day).
+ */
+export function nextFor(events: CalEvent[], projectUid: string, today: string, now?: string): { event: CalEvent; next: string } | null {
+  const { coming } = projectEntries(events, projectUid, today);
+  if (!now) return coming[0] ?? null;
+  // Over today: it has a time, does not run on past today, and its end (or, with none, its start) has come.
+  const over = (e: CalEvent) => !!e.start && !(e.endDate && e.endDate > today) && (e.end || e.start) <= now;
+  const left = coming.flatMap(c => {
+    if (c.next !== today || !over(c.event)) return [c];
+    const later = nextShowing(c.event, addDays(today, 1));
+    return later ? [{ event: c.event, next: later }] : [];
+  });
+  left.sort((a, b) => a.next.localeCompare(b.next) || (a.event.start || '').localeCompare(b.event.start || ''));
+  return left[0] ?? null;
 }
