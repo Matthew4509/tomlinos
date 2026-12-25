@@ -33,6 +33,35 @@ const MEDIA_TYPES: FileTypeChoice[] = [
 const MAX_PLAYLIST_ITEMS = 2000;
 const MAX_PLAYLIST_BYTES = 1024 * 1024;
 const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024;
+/**
+ * The most subtitle lines (cues) the Player lets show at the same moment. The browser lays out every cue on screen at
+ * each frame, so a few thousand at once hold the whole desktop still for seconds; a real film shows a handful.
+ */
+export const MAX_CUES_AT_ONCE = 300;
+
+/** A cue time ("01:02:03.456", "02:03.4", or with a comma as SubRip writes it) in milliseconds. */
+function cueTime(text: string): number {
+  const [clock, fraction = ''] = text.split(/[.,]/);
+  const seconds = clock.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+  return seconds * 1000 + Number(fraction.padEnd(3, '0').slice(0, 3));
+}
+
+/** The most cues of a WebVTT (or SubRip) text that show at the same moment, from their start and end times. */
+export function cuesAtOnce(text: string): number {
+  const marks: [number, number][] = [];
+  const timing = /^[ \t]*((?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)[ \t]+-->[ \t]+((?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)/gm;
+  for (const m of text.matchAll(timing)) {
+    const from = cueTime(m[1]);
+    const to = cueTime(m[2]);
+    if (to > from) marks.push([from, 1], [to, -1]);
+  }
+  // At the same time an ending cue goes first: one that ends as the next begins is not shown with it.
+  marks.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let now = 0;
+  let most = 0;
+  for (const [, change] of marks) most = Math.max(most, (now += change));
+  return most;
+}
 
 /** The files a playlist names, as full paths. Web addresses, comment lines and paths that climb out of the top are skipped. */
 export function playlistPaths(text: string, folder: string): string[] {
@@ -250,7 +279,14 @@ export async function addSubtitles(app: AppHandle, videoPath: string, video: HTM
       }
       const text = await app.shell.fs.readText(path);
       if (signal.aborted) return null;
-      const url = URL.createObjectURL(new Blob([ext === 'srt' ? srtToVtt(text) : text], { type: 'text/vtt' }));
+      const vtt = ext === 'srt' ? srtToVtt(text) : text;
+      // So many lines at once would hold the whole desktop still while they show: the track is left off, and said.
+      const crowd = cuesAtOnce(vtt);
+      if (crowd > MAX_CUES_AT_ONCE) {
+        left ??= `Subtitles ${name} not shown: ${crowd.toLocaleString('en-GB')} lines show at the same moment, more than the ${MAX_CUES_AT_ONCE} the player shows at once`;
+        continue;
+      }
+      const url = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
       signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
       video.append(h('track', { kind: 'subtitles', label: 'Subtitles', src: url, default: true }));
       return null;
