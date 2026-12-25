@@ -1,6 +1,6 @@
 // What a workbook keeps while it works out values: the values worked out since the last change (memo), the list each
 // list formula fills (spills) and where those lists reach, the formulas read once, and the cells being worked out
-// now (to catch a formula that uses itself). The working out itself is in workbook.ts ("Working out values").
+// now (to catch a formula that uses itself). The working out itself is sheet/calc.ts (Calc extends this).
 import type { Grid, Node } from './formula.ts';
 import type { CellError, Value } from './values.ts';
 import type { Range } from './workbook.ts';

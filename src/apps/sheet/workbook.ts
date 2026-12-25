@@ -5,7 +5,7 @@
 // ("spills"), as in Excel 365; nothing is stored in those cells, so typing in one of them stops the list (#SPILL!).
 import { CELL_NUMBER, CSV_DECIMAL_COMMA, plainNumber, readNumber } from '../../core/number.ts';
 import { daysInMonth, localeDateOrder, MAX_SERIAL, partsOf, readDateTime, serialOf, setDateBase, shortDateCode, type DateOrder } from './dates.ts';
-import { evaluateCell, givesList, leadingFunction, MAX_FORMULA_LENGTH, parseFormula, text as valueToText, type Context, type Grid, type Node } from './formula.ts';
+import { evaluateCell, givesList, leadingFunction, MAX_FORMULA_LENGTH, parseFormula, text as valueToText, type Grid, type Node } from './formula.ts';
 import { codeProblem, formatCode, isDateCode, type Formatted } from './numfmt.ts';
 import { formatSize, plural } from '../../core/format.ts';
 import { colName, MAX_COLS, MAX_ROWS, mapRefs, parseCellRef, renameSheetInFormula, shiftFormula, SyntaxProblem, tokenize, type Ref } from './refs.ts';
@@ -23,7 +23,7 @@ import {
 import { CellLocked, parseTablePart } from './refs.ts';
 import { buildReport, cleanPivot, MAX_PIVOTS, type Pivot, type PivotData } from './pivot.ts';
 import { Ev } from './formula.ts';
-import { CalcState } from './calc-state.ts';
+import { Calc, TooDeep } from './calc.ts';
 
 export const FILE_FORMAT = 'tomlinos-sheet';
 /** Spreadsheets saved before the desktop's rename carry this tag; they still open, and are saved with the new one. */
@@ -54,26 +54,7 @@ const MAX_UNDO = 100;
  */
 const MAX_UNDO_CHARS = 5 * MAX_FILE_BYTES;
 const MAX_TEXT = 32_000;
-/** How many list formulas spillHit looks past at once when none of their lists reaches a cell. */
-const SPILL_BLOCK = 32;
 const MAX_SHEETS = 50;
-/** How many formulas deep one look may go before the cell it stopped at is worked out first (well inside a browser's stack). */
-const MAX_CHAIN = 400;
-
-/** How many tries one look at a cell may take down a long chain (each try goes up to MAX_CHAIN further). */
-const MAX_TRIES = 20_000;
-/** The memo keys one sheet takes up. */
-const SHEET_SPAN = MAX_ROWS * MAX_COLS;
-
-/** A chain of formulas deeper than one look may follow (caught by Workbook.value), and the cell the look stopped at. */
-class TooDeep extends Error {
-  readonly key: number;
-  constructor(key: number) {
-    super('too deep');
-    this.key = key;
-  }
-}
-
 export interface Cell {
   v?: number | string | boolean;
   /** Formula text, without the leading "=". */
@@ -511,9 +492,8 @@ export class Workbook {
   date1904 = false;
   /** Named ranges and values (Formulas > Name Manager). */
   names: DefinedName[] = [];
-  private fullBoundsCache: Array<{ v: number; cols: number; rows: number }> = [];
-  /** What working out values keeps between calls (sheet/calc-state.ts): cleared on every change. */
-  private calc = new CalcState();
+  /** Working out values, and what it keeps between calls (sheet/calc.ts): cleared on every change. */
+  private readonly calc = new Calc(this);
   private undoStack: UndoEntry[] = [];
   /** The limit on the text of Undo's whole-workbook copies (MAX_UNDO_CHARS; a property so a test can make it small). */
   undoLimit = MAX_UNDO_CHARS;
@@ -527,79 +507,12 @@ export class Workbook {
   private redoStack: UndoEntry[] = [];
   /** Rows and columns the last importText could not fit on the sheet. */
   lastCut = { rows: 0, cols: 0 };
-  private boundsCache: Array<{ v: number; cols: number; rows: number }> = [];
 
   // ---- Working out values ------------------------------------------------------------------------------------------
 
   /** Sets the day count (from 1900, or from 1904) the date code works in to this workbook's. */
   useDates(): void {
     setDateBase(this.date1904);
-  }
-
-  private context(current: number, here?: { col: number; row: number }): Context {
-    this.useDates();
-    return {
-      date1904: this.date1904,
-      current,
-      here,
-      cell: (s, c, r) => this.value(s, c, r),
-      sheetIndex: name => this.sheets.findIndex(x => x.name.toLowerCase() === name.toLowerCase()),
-      bounds: (s, area) => (area ? this.areaBounds(s, area) : this.fullBounds(s)),
-      spill: (s, c, r) => this.spillOf(s, c, r),
-      dateOrder: this.dateOrder,
-      name: (n, sheet) => this.nameNode(n, sheet, current),
-      rowHidden: (s, r) => {
-        if (!this.sheets[s]?.hiddenRows.has(r)) return null;
-        return this.filterHides(s, r) ? 'filter' : 'hand';
-      },
-      isSubtotal: (s, c, r) => {
-        const f = this.sheets[s]?.cells.get(keyOf(c, r))?.f;
-        return f !== undefined && /\b(SUBTOTAL|AGGREGATE)\s*\(/i.test(f);
-      },
-      formulaAt: (s, c, r) => {
-        const f = this.sheets[s]?.cells.get(keyOf(c, r))?.f;
-        return f === undefined ? null : `=${f}`;
-      },
-      sheetName: s => this.sheets[s]?.name ?? '',
-      table: (part, cur, here) => partBox(this.allTables(), part, cur, here),
-      plainBlock: b => this.plainBlock(b.s, b),
-    };
-  }
-
-
-  /**
-   * The values of a block of at least 256 cells that holds no formula and that no list fills, read once until the
-   * workbook changes: a column of 5,000 =COUNTIF($A$1:$A$5000,A1) reads A1:A5000 once, not 5,000 times. Null for any
-   * other block (a formula in it may be part-way through being worked out, so its value is not kept).
-   */
-  private plainBlock(s: number, b: Range): Grid | null {
-    if ((b.r1 - b.r0 + 1) * (b.c1 - b.c0 + 1) < 256) return null;
-    if (this.calc.plainBlocks.v !== this.version) this.calc.plainBlocks = { v: this.version, blocks: new Map() };
-    const key = `${s}:${b.c0}:${b.r0}:${b.c1}:${b.r1}`;
-    const hit = this.calc.plainBlocks.blocks.get(key);
-    if (hit !== undefined) return hit;
-    const cells = this.sheets[s]?.cells;
-    const { cols, rows } = this.bounds(s);
-    let g: Grid | null = null;
-    // Only blocks inside the cells in use: a whole column (A:A) is read as before, not kept.
-    if (cells && b.r1 < rows && b.c1 < cols && !this.listKeys(s).some(k => colOfKey(k) <= b.c1 && rowOfKey(k) <= b.r1)) {
-      g = [];
-      for (let r = b.r0; r <= b.r1 && g; r++) {
-        const row: Value[] = [];
-        for (let c = b.c0; c <= b.c1; c++) {
-          const cell = cells.get(keyOf(c, r));
-          if (cell?.f !== undefined) {
-            g = null;
-            break;
-          }
-          row.push(cell?.v ?? null);
-        }
-        g?.push(row);
-      }
-    }
-    if (this.calc.plainBlocks.blocks.size >= 200) this.calc.plainBlocks.blocks.clear();
-    this.calc.plainBlocks.blocks.set(key, g);
-    return g;
   }
 
   /** Every table in the workbook, with its sheet. */
@@ -623,342 +536,29 @@ export class Workbook {
     return t ? overTable(own, tableLook(t, col, row)) : own;
   }
 
-  /** A name's formula, read: one kept for the sheet (the formula's own, or the one named) first, then the workbook's. */
-  private nameNode(name: string, sheet: string | undefined, current: number): Node | null {
-    const lower = name.toLowerCase();
-    const scope = sheet ?? this.sheets[current]?.name;
-    const hit = (scope !== undefined ? this.names.find(n => n.scope !== undefined && n.scope.toLowerCase() === scope.toLowerCase() && n.name.toLowerCase() === lower) : undefined)
-      ?? (sheet === undefined ? this.names.find(n => n.scope === undefined && n.name.toLowerCase() === lower) : undefined);
-    if (!hit) {
-      // A table's name on its own stands for its data, as Sales[] does.
-      const tab = sheet === undefined ? this.allTables().find(x => x.t.name.toLowerCase() === lower) : undefined;
-      return tab ? { t: 'struct', part: { table: tab.t.name, areas: [], thisRow: false } } : null;
-    }
-    const tree = this.parsed(hit.ref);
-    return tree instanceof CellError ? { t: 'err', e: tree } : tree;
-  }
-
-  private parsed(f: string): Node | CellError {
-    let tree = this.calc.ast.get(f);
-    if (!tree) {
-      try {
-        tree = parseFormula(f);
-      } catch (error) {
-        // Only a formula that does not read is #NAME?; anything else (the stack running out) is not this formula's fault.
-        if (!(error instanceof SyntaxProblem)) throw error;
-        tree = E.NAME;
-      }
-      if (this.calc.ast.size > 50_000) this.calc.ast.clear();
-      this.calc.ast.set(f, tree);
-    }
-    return tree;
-  }
-
-  private memoKey(s: number, col: number, row: number): number {
-    return s * MAX_ROWS * MAX_COLS + keyOf(col, row);
-  }
-
-  /** The cells on a sheet whose formula can give a list, top row first. */
-  private listKeys(s: number): number[] {
-    const hit = this.calc.listCells[s];
-    if (hit && hit.v === this.version) return hit.keys;
-    const keys: number[] = [];
-    for (const [k, cell] of this.sheets[s]?.cells ?? []) {
-      if (cell.f === undefined) continue;
-      const tree = this.parsed(cell.f);
-      if (!(tree instanceof CellError) && givesList(tree, this.context(s, { col: colOfKey(k), row: rowOfKey(k) }))) keys.push(k);
-    }
-    keys.sort((a, b) => a - b);
-    this.calc.listCells[s] = { v: this.version, keys };
-    return keys;
-  }
-
-  /** The list a list formula fills (working it out if needed); null when it cannot fill, or it is being worked out. */
-  private spillGrid(s: number, key: number): Grid | null {
-    const mk = s * MAX_ROWS * MAX_COLS + key;
-    if (this.calc.visiting.has(mk)) return null;
-    if (!this.calc.spills.has(mk)) this.valueOf(s, colOfKey(key), rowOfKey(key));
-    return this.calc.spills.get(mk) ?? null;
-  }
-
-  /** The list formula whose list covers this cell (not counting the formula's own cell), and the value it puts there. */
-  private spillHit(s: number, col: number, row: number): { key: number; v: Value } | null {
-    const keys = this.listKeys(s);
-    if (!keys.length) return null;
-    let kept = this.calc.spillBlocks[s];
-    if (!kept || kept.v !== this.version || kept.made !== this.calc.spillsMade) kept = this.calc.spillBlocks[s] = { v: this.version, made: this.calc.spillsMade, boxes: [] };
-    for (let start = 0; start < keys.length; start += SPILL_BLOCK) {
-      if (rowOfKey(keys[start]) > row) break;
-      const end = Math.min(keys.length, start + SPILL_BLOCK);
-      const b = start / SPILL_BLOCK;
-      if (kept.boxes[b] === undefined) kept.boxes[b] = this.spillBlockBox(s, keys, start, end);
-      const box = kept.boxes[b];
-      // Every list here is worked out and none reaches the cell: none of them is looked at.
-      if (box === null || (box && (row < box.r0 || row > box.r1 || col < box.c0 || col > box.c1))) continue;
-      for (let i = start; i < end; i++) {
-        const k = keys[i];
-        const ac = colOfKey(k);
-        const ar = rowOfKey(k);
-        if (ar > row) return null;
-        if (ac > col || (ac === col && ar === row)) continue;
-        const g = this.spillGrid(s, k);
-        // The first list (from the top, then the left) that reaches the cell is the one shown there.
-        if (g && row < ar + g.length && col < ac + g[0].length) return { key: k, v: g[row - ar][col - ac] };
-      }
-    }
-    return null;
-  }
-
-  /** The box round the cells the lists of keys[start..end) fill; null when they fill none; undefined while one of them is
-   *  not worked out yet (nothing is worked out here). */
-  private spillBlockBox(s: number, keys: number[], start: number, end: number): Range | null | undefined {
-    let box: Range | null = null;
-    for (let i = start; i < end; i++) {
-      const mk = s * MAX_ROWS * MAX_COLS + keys[i];
-      if (!this.calc.spills.has(mk)) return undefined;
-      const g = this.calc.spills.get(mk);
-      if (!g) continue;
-      const c0 = colOfKey(keys[i]), r0 = rowOfKey(keys[i]), c1 = c0 + g[0].length - 1, r1 = r0 + g.length - 1;
-      box = box ? { c0: Math.min(box.c0, c0), r0: Math.min(box.r0, r0), c1: Math.max(box.c1, c1), r1: Math.max(box.r1, r1) } : { c0, r0, c1, r1 };
-    }
-    return box;
-  }
-
-  /** A1#: the list a formula cell fills. */
-  private spillOf(s: number, col: number, row: number): Grid | CellError {
-    const cell = this.sheets[s]?.cells.get(keyOf(col, row));
-    if (cell?.f === undefined) return E.REF;
-    const mk = this.memoKey(s, col, row);
-    if (this.calc.visiting.has(mk)) return E.CIRC;
-    const v = this.valueOf(s, col, row);
-    const g = this.calc.spills.get(mk);
-    if (g) return g;
-    return v instanceof CellError ? v : E.REF;
+  /** The value of a cell, worked out (sheet/calc.ts). */
+  value(s: number, col: number, row: number): Value {
+    return this.calc.value(s, col, row);
   }
 
   /** True when the cell shows a value from a list formula above or to the left of it. */
   isSpilled(s: number, col: number, row: number): boolean {
-    const cell = this.sheets[s]?.cells.get(keyOf(col, row));
-    if (cell && (cell.v !== undefined || cell.f !== undefined)) return false;
-    return this.spillHit(s, col, row) !== null;
+    return this.calc.isSpilled(s, col, row);
   }
 
   /** The cells a list fills, when this cell is its formula or one of the cells it fills. */
   spillArea(s: number, col: number, row: number): (Range & { col: number; row: number }) | null {
-    const cell = this.sheets[s]?.cells.get(keyOf(col, row));
-    let key: number;
-    if (cell?.f !== undefined) key = keyOf(col, row);
-    else if (cell?.v !== undefined) return null;
-    else {
-      const hit = this.spillHit(s, col, row);
-      if (!hit) return null;
-      key = hit.key;
-    }
-    if (!this.listKeys(s).includes(key)) return null;
-    const g = this.spillGrid(s, key);
-    if (!g || (g.length === 1 && g[0].length === 1)) return null;
-    const c0 = colOfKey(key);
-    const r0 = rowOfKey(key);
-    return { c0, r0, c1: c0 + g[0].length - 1, r1: r0 + g.length - 1, col: c0, row: r0 };
+    return this.calc.spillArea(s, col, row);
   }
 
   /** The formula of the list that fills this cell (shown greyed in the formula bar), or null. */
   spillFormula(s: number, col: number, row: number): string | null {
-    const cell = this.sheets[s]?.cells.get(keyOf(col, row));
-    if (cell && (cell.v !== undefined || cell.f !== undefined)) return null;
-    const hit = this.spillHit(s, col, row);
-    if (!hit) return null;
-    const f = this.sheets[s].cells.get(hit.key)?.f;
-    return f === undefined ? null : `=${f}`;
-  }
-
-  /**
-   * Puts a list formula's answer in place: it fills the cells below and to the right, unless one of them holds
-   * something, an earlier list already fills one, or it runs off the sheet; then the formula shows #SPILL!.
-   */
-  private place(s: number, col: number, row: number, mk: number, g: Grid): Value {
-    const rows = g.length;
-    const cols = g[0].length;
-    if (rows === 1 && cols === 1) {
-      // One value: an empty cell handed back (=INDIRECT("B2"), OFFSET, XLOOKUP of an empty B2) is 0, as =B2 is.
-      const one = g[0][0] ?? 0;
-      this.calc.spills.set(mk, [[one]]);
-      return one;
-    }
-    const blocked = (): boolean => {
-      if (row + rows > MAX_ROWS || col + cols > MAX_COLS || rows * cols > MAX_CELLS) return true;
-      const inside = (c: number, r: number) => c >= col && c < col + cols && r >= row && r < row + rows && !(c === col && r === row);
-      const sheet = this.sheets[s];
-      if (rows * cols > sheet.cells.size) {
-        for (const [k, cell] of sheet.cells) if ((cell.v !== undefined || cell.f !== undefined) && inside(colOfKey(k), rowOfKey(k))) return true;
-      } else {
-        for (let r = row; r < row + rows; r++) {
-          for (let c = col; c < col + cols; c++) {
-            if (c === col && r === row) continue;
-            const cell = sheet.cells.get(keyOf(c, r));
-            if (cell && (cell.v !== undefined || cell.f !== undefined)) return true;
-          }
-        }
-      }
-      // A list cannot fill merged cells (as in Excel).
-      const area = { c0: col, r0: row, c1: col + cols - 1, r1: row + rows - 1 };
-      if (sheet.merges.some(m => overlaps(m, area))) return true;
-      const me = keyOf(col, row);
-      for (const k of this.listKeys(s)) {
-        if (k >= me) break;
-        const other = this.spillGrid(s, k);
-        if (!other) continue;
-        const oc = colOfKey(k);
-        const or = rowOfKey(k);
-        if (oc < col + cols && oc + other[0].length > col && or < row + rows && or + other.length > row) return true;
-      }
-      return false;
-    };
-    if (blocked()) {
-      this.calc.spills.set(mk, null);
-      return E.SPILL;
-    }
-    // Empty cells in the list show as 0, as in Excel.
-    const filled = g.map(r => r.map(v => (v === null ? 0 : v)));
-    this.calc.spills.set(mk, filled);
-    return filled[0][0];
-  }
-
-  /**
-   * The used area as a range being read sees it: the cells in use, and the lists that could fill cells in the range
-   * (only those: a list whose formula is below or to the right of the range cannot reach it, so it is not worked out,
-   * and so cannot seem to lean on the formula that is reading the range).
-   */
-  private areaBounds(s: number, area: Range): { cols: number; rows: number } {
-    let { cols, rows } = this.bounds(s);
-    for (const k of this.listKeys(s)) {
-      const ac = colOfKey(k);
-      const ar = rowOfKey(k);
-      if (ar > area.r1) break;
-      if (ac > area.c1) continue;
-      const g = this.spillGrid(s, k);
-      if (!g) continue;
-      cols = Math.max(cols, ac + g[0].length);
-      rows = Math.max(rows, ar + g.length);
-    }
-    return { cols, rows };
+    return this.calc.spillFormula(s, col, row);
   }
 
   /** The used area including the cells lists fill. */
-  private fullBounds(s: number): { cols: number; rows: number } {
-    const hit = this.fullBoundsCache[s];
-    if (hit && hit.v === this.version) return { cols: hit.cols, rows: hit.rows };
-    let { cols, rows } = this.bounds(s);
-    let complete = true;
-    for (const k of this.listKeys(s)) {
-      const mk = s * MAX_ROWS * MAX_COLS + k;
-      if (this.calc.visiting.has(mk)) {
-        complete = false;
-        continue;
-      }
-      const g = this.spillGrid(s, k);
-      if (!g) continue;
-      cols = Math.max(cols, colOfKey(k) + g[0].length);
-      rows = Math.max(rows, rowOfKey(k) + g.length);
-    }
-    // Asked while one of the lists was being worked out, the answer may still grow: it is not kept.
-    if (complete) this.fullBoundsCache[s] = { v: this.version, cols, rows };
-    return { cols, rows };
-  }
-
-  private bounds(s: number): { cols: number; rows: number } {
-    const hit = this.boundsCache[s];
-    if (hit && hit.v === this.version) return { cols: hit.cols, rows: hit.rows };
-    let cols = 0;
-    let rows = 0;
-    for (const k of this.sheets[s]?.cells.keys() ?? []) {
-      cols = Math.max(cols, colOfKey(k) + 1);
-      rows = Math.max(rows, rowOfKey(k) + 1);
-    }
-    this.boundsCache[s] = { v: this.version, cols, rows };
-    return { cols, rows };
-  }
-
   usedBounds(s: number): { cols: number; rows: number } {
-    return this.fullBounds(s);
-  }
-
-  value(s: number, col: number, row: number): Value {
-    if (this.calc.depth > 0) return this.valueOf(s, col, row);
-    // The cell asked for from outside (the grid, a sum). A chain of formulas each leaning on the next (a running total
-    // down 5,000 rows, either way up) is too deep to work out in one look. Then the cell where the look stopped is worked
-    // out first, on its own, and remembered, and the look is tried again: each try goes one look further down the chain.
-    // The cells still waiting are still being worked out, so meeting one again is a circle, as in one look.
-    const waiting: number[] = [];
-    let mk = this.memoKey(s, col, row);
-    try {
-      for (let tries = 0; tries < MAX_TRIES; tries++) {
-        const sheet = Math.floor(mk / SHEET_SPAN);
-        const key = mk % SHEET_SPAN;
-        try {
-          const v = this.valueOf(sheet, colOfKey(key), rowOfKey(key));
-          const next = waiting.pop();
-          if (next === undefined) return v;
-          this.calc.visiting.delete(next);
-          mk = next;
-        } catch (error) {
-          this.calc.depth = 0;
-          this.calc.path.length = 0;
-          this.calc.visiting.clear();
-          for (const k of waiting) this.calc.visiting.add(k);
-          if (error instanceof RangeError) return E.NUM;
-          if (!(error instanceof TooDeep)) throw error;
-          if (error.key === mk) return E.NUM;
-          waiting.push(mk);
-          this.calc.visiting.add(mk);
-          mk = error.key;
-        }
-      }
-    } finally {
-      for (const k of waiting) this.calc.visiting.delete(k);
-    }
-    // Not remembered: the next look may find more of the chain worked out.
-    return E.NUM;
-  }
-
-  private valueOf(s: number, col: number, row: number): Value {
-    const cell = this.sheets[s]?.cells.get(keyOf(col, row));
-    if (!cell || (cell.f === undefined && cell.v === undefined)) return this.spillHit(s, col, row)?.v ?? null;
-    if (cell.f === undefined) return cell.v ?? null;
-    const memoKey = s * MAX_ROWS * MAX_COLS + keyOf(col, row);
-    const known = this.calc.memo.get(memoKey);
-    if (known !== undefined) return known;
-    if (this.calc.visiting.has(memoKey)) return E.CIRC;
-    if (this.calc.depth > MAX_CHAIN) throw new TooDeep(memoKey);
-    this.calc.visiting.add(memoKey);
-    this.calc.path.push(memoKey);
-    this.calc.depth++;
-    let result: Value;
-    try {
-      const tree = this.parsed(cell.f);
-      if (tree instanceof CellError) result = tree;
-      else {
-        const ctx = this.context(s, { col, row });
-        const out = evaluateCell(tree, ctx);
-        if (Array.isArray(out)) result = this.place(s, col, row, memoKey, out);
-        else {
-          // An answer that is an empty cell (=B2 with B2 empty) is the number 0, as in Excel.
-          result = out ?? 0;
-          if (givesList(tree, ctx)) this.calc.spills.set(memoKey, result instanceof CellError ? null : [[result]]);
-        }
-      }
-    } catch (error) {
-      // The browser ran out of room before the chain limit (each formula here is a deep one): the look is tried again
-      // from half way along it.
-      if (error instanceof RangeError && this.calc.path.length > 1) throw new TooDeep(this.calc.path[this.calc.path.length >> 1]);
-      throw error;
-    } finally {
-      this.calc.visiting.delete(memoKey);
-      this.calc.path.pop();
-      this.calc.depth--;
-    }
-    this.calc.memo.set(memoKey, result);
-    return result;
+    return this.calc.usedBounds(s);
   }
 
   styleOf(cell: Cell | undefined): CellStyle | undefined {
@@ -1034,7 +634,7 @@ export class Workbook {
    * and time, =TIME(...) a time, and =A1+7 (or =MAX(A1:A9)) the date format of the first cell it uses.
    */
   private autoFormat(s: number, f: string): CellStyle | null {
-    const tree = this.parsed(f);
+    const tree = this.calc.parsed(f);
     if (tree instanceof CellError) return null;
     const lead = leadingFunction(tree);
     if (lead && DATE_FUNCTIONS.includes(lead)) return { fmt: 'custom', code: shortDateCode(this.dateOrder) };
@@ -1263,7 +863,7 @@ export class Workbook {
     if (this.allTables().length >= MAX_TABLES) throw new SyntaxProblem(`A workbook holds up to ${MAX_TABLES} tables.`);
     if (sheet.tables.some(t => overlaps(t.range, r))) throw new SyntaxProblem('Part of these cells is already a table. Choose cells outside it, or change that table (Table Design).');
     if (sheet.merges.some(m => overlaps(m, r))) throw new SyntaxProblem('Some of these cells are merged, and a table cannot hold merged cells. Unmerge them first (Merge > Unmerge cells).');
-    if (sheet.cells.size && [...this.listKeys(s)].some(k => overlaps({ c0: colOfKey(k), r0: rowOfKey(k), c1: colOfKey(k), r1: rowOfKey(k) }, r) && this.spillArea(s, colOfKey(k), rowOfKey(k)))) {
+    if (sheet.cells.size && [...this.calc.listKeys(s)].some(k => overlaps({ c0: colOfKey(k), r0: rowOfKey(k), c1: colOfKey(k), r1: rowOfKey(k) }, r) && this.spillArea(s, colOfKey(k), rowOfKey(k)))) {
       throw new SyntaxProblem('A formula in these cells fills the cells around it (a list), which a table cannot hold. Choose other cells.');
     }
     if (!opts.header) {
@@ -1619,9 +1219,9 @@ export class Workbook {
 
   /** The cells a formula stands for (a range, a name for one, part of a table), or null. */
   refBox(s: number, formula: string): { s: number; range: Range } | null {
-    const tree = this.parsed(formula.replace(/^=/, ''));
+    const tree = this.calc.parsed(formula.replace(/^=/, ''));
     if (tree instanceof CellError) return null;
-    const box = new Ev(this.context(s)).refOf(tree);
+    const box = new Ev(this.calc.context(s)).refOf(tree);
     if (!box || box instanceof CellError) return null;
     return { s: box.s, range: { c0: box.c0, r0: box.r0, c1: box.c1, r1: box.r1 } };
   }
@@ -2005,7 +1605,7 @@ export class Workbook {
   sortBy(s: number, r: Range, keys: Array<{ col: number; ascending: boolean }>): void {
     if (this.sheets[s].merges.some(m => overlaps(m, r))) throw new SyntaxProblem('Some of these cells are merged, and merged cells cannot be sorted. Unmerge them first (Merge > Unmerge cells), then sort.');
     // A list formula that fills cells in the block: moving it (or the cells it fills) would leave it unable to fill.
-    if (this.sheets[s].cells.size && this.listKeys(s).some(k => {
+    if (this.sheets[s].cells.size && this.calc.listKeys(s).some(k => {
       const area = this.spillArea(s, colOfKey(k), rowOfKey(k));
       return area && (area.c1 > area.c0 || area.r1 > area.r0) && overlaps(area, r);
     })) {
@@ -2233,7 +1833,7 @@ export class Workbook {
   /** Inserts (n > 0) or deletes (n < 0, at..at-n-1) rows or columns, moving cells and rewriting formulas. Calls with the same `run` make one Undo step. */
   shiftAxis(s: number, axis: 'row' | 'col', at: number, n: number, run?: string): void {
     const limit = axis === 'row' ? MAX_ROWS : MAX_COLS;
-    if (n > 0 && this.bounds(s)[axis === 'row' ? 'rows' : 'cols'] + n > limit) throw new SyntaxProblem('There is no room to insert that many.');
+    if (n > 0 && this.calc.bounds(s)[axis === 'row' ? 'rows' : 'cols'] + n > limit) throw new SyntaxProblem('There is no room to insert that many.');
     this.snapshotChange(() => {
       const target = this.sheets[s];
       const remap = (i: number): number | null => {
@@ -2847,8 +2447,8 @@ export class Workbook {
       for (const [k, cell] of sheet.cells) if (cell.v !== undefined || cell.f !== undefined) keys.add(k);
       // Cells a list fills hold nothing themselves, but show values (found when looking in values).
       if (opts.lookIn !== 'formulas') {
-        for (const k of this.listKeys(s)) {
-          const g = this.spillGrid(s, k);
+        for (const k of this.calc.listKeys(s)) {
+          const g = this.calc.spillGrid(s, k);
           if (!g) continue;
           for (let r = 0; r < g.length; r++) for (let c = 0; c < g[0].length; c++) keys.add(keyOf(colOfKey(k) + c, rowOfKey(k) + r));
         }
@@ -2951,10 +2551,10 @@ export class Workbook {
 
   /** A formula (without "=") worked out on a sheet: one value, or the list it gives. */
   evalFormula(s: number, f: string, here?: { col: number; row: number }): Value | Grid {
-    const tree = this.parsed(f);
+    const tree = this.calc.parsed(f);
     if (tree instanceof CellError) return tree;
     try {
-      return evaluateCell(tree, this.context(s, here));
+      return evaluateCell(tree, this.calc.context(s, here));
     } catch (error) {
       if (!(error instanceof TooDeep) && !(error instanceof RangeError)) throw error;
       this.calc.depth = 0;
@@ -3140,7 +2740,7 @@ export class Workbook {
 
   /** The block of cells a name stands for, when it stands for one (Go To, the Name box). */
   nameRange(name: string, current: number): { s: number; range: Range } | null {
-    const node = this.nameNode(name, undefined, current);
+    const node = this.calc.nameNode(name, undefined, current);
     if (!node) return null;
     const take = (n: Node): { s: number; range: Range } | null => {
       if (n.t !== 'ref' && n.t !== 'range') return null;
@@ -3496,12 +3096,12 @@ export class Workbook {
    * of the block (such a value is no cell of its own: the copy's text carries it).
    */
   copiedCells(s: number, r: Range, rows?: number[]): CopiedCells | null {
-    for (const k of this.listKeys(s)) {
+    for (const k of this.calc.listKeys(s)) {
       const ac = colOfKey(k);
       const ar = rowOfKey(k);
       if (ar > r.r1) break;
       if (ac > r.c1) continue;
-      const g = this.spillGrid(s, k);
+      const g = this.calc.spillGrid(s, k);
       if (g && (g.length > 1 || g[0].length > 1) && overlaps({ c0: ac, r0: ar, c1: ac + g[0].length - 1, r1: ar + g.length - 1 }, r)) return null;
     }
     const at = rows ? new Map(rows.filter(x => x >= r.r0 && x <= r.r1).map((row, i) => [row, i])) : null;
@@ -3546,7 +3146,7 @@ export class Workbook {
   }
 
   usedRange(s: number): Range {
-    const b = this.bounds(s);
+    const b = this.calc.bounds(s);
     return { c0: 0, r0: 0, c1: Math.max(0, b.cols - 1), r1: Math.max(0, b.rows - 1) };
   }
 }
