@@ -1424,15 +1424,9 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     },
     pickTarget: async () => {
       const folder = path ? parentPath(path) : folderHint ?? '/Documents';
-      let taken: string[] = [];
-      try {
-        taken = (await shell.fs.list(folder, true)).map(e => e.name);
-      } catch {
-        // Saving will say the folder is gone.
-      }
       // The kind the document has now comes first in the list, so the window starts on it.
       const types = SAVE_TYPES.filter(t => t.ext[0] === kind).concat(SAVE_TYPES.filter(t => t.ext[0] !== kind));
-      const chosen = await pickSave(shell, { title: 'Save as', folder, name: uniqueName(`${baseLabel()}.${kind}`, taken), ok: 'Save', types });
+      const chosen = await pickSave(shell, { title: 'Save as', folder, name: `${baseLabel()}.${kind}`, unique: true, ok: 'Save', types });
       if (!chosen) {
         view.focus();
         return null;
@@ -1755,13 +1749,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       if (!asPdf) {
         // Asked where, as the PDF is (it was written into Documents unasked, a new file each time the letters were made).
         const folder = docFolder();
-        let taken: string[] = [];
-        try {
-          taken = (await shell.fs.list(folder, true)).map(e => e.name);
-        } catch {
-          // The window starts somewhere else if the folder is gone.
-        }
-        const chosen = await pickSave(shell, { title: `Save ${mergeList.rows.length} letters as a Word document`, folder, name: uniqueName(`${name}.docx`, taken), ok: 'Save', types: SAVE_TYPES.slice(0, 1) });
+        const chosen = await pickSave(shell, { title: `Save ${mergeList.rows.length} letters as a Word document`, folder, name: `${name}.docx`, unique: true, ok: 'Save', types: SAVE_TYPES.slice(0, 1) });
         if (!chosen) {
           view.focus();
           return;

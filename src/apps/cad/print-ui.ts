@@ -4,7 +4,7 @@ import { fromBase64, toBase64 } from '../../core/base64.ts';
 import { h, on, svg } from '../../core/dom.ts';
 import { SvgPainter, type Painter } from '../../core/paint.ts';
 import { PdfDocument, type PdfPage } from '../../core/pdf.ts';
-import { parentPath, uniqueName } from '../../fs/names.ts';
+import { parentPath } from '../../fs/names.ts';
 import { PDF_TYPES, pickSave, writeChosen } from '../../shell/filepicker.ts';
 import { printPages } from '../../shell/print.ts';
 import type { Shell } from '../../shell/types.ts';
@@ -111,13 +111,7 @@ export function cadPrinting(w: PrintWindow): { printDialog: () => Promise<void> 
       });
       const bytes = await doc.bytes();
       const folder = w.path() ? parentPath(w.path()!) : w.folderHint() ?? '/Documents';
-      let taken: string[] = [];
-      try {
-        taken = (await shell.fs.list(folder, true)).map(e => e.name);
-      } catch {
-        // Saving will say the folder is gone.
-      }
-      const chosen = await pickSave(shell, { title: 'Save a PDF to scale', folder, name: uniqueName(`${stemOf(w.label())}.pdf`, taken), ok: 'Save', types: PDF_TYPES });
+      const chosen = await pickSave(shell, { title: 'Save a PDF to scale', folder, name: `${stemOf(w.label())}.pdf`, unique: true, ok: 'Save', types: PDF_TYPES });
       setTimeout(w.keyboardBack, 0);
       if (!chosen) return;
       // The picker's name already ends in .pdf, and it has asked before replacing a file.

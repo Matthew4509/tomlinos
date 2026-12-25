@@ -8,7 +8,7 @@
 // stops. → cell puts the number on the display into the chosen A or B cell. Sheets
 // save as small .calc files.
 import { h, on } from '../core/dom.ts';
-import { baseName, parentPath, uniqueName } from '../fs/names.ts';
+import { baseName, parentPath } from '../fs/names.ts';
 import { pickFile, pickSave } from '../shell/filepicker.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
@@ -464,16 +464,11 @@ export const calculatorApp: AppDef = {
       pickTarget: async () => {
         const path = file.path;
         const folder = path ? parentPath(path) : '/Documents';
-        let taken: string[] = [];
-        try {
-          taken = (await shell.fs.list(folder, true)).map(e => e.name);
-        } catch {
-          // Saving will say what is wrong.
-        }
         const chosen = await pickSave(shell, {
           title: 'Save sheet as',
           folder,
-          name: uniqueName(path ? baseName(path) : 'Sums.calc', taken),
+          name: path ? baseName(path) : 'Sums.calc',
+          unique: true,
           ok: 'Save',
           types: [{ label: 'Calculator sheet', ext: ['calc'] }],
         });

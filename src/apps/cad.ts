@@ -7,7 +7,7 @@
 // and curves in millimetres or inches; the drawing is saved as a .tcad file (JSON).
 import { fromBase64, toBase64 } from '../core/base64.ts';
 import { css, h, on } from '../core/dom.ts';
-import { baseName, joinPath, parentPath, uniqueName } from '../fs/names.ts';
+import { baseName, joinPath, parentPath } from '../fs/names.ts';
 import type { MenuItem } from '../shell/menu.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
 import { pickFile, pickSave, writeChosen, type FileTypeChoice } from '../shell/filepicker.ts';
@@ -1325,15 +1325,9 @@ export const cadApp: AppDef = {
       let chosen: { path: string; replace: boolean; id?: string } | null = to ?? null;
       if (!chosen) {
         const folder = path ? parentPath(path) : folderHint ?? '/Documents';
-        let taken: string[] = [];
-        try {
-          taken = (await shell.fs.list(folder, true)).map(e => e.name);
-        } catch {
-          // Saving will say the folder is gone.
-        }
         const stem = label.replace(/\.(tcad|dxf|svg|dwg)$/i, '');
         const kind: FileTypeChoice = ext === 'svg' ? { label: 'SVG drawing', ext: ['svg'] } : { label: 'DXF drawing', ext: ['dxf'] };
-        chosen = await pickSave(shell, { title: ext === 'svg' ? 'Output an SVG' : 'Output a DXF', folder, name: uniqueName(`${stem}.${ext}`, taken), accept: [ext], ok: 'Save', types: [kind] });
+        chosen = await pickSave(shell, { title: ext === 'svg' ? 'Output an SVG' : 'Output a DXF', folder, name: `${stem}.${ext}`, unique: true, accept: [ext], ok: 'Save', types: [kind] });
         setTimeout(keyboardBack, 0);
         if (!chosen) return false;
       }
@@ -1896,14 +1890,8 @@ export const cadApp: AppDef = {
       },
       pickTarget: async () => {
         const folder = path ? parentPath(path) : folderHint ?? '/Documents';
-        let taken: string[] = [];
-        try {
-          taken = (await shell.fs.list(folder, true)).map(e => e.name);
-        } catch {
-          // Saving will say the folder is gone.
-        }
         const stem = label.replace(/\.(tcad|dxf|svg|dwg)$/i, '');
-        const chosen = await pickSave(shell, { title: 'Save as', folder, name: uniqueName(`${stem}.tcad`, taken), accept: ['tcad', 'dxf', 'svg', 'dwg'], ok: 'Save', types: SAVE_TYPES });
+        const chosen = await pickSave(shell, { title: 'Save as', folder, name: `${stem}.tcad`, unique: true, accept: ['tcad', 'dxf', 'svg', 'dwg'], ok: 'Save', types: SAVE_TYPES });
         if (!chosen) return null;
         const copyKind = /\.(dxf|svg|dwg)$/i.exec(chosen.path)?.[1].toLowerCase();
         if (copyKind === 'dwg') {

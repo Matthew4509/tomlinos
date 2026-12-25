@@ -1,7 +1,7 @@
 // What CAD Draft's window uses of DWG: telling a DWG file by its first bytes (whatever its name), opening one, and
 // File > Output > CAD > DWG 2004 (its dialog, choosing where, and saving).
 import { h } from '../../../core/dom.ts';
-import { baseName, uniqueName } from '../../../fs/names.ts';
+import { baseName } from '../../../fs/names.ts';
 import { writeChosen, type DocTarget } from '../../../shell/docwindow.ts';
 import { pickSave } from '../../../shell/filepicker.ts';
 import type { Shell } from '../../../shell/types.ts';
@@ -65,14 +65,8 @@ export async function outputDwgFile(o: DwgOutput): Promise<boolean> {
   }
   let chosen = o.to ?? null;
   if (!chosen) {
-    let taken: string[] = [];
-    try {
-      taken = (await shell.fs.list(o.folder, true)).map(e => e.name);
-    } catch {
-      // Saving will say the folder is gone.
-    }
     const stem = o.label.replace(/\.(tcad|dxf|svg|dwg)$/i, '');
-    chosen = await pickSave(shell, { title: 'Output a DWG', folder: o.folder, name: uniqueName(`${stem}.dwg`, taken), accept: ['dwg'], ok: 'Save', types: [{ label: 'DWG drawing, AutoCAD 2004', ext: ['dwg'] }] });
+    chosen = await pickSave(shell, { title: 'Output a DWG', folder: o.folder, name: `${stem}.dwg`, unique: true, accept: ['dwg'], ok: 'Save', types: [{ label: 'DWG drawing, AutoCAD 2004', ext: ['dwg'] }] });
     if (!chosen) return false;
   }
   let target = chosen.path;

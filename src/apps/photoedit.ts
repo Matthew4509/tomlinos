@@ -9,7 +9,7 @@
 // file (an SVG's script, say) can run.
 import { css, h, on } from '../core/dom.ts';
 import { formatSize } from '../core/format.ts';
-import { baseName, nameKey, parentPath, splitExtension, uniqueName } from '../fs/names.ts';
+import { baseName, nameKey, parentPath, splitExtension } from '../fs/names.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import { extensionOf } from '../shell/filetypes.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
@@ -772,20 +772,12 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       const layered = doc.layers.length > 1 || doc.layers.some(l => l.text || l.mask);
       const keep = preferOra || (layered && !path) ? '.ora' : SAVE_TYPES[ext.slice(1).toLowerCase()] ? ext : '.png';
       const folder = path ? parentPath(path) : recoveredFolder ?? '/Pictures';
-      let name = stem + keep;
-      if (copy) {
-        let taken: string[] = [];
-        try {
-          taken = (await shell.fs.list(folder, true)).map(e => e.name);
-        } catch {
-          // Saving will say the folder is gone.
-        }
-        name = uniqueName(name, taken);
-      }
+      // A copy starts on a name not yet taken there.
+      const name = stem + keep;
       // The kind offered in the name comes first, so the window starts on it.
       const first = SAVE_CHOICES.findIndex(t => t.ext.includes(keep.slice(1).toLowerCase()));
       const types = first > 0 ? [SAVE_CHOICES[first], ...SAVE_CHOICES.filter((_, i) => i !== first)] : SAVE_CHOICES;
-      const target = await pickSave(shell, { title: 'Save picture as', folder, name, accept: OPEN_EXTS, types });
+      const target = await pickSave(shell, { title: 'Save picture as', folder, name, unique: copy, accept: OPEN_EXTS, types });
       if (!target) return null;
       let dest = target.path;
       let replace = target.replace;

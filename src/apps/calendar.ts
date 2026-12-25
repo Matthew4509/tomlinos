@@ -10,7 +10,7 @@
 // each; File > Export saves this calendar as an .ics file, line for line.
 import { css, h, on } from '../core/dom.ts';
 import { FsError } from '../fs/errors.ts';
-import { baseName, uniqueName } from '../fs/names.ts';
+import { baseName } from '../fs/names.ts';
 import { COUNTRIES, regionOf, schoolNote, schoolYears } from '../core/holidays.ts';
 import { CALENDAR_PATH, REMIND_CHOICES, addDays, addMonths, calendarName, dateKey, dayOfArg, eventsShownByDay, eventsShownOn, importEvents, icsWhole, importSummary, isDate, isTime, monthCells, occursOn, parseIcs, repeatLabel, timeLabel, weekdayNames, writeIcs, type CalEvent, type ImportReport, type Repeat } from '../core/ical.ts';
 import { ServiceApi } from '../net/service.ts';
@@ -603,13 +603,7 @@ export const calendarApp: AppDef = {
     }
 
     async function exportFile(): Promise<void> {
-      let taken: string[] = [];
-      try {
-        taken = (await shell.fs.list('/Documents', true)).map(e => e.name);
-      } catch {
-        // Saving will say what is wrong.
-      }
-      const chosenPath = await pickSave(shell, { title: 'Export as an .ics file', folder: '/Documents', name: uniqueName(`${ownName}.ics`, taken), ok: 'Export', types: ICS_TYPES });
+      const chosenPath = await pickSave(shell, { title: 'Export as an .ics file', folder: '/Documents', name: `${ownName}.ics`, unique: true, ok: 'Export', types: ICS_TYPES });
       if (!chosenPath) return;
       const target = /\.ics$/i.test(chosenPath.path) ? chosenPath.path : `${chosenPath.path}.ics`;
       if (target.toLowerCase() === file.path.toLowerCase()) {

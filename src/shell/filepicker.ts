@@ -39,6 +39,8 @@ export interface PickOptions {
 export interface SaveOptions extends PickOptions {
   /** The name suggested in the box. */
   name: string;
+  /** Suggest `name` as one not yet taken in `folder` ("Plan (2).pdf" when "Plan.pdf" is there). */
+  unique?: boolean;
 }
 
 type View = 'details' | 'tiles';
@@ -973,6 +975,7 @@ export { writeChosen };
  * { replacing: id }), so a save made to that file meanwhile is asked about instead of written over.
  */
 export async function pickSave(shell: Shell, options: SaveOptions): Promise<{ path: string; replace: boolean; id?: string } | null> {
+  options = await startingName(shell, options);
   for (;;) {
     const path = await picker(shell, options, options);
     if (path === null) return null;
@@ -995,6 +998,20 @@ export async function pickSave(shell: Shell, options: SaveOptions): Promise<{ pa
   }
 }
 
+/**
+ * With `unique`, the name the Save window starts on: `name`, or the first "name (2)", "name (3)"... not taken in
+ * `folder`; `name` itself when the folder cannot be read. Without it, the options as they are.
+ */
+export async function startingName(shell: Pick<Shell, 'fs'>, options: SaveOptions): Promise<SaveOptions> {
+  if (!options.unique || !options.folder) return options;
+  try {
+    return { ...options, name: uniqueName(options.name, (await shell.fs.list(options.folder, true)).map(e => e.name)) };
+  } catch {
+    // The window starts somewhere else if the folder is gone, and saving says what is wrong.
+    return options;
+  }
+}
+
 /** The file-type drop-down for a PDF. */
 export const PDF_TYPES: FileTypeChoice[] = [{ label: 'PDF document', ext: ['pdf'] }];
 
@@ -1003,13 +1020,7 @@ export const PDF_TYPES: FileTypeChoice[] = [{ label: 'PDF document', ext: ['pdf'
  * the PDF and writes it. The toast says which folder it went in. Returns false when cancelled.
  */
 export async function savePdfAs(shell: Shell, options: { title?: string; folder: string; name: string }, make: () => Promise<Uint8Array> | Uint8Array): Promise<boolean> {
-  let taken: string[] = [];
-  try {
-    taken = (await shell.fs.list(options.folder, true)).map(e => e.name);
-  } catch {
-    // The window starts somewhere else if the folder is gone.
-  }
-  const chosen = await pickSave(shell, { title: options.title ?? 'Save PDF as', folder: options.folder, name: uniqueName(options.name, taken), ok: 'Save', types: PDF_TYPES });
+  const chosen = await pickSave(shell, { title: options.title ?? 'Save PDF as', folder: options.folder, name: options.name, unique: true, ok: 'Save', types: PDF_TYPES });
   if (!chosen) return false;
   const bytes = await make();
   const entry = await writeChosen(shell, chosen, bytes);
