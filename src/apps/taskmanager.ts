@@ -26,7 +26,9 @@ const CLOSE_GRACE = 1500;
  * a new one). A close started from the window's own title bar is first seen when Task Manager next looks at it, so
  * it gets the same grace time as one Task Manager started.
  */
-export function closeClock(now: () => number = Date.now) {
+// Measured on the page's own clock, which never steps back: by Date.now, a clock put back an hour during a close held
+// End now back for that hour.
+export function closeClock(now: () => number = () => performance.now()) {
   const since = new WeakMap<object, number>();
   const note = (closing: object) => void (since.has(closing) || since.set(closing, now()));
   return {
