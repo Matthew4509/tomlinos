@@ -55,6 +55,72 @@ export function passwordField(options: { label: string; autocomplete: string; si
   return { row, input };
 }
 
+/** What the unlock form says: its main button, the "Use my..." button, and the PIN and password labels. */
+export interface UnlockWords {
+  go: string;
+  other: string;
+  pin: string;
+  password: string;
+}
+
+/** What was typed into the unlock form. */
+export type UnlockTyped = { pin: string } | { password: string; code: string };
+
+/**
+ * The unlock form, shared by the page-load unlock (unlockFirst, below) and the lock screen (drawPrompt in lock.ts):
+ * with `withPin`, a 4-figure PIN box that sends itself at the fourth figure; otherwise the password (with Show) and,
+ * with two-step on, the code box. Under them the problem line, then "Use my..." (when the person has a PIN), Sign out
+ * and the main button. Each caller gives its words and what a try, "Use my..." and Sign out do; the main button is
+ * greyed from the press until the try settles. Call `focus()` once the form is on the page.
+ */
+export function unlockForm(o: {
+  signal: AbortSignal;
+  withPin: boolean;
+  /** The person has a PIN, so "Use my PIN" / "Use my password" is offered. */
+  hasPin: boolean;
+  /** Two-step is on: the code box comes under the password. */
+  totp: boolean;
+  message: string;
+  words: UnlockWords;
+  /** The PIN box's pattern attribute, where a caller has one (the lock screen's). */
+  pinPattern?: string;
+  attempt: (typed: UnlockTyped) => Promise<unknown>;
+  onOther: () => void;
+  onSignOut: () => void;
+}): { form: HTMLFormElement; focus: () => void } {
+  const { signal } = o;
+  const problem = h('p', { class: 'gate-problem', role: 'alert' }, o.message);
+  const go = h('button', { type: 'submit', class: 'btn primary gate-go' }, o.words.go);
+  const other = h('button', { type: 'button', class: 'btn' }, o.words.other);
+  const out = h('button', { type: 'button', class: 'btn' }, 'Sign out');
+  const form = h('form', { class: 'gate-form', novalidate: true });
+  let typed: () => UnlockTyped;
+  if (o.withPin) {
+    const pin = h('input', { type: 'password', class: 'field gate-input lock-pin', inputmode: 'numeric', autocomplete: 'off', maxlength: 4, pattern: o.pinPattern ?? null, 'aria-label': 'PIN' });
+    form.append(h('label', { class: 'gate-row' }, h('span', { class: 'gate-label' }, o.words.pin), pin));
+    on(pin, 'input', () => {
+      pin.value = pin.value.replace(/\D/g, '').slice(0, 4);
+      if (pin.value.length === 4) form.requestSubmit();
+    }, signal);
+    typed = () => ({ pin: pin.value });
+  } else {
+    const pass = passwordField({ label: o.words.password, autocomplete: 'current-password', signal });
+    const code = h('input', { type: 'text', class: 'field gate-input', autocomplete: 'one-time-code', autocapitalize: 'off', spellcheck: 'false', maxlength: 20, 'aria-label': 'Two-step code' });
+    form.append(pass.row);
+    if (o.totp) form.append(h('label', { class: 'gate-row' }, h('span', { class: 'gate-label' }, 'Two-step code (or a recovery code)'), code));
+    typed = () => ({ password: pass.input.value, code: code.value.trim() });
+  }
+  form.append(problem, h('div', { class: 'gate-buttons' }, ...(o.hasPin ? [other] : []), out, go));
+  on(form, 'submit', (event: SubmitEvent) => {
+    event.preventDefault();
+    go.disabled = true;
+    void o.attempt(typed()).finally(() => (go.disabled = false));
+  }, signal);
+  on(other, 'click', o.onOther, signal);
+  on(out, 'click', o.onSignOut, signal);
+  return { form, focus: () => form.querySelector<HTMLInputElement>('input')?.focus() };
+}
+
 /**
  * Shows the sign-in screen in `host` until someone is fully signed in, then removes it and resolves with their status.
  * `note` is shown above the form (why the person is being asked again, for instance).
@@ -346,38 +412,25 @@ export function unlockFirst(host: HTMLElement, api: AuthApi, status: AuthStatus)
     };
     const draw = (usePassword: boolean, message: string) => {
       const withPin = user.pin && !usePassword;
-      const problem = h('p', { class: 'gate-problem', role: 'alert' }, message);
-      const go = h('button', { type: 'submit', class: 'btn primary gate-go' }, plain ? 'Log in' : !disguised ? 'Unlock' : words ? words.button : 'Continue');
-      const other = h('button', { type: 'button', class: 'btn' }, !disguised ? (withPin ? 'Use my password' : 'Use my PIN') : withPin ? 'Use my password instead' : 'Use my code');
-      const out = h('button', { type: 'button', class: 'btn' }, 'Sign out');
-      const form = h('form', { class: 'gate-form', novalidate: true });
-      let attempt: () => Promise<AuthStatus>;
-      if (withPin) {
-        const pin = h('input', { type: 'password', class: 'field gate-input lock-pin', inputmode: 'numeric', autocomplete: 'off', maxlength: 4, 'aria-label': 'PIN' });
-        form.append(h('label', { class: 'gate-row' }, h('span', { class: 'gate-label' }, !disguised ? 'PIN' : words ? words.pass : 'Code'), pin));
-        on(pin, 'input', () => {
-          pin.value = pin.value.replace(/\D/g, '').slice(0, 4);
-          if (pin.value.length === 4) form.requestSubmit();
-        }, signal);
-        attempt = () => api.unlockPin(pin.value);
-      } else {
-        const pass = passwordField({ label: words ? words.pass : 'Password', autocomplete: 'current-password', signal });
-        const code = h('input', { type: 'text', class: 'field gate-input', autocomplete: 'one-time-code', autocapitalize: 'off', spellcheck: 'false', maxlength: 20, 'aria-label': 'Two-step code' });
-        form.append(pass.row);
-        if (user.totp) form.append(h('label', { class: 'gate-row' }, h('span', { class: 'gate-label' }, 'Two-step code (or a recovery code)'), code));
-        attempt = () => api.unlockPassword(pass.input.value, code.value.trim());
-      }
-      form.append(problem, h('div', { class: 'gate-buttons' }, ...(user.pin ? [other] : []), out, go));
-      on(form, 'submit', (event: SubmitEvent) => {
-        event.preventDefault();
-        go.disabled = true;
-        attempt().then(finish, error => {
+      const { form, focus } = unlockForm({
+        signal,
+        withPin: !!withPin,
+        hasPin: !!user.pin,
+        totp: !!user.totp,
+        message,
+        words: {
+          go: plain ? 'Log in' : !disguised ? 'Unlock' : words ? words.button : 'Continue',
+          other: !disguised ? (withPin ? 'Use my password' : 'Use my PIN') : withPin ? 'Use my password instead' : 'Use my code',
+          pin: !disguised ? 'PIN' : words ? words.pass : 'Code',
+          password: words ? words.pass : 'Password',
+        },
+        attempt: typed => ('pin' in typed ? api.unlockPin(typed.pin) : api.unlockPassword(typed.password, typed.code)).then(finish, error => {
           if (error instanceof AuthFailure && error.signedOut) finish({ signedIn: false });
           else draw(!withPin, error instanceof Error ? error.message : String(error));
-        });
-      }, signal);
-      on(other, 'click', () => draw(!!withPin, ''), signal);
-      on(out, 'click', () => void api.logout().catch(() => undefined).then(() => finish({ signedIn: false })), signal);
+        }),
+        onOther: () => draw(!!withPin, ''),
+        onSignOut: () => void api.logout().catch(() => undefined).then(() => finish({ signedIn: false })),
+      });
       const intro = plain
         ? (withPin ? 'Type your PIN.' : 'Type your password.')
         : !disguised ? `${user.display} is signed in. ${withPin ? 'Type your PIN to unlock.' : 'Type your password to unlock.'}`
@@ -388,7 +441,7 @@ export function unlockFirst(host: HTMLElement, api: AuthApi, status: AuthStatus)
         ...(intro ? [h('p', { class: 'gate-intro' }, intro)] : []),
         form,
       );
-      form.querySelector<HTMLInputElement>('input')?.focus();
+      focus();
     };
     if (plain) {
       screen.classList.add('gate-front');

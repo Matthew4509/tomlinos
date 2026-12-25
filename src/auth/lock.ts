@@ -19,7 +19,7 @@ import { SHEET_KINDS, type LockSettings, type LockWords } from '../shell/session
 import type { Shell } from '../shell/types.ts';
 import { AuthFailure, type AuthApi, type PublicUser } from './api.ts';
 import { OTHER_PERSON, pageUserId } from '../net/fetchjson.ts';
-import { passwordField } from './gate.ts';
+import { unlockForm } from './gate.ts';
 import { lockPending, markLockPending } from './vault.ts';
 
 type Phase = 'open' | 'saver' | 'prompt';
@@ -545,46 +545,35 @@ export class LockScreen {
     const signal = this.newView();
     const user = this.o.user();
     const withPin = !!user?.pin && !usePassword;
-    const problem = h('p', { class: 'gate-problem', role: 'alert' }, message);
-    const go = h('button', { type: 'submit', class: 'btn primary gate-go' }, look === 'default' ? 'Unlock' : words ? words.button : 'Continue');
-    const signOut = h('button', { type: 'button', class: 'btn' }, 'Sign out');
     const secret = look === 'default' ? { pin: 'PIN', pass: 'Password' } : { pin: words ? words.pass : 'Code', pass: words ? words.pass : 'Password' };
-    const other = h('button', { type: 'button', class: 'btn' }, withPin ? `Use my ${look === 'default' ? 'password' : 'password instead'}` : `Use my ${secret.pin === 'PIN' ? 'PIN' : 'code'}`);
-    const form = h('form', { class: 'gate-form', novalidate: true });
-    let read: () => Promise<void>;
-    if (withPin) {
-      const pin = h('input', { type: 'password', class: 'field gate-input lock-pin', inputmode: 'numeric', autocomplete: 'off', maxlength: 4, pattern: '[0-9]*', 'aria-label': 'PIN' });
-      form.append(h('label', { class: 'gate-row' }, h('span', { class: 'gate-label' }, secret.pin), pin));
-      on(pin, 'input', () => {
-        pin.value = pin.value.replace(/\D/g, '').slice(0, 4);
-        if (pin.value.length === 4) form.requestSubmit();
-      }, signal);
-      read = () => this.tryPin(pin.value);
-    } else {
-      const pass = passwordField({ label: secret.pass, autocomplete: 'current-password', signal });
-      const code = h('input', { type: 'text', class: 'field gate-input', autocomplete: 'one-time-code', autocapitalize: 'off', spellcheck: 'false', maxlength: 20, 'aria-label': 'Two-step code' });
-      form.append(pass.row);
-      if (user?.totp) form.append(h('label', { class: 'gate-row' }, h('span', { class: 'gate-label' }, 'Two-step code (or a recovery code)'), code));
-      read = () => this.tryPassword(pass.input.value, code.value.trim());
-    }
-    form.append(problem, h('div', { class: 'gate-buttons' }, ...(user?.pin ? [other] : []), signOut, go));
-    on(form, 'submit', (event: SubmitEvent) => {
-      event.preventDefault();
-      go.disabled = true;
-      void read().finally(() => (go.disabled = false));
-    }, signal);
-    on(other, 'click', () => this.drawPrompt('', withPin), signal);
-    on(signOut, 'click', () => {
-      // In a preview, Sign out is only shown: it ends the preview, never the session.
-      if (this.previewing) {
-        this.reset();
-        return;
-      }
-      void this.o.api?.logout().catch(() => undefined).then(() => {
-        this.reset();
-        this.o.signedOut('You signed out.');
-      });
-    }, signal);
+    const { form, focus } = unlockForm({
+      signal,
+      withPin,
+      hasPin: !!user?.pin,
+      totp: !!user?.totp,
+      message,
+      words: {
+        go: look === 'default' ? 'Unlock' : words ? words.button : 'Continue',
+        other: withPin ? `Use my ${look === 'default' ? 'password' : 'password instead'}` : `Use my ${secret.pin === 'PIN' ? 'PIN' : 'code'}`,
+        pin: secret.pin,
+        password: secret.pass,
+      },
+      pinPattern: '[0-9]*',
+      // The wrong tries are counted by tryPin and tryPassword, as before.
+      attempt: typed => ('pin' in typed ? this.tryPin(typed.pin) : this.tryPassword(typed.password, typed.code)),
+      onOther: () => this.drawPrompt('', withPin),
+      onSignOut: () => {
+        // In a preview, Sign out is only shown: it ends the preview, never the session.
+        if (this.previewing) {
+          this.reset();
+          return;
+        }
+        void this.o.api?.logout().catch(() => undefined).then(() => {
+          this.reset();
+          this.o.signedOut('You signed out.');
+        });
+      },
+    });
     const intro = look === 'default'
       ? (user ? `${user.display} is signed in. ${withPin ? 'Type your PIN to unlock.' : 'Type your password to unlock.'}` : 'Type your password to unlock.')
       : look === 'plain' ? `Enter your ${withPin ? 'code' : 'password'} to continue.` : '';
@@ -596,7 +585,7 @@ export class LockScreen {
           intro ? h('p', { class: 'gate-intro' }, intro) : null,
           form)),
     );
-    form.querySelector<HTMLInputElement>('input')?.focus();
+    focus();
   }
 
   private async tryPin(pin: string): Promise<void> {
