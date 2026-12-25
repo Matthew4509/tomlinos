@@ -10,7 +10,8 @@ import { icon } from '../shell/icons.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { ChatSession, MAX_TEXT, dmId, type Message } from './chat/session.ts';
-import { agentPane, type CloudAgent } from './chat/agentpane.ts';
+import { agentPane } from './chat/agentpane.ts';
+import type { CloudAgent } from './chat/agent.ts';
 
 type View = 'general' | 'people' | 'agents' | string;
 

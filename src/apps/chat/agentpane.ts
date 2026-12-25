@@ -33,13 +33,11 @@ import { pickFile } from '../../shell/filepicker.ts';
 import { isTextName } from '../notepadpro/findfiles.ts';
 import { AGENT_FOLDER, listThreads, openThread, threadFromText, threadLabel, threadToText, titleFrom, type AgentThread, type AgentTurn } from './agents.ts';
 import { footWords, LiveChat, PIECE_HINT, writingWords, type Pending } from './live.ts';
+import { deviceAgent, deviceModel, isCloud, isDevice, serviceName, type AgentId, type CloudAgent } from './agent.ts';
 
 const GEMMA = 'gemma-2-2b-it-q4f32_1-MLC';
 /** "Try a shorter version": the longest answer asked for, in word-pieces (about 150 words). */
 const SHORT_ANSWER = 200;
-
-/** An AI reached with the person's own key, which Chat can be opened on ("agents:claude"). */
-export type CloudAgent = 'claude' | 'openrouter';
 
 /**
  * The person's answer, per thread and per service, to "Send them to <service> too?" about answers written on this
@@ -57,7 +55,7 @@ interface Trouble {
   kind: 'lost' | 'start' | 'empty';
   words: string;
   question: { text: string; shown: string } | null;
-  agent: string | null;
+  agent: AgentId | null;
 }
 
 export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: CloudAgent) => Promise<void> } {
@@ -72,8 +70,8 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   let prefs: AiPrefs = { ...NO_PREFS, favourites: [], hidden: [] };
   let claude: ClaudeSettings | null = null;
   let openrouter: OpenRouterSettings | null = null;
-  /** The agent that answers: "device:<model id>", "claude" or "openrouter"; null until connected. */
-  let connected: string | null = null;
+  /** The agent that answers (chat/agent.ts); null until connected. */
+  let connected: AgentId | null = null;
   /**
    * What this pane is doing: nothing, asking the "earlier messages" question (nothing else is sent meanwhile), starting
    * a model, or waiting for its own answer (`stop` ends a Claude or OpenRouter answer; `stopAsked` once Stop was
@@ -124,10 +122,12 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     h('div', { class: 'agent-bar' }, sumBtn, rewriteBtn, askFileBtn),
     note, progress, list, form);
 
-  const agentName = (agent: string | null): string =>
+  const agentName = (agent: AgentId | null): string =>
     agent === 'claude' ? (claude?.models.find(m => m.id === claude?.model)?.name ?? 'Claude')
       : agent === 'openrouter' ? (openrouter?.modelName || 'OpenRouter')
-        : agent ? modelName(agent.slice(7)) : '';
+        : agent ? modelName(deviceModel(agent) ?? '') : '';
+  /** A service can be connected: its key is saved (and for OpenRouter, a model chosen). */
+  const cloudReady = (agent: CloudAgent): boolean => (agent === 'claude' ? !!claude?.hasKey : !!(openrouter?.hasKey && openrouter.model));
 
   /** "What happened?": a button that opens the small box explaining the last stop. */
   const helpButton = (): HTMLButtonElement => {
@@ -222,12 +222,12 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   function resumable(): boolean {
     const last = OnDevice.lastModel();
     return !connected && !OnDevice.running() && OnDevice.lastStop() === 'idle' && !!last
-      && [...pick.options].some(o => o.value === `device:${last.id}` && !o.disabled);
+      && [...pick.options].some(o => o.value === deviceAgent(last.id) && !o.disabled);
   }
   const canSend = (): boolean => !busy() && !live.busy && (!!connected || resumable());
 
   function paintStar(): void {
-    const id = pick.value.startsWith('device:') ? pick.value.slice(7) : null;
+    const id = deviceModel(pick.value);
     const isFav = !!id && prefs.favourites.includes(id);
     starBtn.hidden = !id;
     starBtn.textContent = isFav ? '★' : '☆';
@@ -241,7 +241,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     const waiting = elsewhere();
     const again = resumable();
     connectBtn.textContent = isConnected ? 'Connected' : 'Connect';
-    connectBtn.disabled = busy() || isConnected || !chosen || (chosen === 'claude' && !claude?.hasKey) || (chosen === 'openrouter' && !(openrouter?.hasKey && openrouter.model));
+    connectBtn.disabled = busy() || isConnected || !chosen || (isCloud(chosen) && !cloudReady(chosen));
     disconnectBtn.hidden = !connected;
     disconnectBtn.disabled = busy() || live.busy;
     keyBtn.hidden = !api;
@@ -285,10 +285,10 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     }
     const was = pick.value;
     // The one connected or running stays in the list even when hidden.
-    const deviceNow = connected?.startsWith('device:') ? connected.slice(7) : OnDevice.running()?.id ?? (was.startsWith('device:') ? was.slice(7) : null);
+    const deviceNow = deviceModel(connected) ?? OnDevice.running()?.id ?? deviceModel(was);
     const shownModels = orderModels(models, prefs, deviceNow);
     pick.replaceChildren(
-      ...shownModels.map(m => h('option', { value: `device:${m.id}` }, `${prefs.favourites.includes(m.id) ? '★ ' : ''}${modelLabel(m.id)} (on this device, ${formatSize(m.bytes)}${m.mine ? ', you added it' : m.saved ? '' : ', from Hugging Face'})`)),
+      ...shownModels.map(m => h('option', { value: deviceAgent(m.id) }, `${prefs.favourites.includes(m.id) ? '★ ' : ''}${modelLabel(m.id)} (on this device, ${formatSize(m.bytes)}${m.mine ? ', you added it' : m.saved ? '' : ', from Hugging Face'})`)),
       claude?.hasKey
         ? h('option', { value: 'claude' }, `${agentName('claude')} (your API key)`)
         : h('option', { value: 'claude', disabled: true }, api ? 'Claude: add your key first (AI keys...)' : 'Claude: needs the TOMLIN OS server'),
@@ -299,8 +299,8 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     const keep = [...pick.options].find(o => o.value === (connected ?? was) && !o.disabled);
     // Nothing chosen yet: the first favourite, else Gemma, the model the built-in AI's character is written for
     // (assistant/persona.ts).
-    const favourite = [...pick.options].find(o => o.value === `device:${prefs.favourites.find(id => models.some(m => m.id === id))}` && !o.disabled);
-    const gemma = [...pick.options].find(o => o.value === `device:${GEMMA}` && !o.disabled);
+    const favourite = [...pick.options].find(o => o.value === deviceAgent(String(prefs.favourites.find(id => models.some(m => m.id === id)))) && !o.disabled);
+    const gemma = [...pick.options].find(o => o.value === deviceAgent(GEMMA) && !o.disabled);
     pick.value = keep ? keep.value : (favourite?.value ?? gemma?.value ?? [...pick.options].find(o => !o.disabled)?.value ?? '');
   }
 
@@ -331,7 +331,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
         : why === 'idle' ? `Disconnected after ${IDLE_MINUTES} minutes without a question, to free graphics memory. Your next message starts it again by itself.`
           : 'The built-in AI stopped. Press Connect to start it again.';
   /** The note for a paid service once connected: what it costs, with the month's spending as last heard. */
-  const paidWords = (service: 'claude' | 'openrouter'): string => service === 'claude'
+  const paidWords = (service: CloudAgent): string => service === 'claude'
     ? `Connected: ${agentName('claude')}, with your API key. What you send goes to Anthropic and is paid by your account (${money(claude!.spent)} of your ${money(claude!.cap)} limit used this month).`
     : `Connected: ${agentName('openrouter')}, with your OpenRouter key. What you send goes to OpenRouter and the model's maker, paid from your credit (${money(openrouter!.spent)} of your ${money(openrouter!.cap)} limit used this month).`;
   const connectedWords = (id: string, already: boolean) =>
@@ -343,7 +343,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
    */
   function joinRunning(): void {
     const running = OnDevice.running();
-    if (connected?.startsWith('device:') && (!running || connected !== `device:${running.id}`)) {
+    if (isDevice(connected) && (!running || connected !== deviceAgent(running.id))) {
       const was = connected;
       connected = null;
       if (!running) {
@@ -353,7 +353,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       }
     }
     if (!running || busy() || connected) return;
-    const value = `device:${running.id}`;
+    const value = deviceAgent(running.id);
     if (![...pick.options].some(o => o.value === value && !o.disabled)) return;
     connected = value;
     pick.value = value;
@@ -363,8 +363,8 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   async function connect(): Promise<void> {
     const chosen = pick.value;
     if (!chosen || busy()) return;
-    if (chosen === 'claude' || chosen === 'openrouter') {
-      if (chosen === 'claude' ? !claude?.hasKey : !(openrouter?.hasKey && openrouter.model)) return;
+    if (isCloud(chosen)) {
+      if (!cloudReady(chosen)) return;
       connected = chosen;
       setNote(paidWords(chosen));
       renderControls();
@@ -372,7 +372,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       box.focus();
       return;
     }
-    const model = models.find(m => `device:${m.id}` === chosen);
+    const model = models.find(m => deviceAgent(m.id) === chosen);
     if (!model) return;
     const already = ai.ready && ai.model?.id === model.id;
     if (!already) {
@@ -395,7 +395,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
         const words = error instanceof Error ? error.message : 'unknown error';
         const fromServer = model.saved !== false;
         const detail = fromServer && isDownloadProblem(words) ? await probeSavedModel(model) : '';
-        trouble = { kind: 'start', words: startProblem(words, 'Connect', fromServer, detail), question: null, agent: chosen };
+        trouble = { kind: 'start', words: startProblem(words, 'Connect', fromServer, detail), question: null, agent: deviceAgent(model.id) };
         setNote(`${modelName(model.id)} could not start.`, true);
       } finally {
         state = { k: 'idle' };
@@ -403,7 +403,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       }
     }
     if (ai.ready && ai.model?.id === model.id) {
-      connected = chosen;
+      connected = deviceAgent(model.id);
       trouble = null;
       rememberModel(model.id);
       setNote(connectedWords(model.id, already));
@@ -417,9 +417,9 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   async function resume(): Promise<boolean> {
     const last = OnDevice.lastModel();
     if (!resumable() || !last) return false;
-    pick.value = `device:${last.id}`;
+    pick.value = deviceAgent(last.id);
     await connect();
-    return connected === `device:${last.id}`;
+    return connected === deviceAgent(last.id);
   }
 
   // ---- Keeping ----
@@ -467,7 +467,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     const key = file ? `${agent}/${file}` : '';
     const kept = earlierSent.get(thread)?.get(agent) ?? (key ? earlierSentByFile.get(key) : undefined);
     if (kept) return kept;
-    const service = agent === 'claude' ? 'Claude' : 'OpenRouter';
+    const service = serviceName(agent);
     const choice = await shell.dialogs.ask<'all' | 'only' | null>({
       title: 'Earlier messages',
       text: `This chat has earlier messages answered on this device. Send them to ${service} too?`,
@@ -482,7 +482,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     return choice;
   }
 
-  const limit = async () => (connected === 'claude' || connected === 'openrouter' ? CLAUDE_MAX_INPUT : (await checkDevice()).maxInput);
+  const limit = async () => (isCloud(connected) ? CLAUDE_MAX_INPUT : (await checkDevice()).maxInput);
 
   /**
    * `shown` is what the thread shows for a quick job ("Summarise: ..."), when it differs from what the AI is sent.
@@ -495,12 +495,12 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     if (state.k !== 'idle' || live.busy || !text.trim()) return;
     if (!connected && !(await resume())) return;
     const agent = connected!;
-    const device = agent.startsWith('device:');
+    const device = isDevice(agent);
     const by = agentName(agent);
     const thread = live.thread;
     // Answers written on this device go to Claude or OpenRouter only when the person says so (asked once a thread).
     let leaveOut = false;
-    if ((agent === 'claude' || agent === 'openrouter') && mode !== 'short') {
+    if (isCloud(agent) && mode !== 'short') {
       state = { k: 'asking' };
       const choice = await earlierChoice(thread, agent).finally(() => {
         if (state.k === 'asking') state = { k: 'idle' };
@@ -554,7 +554,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       detail: 'Waiting for the first words',
       stop: () => {
         answering.stopAsked = true;
-        if (agent === 'claude' || agent === 'openrouter') answering.stop?.abort();
+        if (isCloud(agent)) answering.stop?.abort();
         else ai.stop();
       },
     });
@@ -564,7 +564,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     let lost = false;
     let stopped = false;
     try {
-      if (agent === 'claude' || agent === 'openrouter') {
+      if (isCloud(agent)) {
         answering.stop = new AbortController();
         // OpenRouter's server half streams the same way as Claude's (server/api/openrouter.php).
         const r = await askClaude(agent === 'claude' ? api! : orApi!, turns, show, answering.stop.signal).catch(error => {
@@ -684,7 +684,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   async function openHelp(): Promise<void> {
     const t = trouble ?? { kind: 'lost' as const, words: '', question: null, agent: null };
     const lastDevice = OnDevice.lastModel();
-    const agent = t.agent?.startsWith('device:') ? t.agent : lastDevice ? `device:${lastDevice.id}` : null;
+    const agent = isDevice(t.agent) ? t.agent : lastDevice ? deviceAgent(lastDevice.id) : null;
     // Short: the likely reason in a sentence or two; a start's full words stay under "Details".
     const what = t.kind === 'start'
       ? (/did not download/.test(t.words) ? 'A file of the model did not download, even after a few tries. The parts already downloaded are kept, so the next try carries on.'
@@ -735,16 +735,17 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
 
   // ---- Controls ----
   on(pick, 'change', () => {
-    if ((pick.value === 'claude' && claude?.hasKey) || (pick.value === 'openrouter' && openrouter?.hasKey && openrouter.model)) void connect();
-    else if (pick.value && pick.value !== connected) {
-      setNote(ai.ready && `device:${ai.model?.id}` === pick.value
+    const chosen = pick.value;
+    if (isCloud(chosen) && cloudReady(chosen)) void connect();
+    else if (chosen && chosen !== connected) {
+      setNote(ai.ready && `device:${ai.model?.id}` === chosen
         ? 'Already running on this device: press Connect to use it.'
-        : `Press Connect to start it (the first time, the model is copied into this browser from ${models.find(m => `device:${m.id}` === pick.value)?.saved === false ? 'Hugging Face' : 'this TOMLIN OS'}).${ai.ready ? ` It replaces ${modelName(ai.model?.id ?? '')}, for the whole desktop.` : ''}`);
+        : `Press Connect to start it (the first time, the model is copied into this browser from ${models.find(m => deviceAgent(m.id) === chosen)?.saved === false ? 'Hugging Face' : 'this TOMLIN OS'}).${ai.ready ? ` It replaces ${modelName(ai.model?.id ?? '')}, for the whole desktop.` : ''}`);
     }
     renderControls();
   }, signal);
   on(starBtn, 'click', async () => {
-    const id = pick.value.startsWith('device:') ? pick.value.slice(7) : null;
+    const id = deviceModel(pick.value);
     if (!id) return;
     const isFav = prefs.favourites.includes(id);
     if (!(await changePrefs(p => withFavourite(p, id, !isFav)))) return;
@@ -763,7 +764,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   on(connectBtn, 'click', () => void connect(), signal);
   on(disconnectBtn, 'click', async () => {
     if (!connected || busy() || live.busy) return;
-    if (connected === 'claude' || connected === 'openrouter') {
+    if (isCloud(connected)) {
       const was = agentName(connected);
       connected = null;
       setNote(`Disconnected from ${was}: nothing more is sent until you connect again.`);
@@ -882,7 +883,7 @@ ${text}`;
   }, signal);
   on(stopBtn, 'click', () => {
     if (state.k === 'answering') state.stopAsked = true;
-    if (connected === 'claude' || connected === 'openrouter') {
+    if (isCloud(connected)) {
       if (state.k === 'answering') state.stop?.abort();
     } else ai.stop();
   }, signal);

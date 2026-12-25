@@ -122,3 +122,18 @@ test('OpenRouter: Use with no model chosen says to choose one first, and nothing
   assert.equal(used.length, 0);
   assert.equal(calls.filter(c => c.op === 'save').length, 0, 'nothing changed, nothing saved');
 });
+
+test('an agent id is read and written in one place: a model on this device, or a service', async () => {
+  const { agentId, deviceAgent, deviceModel, isCloud, isDevice, serviceName } = await import('../src/apps/chat/agent.ts');
+  assert.equal(deviceAgent('gemma'), 'device:gemma');
+  assert.equal(deviceModel('device:gemma'), 'gemma');
+  assert.equal(deviceModel('claude'), null);
+  assert.equal(deviceModel(null), null);
+  assert.ok(isCloud('openrouter') && !isCloud('device:x') && !isCloud(''));
+  assert.ok(isDevice('device:x') && !isDevice('claude'));
+  assert.equal(agentId('claude'), 'claude');
+  assert.equal(agentId('device:x'), 'device:x');
+  assert.equal(agentId('something'), null);
+  assert.equal(serviceName('claude'), 'Claude');
+  assert.equal(serviceName('openrouter'), 'OpenRouter');
+});
