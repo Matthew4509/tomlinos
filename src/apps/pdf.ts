@@ -105,7 +105,9 @@ export function foldText(text: string): { folded: string; from: number[] } {
       }
       continue;
     }
-    for (const c of ch.toLowerCase()) {
+    // Accents are passed over too, so "cafe" finds "café" (as a browser's own Find does).
+    for (const c of ch.toLowerCase().normalize('NFD')) {
+      if (/\p{M}/u.test(c)) continue;
       folded += c;
       from.push(i);
     }
@@ -113,7 +115,7 @@ export function foldText(text: string): { folded: string; from: number[] } {
   return { folded, from };
 }
 
-/** Every place `query` is found in `text`, as offsets into `text` (start, end), ignoring case and spacing. */
+/** Every place `query` is found in `text`, as offsets into `text` (start, end), ignoring case, accents and spacing. */
 export function findIn(text: string, query: string): Array<[number, number]> {
   const q = foldText(query.trim()).folded;
   if (!q) return [];
@@ -198,6 +200,8 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
   // ---- Find ----
   /** The words of each page, kept once read (the page shown, or a page read without being shown). */
   const texts: Array<string | undefined> = [];
+  /** Pages whose words could not be read (a page the viewer cannot draw): searched as empty, and Find says so. */
+  const unread = new Set<number>();
   /** Where the letters of the page shown were drawn (see RenderResult.boxes), and the canvas's size on screen. */
   let shownBoxes: number[] = [];
   let shownWidth = 0;
@@ -205,6 +209,8 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
   let matchedQuery: string | null = null;
   let currentMatch = -1;
   let searching = 0;
+  /** The search running now (folded), so Enter again while it runs does not start it over. */
+  let searchingFor: string | null = null;
 
   const pageStatus = (note: string | null = null) => `Page ${index + 1} of ${doc.pages.length}${note ? '. ' + note : ''}`;
 
@@ -249,8 +255,10 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
     let text = '';
     try {
       text = (await renderPage(doc, doc.pages[i], null, 0.1, alive)).text;
+      unread.delete(i);
     } catch {
       text = '';
+      if (alive()) unread.add(i);
     }
     if (alive()) texts[i] = text;
     return text;
@@ -265,22 +273,33 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
     }
     const folded = foldText(query.trim()).folded;
     if (folded !== matchedQuery) {
+      // The same search is already running: it goes on, rather than starting again from the first page.
+      if (folded === searchingFor) return;
       const mine = ++searching;
+      searchingFor = folded;
       const alive = () => mine === searching && !app.signal.aborted;
       const found: typeof matches = [];
       let anyText = false;
-      for (let i = 0; i < doc.pages.length; i++) {
-        if (doc.pages.length > 20 && i % 10 === 0) findNote.textContent = `Searching page ${i + 1} of ${doc.pages.length}...`;
-        const text = await textOf(i, alive);
-        if (!alive()) return;
-        if (text.trim()) anyText = true;
-        for (const [start, end] of findIn(text, query)) found.push({ page: i, start, end });
+      const started = performance.now();
+      try {
+        for (let i = 0; i < doc.pages.length; i++) {
+          // Pages can be slow to read: the note says how far it has got once it takes more than a moment, whatever the
+          // number of pages.
+          if ((doc.pages.length > 20 && i % 10 === 0) || performance.now() - started > 500) findNote.textContent = `Searching page ${i + 1} of ${doc.pages.length}...`;
+          const text = await textOf(i, alive);
+          if (!alive()) return;
+          if (text.trim()) anyText = true;
+          for (const [start, end] of findIn(text, query)) found.push({ page: i, start, end });
+        }
+      } finally {
+        if (mine === searching) searchingFor = null;
       }
       matches = found;
       matchedQuery = folded;
       currentMatch = -1;
       if (!found.length) {
-        findNote.textContent = anyText ? `Not found: "${query.trim()}".` : 'This PDF has no words to search. Its pages may be scanned pictures.';
+        const missed = unread.size ? ` ${unread.size === 1 ? '1 page' : unread.size + ' pages'} could not be read, so ${unread.size === 1 ? 'it was' : 'they were'} not searched.` : '';
+        findNote.textContent = (anyText || unread.size ? `Not found: "${query.trim()}".` : 'This PDF has no words to search. Its pages may be scanned pictures.') + missed;
         paintMarks(false);
         return;
       }
@@ -294,7 +313,8 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
       if (currentMatch < 0) currentMatch = back ? matches.length - 1 : 0;
     } else currentMatch = (currentMatch + (back ? -1 : 1) + matches.length) % matches.length;
     const m = matches[currentMatch];
-    findNote.textContent = `${currentMatch + 1} of ${matches.length} (page ${m.page + 1})`;
+    const missed = unread.size ? ` ${unread.size === 1 ? '1 page' : unread.size + ' pages'} could not be read and ${unread.size === 1 ? 'was' : 'were'} not searched.` : '';
+    findNote.textContent = `${currentMatch + 1} of ${matches.length} (page ${m.page + 1})${missed ? '.' + missed : ''}`;
     if (m.page !== index) go(m.page);
     else paintMarks(true);
   }
@@ -543,8 +563,9 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
     void show();
   }, app.signal);
   on(pageBox, 'change', () => {
-    const n = parseInt(pageBox.value, 10);
-    if (Number.isNaN(n)) pageBox.value = String(index + 1);
+    // The box's own number (so "1e1" is page 10, as the box shows it), and only a whole page number.
+    const n = Number(pageBox.value);
+    if (!pageBox.value.trim() || !Number.isInteger(n)) pageBox.value = String(index + 1);
     else go(n - 1);
   }, app.signal);
   on(app.root, 'keydown', (event: KeyboardEvent) => {

@@ -19,7 +19,7 @@ test('L9 MED4-P1-7: a Cancel printing button is in the toolbar, hidden until pag
 
 test('L9 MED4-P1-7: every page drawn for print stops when cancelled, and the clean-up says so', () => {
   assert.match(print, /renderPage\(doc, page, scratch, scale, going\)/);
-  assert.equal((print.match(/if \(!going\(\)\)/g) ?? []).length, 3, 'checked after drawing, after the picture is made, and after the pictures are ready');
+  assert.equal((print.match(/if \(!going\(\)\)/g) ?? []).length, 4, 'checked after drawing, after a page that could not be drawn, after the picture is made, and after the pictures are ready');
   assert.match(print, /pageStatus\('Printing was cancelled'\)/);
   // Once the pages are ready the button goes, before the print box opens.
   assert.ok(print.indexOf('endPreparing();\n      style = new CSSStyleSheet()') > 0);
