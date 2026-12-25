@@ -260,8 +260,10 @@ test('ACC-P1-8: signing out one device, and signing out, end the session file un
     // auth_sessions_end_all explains why: a "last seen" refresh part-way (read, then write back) would otherwise write a
     // just-ended session back. The single-device revoke and logout unlink without that lock.
     const api = readFileSync('server/api/auth.php', 'utf8');
-    const revoke = api.slice(api.indexOf("case 'revoke'"), api.indexOf("case 'history'"));
-    const logout = api.slice(api.indexOf("case 'logout'"), api.indexOf("case 'lock'"));
+    const op = (name: string) => api.slice(api.indexOf(`function auth_op_${name}(`), api.indexOf('\n}', api.indexOf(`function auth_op_${name}(`)));
+    const revoke = op('revoke');
+    const logout = op('logout');
+    assert.ok(revoke.length > 0 && logout.length > 0, 'each operation is a function of its own');
     assert.match(revoke.slice(revoke.indexOf('} else {')), /auth_locked|auth_session_update/, 'revoke of one device unlinks outside the lock');
     assert.match(logout, /auth_locked|auth_session_update/, 'logout unlinks outside the lock');
   });
