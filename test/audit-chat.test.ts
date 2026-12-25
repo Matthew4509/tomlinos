@@ -4,19 +4,19 @@
 //   node --test test/audit-chat.test.ts
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newKeys, sealMessage, b64 } from '../src/apps/chat/crypto.ts';
 import { dmId } from '../src/apps/chat/session.ts';
-import { PHP, extFlags, hasPhp, portFree } from './php-bin.ts';
+import { extFlags, hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 
-const PORT = 3151;
 const AI_PORT = 3152;
 const OR_PORT = 3153;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const AKEY = 'sk-ant-api03-audit-chat-test-key-000000000000000000000000-abcd';
 const ORKEY = 'sk-or-v1-audit-chat-test-key-0000000000000000000000000000-efgh';
 const root = mkdtempSync(join(tmpdir(), 'audit-chat-'));
@@ -117,17 +117,8 @@ const skip = !hasPhp;
 
 before(async () => {
   if (skip) return;
-  await portFree(PORT);
   await startFakes();
-  php = spawn(PHP, [...extFlags('openssl', 'curl', 'mbstring'), '-d', 'display_errors=0', '-S', `127.0.0.1:${PORT}`, '-t', 'out', 'server/dev-router.php'], {
-    env: { ...process.env, DESKTOP_DATA_DIR: root, DESKTOP_AI_TEST_URL: `http://127.0.0.1:${AI_PORT}`, DESKTOP_OR_TEST_URL: `http://127.0.0.1:${OR_PORT}` },
-    stdio: 'ignore',
-  });
-  let up = false;
-  for (let i = 0; i < 80 && !up; i++) {
-    try { await fetch(`${BASE}/storage.json`); up = true; } catch { await new Promise(r => setTimeout(r, 100)); }
-  }
-  if (!up) throw new Error('PHP test server did not start');
+  ({ proc: php, base: BASE } = await startPhp({ args: [...extFlags('openssl', 'curl', 'mbstring'), '-d', 'display_errors=0'], docroot: 'out', env: { DESKTOP_DATA_DIR: root, DESKTOP_AI_TEST_URL: `http://127.0.0.1:${AI_PORT}`, DESKTOP_OR_TEST_URL: `http://127.0.0.1:${OR_PORT}` } }));
   const owner = await auth('setup', { name: 'owner', password: 'audit-chat-passphrase-1' });
   who.owner = { cookie: owner.cookie, id: owner.data.user.id };
   const made = await auth('user-create', { name: 'sam', next: 'audit-chat-passphrase-2', password: 'audit-chat-passphrase-1', display: 'Sam' }, owner.cookie);

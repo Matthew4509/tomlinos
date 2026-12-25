@@ -7,7 +7,7 @@
 // Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { join } from 'node:path';
@@ -19,13 +19,12 @@ import { FileSystem } from '../src/fs/fs.ts';
 import { EncryptedStore } from '../src/store/encrypted-store.ts';
 import { ServerStore } from '../src/store/server-store.ts';
 import { StoreError } from '../src/store/store.ts';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { PHP, hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 
 const noPhp = !hasPhp && 'no PHP';
-// 3777: not used by any other test.
-const PORT = 3777;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = tempDir('desktop-harden-vault-');
 const errorLog = join(data, 'php-error.log');
 const ROUNDS = 100_000; // the lowest the server takes: keeps the test quick; the page uses 600,000
@@ -87,18 +86,13 @@ async function encryptionOn(who: Client): Promise<void> {
   who.key = await unwrapWithPassword((await who.call('status')).json.vaultKeys, who.pw);
 }
 
-async function startPhp(): Promise<void> {
-  php = spawn(PHP, ['-d', 'log_errors=1', '-d', `error_log=${errorLog}`, '-d', 'post_max_size=300M', '-d', 'memory_limit=1G', '-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_QUOTA_MB: '4096' }, stdio: 'ignore' });
-  for (let i = 0; i < 50; i++) {
-    try { await realFetch(`${BASE}/storage.json`); return; } catch { await new Promise(r => setTimeout(r, 100)); }
-  }
-  throw new Error('PHP test server did not start');
+async function startOwnPhp(): Promise<void> {
+  ({ proc: php, base: BASE } = await startPhp({ args: ['-d', 'log_errors=1', '-d', `error_log=${errorLog}`, '-d', 'post_max_size=300M', '-d', 'memory_limit=1G'], env: { DESKTOP_DATA_DIR: data, DESKTOP_QUOTA_MB: '4096' } }));
 }
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  await startPhp();
+  await startOwnPhp();
   assert.equal((await alex.call('setup', { name: 'alex', password: alex.pw })).status, 200);
   assert.equal((await alex.call('user-create', { name: 'sam', next: sam.pw, password: alex.pw })).status, 200);
   assert.equal((await sam.call('login', { name: 'sam', password: sam.pw })).status, 200);
@@ -342,7 +336,7 @@ test('H3.5 turning encryption on, cut off at three points (the tab closed twice,
     }).catch(() => undefined);
     assert.ok(killed, 'the server was killed part-way');
     await new Promise(r => setTimeout(r, 300));
-    await startPhp();
+    await startOwnPhp();
   }
   // The next sign-in carries on (the page runs migrate again) until the server takes "on".
   const fs = page(kim);

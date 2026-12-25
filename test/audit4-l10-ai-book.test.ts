@@ -14,11 +14,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { PHP, extFlags, hasPhp, portFree } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 
-const PORT = 3445;
 const AI_PORT = 3444;
 const OR_PORT = 3449;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 // Stand-in keys and password, made at run time: the stand-ins only check that the same value comes back.
 const AKEY = ['sk', 'ant', 'api03', randomBytes(24).toString('hex')].join('-');
 const ORKEY = ['sk', 'or', 'v1', randomBytes(24).toString('hex')].join('-');
@@ -143,21 +143,12 @@ const setModels = async (models: string) => {
 
 before(async () => {
   if (skip) return;
-  await portFree(PORT);
   await portFree(AI_PORT);
   await portFree(OR_PORT);
   await startFakes();
   const docs = join(root, 'docs');
   mkdirSync(docs, { recursive: true });
-  php = spawn(PHP, [...FLAGS, '-S', `127.0.0.1:${PORT}`, '-t', docs, 'server/dev-router.php'], {
-    env: { ...process.env, DESKTOP_DATA_DIR: root, DESKTOP_MODELS_DIR: join(root, 'models'), DESKTOP_AI_TEST_URL: `http://127.0.0.1:${AI_PORT}`, DESKTOP_OR_TEST_URL: `http://127.0.0.1:${OR_PORT}` },
-    stdio: 'ignore',
-  });
-  let up = false;
-  for (let i = 0; i < 80 && !up; i++) {
-    try { await fetch(`${BASE}/storage.json`); up = true; } catch { await new Promise(r => setTimeout(r, 100)); }
-  }
-  if (!up) throw new Error('PHP test server did not start');
+  ({ proc: php, base: BASE } = await startPhp({ args: [...FLAGS], docroot: docs, env: { DESKTOP_DATA_DIR: root, DESKTOP_MODELS_DIR: join(root, 'models'), DESKTOP_AI_TEST_URL: `http://127.0.0.1:${AI_PORT}`, DESKTOP_OR_TEST_URL: `http://127.0.0.1:${OR_PORT}` } }));
   const res = await fetch(`${BASE}/api/auth.php?op=setup`, { method: 'POST', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'owner', password: PW }) });
   assert.equal(res.status, 200);
   cookie = (res.headers.get('set-cookie') ?? '').split(';')[0];

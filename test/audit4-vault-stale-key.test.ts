@@ -5,7 +5,7 @@
 // Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,13 +14,12 @@ import { FilesVault } from '../src/auth/files.ts';
 import { keyId, newFileKey, newRecoveryKey, recoveryParts, wrapWithPassword, wrapWithRecovery } from '../src/auth/vault.ts';
 import { EncryptedStore } from '../src/store/encrypted-store.ts';
 import { ServerStore } from '../src/store/server-store.ts';
-import { PHP, hasPhp, portFree } from './php-bin.ts';
+import { hasPhp } from './php-bin.ts';
+import { startPhp } from './php-server.ts';
 import { tempDir } from './tmp.ts';
 
 const noPhp = !hasPhp && 'no PHP';
-// 3704: not used by any other test.
-const PORT = 3704;
-const BASE = `http://127.0.0.1:${PORT}`;
+let BASE = '';
 const data = tempDir('desktop-audit4-vault-');
 let php: ChildProcess | null = null;
 const OWNER = { name: 'owner', password: randomUUID() };
@@ -73,18 +72,13 @@ const text = (s: string) => new TextEncoder().encode(s);
 const words = (b: Uint8Array) => new TextDecoder().decode(b);
 const owner = device();
 
-async function startPhp(): Promise<void> {
-  php = spawn(PHP, ['-d', 'log_errors=1', '-d', `error_log=${join(data, 'php-error.log')}`, '-S', `127.0.0.1:${PORT}`, '-t', 'public', 'server/dev-router.php'], { env: { ...process.env, DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models') }, stdio: 'ignore' });
-  for (let i = 0; i < 50; i++) {
-    try { await realFetch(`${BASE}/storage.json`); return; } catch { await new Promise(r => setTimeout(r, 100)); }
-  }
-  throw new Error('PHP test server did not start');
+async function startOwnPhp(): Promise<void> {
+  ({ proc: php, base: BASE } = await startPhp({ args: ['-d', 'log_errors=1', '-d', `error_log=${join(data, 'php-error.log')}`], env: { DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: join(data, 'models') } }));
 }
 
 before(async () => {
   if (noPhp) return;
-  await portFree(PORT);
-  await startPhp();
+  await startOwnPhp();
   await owner.run(() => owner.api.setup(OWNER.name, OWNER.name, OWNER.password));
 });
 
