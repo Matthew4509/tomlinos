@@ -148,6 +148,8 @@ function picker(shell: Shell, options: PickOptions, save: SaveOptions | null, fo
 
   let folder = '/';
   let entries: Entry[] = [];
+  /** The folder shown could not be read: `entries` is not what it holds. */
+  let unread = false;
   let shown: Entry[] = [];
   let selected: string | null = null;
   let chosen: string | null = null;
@@ -314,8 +316,11 @@ function picker(shell: Shell, options: PickOptions, save: SaveOptions | null, fo
     if (path !== folder) search.value = '';
     folder = path;
     entries = listed;
+    unread = false;
     picked = false;
+    // A name typed while the folder was on its way keeps its reason (Save stays greyed out for it).
     problem.textContent = '';
+    sayNameProblem();
     selected = select !== null && listed.some(e => e.name === select) ? select : null;
     renderAll();
     return true;
@@ -490,7 +495,8 @@ function picker(shell: Shell, options: PickOptions, save: SaveOptions | null, fo
       return row;
     }));
     if (!shown.length) {
-      const text = query ? `Nothing here matches “${search.value.trim()}”.`
+      const text = unread ? 'This folder could not be read just now, so what it holds is not shown. Try Refresh in a moment.'
+        : query ? `Nothing here matches “${search.value.trim()}”.`
         : folderOnly ? 'No folders here.'
         : entries.length ? 'Nothing here of the right kind.' : 'This folder is empty.';
       list.append(h('p', { class: 'pick-empty' }, text));
@@ -535,7 +541,7 @@ function picker(shell: Shell, options: PickOptions, save: SaveOptions | null, fo
       const count = shown.length;
       preview.replaceChildren(h('div', { class: 'pick-pv-pic' }, icon(folderIcon(folder), 48)),
         h('div', { class: 'pick-pv-name' }, folder === '/' ? ROOT_NAME : baseName(folder)),
-        line(plural(count, 'item')), line(folderOnly ? 'Choose a folder on the left or open one here.' : 'Choose a file to see it here.'));
+        line(unread ? 'Could not be read' : plural(count, 'item')), line(folderOnly ? 'Choose a folder on the left or open one here.' : 'Choose a file to see it here.'));
       return;
     }
     const pic = h('div', { class: 'pick-pv-pic' }, icon(iconFor(e, folder), 48));
@@ -915,7 +921,11 @@ function picker(shell: Shell, options: PickOptions, save: SaveOptions | null, fo
     void (async () => {
       const start = await firstFolder(shell, [options.folder ?? '/Documents', '/Documents', '/']);
       if (signal.aborted) return;
-      if (!await go(start, false)) renderAll();
+      // Not read: the list says so, never "This folder is empty." and "0 items".
+      if (!await go(start, false)) {
+        unread = true;
+        renderAll();
+      }
     })();
     const asking = shell.dialogs.ask<string>({
       title: options.title,
