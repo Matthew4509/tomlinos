@@ -62,7 +62,8 @@ test('Player: a playlist over 1 MB is refused before it is read', async () => {
   assert.match(result as string, /1 MB/);
   assert.equal(big.reads(), 0, 'the file was not read');
   const small = fakeFs(20, 'a.mp3\nb.mp3\n');
-  assert.deepEqual(await readPlaylist(small.fs as never, '/Music/two.m3u'), ['/Music/a.mp3', '/Music/b.mp3']);
+  const read = await readPlaylist(small.fs as never, '/Music/two.m3u');
+  assert.deepEqual(typeof read === 'string' ? read : read.paths, ['/Music/a.mp3', '/Music/b.mp3']);
 });
 
 test('Player: a long playlist is not split past the items it keeps', () => {

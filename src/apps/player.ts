@@ -1,7 +1,7 @@
 // Player: music and video with the browser's own controls. The file is read into memory and handed over as a
 // temporary address; the media type comes from our table by file extension.
 import { h } from '../core/dom.ts';
-import { formatSize } from '../core/format.ts';
+import { formatSize, plural } from '../core/format.ts';
 import { baseName, joinPath, parentPath, splitExtension } from '../fs/names.ts';
 import { extensionOf, fileTypeOf } from '../shell/filetypes.ts';
 import { icon } from '../shell/icons.ts';
@@ -63,34 +63,80 @@ export function cuesAtOnce(text: string): number {
   return most;
 }
 
-/** The files a playlist names, as full paths. Web addresses, comment lines and paths that climb out of the top are skipped. */
-export function playlistPaths(text: string, folder: string): string[] {
-  const paths: string[] = [];
+/** What a playlist names: the files, as full paths, and how many of its lines were left out, by why. */
+export interface PlaylistLines {
+  paths: string[];
+  /** Web addresses (and file: addresses), which the Player cannot follow. */
+  web: number;
+  /** Windows paths ("C:\Music\song.mp3"), as Windows Media Player, Winamp and VLC save them. */
+  windows: number;
+  /** Paths that climb out above the top of the person's files. */
+  climbing: number;
+  /** Files named after the first MAX_PLAYLIST_ITEMS, which are not played. */
+  more: number;
+}
+
+/**
+ * The files a playlist names, as full paths, and the lines it leaves out. Comment lines are skipped. Lines may end in
+ * CR LF, LF or a lone CR (as old Mac programs wrote them).
+ */
+export function playlistLines(text: string, folder: string): PlaylistLines {
+  const out: PlaylistLines = { paths: [], web: 0, windows: 0, climbing: 0, more: 0 };
   const all = text.replace(/^\uFEFF/, '');
   // One line at a time, so a long playlist is not split past the items kept.
-  for (let start = 0; start <= all.length && paths.length < MAX_PLAYLIST_ITEMS;) {
-    const end = all.indexOf('\n', start);
-    const raw = all.slice(start, end < 0 ? all.length : end);
-    start = end < 0 ? all.length + 1 : end + 1;
+  const ends = /\r\n?|\n/g;
+  for (let start = 0; start <= all.length;) {
+    const end = ends.exec(all);
+    const raw = all.slice(start, end ? end.index : all.length);
+    start = end ? ends.lastIndex : all.length + 1;
     const line = raw.trim().replace(/\\/g, '/');
-    if (!line || line.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(line)) continue;
+    if (!line || line.startsWith('#')) continue;
+    if (out.paths.length >= MAX_PLAYLIST_ITEMS) {
+      out.more++;
+      continue;
+    }
+    if (/^[a-z]:\//i.test(line)) { out.windows++; continue; }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(line)) { out.web++; continue; }
     const parts: string[] = line.startsWith('/') ? [] : folder.split('/').filter(Boolean);
     let ok = true;
     for (const part of line.split('/')) {
       if (part === '' || part === '.') continue;
       if (part === '..') { if (!parts.pop()) { ok = false; break; } } else parts.push(part);
     }
-    if (ok && parts.length) paths.push('/' + parts.join('/'));
+    if (ok && parts.length) out.paths.push('/' + parts.join('/'));
+    else if (!ok) out.climbing++;
   }
-  return paths;
+  return out;
+}
+
+/** The files a playlist names, as full paths. Web addresses, comment lines and paths that climb out of the top are skipped. */
+export function playlistPaths(text: string, folder: string): string[] {
+  return playlistLines(text, folder).paths;
+}
+
+/** The lines a playlist left out, in words for the person (null when none were), counting `other` lines that name files that are not music or video. */
+export function leftOutWords(name: string, lines: PlaylistLines, other: number): string | null {
+  const parts: string[] = [];
+  if (lines.windows) parts.push(`${plural(lines.windows, 'is a Windows path', 'are Windows paths')} (such as C:\\Music\\song.mp3)`);
+  if (lines.web) parts.push(plural(lines.web, 'is a web address', 'are web addresses'));
+  if (lines.climbing) parts.push(`${plural(lines.climbing, 'points', 'point')} above the top of your files`);
+  if (other) parts.push(`${plural(other, 'names a file', 'name files')} that ${other === 1 ? 'is' : 'are'} not music or video`);
+  const words: string[] = [];
+  if (parts.length) {
+    const left = lines.windows + lines.web + lines.climbing + other;
+    const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+    words.push(`${plural(left, 'line')} of ${name} ${left === 1 ? 'was' : 'were'} left out: ${list}. The Player plays only music and video in your files.`);
+  }
+  if (lines.more) words.push(`Only the first ${MAX_PLAYLIST_ITEMS.toLocaleString('en-GB')} of the ${(MAX_PLAYLIST_ITEMS + lines.more).toLocaleString('en-GB')} files it names are played.`);
+  return words.length ? words.join(' ') : null;
 }
 
 /** The files a playlist names, or what to say instead when it is too big to read (it is not read then). */
-export async function readPlaylist(fs: Pick<AppHandle['shell']['fs'], 'stat' | 'readText'>, path: string): Promise<string[] | string> {
+export async function readPlaylist(fs: Pick<AppHandle['shell']['fs'], 'stat' | 'readText'>, path: string): Promise<PlaylistLines | string> {
   const entry = await fs.stat(path);
   if (!entry || entry.kind !== 'file') return 'This playlist is not there any more.';
   if (entry.size > MAX_PLAYLIST_BYTES) return `This playlist is ${formatSize(entry.size)}. The Player opens playlists up to 1 MB.`;
-  return playlistPaths(await fs.readText(path), parentPath(path));
+  return playlistLines(await fs.readText(path), parentPath(path));
 }
 
 /** SubRip (.srt) subtitles in the WebVTT form the browser shows: a header line and dots for the commas in times. */
@@ -116,17 +162,21 @@ async function playList(app: AppHandle, path: string): Promise<void> {
     if (!app.signal.aborted) app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
   };
   let items: string[];
+  let leftOut: string | null;
   try {
     const found = await readPlaylist(app.shell.fs, path);
     if (typeof found === 'string') return message(found);
-    items = found.filter(p => mediaTypeOf(p));
+    items = found.paths.filter(p => mediaTypeOf(p));
+    leftOut = leftOutWords(baseName(path), found, found.paths.length - items.length);
   } catch (error) {
     if (app.signal.aborted) return;
     await app.shell.report('Could not open the playlist', error);
     return message('This playlist could not be opened.');
   }
   if (app.signal.aborted) return;
-  if (!items.length) return message('This playlist names no music or video files in your files.');
+  // What was left out is said, rather than lines vanishing without a word.
+  if (!items.length) return message(leftOut ? `Nothing in ${baseName(path)} can be played. ${leftOut}` : 'This playlist names no music or video files in your files.');
+  if (leftOut) app.shell.toast(leftOut);
   let track: AbortController | null = null;
   let skips = 0;
   runPlaylist(items.length, (index, done) => {
@@ -139,6 +189,8 @@ async function playList(app: AppHandle, path: string): Promise<void> {
     // Each of the first few is named; after that one word for the rest, so a list of missing files is not a flood.
     if (++skips <= 3) app.shell.toast(`Skipped “${baseName(items[index])}” (${index + 1} of ${items.length})${last ? ', the last in the playlist' : ''}: ${why}`);
     else if (skips === 4) app.shell.toast(`More items in ${baseName(path)} cannot be played. They are skipped too.`);
+    // Not one could be played: the window says so, not only the last item's own words.
+    if (last && skips === items.length) message(`Nothing in ${baseName(path)} could be played: ${items.length === 1 ? 'the one file it names' : `none of the ${items.length.toLocaleString('en-GB')} files it names`} could be opened.`);
   });
 }
 
