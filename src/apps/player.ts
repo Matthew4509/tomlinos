@@ -82,13 +82,17 @@ async function play(app: AppHandle, arg: string | undefined): Promise<void> {
 }
 
 async function playList(app: AppHandle, path: string): Promise<void> {
-  const message = (text: string) => app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
+  // Once the window has moved on to another file (or closed), this playlist's words are not shown over it.
+  const message = (text: string) => {
+    if (!app.signal.aborted) app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
+  };
   let items: string[];
   try {
     const found = await readPlaylist(app.shell.fs, path);
     if (typeof found === 'string') return message(found);
     items = found.filter(p => mediaTypeOf(p));
   } catch (error) {
+    if (app.signal.aborted) return;
     await app.shell.report('Could not open the playlist', error);
     return message('This playlist could not be opened.');
   }
@@ -141,7 +145,10 @@ interface TrackOptions { signal: AbortSignal; onEnded: () => void; onFailed: (wh
 async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promise<void> {
   const shell = app.shell;
   const signal = list?.signal ?? app.signal;
-  const shown = (text: string) => app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
+  // A file (or playlist track) the window has moved on from is not shown over the one that followed it.
+  const shown = (text: string) => {
+    if (!signal.aborted) app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
+  };
   // In a playlist an item that cannot be played is skipped (the playlist says so and plays the next one).
   const message = (text: string) => {
     shown(text);
@@ -160,6 +167,8 @@ async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promis
   signal.addEventListener('abort', () => stop.abort(), { once: true });
   try {
     const entry = await shell.fs.stat(arg);
+    // A slow look-up the window has moved on from shows no loading bar over the next file.
+    if (signal.aborted) return;
     if (!entry || entry.kind !== 'file') return message('That file is not there any more. It may have been moved or deleted.');
     if (entry.size > MAX_MEDIA_BYTES) return message(`This file is ${formatSize(entry.size)}. The player opens files up to ${formatSize(MAX_MEDIA_BYTES)}. You can download it from File Explorer.`);
     // The whole file is read before it can play (an encrypted file can only be read whole): its size says why a big one takes a while.

@@ -136,8 +136,11 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
     return;
   }
   app.setTitle(baseName(arg));
-  const message = (text: string, detail?: string) =>
+  // Once the window has moved on to another file (or closed), this file's words are not shown over it.
+  const message = (text: string, detail?: string) => {
+    if (app.signal.aborted) return;
     app.root.replaceChildren(h('div', { class: 'app-message', role: 'alert' }, h('p', {}, text), detail ? h('p', { class: 'dialog-detail' }, detail) : null));
+  };
 
   let doc: PdfPages;
   try {
@@ -146,6 +149,8 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
     if (entry.size > MAX_PDF_BYTES) return message(`This PDF is ${formatSize(entry.size)}.`, `This viewer opens PDFs up to ${formatSize(MAX_PDF_BYTES)}. You can still download it from File Explorer.`);
     doc = await PdfPages.open(await shell.fs.readFile(arg));
   } catch (error) {
+    // A file the window has moved on from says nothing, neither in the window nor in a box over the file shown now.
+    if (app.signal.aborted) return;
     if (error instanceof PdfError) return message(error.message, 'The file was not changed. You can download it from File Explorer and open it another way.');
     await shell.report('Could not open the PDF', error);
     return message('This PDF could not be opened.');
@@ -285,7 +290,7 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
         for (let i = 0; i < doc.pages.length; i++) {
           // Pages can be slow to read: the note says how far it has got once it takes more than a moment, whatever the
           // number of pages.
-          if ((doc.pages.length > 20 && i % 10 === 0) || performance.now() - started > 500) findNote.textContent = `Searching page ${i + 1} of ${doc.pages.length}...`;
+          if (i === 0 || (doc.pages.length > 20 && i % 10 === 0) || performance.now() - started > 500) findNote.textContent = `Searching page ${i + 1} of ${doc.pages.length}...`;
           const text = await textOf(i, alive);
           if (!alive()) return;
           if (text.trim()) anyText = true;

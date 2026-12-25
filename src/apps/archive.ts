@@ -59,7 +59,10 @@ const ARCHIVE_TYPES: FileTypeChoice[] = [
 
 async function showArchive(app: AppHandle, arg: string | undefined): Promise<void> {
   const shell = app.shell;
-  const message = (text: string) => app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
+  // Once the window has moved on to another file (or closed), this file's words are not shown over it.
+  const message = (text: string) => {
+    if (!app.signal.aborted) app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
+  };
   if (!arg) {
     app.setTitle(APPS.archive.title);
     return message('Use File > Open to choose a .zip, .gz or .tar file.');
@@ -86,6 +89,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
       if (app.signal.aborted) return;
       return message('Stopped reading this archive. Nothing was unpacked. Use File > Open to open it again or choose another.');
     }
+    if (app.signal.aborted) return;
     if (error instanceof ArchiveError) return message(error.message);
     await shell.report('Could not open the archive', error);
     return message('This archive could not be opened.');
