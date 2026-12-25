@@ -46,7 +46,7 @@ async function pictures(files: string[]) {
   const app = { root, shell, signal: new AbortController().signal, setTitle() {} };
   await showPictures(app as never, `/Pictures/${files[0]}`, fn => (del = fn));
   await settle();
-  const button = (label: string) => root.querySelectorAll('button').find(b => b.getAttribute('aria-label') === label || b.textContent === label)!;
+  const button = (label: string) => root.querySelectorAll('button').find(b => b.getAttribute('aria-label') === label || b.textContent === label) as unknown as { disabled: boolean };
   return { fs, bin, root, changes, del: () => del, button, status: () => root.querySelector('.statusbar')!.textContent };
 }
 

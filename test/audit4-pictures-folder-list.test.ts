@@ -53,8 +53,10 @@ test('names match as the file system does (case and accents written two ways), a
   assert.equal(again.index, 0);
 });
 
-test('nothing showing (every picture deleted): the list is left empty', () => {
-  assert.deepEqual(followFolder([], -1, ['new.png']), { names: [], index: -1 });
+// Walk W8-P1-1: a window left empty by deleting every picture used to stay empty for good.
+test('nothing showing (every picture deleted): a picture that comes to the folder shows', () => {
+  assert.deepEqual(followFolder([], -1, ['new.png']), { names: ['new.png'], index: 0 });
+  assert.deepEqual(followFolder([], -1, []), { names: [], index: -1 });
 });
 
 test('Pictures listens for changes to its folder and reads the list again', () => {
