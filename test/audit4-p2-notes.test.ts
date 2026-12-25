@@ -36,11 +36,12 @@ test('NOT4-P2-1: a UTF-16 file with no mark opens in Light Code as it does in Li
 });
 
 test('NOT4-P2-2: Find in files adds no listener to the window per search; one stops the running search when the window closes', () => {
-  const src = readFileSync(new URL('../src/apps/notepadpro.ts', import.meta.url), 'utf8');
+  // Find in files is in its own module (files-panel.ts), which is given the window's signal.
+  const src = readFileSync(new URL('../src/apps/notepadpro/files-panel.ts', import.meta.url), 'utf8');
   const findAll = src.slice(src.indexOf('async function findAll('), src.indexOf('function showFile('));
   assert.ok(findAll.length > 100, 'findAll found');
   assert.ok(!/addEventListener\(/.test(findAll), 'findAll adds a listener on every search');
-  assert.match(src, /app\.signal\.addEventListener\('abort', \(\) => searching\?\.abort\(\), \{ once: true \}\)/);
+  assert.match(src, /\bsignal\.addEventListener\('abort', \(\) => searching\?\.abort\(\), \{ once: true \}\)/);
 });
 
 test('NOTES-NEW-1: no app puts its own unsaved star in its title: the taskbar adds the one mark (Light Code showed two)', async () => {

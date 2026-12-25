@@ -38,7 +38,8 @@ test('the message says why, and what still works, in plain words', () => {
 });
 
 test('the Find panel, with no worker, shows the refusal instead of letting the editor run the pattern', () => {
-  const src = readFileSync('src/apps/notepadpro.ts', 'utf8');
+  // The Find panel's check is in its own module (find-panel.ts).
+  const src = readFileSync('src/apps/notepadpro/find-panel.ts', 'utf8');
   const at = src.indexOf('if (!panelRunner.hasWorker()) {');
   assert.ok(at > 0);
   const branch = src.slice(at, src.indexOf('return;', at));

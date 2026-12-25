@@ -7,25 +7,23 @@
 import { h, on } from '../core/dom.ts';
 import { formatSize, plural } from '../core/format.ts';
 import { baseName, parentPath } from '../fs/names.ts';
-import { pickFile, pickFolder, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
+import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { cannotHold, ENCODING_NAMES, EOL_NAMES, EOL_SHORT, GoneError, MAX_TEXT_BYTES, type Encoding, type Eol } from './notepad/text.ts';
-import { findInFolder, makePattern, type FileHits, type FindOptions, type Hit } from './notepadpro/findfiles.ts';
 import { codeFileBytes, codeFileSize, encodingLabel, readCodeFile, savedEndings, writtenEncoding, type CodeFile, type Mixed } from './notepadpro/filetext.ts';
-import type { FoundMatch } from './notepadpro/regexjob.ts';
-import { NO_WORKER, RegexRunner, SupersededError, TOO_SLOW, TooSlowError } from './notepadpro/regexguard.ts';
-import { probeOf, searchGuard } from './notepadpro/searchguard.ts';
+import { findPanelGuard } from './notepadpro/find-panel.ts';
+import { filesPanel } from './notepadpro/files-panel.ts';
 import { codeTabKey } from './notepadpro/tabkey.ts';
 import { CODE_COPIES } from './notepad/recovery.ts';
 import { createRecovery, type Recovery } from '../shell/recovery.ts';
 import { langById, langFor, LANGS, type Bundle } from './notepadpro/languages.ts';
 import type { Decoration, EditorState, EditorView, GutterMarker, RangeSet, Text } from './notepadpro/codemirror-types.ts';
-import { changedBlocks, layoutMarkdown, parseInSlices, toDom, type MarkdownParser } from './notepadpro/markdown.ts';
+import { markdownPreview } from './notepadpro/preview.ts';
 import { APPS } from './catalog.ts';
 import { createDocWindow, type DocWindow } from '../shell/docwindow.ts';
 import { classicBar } from '../shell/menubar.ts';
 import { helpMenu } from './classic-menus.ts';
-import { describeError, errorWords } from '../shell/dialogs.ts';
+import { describeError } from '../shell/dialogs.ts';
 
 /** The bytes do not read as text. */
 class NotText extends Error {}
@@ -44,9 +42,6 @@ const CODE_TYPES: FileTypeChoice[] = [
   { label: 'Python', ext: ['py'] },
 ];
 const ZOOMS = [60, 70, 80, 90, 100, 110, 125, 150, 175, 200];
-/** Time limits for pattern work in the worker: one file's search (or a Replace in open files), and the Find panel's check. */
-const SEARCH_MS = 3000;
-const PROBE_MS = 2000;
 
 let loading: Promise<Bundle> | null = null;
 /** The CodeMirror bundle, loaded once for every Light Code window. */
@@ -82,23 +77,6 @@ function oddText(name: string, odd: 'utf-16' | 'binary'): string {
   return odd === 'utf-16'
     ? `“${name}” looks like UTF-16 (“Unicode”) text saved without its mark. Light Code reads it as letters with a NUL between each, and saving it from here can damage it.`
     : `“${name}” holds control bytes that text does not have, so it may not be text. Saving it from here can damage it.`;
-}
-
-/** A pattern replacement for one match, as String.replace reads it: $$, $&, $`, $', $1..$99 and $<name>. */
-function expand(template: string, m: RegExpMatchArray, text: string): string {
-  return template.replace(/\$(\$|&|`|'|\d{1,2}|<([^>]*)>)/g, (all, what: string, name: string | undefined) => {
-    if (what === '$') return '$';
-    if (what === '&') return m[0];
-    if (what === '`') return text.slice(0, m.index);
-    if (what === "'") return text.slice((m.index ?? 0) + m[0].length);
-    if (name !== undefined) return m.groups ? m.groups[name] ?? '' : all;
-    // "$12" is group 12 if there is one, otherwise group 1 then a "2".
-    const two = Number(what);
-    if (what.length === 2 && two < m.length && two > 0) return m[two] ?? '';
-    const one = Number(what[0]);
-    if (one > 0 && one < m.length) return (m[one] ?? '') + what.slice(1);
-    return all;
-  });
 }
 
 interface Doc {
@@ -207,30 +185,17 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   const fontTheme = (z: number) => cm.EditorView.theme({ '&': { fontSize: `${(14 * z) / 100}px` } });
 
   // ---- The window ----
-  const tool = (label: string, title: string, extra: Record<string, string> = {}) => h('button', { type: 'button', class: 'tool wide', title, ...extra }, label);
   const langSelect = h('select', { class: 'field npp-lang', 'aria-label': 'Language', title: 'Language (colours the text)' }, ...LANGS.map(l => h('option', { value: l.id }, l.label)));
   const tabs = h('div', { class: 'npp-tabs', role: 'tablist', 'aria-label': 'Open files' });
   const host = h('div', { class: 'npp-editor' });
-  const previewPane = h('div', { class: 'npp-preview md', 'aria-label': 'Markdown preview', tabindex: '0', hidden: true });
   const status = h('div', { class: 'statusbar npp-status', role: 'status' });
+  // The Markdown preview (preview.ts), beside the text of a Markdown tab.
+  const mdPreview = markdownPreview(cm, app.signal, () => !!active && active.lang === 'markdown' && preview, () => view.state.doc.toString());
+  const renderPreview = () => mdPreview.render();
 
-  // Find in files
-  const fQuery = h('input', { type: 'text', class: 'field', 'aria-label': 'Find in files', placeholder: 'Find', spellcheck: false });
-  const fReplace = h('input', { type: 'text', class: 'field', 'aria-label': 'Replace with', placeholder: 'Replace with (open files)', spellcheck: false });
-  const fCase = h('input', { type: 'checkbox' });
-  const fRegex = h('input', { type: 'checkbox' });
-  const fFolder = h('span', { class: 'npp-folder' }, '/Documents');
-  const fFolderBtn = tool('Folder...', 'Choose the folder to search');
-  const fGo = tool('Find all', 'Search the folder and every folder inside it');
-  const fReplaceBtn = tool('Replace in open files', 'Replace every match in every open tab (each tab can be undone with Ctrl+Z)');
-  const fClose = tool('×', 'Close (Escape)', { 'aria-label': 'Close find in files' });
-  const fNote = h('div', { class: 'npp-found-note', role: 'status' });
-  const fList = h('div', { class: 'npp-found', role: 'list' });
-  const filesPanel = h('div', { class: 'npp-files', hidden: true },
-    h('div', { class: 'find-row' }, fQuery, h('label', { class: 'find-case' }, fCase, 'Match case'), h('label', { class: 'find-case' }, fRegex, 'Pattern (regex)'), fClose),
-    h('div', { class: 'find-row' }, fReplace, fReplaceBtn),
-    h('div', { class: 'find-row' }, h('span', { class: 'npp-in' }, 'In'), fFolder, fFolderBtn, fGo),
-    fNote, fList);
+  // Find in files (files-panel.ts)
+  const files = filesPanel<Doc>({ shell, signal: app.signal, view: () => view, active: () => active, docs: () => docs, openPath, refresh, renderPreview });
+  const openFiles = () => files.open();
 
   // ---- Menu bar and toolbar: every command the old button row had, and the editor's own (Undo, Go to line...) ----
   const has = () => !!active;
@@ -339,7 +304,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     ],
   }, { layer: shell.menus, signal: app.signal, scope: app.root, doc: () => (active && !host.hidden ? (view.contentDOM as HTMLElement) : null), label: 'Light Code menu bar' });
 
-  app.root.replaceChildren(bar.el, tabs, h('div', { class: 'npp-main' }, host, previewPane), filesPanel, status);
+  app.root.replaceChildren(bar.el, tabs, h('div', { class: 'npp-main' }, host, mdPreview.el), files.el, status);
 
   // ---- One editor view; each tab keeps its own state ----
   const keys = cm.keymap.of([
@@ -362,45 +327,8 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   ]);
 
   // ---- Patterns run in workers with a time limit, never in the page (one that backtracks for ever froze it) ----
-  const filesRunner = new RegexRunner();
-  const panelRunner = new RegexRunner();
-  app.signal.addEventListener('abort', () => (filesRunner.close(), panelRunner.close()), { once: true });
-  /** A line in the Find/Replace panel saying why its pattern is not used ('' takes it away). */
-  const panelNote = (text: string) => {
-    const panel = view.dom.querySelector('.cm-search');
-    let note = panel?.querySelector('.npp-search-note');
-    if (!text) return note?.remove();
-    if (!panel) return;
-    if (!note) panel.append((note = h('div', { class: 'npp-search-note', role: 'alert' })));
-    note.textContent = text;
-  };
-  let probeTimer = 0;
-  let probeSeq = 0;
-  const guard = searchGuard(cm, (q, doc) => {
-    clearTimeout(probeTimer);
-    const seq = ++probeSeq;
-    panelRunner.stop();
-    panelNote('');
-    probeTimer = window.setTimeout(async () => {
-      if (!panelRunner.hasWorker()) {
-        // No worker allowed (see regexguard.ts): the pattern stays held, as the editor would run it on the page, where
-        // one that backtracks for ever freezes the desktop. Words searched as typed are not held, so they still work.
-        if (seq === probeSeq && guard.wanted(view.state) === q) panelNote(NO_WORKER);
-        return;
-      }
-      try {
-        await panelRunner.run({ kind: 'probe', text: doc.toString(), ...probeOf(q) }, PROBE_MS);
-      } catch (error) {
-        if (seq === probeSeq && error instanceof TooSlowError && guard.wanted(view.state) === q) {
-          panelNote('This pattern takes too long on this text, so it was not run. A repeat inside a repeat, such as (a+)+, can take for ever: make the pattern simpler.');
-        }
-        return;
-      }
-      if (seq !== probeSeq || view.state.doc !== doc || guard.wanted(view.state) !== q) return;
-      panelNote('');
-      guard.approve(spec => view.dispatch(spec), q, doc);
-    }, 60);
-  }, () => panelNote(''));
+  // Find in files runs its own (files-panel.ts); this is the Find/Replace panel's check (find-panel.ts).
+  const guard = findPanelGuard(cm, () => view, app.signal);
 
   function extensions(lang: string) {
     return [
@@ -430,67 +358,6 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     const state = d === active ? view.state : d.state;
     return !state.doc.eq(d.saved) || d.eol !== d.savedEol || !!d.mixed !== d.savedMixed;
   };
-
-  // ---- Markdown preview ----
-  // The preview is drawn block by block (markdown.ts, layoutMarkdown). After a change only the blocks that differ are
-  // drawn again; the rest keep their elements. A long text (PREVIEW_SLICED) is parsed in 8 ms steps and drawn in 30 ms
-  // steps, giving the page back in between, so a key typed in a 2 MB file is not held up by the whole preview; a newer
-  // change stops the run under way. A short text is drawn at once, as before.
-  const PREVIEW_SLICED = 200_000;
-  let mdParser: MarkdownParser | null = null;
-  let previewTimer = 0;
-  /** What the preview shows: each block's key and its elements, in order (always as the pane now is). */
-  let shownBlocks: { key: string; nodes: Node[] }[] = [];
-  let shownRefs = '';
-  let previewRun = 0;
-  app.signal.addEventListener('abort', () => {
-    clearTimeout(previewTimer);
-    previewRun++;
-  }, { once: true });
-  async function renderPreview(): Promise<void> {
-    const run = ++previewRun;
-    const show = !!active && active.lang === 'markdown' && preview;
-    previewPane.hidden = !show;
-    if (!show) return;
-    mdParser ??= cm.markdownParser.configure(cm.GFM) as MarkdownParser;
-    const text = view.state.doc.toString();
-    const sliced = text.length > PREVIEW_SLICED;
-    const stale = () => run !== previewRun || app.signal.aborted;
-    const tree = sliced ? await parseInSlices(mdParser, text, stale) : mdParser.parse(text);
-    if (!tree || stale()) return;
-    const laid = layoutMarkdown(text, tree);
-    // With other "[name]: address" lines every link may read differently, so every block is drawn again.
-    const old = laid.refs === shownRefs ? shownBlocks.map(b => b.key) : [];
-    if (laid.refs !== shownRefs) {
-      previewPane.replaceChildren();
-      shownBlocks = [];
-      shownRefs = laid.refs;
-    }
-    const { start, oldEnd, newEnd } = changedBlocks(old, laid.keys);
-    const scroll = previewPane.scrollTop;
-    for (const b of shownBlocks.splice(start, oldEnd - start)) for (const n of b.nodes) n.parentNode?.removeChild(n);
-    /** The element the new blocks go in front of: the first of the blocks kept after them. */
-    const before = shownBlocks.slice(start).find(b => b.nodes.length)?.nodes[0] ?? null;
-    let at = start;
-    while (at < newEnd) {
-      const end = performance.now() + 30;
-      const frag = document.createDocumentFragment();
-      const made: { key: string; nodes: Node[] }[] = [];
-      while (at < newEnd && (!sliced || performance.now() < end)) {
-        const part = toDom(laid.render(at), document);
-        made.push({ key: laid.keys[at], nodes: [...part.childNodes] });
-        frag.appendChild(part);
-        at++;
-      }
-      previewPane.insertBefore(frag, before);
-      shownBlocks.splice(start + (at - start - made.length), 0, ...made);
-      if (previewPane.scrollTop < scroll) previewPane.scrollTop = scroll;
-      if (at < newEnd) {
-        await new Promise(r => setTimeout(r, 0));
-        if (stale()) return;
-      }
-    }
-  }
 
   /** The size each tab's status bar shows, and the wait before a long text's new size is worked out. */
   const shownSize = new WeakMap<Doc, number>();
@@ -537,10 +404,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       count ? plural(count, 'bookmark') : '',
     ].filter(Boolean).join('  ·  ');
     langSelect.value = d.lang;
-    if (changed && d.lang === 'markdown' && preview) {
-      clearTimeout(previewTimer);
-      previewTimer = window.setTimeout(() => void renderPreview(), 150);
-    }
+    if (changed && d.lang === 'markdown' && preview) mdPreview.later();
   }
 
   // ---- Tabs ----
@@ -734,7 +598,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       if (next) activate(next);
       else {
         host.hidden = true;
-        previewPane.hidden = true;
+        mdPreview.el.hidden = true;
         refresh();
         bar.refresh();
       }
@@ -865,139 +729,6 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     view.focus();
   }
 
-  // ---- Find in files ----
-  let searching: AbortController | null = null;
-  // One listener for the window's life stops whichever search is running when it closes (one per search piled up).
-  app.signal.addEventListener('abort', () => searching?.abort(), { once: true });
-  const findOptions = (): FindOptions => ({ matchCase: fCase.checked, regex: fRegex.checked });
-
-  function openFiles() {
-    filesPanel.hidden = false;
-    const chosen = active ? view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to) : '';
-    if (chosen && !chosen.includes('\n')) fQuery.value = chosen;
-    if (active?.path && fFolder.textContent === '/Documents') fFolder.textContent = parentPath(active.path);
-    fQuery.focus();
-    fQuery.select();
-  }
-
-  async function findAll() {
-    searching?.abort();
-    const ctl = new AbortController();
-    searching = ctl;
-    if (app.signal.aborted) ctl.abort();
-    const query = fQuery.value;
-    fList.replaceChildren();
-    if (!query) {
-      fNote.textContent = 'Type something to find.';
-      return;
-    }
-    fNote.textContent = 'Searching...';
-    fGo.disabled = true;
-    try {
-      const search = (text: string, q: string, options: FindOptions, limit: number) => filesRunner.run<Hit[]>({ kind: 'search', text, query: q, options, limit }, SEARCH_MS);
-      const done = await findInFolder(shell.fs, fFolder.textContent!, query, findOptions(), ctl.signal, showFile, search);
-      if (ctl.signal.aborted) return;
-      const hits = done.results.reduce((n, f) => n + f.hits.length, 0);
-      fNote.textContent = [
-        hits ? `${plural(hits, 'match', 'matches')} in ${plural(done.results.length, 'file')}` : `Cannot find “${query}”`,
-        `(${plural(done.files, 'text file')} searched${done.skipped ? `, ${done.skipped} skipped: too big or not text` : ''})`,
-        done.stopped ?? '',
-      ].filter(Boolean).join(' ');
-    } catch (error) {
-      if (ctl.signal.aborted || error instanceof SupersededError) return;
-      fNote.textContent = errorWords(error, 'The search stopped.');
-    } finally {
-      fGo.disabled = false;
-    }
-  }
-
-  function showFile(f: FileHits) {
-    const group = h('div', { class: 'npp-found-file', role: 'listitem' }, h('div', { class: 'npp-found-path' }, `${f.path} (${f.hits.length})`));
-    for (const hit of f.hits) {
-      const row = h('button', { type: 'button', class: 'npp-found-hit' }, h('span', { class: 'npp-found-ln' }, `${hit.line}:`), h('span', {}, hit.text));
-      on(row, 'click', () => void goTo(f.path, hit.start, hit.end), app.signal);
-      group.append(row);
-    }
-    fList.append(group);
-  }
-
-  async function goTo(path: string, start: number, end: number) {
-    await openPath(path);
-    if (active?.path !== path) return;
-    const len = view.state.doc.length;
-    view.dispatch({ selection: { anchor: Math.min(start, len), head: Math.min(end, len) }, scrollIntoView: true });
-    view.focus();
-  }
-
-  /** Every match in each text, found in the worker; null (with the reason shown) when the pattern cannot be used. */
-  async function matchesIn(texts: string[], query: string, options: FindOptions): Promise<FoundMatch[][] | 'empty' | null> {
-    searching?.abort();
-    try {
-      return await filesRunner.run<FoundMatch[][] | 'empty'>({ kind: 'matches', texts, query, options }, SEARCH_MS);
-    } catch (error) {
-      if (!(error instanceof SupersededError)) fNote.textContent = error instanceof TooSlowError ? `${TOO_SLOW} Nothing was replaced.` : (error as Error).message;
-      return null;
-    }
-  }
-
-  async function replaceOpen() {
-    try {
-      makePattern(fQuery.value, findOptions());
-    } catch (error) {
-      fNote.textContent = (error as Error).message;
-      return;
-    }
-    if (!fQuery.value) {
-      fNote.textContent = 'Type something to find.';
-      return;
-    }
-    const query = fQuery.value;
-    const options = findOptions();
-    if ((await matchesIn([], query, options)) === 'empty') {
-      fNote.textContent = 'That pattern can match nothing at all, so it would change every position. Make it match at least one letter.';
-      return;
-    }
-    // In pattern mode "$1" puts back a bracketed part; in plain mode a "$" is just a dollar sign.
-    const withText = options.regex ? fReplace.value : fReplace.value.replace(/\$/g, '$$$$');
-    const ok = await shell.dialogs.confirm({ title: 'Replace in open files', text: `Replace every “${query}” with “${fReplace.value}” in all ${plural(docs.length, 'open tab')}? Each tab can be undone with Ctrl+Z.`, ok: 'Replace all' });
-    if (!ok) return;
-    if (active) active.state = view.state;
-    const tabsNow = docs.slice();
-    const texts: string[] = tabsNow.map(d => d.state.doc.toString());
-    fNote.textContent = 'Replacing...';
-    const found = await matchesIn(texts, query, options);
-    if (found === null || found === 'empty') return;
-    // The search ran beside the page: a tab typed in (or closed) meanwhile is left alone rather than given stale changes.
-    if (active) active.state = view.state;
-    let total = 0;
-    let files = 0;
-    let skipped = 0;
-    tabsNow.forEach((d, i) => {
-      const text = texts[i];
-      const hits = found[i];
-      if (!hits.length) return;
-      if (!docs.includes(d) || d.state.doc.toString() !== text) {
-        skipped++;
-        return;
-      }
-      total += hits.length;
-      files++;
-      // One change per match, so bookmarks, folds and the caret on the lines around them stay where they were.
-      const changes = hits.map(f => {
-        const m = Object.assign([...f.parts], { index: f.index, input: text, groups: f.groups }) as unknown as RegExpMatchArray;
-        return { from: f.index, to: f.index + (f.parts[0] ?? '').length, insert: options.regex ? expand(withText, m, text) : fReplace.value };
-      });
-      d.state = d.state.update({ changes }).state;
-    });
-    if (active) view.setState(active.state);
-    fNote.textContent = [
-      total ? `Replaced ${plural(total, 'match', 'matches')} in ${plural(files, 'tab')}. Nothing is saved until you save each tab.` : skipped ? '' : `Cannot find “${query}” in the open tabs.`,
-      skipped ? `${plural(skipped, 'tab')} changed while replacing and ${skipped === 1 ? 'was' : 'were'} left alone: press Replace again.` : '',
-    ].filter(Boolean).join(' ');
-    refresh(true);
-    void renderPreview();
-  }
-
   // ---- Wiring ----
   function setZoom(z: number) {
     zoom = z;
@@ -1009,25 +740,6 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
     if (i >= 0 && i < ZOOMS.length) setZoom(ZOOMS[i]);
   }
   on(langSelect, 'change', () => setLang(langSelect.value), app.signal);
-  on(fGo, 'click', () => void findAll(), app.signal);
-  on(fReplaceBtn, 'click', () => void replaceOpen(), app.signal);
-  on(fFolderBtn, 'click', async () => {
-    const folder = await pickFolder(shell, { title: 'Search in folder', folder: fFolder.textContent ?? '/Documents' });
-    if (folder) fFolder.textContent = folder;
-  }, app.signal);
-  on(fClose, 'click', () => {
-    filesPanel.hidden = true;
-    searching?.abort();
-    view.focus();
-  }, app.signal);
-  on(fQuery, 'keydown', (e: KeyboardEvent) => e.key === 'Enter' && (e.preventDefault(), void findAll()), app.signal);
-  on(filesPanel, 'keydown', (e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      fClose.click();
-    }
-  }, app.signal);
   // Ctrl+Shift+F by the key's place on the keyboard, before the editor's own Ctrl+F sees it (with Shift held, some
   // keyboards and test drivers report "f", which the editor would read as plain Find).
   on(app.root, 'keydown', (e: KeyboardEvent) => {
