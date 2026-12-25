@@ -148,15 +148,31 @@ export function listText(bytes: Uint8Array, utf8Only = false): string {
 export async function readPlaylist(fs: Pick<AppHandle['shell']['fs'], 'stat' | 'readFile'>, path: string): Promise<PlaylistLines | string> {
   const entry = await fs.stat(path);
   if (!entry || entry.kind !== 'file') return 'This playlist is not there any more.';
-  if (entry.size > MAX_PLAYLIST_BYTES) return `This playlist is ${formatSize(entry.size)}. The Player opens playlists up to 1 MB.`;
+  if (entry.size > MAX_PLAYLIST_BYTES) return `This playlist is ${sizeOver(entry.size, MAX_PLAYLIST_BYTES)}. The Player opens playlists up to 1 MB.`;
   return playlistLines(listText(await fs.readFile(path), extensionOf(path) === 'm3u8'), parentPath(path));
 }
 
 /** SubRip (.srt) subtitles in the WebVTT form the browser shows: a header line and dots for the commas in times. */
 export function srtToVtt(text: string): string {
+  // The browser takes only two-digit hours and three-digit milliseconds: "0:00:01,50" is written "00:00:01.500".
   const body = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
-    .replace(/(\d{1,2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+    .replace(/(?<![\d:])(\d{1,2}):(\d{2}:\d{2}),(\d{1,3})(?!\d)/g, (_, h: string, ms: string, f: string) => `${h.padStart(2, '0')}:${ms}.${f.padEnd(3, '0')}`);
   return body.startsWith('WEBVTT') ? body : 'WEBVTT\n\n' + body;
+}
+
+/** Subtitles the browser would show no line of, as words for the status bar ("it ..."), or null when it can read them. */
+export function unreadableSubtitles(vtt: string): string | null {
+  if (!/^\uFEFF?WEBVTT(?:[ \t\n\r]|$)/.test(vtt)) return 'it does not start with WEBVTT, so the browser cannot read it';
+  // A cue time as the browser takes it: hours (two or more digits) if any, minutes, seconds and three-digit milliseconds.
+  const time = '(?:\\d{2,}:)?\\d{2}:\\d{2}\\.\\d{3}';
+  if (!new RegExp(`^[ \\t]*${time}[ \\t]+-->[ \\t]+${time}`, 'm').test(vtt)) return 'no line in it has times the browser can read';
+  return null;
+}
+
+/** A size for words like "it is 5.0 MB, more than the 5.0 MB...": the exact bytes when the rounded sizes would read the same. */
+function sizeOver(size: number, most: number): string {
+  const shown = formatSize(size);
+  return shown === formatSize(most) ? `${size.toLocaleString('en-GB')} bytes` : shown;
 }
 
 async function play(app: AppHandle, arg: string | undefined): Promise<void> {
@@ -264,7 +280,7 @@ async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promis
     // A slow look-up the window has moved on from shows no loading bar over the next file.
     if (signal.aborted) return;
     if (!entry || entry.kind !== 'file') return message('That file is not there any more. It may have been moved or deleted.');
-    if (entry.size > MAX_MEDIA_BYTES) return message(`This file is ${formatSize(entry.size)}. The player opens files up to ${formatSize(MAX_MEDIA_BYTES)}. You can download it from File Explorer.`);
+    if (entry.size > MAX_MEDIA_BYTES) return message(`This file is ${sizeOver(entry.size, MAX_MEDIA_BYTES)}. The player opens files up to ${formatSize(MAX_MEDIA_BYTES)}. You can download it from File Explorer.`);
     // The whole file is read before it can play (an encrypted file can only be read whole): its size says why a big one takes a while.
     const words = `Loading ${formatSize(entry.size)}...`;
     loading.textContent = words;
@@ -339,12 +355,18 @@ export async function addSubtitles(app: AppHandle, videoPath: string, video: HTM
       const entry = await app.shell.fs.stat(path);
       if (!entry || entry.kind !== 'file') continue;
       if (entry.size > MAX_SUBTITLE_BYTES) {
-        left ??= `Subtitles ${name} not shown: ${formatSize(entry.size)}, more than the ${formatSize(MAX_SUBTITLE_BYTES)} the player reads`;
+        left ??= `Subtitles ${name} not shown: it is ${sizeOver(entry.size, MAX_SUBTITLE_BYTES)}, more than the ${formatSize(MAX_SUBTITLE_BYTES)} the player reads`;
         continue;
       }
       const text = listText(await app.shell.fs.readFile(path));
       if (signal.aborted) return null;
       const vtt = ext === 'srt' ? srtToVtt(text) : text;
+      // Subtitles the browser would read no line of are said, not shown as a track that stays empty.
+      const unread = unreadableSubtitles(vtt);
+      if (unread) {
+        left ??= `Subtitles ${name} not shown: ${unread}`;
+        continue;
+      }
       // So many lines at once would hold the whole desktop still while they show: the track is left off, and said.
       const crowd = cuesAtOnce(vtt);
       if (crowd > MAX_CUES_AT_ONCE) {
