@@ -199,7 +199,18 @@ class AccountView {
     const go = h('button', { type: 'submit', class: `btn ${danger ? 'danger' : 'primary'}` }, ok);
     const cancel = h('button', { type: 'button', class: 'btn' }, 'Cancel');
     const form = h('form', { class: 'acct-form', novalidate: true }, ...fields, problem, h('div', { class: 'acct-buttons' }, cancel, go));
-    on(cancel, 'click', () => form.remove(), this.app.signal);
+    // Cancel, or Escape in the form, closes it and gives the keyboard back to the button that opened it.
+    const opener = document.activeElement instanceof HTMLElement && host.contains(document.activeElement) ? document.activeElement : null;
+    const close = () => {
+      form.remove();
+      if (opener?.isConnected) opener.focus();
+    };
+    on(cancel, 'click', close, this.app.signal);
+    on(form, 'keydown', (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      close();
+    }, this.app.signal);
     on(form, 'submit', (event: SubmitEvent) => {
       event.preventDefault();
       go.disabled = true;
