@@ -283,6 +283,8 @@ export class Session {
   private held = false;
   /** Called with the reason when saving fails, so the person is told once instead of every attempt. */
   onSaveError: (error: unknown) => void = () => {};
+  /** The last write was refused (or could not be made): what waits on a flush can tell "Saved." from not saved. */
+  saveFailed = false;
 
   constructor(fs: FileSystem) {
     this.fs = fs;
@@ -356,12 +358,16 @@ export class Session {
       const reason = this.unread instanceof Error ? ` (${this.unread.message})` : '';
       this.unread = null;
       this.loaded = false;
+      this.saveFailed = true;
       this.onSaveError(new Error(`Your desktop settings could not be read when this page opened${reason}, so changes made here are not kept, to avoid writing over them. Reload the page to read them again.`));
       return this.saving;
     }
     this.saving = this.saving
       .then(() => this.write())
-      .catch(error => this.onSaveError(error));
+      .then(() => void (this.saveFailed = false), error => {
+        this.saveFailed = true;
+        this.onSaveError(error);
+      });
     return this.saving;
   }
 

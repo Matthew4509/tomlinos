@@ -22,10 +22,12 @@ export const PICTURE_TYPES = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp'
  * chats older than that are deleted (the person has already said yes to that), and only then "Saved." shows. Gives
  * the words to show.
  */
-export async function saveAiHistory(session: { data: { aiHistoryDays: number }; touch(): void; flush(): Promise<void> }, days: number, clear: () => Promise<number>): Promise<string> {
+export async function saveAiHistory(session: { data: { aiHistoryDays: number }; touch(): void; flush(): Promise<void>; saveFailed?: boolean }, days: number, clear: () => Promise<number>): Promise<string> {
   session.data.aiHistoryDays = days;
   session.touch();
   await session.flush();
+  // A refused save has its own box; here the line says so, and nothing is deleted by a rule that was not kept.
+  if (session.saveFailed) return 'Not saved: your settings could not be written just now, so no AI chats were deleted. Try again in a moment.';
   try {
     const n = await clear();
     return days ? `Saved. ${n ? `${n} old AI chat${n === 1 ? ' was' : 's were'} deleted.` : 'None were old enough to delete yet.'}` : 'Saved: AI chats are kept until you delete them.';
