@@ -23,18 +23,7 @@ require __DIR__ . '/../lib/mailnet.php';
 const MAIL_SEND_PENDING = 1200;
 
 api_headers();
-// Anything not answered on its way is answered in words (as the other request scripts do), never an empty 500.
-set_exception_handler(static function (Throwable $error): void {
-    error_log('mail.php: ' . $error->getMessage());
-    if (headers_sent()) {
-        return;
-    }
-    if ($error instanceof AuthFileUnreadable) {
-        header('Retry-After: 5');
-        api_fail(503, 'The server could not read its files just now. Try again in a moment.');
-    }
-    api_fail(500, 'Mail could not finish (the reason is in the server error log). Try again.');
-});
+api_answer_faults('Mail');
 api_guard();
 
 $config = api_config();

@@ -237,8 +237,8 @@ test('PIM4-P0-4: a draft that cannot be found again is answered as number 0, and
 });
 
 test('mail.php answers every error it does not catch in words (503 "try again" for a held file, else 500), never an empty 500', () => {
+  // Through the shared front door (api_answer_faults in server/lib/http.php; its answers are checked in api-faults.test.ts).
   const src = readFileSync(join(import.meta.dirname, '..', 'server', 'api', 'mail.php'), 'utf8');
-  const handler = /set_exception_handler\(static function \(Throwable \$error\): void \{([\s\S]*?)\n\}\);/.exec(src)?.[1] ?? '';
-  assert.match(handler, /AuthFileUnreadable[\s\S]*api_fail\(503,[\s\S]*api_fail\(500,/);
-  assert.ok(src.indexOf('set_exception_handler(') < src.indexOf('api_guard();'), 'set before anything that can throw');
+  assert.match(src, /^api_answer_faults\('Mail'\);$/m);
+  assert.ok(src.indexOf('api_answer_faults(') < src.indexOf('api_guard();'), 'set before anything that can throw');
 });

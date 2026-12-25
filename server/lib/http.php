@@ -65,23 +65,24 @@ function api_fail(int $status, string $message, array $extra = []): never
 }
 
 /**
- * The front door's catch-all, for a request script with none of its own: whatever the script leaves unanswered is said
- * in words, never as an empty 500 (PHP shows no errors to the page). A file held just now (a virus scanner, a backup)
- * is a 503 "try again" with a Retry-After, as the other scripts say it; anything else a 500 naming $what. Call it right
- * after api_headers(). The script's own answers and refusals are untouched.
+ * The front door's catch-all, for every request script: whatever the script leaves unanswered is said in words, never
+ * as an empty 500 (PHP shows no errors to the page). A file held just now (a virus scanner, a backup) is a 503 "try
+ * again" with a Retry-After; anything else a 500 naming $what. $tryAgain and $wait end the 500's and the 503's words,
+ * for a script that promises more there (Chat: nothing was lost). Call it right after api_headers(). The script's own
+ * answers and refusals are untouched.
  */
-function api_answer_faults(string $what): void
+function api_answer_faults(string $what, string $tryAgain = 'Try again.', string $wait = 'Try again in a moment.'): void
 {
-    set_exception_handler(static function (Throwable $error) use ($what): void {
+    set_exception_handler(static function (Throwable $error) use ($what, $tryAgain, $wait): void {
         error_log(basename((string) ($_SERVER['SCRIPT_NAME'] ?? 'api')) . ': ' . $error::class . ': ' . $error->getMessage());
         if (headers_sent()) {
             return;
         }
         if ($error instanceof JsonFileUnreadable) {
             header('Retry-After: 5');
-            api_fail(503, 'The server could not read its files just now. Try again in a moment.');
+            api_fail(503, "The server could not read its files just now. $wait");
         }
-        api_fail(500, "$what could not finish (the reason is in the server error log). Try again.");
+        api_fail(500, "$what could not finish (the reason is in the server error log). $tryAgain");
     });
 }
 
