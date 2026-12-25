@@ -288,6 +288,7 @@ body.is-dragging .win-body { pointer-events: none; }
 .bin-head { font-weight: 700; background: var(--face-hi); border-bottom: 1px solid var(--line); position: sticky; top: 0; }
 .bin-row { border: 1px solid transparent; cursor: default; user-select: none; }
 .bin-row.selected { background: var(--sel-soft); border-color: var(--sel); }
+.bin-list:focus-visible .bin-row.row-current { outline: 1px dotted var(--focus); outline-offset: -2px; }
 .bin-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .bin-name span:last-child, .bin-col { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bin-col { color: var(--ink-soft); }

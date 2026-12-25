@@ -1,6 +1,8 @@
 // Picking rows in a list the way a file list does: a click picks one, Ctrl+click adds or takes one away, Shift+click
 // picks the run from the last plain or Ctrl pick (the anchor), Up and Down move the pick (with Shift, the run grows from
-// the anchor), Ctrl+A picks them all, and a click on empty space picks none.
+// the anchor), Ctrl with Up or Down moves only the keyboard's row and Ctrl+Space adds it or takes it away, Ctrl+A picks
+// them all, and a click on empty space picks none. The keyboard stays on the list itself, so the list names the
+// keyboard's row (aria-activedescendant) for a screen reader, and the row has the "row-current" look.
 //
 // `RowPicks` is the model (no page needed: test/p3-g3-g-files.test.ts). `selectableList` hears the presses and keys on a
 // list element; the app draws the rows, says which row an element is, and repaints the picked look in `paint` (only the
@@ -50,6 +52,11 @@ export class RowPicks {
     }
   }
 
+  /** Moves the keyboard's row only (Ctrl with Up or Down): the picks and the anchor stay. */
+  move(key: string): void {
+    this.cursor = key;
+  }
+
   /** The key one row down (1) or up (-1) from the cursor, kept inside the list; null when the list is empty. */
   next(step: 1 | -1): string | null {
     const keys = this.keys();
@@ -90,14 +97,34 @@ export interface SelectableList {
   readonly picks: RowPicks;
   /** A pick made by the app (a right-click on a row not picked), painted and scrolled to like the others. */
   pick(key: string, mods: Mods): void;
+  /** Names the keyboard's row on the list again: call it after the rows were made anew. */
+  mark(): void;
 }
 
-/** Hears presses and Up, Down and Ctrl+A on `list`; other keys (Enter, Delete) stay the app's. */
+let lists = 0;
+
+/** Hears presses and Up, Down, Ctrl+Space and Ctrl+A on `list`; other keys (Enter, Delete) stay the app's. */
 export function selectableList(list: HTMLElement, opts: SelectableOptions): SelectableList {
   const picks = new RowPicks(opts.keys);
+  const prefix = `pick-list-${++lists}-row-`;
+  let rows = 0;
+  let marked: HTMLElement | null = null;
+  const mark = () => {
+    const row = picks.cursor === null ? null : opts.rowOf(picks.cursor);
+    if (marked && marked !== row) marked.classList.remove('row-current');
+    marked = row;
+    if (!row) {
+      list.removeAttribute('aria-activedescendant');
+      return;
+    }
+    if (!row.getAttribute('id')) row.setAttribute('id', prefix + ++rows);
+    row.classList.add('row-current');
+    list.setAttribute('aria-activedescendant', row.getAttribute('id')!);
+  };
   const pick = (key: string, mods: Mods) => {
     picks.pick(key, mods);
     opts.paint();
+    mark();
     opts.rowOf(key)?.scrollIntoView({ block: 'nearest' });
   };
   on(list, 'pointerdown', (event: PointerEvent) => {
@@ -113,12 +140,20 @@ export function selectableList(list: HTMLElement, opts: SelectableOptions): Sele
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       const next = picks.next(event.key === 'ArrowDown' ? 1 : -1);
-      if (next) pick(next, event);
+      if (!next) return;
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey) {
+        picks.move(next);
+        mark();
+        opts.rowOf(next)?.scrollIntoView({ block: 'nearest' });
+      } else pick(next, event);
+    } else if (event.key === ' ' && (event.ctrlKey || event.metaKey) && picks.cursor !== null) {
+      event.preventDefault();
+      pick(picks.cursor, { ctrlKey: true, metaKey: false, shiftKey: false });
     } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
       event.preventDefault();
       picks.all();
       opts.paint();
     }
   }, opts.signal);
-  return { picks, pick };
+  return { picks, pick, mark };
 }

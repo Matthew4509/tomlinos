@@ -83,6 +83,8 @@ export const recycleBinApp: AppDef = {
         ? h('div', { class: 'fv-empty', role: 'status' }, h('p', {}, 'The Recycle Bin could not be read just now, so what it holds is not shown. Nothing in it was deleted.'), retryBtn)
         : h('p', { class: 'fv-empty', role: 'status' }, 'The Recycle Bin is empty.');
       list.replaceChildren(head, ...rows, ...(items.length ? [] : [none]));
+      // The rows are new: the list names the keyboard's row again (gone, when that row was restored or deleted).
+      picking.mark();
       paintButtons();
     }
 
