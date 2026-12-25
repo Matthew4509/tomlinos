@@ -1,12 +1,13 @@
 <?php
 // "Your own OpenRouter key": one key for hundreds of AI models from many makers (openrouter.ai), paid from the
-// person's own OpenRouter credit. The same rules as the Claude key (lib/claude.php, whose sealing and cost book this
-// uses): the key is kept sealed on this server and never sent back; a monthly limit the person sets is checked before
-// each answer (the most it could cost is set aside, then what it did cost is booked); the cost log keeps numbers, never
-// what was said. OpenRouter reports each answer's cost itself, so that is what is booked.
+// person's own OpenRouter credit. The same rules as the Claude key (the sealing and cost book both share, lib/aibook.php):
+// the key is kept sealed on this server and never sent back; a monthly limit the person sets is checked before each
+// answer (the most it could cost is set aside, then what it did cost is booked); the cost log keeps numbers, never what
+// was said. OpenRouter reports each answer's cost itself, so that is what is booked.
 declare(strict_types=1);
 
-require_once __DIR__ . '/claude.php';
+require_once __DIR__ . '/aibook.php';
+require_once __DIR__ . '/aistream.php';
 
 const OR_BASE = 'https://openrouter.ai/api/v1';
 const OR_BOOK = 'or-cost';

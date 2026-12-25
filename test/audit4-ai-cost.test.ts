@@ -112,7 +112,7 @@ const setOrModel = async (pricing: Record<string, string>) => {
 // Runs PHP code with the AI libraries loaded, in a scratch folder of its own; returns what it printed, parsed as JSON.
 const phpRun = (code: string): any => {
   const dir = mkdtempSync(join(root, 'unit-'));
-  const r = spawnSync(PHP, [...FLAGS, '-r', `require 'server/lib/http.php'; require 'server/lib/auth.php'; require 'server/lib/openrouter.php'; $d = $argv[1]; ${code}`, dir], { encoding: 'utf8' });
+  const r = spawnSync(PHP, [...FLAGS, '-r', `require 'server/lib/http.php'; require 'server/lib/auth.php'; require 'server/lib/claude.php'; require 'server/lib/openrouter.php'; $d = $argv[1]; ${code}`, dir], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   return JSON.parse(r.stdout);
 };

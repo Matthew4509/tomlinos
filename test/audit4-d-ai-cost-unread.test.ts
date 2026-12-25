@@ -16,7 +16,7 @@ const FLAGS = [...extFlags('openssl', 'curl', 'mbstring'), '-d', 'opcache.enable
 const skip = !hasPhp;
 const phpRun = (code: string): any => {
   const dir = mkdtempSync(join(root, 'unit-'));
-  const r = spawnSync(PHP, [...FLAGS, '-r', `require 'server/lib/http.php'; require 'server/lib/auth.php'; require 'server/lib/openrouter.php'; $d = $argv[1]; ${code}`, dir], { encoding: 'utf8' });
+  const r = spawnSync(PHP, [...FLAGS, '-r', `require 'server/lib/http.php'; require 'server/lib/auth.php'; require 'server/lib/claude.php'; require 'server/lib/openrouter.php'; $d = $argv[1]; ${code}`, dir], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   return JSON.parse(r.stdout);
 };

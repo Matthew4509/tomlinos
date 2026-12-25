@@ -108,7 +108,7 @@ const readBook = (kind: string) => JSON.parse(readFileSync(book(kind), 'utf8'));
 // Runs PHP code with the AI libraries loaded, in a scratch folder of its own; returns what it printed, parsed as JSON.
 // Only stand-in addresses are ever named to it, so nothing it runs can reach a real service.
 const PHP_ENV = { ...process.env, DESKTOP_AI_TEST_URL: `http://127.0.0.1:${AI_PORT}`, DESKTOP_OR_TEST_URL: `http://127.0.0.1:${OR_PORT}` };
-const phpArgs = (code: string) => [...FLAGS, '-r', `require 'server/lib/http.php'; require 'server/lib/auth.php'; require 'server/lib/openrouter.php'; $d = $argv[1]; ${code}`, mkdtempSync(join(root, 'unit-'))];
+const phpArgs = (code: string) => [...FLAGS, '-r', `require 'server/lib/http.php'; require 'server/lib/auth.php'; require 'server/lib/claude.php'; require 'server/lib/openrouter.php'; $d = $argv[1]; ${code}`, mkdtempSync(join(root, 'unit-'))];
 const phpRun = (code: string): any => {
   const r = spawnSync(PHP, phpArgs(code), { encoding: 'utf8', env: PHP_ENV });
   assert.equal(r.status, 0, r.stderr + r.stdout);
