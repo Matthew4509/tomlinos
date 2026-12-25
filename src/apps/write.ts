@@ -39,7 +39,7 @@ import {
 } from './write/model.ts';
 import { openInNewTab } from './link.ts';
 import { pdfOf, printPreview, snapshot } from './write/print.ts';
-import { buildSchema, htmlIsOnlyPicture, pastedHtml, tidyPasted, type PM } from './write/schema.ts';
+import { buildSchema, htmlIsOnlyPicture, keptHolder, keptKeyOf, noteCopiedKept, pastedHtml, tidyPasted, type PM } from './write/schema.ts';
 import type { Attrs, Command, DecorationSet, EditorState, EditorView, Fragment, Mark, MarkType, NodeType, NodeViewConstructor, PMNode, Transaction } from './write/prosemirror-types.ts';
 import { classicBar, type BarItem, type ClassicBar } from '../shell/menubar.ts';
 import { fromMenuItems, helpMenu } from './classic-menus.ts';
@@ -659,10 +659,14 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     }
   }
 
-  // The pictures this window has had in its document: let go when it closes, if no other window has them.
+  // The pictures and kept parts this window has had in its document: let go when it closes, if no other window has
+  // them (a kept part's token, which only pasting needs; the part itself is in the document).
   const pictures = pictureHolder(app.signal);
+  const keptHeld = keptHolder(app.signal);
   const holdPictures = (content: Fragment | PMNode) => content.descendants(n => {
     if (n.type.name === 'image' && n.attrs.src) pictures.add(n.attrs.src);
+    const key = keptKeyOf(n);
+    if (key !== null) keptHeld.add(key);
   });
   holdPictures(doc);
   const state = pm.EditorState.create({
@@ -731,13 +735,17 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       openInNewTab(new URL(safe));
       return true;
     },
-    // What is copied or cut keeps its pictures, even if this window closes before they are pasted.
+    // What is copied or cut keeps its pictures and kept parts, even if this window closes before they are pasted.
     transformCopied: slice => {
       const ids: string[] = [];
+      const keys: string[] = [];
       slice.content.descendants(n => {
         if (n.type.name === 'image' && n.attrs.src) ids.push(n.attrs.src);
+        const key = keptKeyOf(n);
+        if (key !== null) keys.push(key);
       });
       noteCopied(ids);
+      noteCopiedKept(keys);
       return slice;
     },
     // Pasted HTML is read from a copy that never runs or loads anything; style blocks and comments are dropped first.

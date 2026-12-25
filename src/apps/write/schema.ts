@@ -19,16 +19,62 @@ export type PM = ProseMirrorBundle;
  */
 export const LINE_CSS = 1.15;
 
-/** The kept parts this page has shown, by a random token each (and the token of each, by its Word code and label). */
+/**
+ * The kept parts this page has shown, by a random token each (and the token of each, by its key: keptKey). A token is
+ * only needed to paste a part back from the clipboard (its HTML carries the token, never the Word code), so a part's
+ * token is let go once no open window has had the part in its document and it is not in the last thing copied
+ * (keptHolder); shown again, the part gets a new token.
+ */
 const keptByToken = new Map<string, { xml: string; label: string; md?: string }>();
 const tokenOfKept = new Map<string, string>();
+
+/** What a kept part is known by: its label, its Word code, and its Markdown words (`md`, if it has them). */
+export const keptKey = (xml: string, label: string, md: string | null = null): string => `${label}\u0000${xml}\u0000${md ?? ''}`;
+
+/** The key of a kept part's node (as its toDOM makes its token), or null for any other node. */
+export function keptKeyOf(node: PMNode): string | null {
+  if (node.type.name === 'opaque_inline') return keptKey(node.attrs.xml, node.attrs.label);
+  if (node.type.name === 'opaque_block') return keptKey(node.attrs.xml, node.attrs.label, node.attrs.md);
+  return null;
+}
+
+/** Each open window's kept parts (by key): every one that has been in its document (its Undo can bring one back). */
+const keptHolders = new Set<Set<string>>();
+/** The kept parts in the last thing copied or cut from a Write window. */
+let keptCopied = new Set<string>();
+
+/**
+ * The kept parts one window holds: add to it the key of every part that comes into its document. When `signal` ends
+ * (the window closes), the token of each of them that no other open window holds, and that is not just copied, is let
+ * go. (The part itself is in the document's own data, so Undo never needs its token.)
+ */
+export function keptHolder(signal: AbortSignal): Set<string> {
+  const held = new Set<string>();
+  keptHolders.add(held);
+  signal.addEventListener('abort', () => {
+    keptHolders.delete(held);
+    for (const key of held) {
+      if (keptCopied.has(key) || [...keptHolders].some(other => other.has(key))) continue;
+      const token = tokenOfKept.get(key);
+      if (token === undefined) continue;
+      tokenOfKept.delete(key);
+      keptByToken.delete(token);
+    }
+  }, { once: true });
+  return held;
+}
+
+/** The kept parts in what was just copied or cut: their tokens stay while it is the last thing copied. */
+export function noteCopiedKept(keys: Iterable<string>): void {
+  keptCopied = new Set(keys);
+}
 
 /**
  * The token for a kept part, made the first time it is shown; the same part always gets the same one. `md`: a part of
  * a Markdown file kept word for word (its front matter), which has no Word code.
  */
 export function keptToken(xml: string, label: string, md: string | null = null): string {
-  const key = `${label}\u0000${xml}\u0000${md ?? ''}`;
+  const key = keptKey(xml, label, md);
   let token = tokenOfKept.get(key);
   if (!token) {
     token = crypto.randomUUID();

@@ -17,6 +17,7 @@ export type Attrs = { readonly [attr: string]: any };
 export interface NodeType {
   readonly name: string;
   readonly schema: Schema;
+  readonly spec: NodeSpec;
   readonly isBlock: boolean;
   readonly isTextblock: boolean;
   readonly isInline: boolean;
