@@ -9,6 +9,7 @@ import { extensionOf } from '../shell/filetypes.ts';
 import type { AppDef } from '../shell/types.ts';
 import type { FileSystem } from '../fs/fs.ts';
 import { jsonFile, UNCHANGED } from '../shell/jsonfile.ts';
+import { serialQueue } from '../core/serial.ts';
 import { APPS } from './catalog.ts';
 
 export const BOOKS_FOLDER = '/Documents/Books';
@@ -184,12 +185,7 @@ export function readerIndexes(fs: FileSystem, tell: (message: string) => void): 
  * Changes to the hidden indexes, one after another: each reads the index, changes it and writes it back, so two at
  * once (two saves, a save and a removal, or two Reader windows) would each write over what the other added.
  */
-let turns: Promise<unknown> = Promise.resolve();
-function inTurn<T>(change: () => Promise<T>): Promise<T> {
-  const run = turns.then(change, change);
-  turns = run.catch(() => undefined);
-  return run;
-}
+const inTurn = serialQueue();
 
 export const readerApp: AppDef = {
   ...APPS.reader,
