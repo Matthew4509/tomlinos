@@ -127,8 +127,9 @@ $reserve = ai_reserve_or_refuse($root, $uid, $s['cap'], $worst, OR_BOOK, $modelN
 $lines = new AiAnswerLines();
 $said = '';
 $estimated = false;
-// Every second of a quiet stretch (a model thinking, OpenRouter's "processing" comments): an empty line, so a closed tab
-// (Stop) shows here too; AiStreamingBody then marks itself stopped, read below.
+// Every second of a quiet stretch (a wait for OpenRouter to begin, a model thinking, its "processing" comments): an
+// empty line, so a closed tab (Stop) shows here too; AiStreamingBody then marks itself stopped, read below (or, before
+// OpenRouter began, the request is cut off with AiPageGone).
 $pulse = $lines->pulse(...);
 $note = '';
 $r = ['in' => 0, 'out' => 0, 'cost' => null, 'stop' => '', 'error' => null, 'aborted' => false, 'done' => false];
@@ -147,14 +148,19 @@ try {
         ],
         'stream' => true,
         'read_timeout' => AI_PULSE,
-    ]);
+    ] + ai_stream_options($pulse));
     unset($key);
     $status = $res->getStatusCode();
     if ($status !== 200) {
         // Refused before any work: nothing was charged.
         [$code, $words] = or_error_words($status);
         ai_book($root, $uid, $reserve, ['model' => $model['name'], 'in' => 0, 'out' => 0, 'cost' => 0, 'note' => 'refused (' . $status . ')'], null, OR_BOOK);
-        api_fail($code, $words);
+        if (!$lines->started) {
+            api_fail($code, $words);
+        }
+        // Empty lines were sent while OpenRouter had not answered yet: the answer has begun, so the refusal is a line.
+        $lines->emit(['error' => $words]);
+        exit;
     }
     $taken = true;
     // Read as it arrives (AiStreamingBody), so the page sees each piece as it comes and Stop ends the request there.
@@ -179,14 +185,24 @@ try {
         $note = 'broke off';
         $lines->emit(['error' => 'The connection to OpenRouter broke off before the answer finished. The part that came is shown.']);
     }
+} catch (AiPageGone) {
+    // The page went while OpenRouter had not begun its answer: the request was cut off there, and is booked below as
+    // any stop before a count came is (at the most it could have cost).
+    unset($key);
+    $note = 'stopped';
 } catch (Throwable $e) {
     unset($key);
     error_log('TOMLIN OS OpenRouter: ' . get_class($e));
-    if (!$lines->started) {
+    if (!$lines->started || !$taken) {
         // Not reached: nothing was charged. Reached, then lost before any words: the question may have been read and
         // charged, so it is booked at the most it could have cost, never at nothing.
         ai_book($root, $uid, $reserve, ['model' => $model['name'], 'in' => 0, 'out' => 0, 'cost' => $taken ? $worst : 0, 'note' => $taken ? 'broke off before any words: booked at the most it could cost' : 'could not reach OpenRouter'], null, OR_BOOK);
-        api_fail(...or_error_words(0));
+        if (!$lines->started) {
+            api_fail(...or_error_words(0));
+        }
+        // Not reached, after empty lines were sent while it was tried: said as a line.
+        $lines->emit(['error' => or_error_words(0)[1]]);
+        exit;
     }
     $note = 'broke off';
     $lines->emit(['error' => or_error_words(0)[1]]);

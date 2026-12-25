@@ -79,7 +79,8 @@ function ai_worst_micro(string $model, int $inputBytes): int
 
 /**
  * Sends a streamed request through the given Guzzle client, the answer's body read as it arrives (AiStreamingBody),
- * with the pulse given (and the read's time limit AI_PULSE) when there is one.
+ * with the pulse given (and the read's time limit AI_PULSE) when there is one: from the moment it is sent, so the wait
+ * for Anthropic's headers is kept up too (ai_stream_options).
  */
 final class AiStreamingTransporter implements Psr\Http\Client\ClientInterface
 {
@@ -90,7 +91,7 @@ final class AiStreamingTransporter implements Psr\Http\Client\ClientInterface
     public function sendRequest(Psr\Http\Message\RequestInterface $request): Psr\Http\Message\ResponseInterface
     {
         // The same options as the library's own streamed send: error answers and redirects come back as answers.
-        $res = $this->http->send($request, ['stream' => true, 'http_errors' => false, 'allow_redirects' => false] + ($this->pulse !== null ? ['read_timeout' => AI_PULSE] : []));
+        $res = $this->http->send($request, ['stream' => true, 'http_errors' => false, 'allow_redirects' => false] + ($this->pulse !== null ? ['read_timeout' => AI_PULSE] + ai_stream_options($this->pulse) : []));
 
         return $res->withBody(new AiStreamingBody($res->getBody(), $this->pulse));
     }

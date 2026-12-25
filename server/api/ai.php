@@ -121,9 +121,9 @@ $said = '';
 $counted = false;
 $estimated = false;
 $note = '';
-// Every second of a quiet stretch (a slow first word, Anthropic's pings): an empty line, so a closed tab (Stop) shows
-// here too, not only at the next words; the request to Anthropic then ends (AiStreamingBody). The SDK has no body to
-// mark, so the stop is noted here.
+// Every second of a quiet stretch (a wait for Anthropic to begin, a slow first word, its pings): an empty line, so a
+// closed tab (Stop) shows here too, not only at the next words; the request to Anthropic then ends (AiStreamingBody, or
+// AiPageGone before Anthropic began). The SDK has no body to mark, so the stop is noted here.
 $pulse = static function () use ($lines, &$note): bool {
     if ($lines->pulse()) {
         $note = 'stopped';
@@ -169,6 +169,10 @@ try {
         // Hung up on Anthropic now, not at the end of the script: it stops writing (and charging for) the answer.
         $stream->close();
     }
+} catch (AiPageGone) {
+    // The page went while Anthropic had not begun its answer (its headers had not come): the request was cut off
+    // there, the pulse noted the stop, and it is booked below as any stop before the first words is.
+    unset($key);
 } catch (Throwable $e) {
     unset($key);
     [$status, $words] = ai_error_words($e);
