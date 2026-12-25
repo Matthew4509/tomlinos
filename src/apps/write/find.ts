@@ -2,9 +2,8 @@
 // yellow with the current one in orange, and a replace that keeps the formatting where it happens. Searching is done
 // paragraph by paragraph on the document itself (a match never runs from one paragraph into the next); a picture or a
 // kept part counts as one character that no word matches.
+import type { EditorState, Plugin, PluginKey, PMNode, Transaction } from './prosemirror-types.ts';
 import type { PM } from './schema.ts';
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 export interface FindOptions {
   matchCase: boolean;
@@ -14,6 +13,14 @@ export interface FindOptions {
 export interface Hit {
   from: number;
   to: number;
+}
+
+/** What the find plugin keeps: the search, its places, and which one is current (-1: none). */
+export interface FindState {
+  query: string;
+  opts: FindOptions;
+  hits: Hit[];
+  current: number;
 }
 
 /** Most places found (more are not marked: a search for "e" in a long book stays quick). */
@@ -129,12 +136,12 @@ function foldQuery(query: string, matchCase: boolean): string {
 }
 
 /** Every place `query` is found in the document, up to `most` (marking stops at MOST_HITS; Replace all wants them all). */
-export function findAll(doc: any, query: string, opts: FindOptions, most = MOST_HITS): Hit[] {
+export function findAll(doc: Pick<PMNode, 'descendants'>, query: string, opts: FindOptions, most = MOST_HITS): Hit[] {
   const hits: Hit[] = [];
   if (!query) return hits;
   const needle = foldQuery(query, opts.matchCase);
   if (!needle) return hits;
-  doc.descendants((node: any, pos: number) => {
+  doc.descendants((node, pos) => {
     if (hits.length >= most) return false;
     if (!node.isTextblock) return true;
     // The paragraph's text, one character per position (anything not text stands as one character no word matches).
@@ -142,7 +149,7 @@ export function findAll(doc: any, query: string, opts: FindOptions, most = MOST_
     // never takes out a picture or a kept part.
     let text = '';
     const objects: Array<[number, number]> = [];
-    node.forEach((child: any) => {
+    node.forEach(child => {
       if (child.isText) text += child.text;
       else {
         objects.push([text.length, text.length + child.nodeSize]);
@@ -176,14 +183,14 @@ export function findAll(doc: any, query: string, opts: FindOptions, most = MOST_
 }
 
 /** The plugin that marks what is found: its state is the search, set by the window with a transaction meta. */
-export function findPlugin(pm: PM): { plugin: any; key: any } {
-  const key = new pm.PluginKey('wp-find');
-  const plugin = new pm.Plugin({
+export function findPlugin(pm: PM): { plugin: Plugin<FindState>; key: PluginKey<FindState> } {
+  const key = new pm.PluginKey<FindState>('wp-find');
+  const plugin = new pm.Plugin<FindState>({
     key,
     state: {
-      init: () => ({ query: '', opts: { matchCase: false, wholeWord: false }, hits: [] as Hit[], current: -1 }),
-      apply(tr: any, value: any) {
-        const meta = tr.getMeta(key);
+      init: () => ({ query: '', opts: { matchCase: false, wholeWord: false }, hits: [], current: -1 }),
+      apply(tr, value) {
+        const meta = tr.getMeta(key) as FindState | undefined;
         if (meta) return meta;
         if (!tr.docChanged || !value.query) return value;
         const hits = findAll(tr.doc, value.query, value.opts);
@@ -191,10 +198,10 @@ export function findPlugin(pm: PM): { plugin: any; key: any } {
       },
     },
     props: {
-      decorations(state: any) {
+      decorations(state) {
         const s = key.getState(state);
         if (!s?.hits.length) return null;
-        return pm.DecorationSet.create(state.doc, s.hits.map((h: Hit, i: number) => pm.Decoration.inline(h.from, h.to, { class: i === s.current ? 'wp-found wp-found-now' : 'wp-found' })));
+        return pm.DecorationSet.create(state.doc, s.hits.map((h, i) => pm.Decoration.inline(h.from, h.to, { class: i === s.current ? 'wp-found wp-found-now' : 'wp-found' })));
       },
     },
   });
@@ -202,7 +209,7 @@ export function findPlugin(pm: PM): { plugin: any; key: any } {
 }
 
 /** Replaces every hit (from the end, so the places before stay right), keeping each hit's own formatting. */
-export function replaceAll(state: any, hits: Hit[], text: string): any {
+export function replaceAll(state: EditorState, hits: Hit[], text: string): Transaction {
   const tr = state.tr;
   for (let i = hits.length - 1; i >= 0; i--) {
     const h = hits[i];

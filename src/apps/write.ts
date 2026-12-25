@@ -22,7 +22,7 @@ import { FONT_FACES, FONT_SIZES } from '../core/fonts.ts';
 import { headerChangeLoses, headingsOf, keptLeftOut, readDocx, RELATION_ATTRS, writeDocx, type DocxSource } from './write/docx.ts';
 import { CONTACT_COLUMNS, contactsList, fieldsIn, mergeAll, rowsList, tableList, TEMPLATES, type MergeList } from './write/merge.ts';
 import { pageAt } from './write/layout.ts';
-import { findAll, findPlugin, replaceAll, type FindOptions, type Hit } from './write/find.ts';
+import { findAll, findPlugin, replaceAll, type FindState } from './write/find.ts';
 import { pdfCannotShow } from '../core/pdf.ts';
 import { markdownLoses, readMarkdown, writeMarkdown } from './write/markdown.ts';
 import { readOdt } from './write/odt.ts';
@@ -37,6 +37,7 @@ import {
 import { openInNewTab } from './link.ts';
 import { pdfOf, printPreview, snapshot } from './write/print.ts';
 import { buildSchema, htmlIsOnlyPicture, pastedHtml, tidyPasted, type PM } from './write/schema.ts';
+import type { Attrs, Command, DecorationSet, EditorState, EditorView, Fragment, Mark, MarkType, NodeType, NodeViewConstructor, PMNode, Selection, Transaction } from './write/prosemirror-types.ts';
 import { classicBar, type BarItem, type ClassicBar } from '../shell/menubar.ts';
 import { fromMenuItems, helpMenu } from './classic-menus.ts';
 
@@ -79,8 +80,6 @@ const LIST_TYPES: FileTypeChoice[] = [
  */
 type Look = 'modern' | 'classic';
 const LOOK_EVENT = 'write-look';
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** Documents bigger than this are not opened (a .docx is packed: this is its size on disk). */
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
@@ -317,7 +316,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   let mergeList: MergeList | null = null;
   let previewAt = -1;
   /** The editor, once made (its own parts are drawn while it is being made). */
-  let viewRef: any = null;
+  let viewRef: EditorView | null = null;
   let startDoc: NodeJSON = EMPTY_DOC;
   /** Goes up each time the document or its page setup changes, so an unchanged recovery copy is not kept again. */
   let changes = 0;
@@ -325,8 +324,8 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   let lastPage = '';
   const recoveryToken = (): number => {
     const p = JSON.stringify(page);
-    if (viewRef.state.doc !== lastDoc || p !== lastPage) {
-      lastDoc = viewRef.state.doc;
+    if (viewRef!.state.doc !== lastDoc || p !== lastPage) {
+      lastDoc = viewRef!.state.doc;
       lastPage = p;
       changes++;
     }
@@ -357,7 +356,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     token: () => recoveryToken(),
     // With the file's other parts, so a chart or a text box from a Word file comes back as itself. With no file
     // behind it, one pasted in from another Word file is kept as it is too (a save asks about those).
-    snapshot: () => writeDocx(source ? viewRef.state.doc.toJSON() : forRecoveryCopy(viewRef.state.doc.toJSON()), page, label, source, { headingPages }),
+    snapshot: () => writeDocx(source ? viewRef!.state.doc.toJSON() : forRecoveryCopy(viewRef!.state.doc.toJSON()), page, label, source, { headingPages }),
     note: () => ({ label, path }),
   });
   let recovered = false;
@@ -429,7 +428,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
 
   // Closed while the file was loading: nothing more to set up (and no timers left running for it).
   if (app.signal.aborted) return;
-  let doc: any;
+  let doc: PMNode;
   try {
     doc = schema.nodeFromJSON(startDoc);
     doc.check();
@@ -441,17 +440,17 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
 
   // ---- The editor ----------------------------------------------------------------------------------------------------
 
-  const pagesKey = new pm.PluginKey('wp-pages');
-  const pagesPlugin = new pm.Plugin({
+  const pagesKey = new pm.PluginKey<DecorationSet>('wp-pages');
+  const pagesPlugin = new pm.Plugin<DecorationSet>({
     key: pagesKey,
     state: {
       init: () => pm.DecorationSet.empty,
-      apply: (tr: any, set: any) => tr.getMeta(pagesKey) ?? set.map(tr.mapping, tr.doc),
+      apply: (tr, set) => (tr.getMeta(pagesKey) as DecorationSet | undefined) ?? set.map(tr.mapping, tr.doc),
     },
-    props: { decorations: (state: any) => pagesKey.getState(state) },
+    props: { decorations: state => pagesKey.getState(state) },
   });
 
-  const listCmd = (type: any) => (state: any, dispatch: any) => toggleList(type)(state, dispatch);
+  const listCmd = (type: NodeType): Command => (state, dispatch) => toggleList(type)(state, dispatch);
   const keys = pm.keymap({
     'Mod-z': pm.undo,
     'Mod-y': pm.redo,
@@ -462,32 +461,32 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     'Mod-=': pm.toggleMark(marks.vert, { pos: 'sub' }),
     'Mod-Shift-=': pm.toggleMark(marks.vert, { pos: 'super' }),
     'Mod-Shift-+': pm.toggleMark(marks.vert, { pos: 'super' }),
-    'Mod-e': (s: any, d: any) => paraCmd({ align: 'center' })(s, d),
-    'Mod-l': (s: any, d: any) => paraCmd({ align: null })(s, d),
-    'Mod-r': (s: any, d: any) => paraCmd({ align: 'right' })(s, d),
-    'Mod-j': (s: any, d: any) => paraCmd({ align: 'justify' })(s, d),
-    'Mod-1': (s: any, d: any) => paraCmd({ line: 1 })(s, d),
-    'Mod-2': (s: any, d: any) => paraCmd({ line: 2 })(s, d),
-    'Mod-5': (s: any, d: any) => paraCmd({ line: 1.5 })(s, d),
-    'Mod-Alt-1': (s: any, d: any) => styleCmd('h1')(s, d),
-    'Mod-Alt-2': (s: any, d: any) => styleCmd('h2')(s, d),
-    'Mod-Alt-3': (s: any, d: any) => styleCmd('h3')(s, d),
-    'Mod-Alt-4': (s: any, d: any) => styleCmd('h4')(s, d),
-    'Mod-Alt-5': (s: any, d: any) => styleCmd('h5')(s, d),
-    'Mod-Alt-6': (s: any, d: any) => styleCmd('h6')(s, d),
+    'Mod-e': (s, d) => paraCmd({ align: 'center' })(s, d),
+    'Mod-l': (s, d) => paraCmd({ align: null })(s, d),
+    'Mod-r': (s, d) => paraCmd({ align: 'right' })(s, d),
+    'Mod-j': (s, d) => paraCmd({ align: 'justify' })(s, d),
+    'Mod-1': (s, d) => paraCmd({ line: 1 })(s, d),
+    'Mod-2': (s, d) => paraCmd({ line: 2 })(s, d),
+    'Mod-5': (s, d) => paraCmd({ line: 1.5 })(s, d),
+    'Mod-Alt-1': (s, d) => styleCmd('h1')(s, d),
+    'Mod-Alt-2': (s, d) => styleCmd('h2')(s, d),
+    'Mod-Alt-3': (s, d) => styleCmd('h3')(s, d),
+    'Mod-Alt-4': (s, d) => styleCmd('h4')(s, d),
+    'Mod-Alt-5': (s, d) => styleCmd('h5')(s, d),
+    'Mod-Alt-6': (s, d) => styleCmd('h6')(s, d),
     'Mod-k': () => {
       void editLink();
       return true;
     },
-    'Mod-Shift-n': (s: any, d: any) => styleCmd('normal')(s, d),
+    'Mod-Shift-n': (s, d) => styleCmd('normal')(s, d),
     'Mod-Shift-l': listCmd(nodes.bullet_list),
-    'Mod-Enter': (s: any, d: any) => insertPageBreak(s, d),
-    'Shift-Enter': pm.chainCommands(pm.exitCode, (state: any, dispatch: any) => {
+    'Mod-Enter': (s, d) => insertPageBreak(s, d),
+    'Shift-Enter': pm.chainCommands(pm.exitCode, (state, dispatch) => {
       if (dispatch) dispatch(state.tr.replaceSelectionWith(nodes.hard_break.create()).scrollIntoView());
       return true;
     }),
     Enter: pm.splitListItem(nodes.list_item),
-    Tab: pm.chainCommands(pm.goToNextCell(1), (state: any, dispatch: any, v: any) => {
+    Tab: pm.chainCommands(pm.goToNextCell(1), (state, dispatch, v) => {
       // In the last cell of a table (there is no next one): a new row, and the cursor in its first cell, as in Word.
       if (!pm.isInTable(state) || !pm.addRowAfter(state)) return false;
       if (dispatch && v) {
@@ -495,7 +494,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
         pm.goToNextCell(1)(v.state, v.dispatch);
       }
       return true;
-    },pm.sinkListItem(nodes.list_item), (state: any, dispatch: any) => {
+    },pm.sinkListItem(nodes.list_item), (state, dispatch) => {
       if (dispatch) dispatch(state.tr.insertText('\t').scrollIntoView());
       return true;
     }),
@@ -509,23 +508,23 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   const rules = pm.inputRules({
     rules: [
       pm.wrappingInputRule(/^\s*([-*•])\s$/, nodes.bullet_list),
-      pm.wrappingInputRule(/^(\d+)[.)]\s$/, nodes.ordered_list, (m: string[]) => ({ order: Number(m[1]) }), (m: string[], n: any) => n.childCount + n.attrs.order === Number(m[1])),
+      pm.wrappingInputRule(/^(\d+)[.)]\s$/, nodes.ordered_list, m => ({ order: Number(m[1]) }), (m, n) => n.childCount + n.attrs.order === Number(m[1])),
     ],
   });
 
   // Tables: the column widths can be dragged; the table shows its own lines, or faint ones that do not print.
   const BaseTable = pm.TableView;
   class TableView extends BaseTable {
-    constructor(node: any, cellMinWidth: number) {
+    constructor(node: PMNode, cellMinWidth: number) {
       super(node, cellMinWidth);
       this.mark(node);
     }
-    update(node: any): boolean {
+    update(node: PMNode): boolean {
       const ok = super.update(node);
       if (ok) this.mark(node);
       return ok;
     }
-    mark(node: any): void {
+    mark(node: PMNode): void {
       this.table.classList.add('wp-table');
       this.table.classList.toggle('wp-noborders', !node.attrs.borders);
     }
@@ -535,8 +534,8 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   class PictureView {
     dom: HTMLElement;
     img: HTMLImageElement;
-    node: any;
-    constructor(node: any, view: any, getPos: () => number | undefined) {
+    node: PMNode;
+    constructor(node: PMNode, view: EditorView, getPos: () => number | undefined) {
       this.node = node;
       this.img = h('img', { class: 'wp-img', alt: node.attrs.alt, 'data-img': node.attrs.src, draggable: 'true' });
       this.show(node);
@@ -566,7 +565,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
         }, moves.signal);
       }, app.signal);
     }
-    show(node: any): void {
+    show(node: PMNode): void {
       const pic = picture(node.attrs.src);
       if (pic) this.img.src = pic.url;
       this.img.alt = node.attrs.alt;
@@ -576,7 +575,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       this.img.width = Math.round(w);
       this.img.height = Math.round(node.attrs.height ?? w * ratio);
     }
-    update(node: any): boolean {
+    update(node: PMNode): boolean {
       if (node.type !== this.node.type) return false;
       this.node = node;
       this.show(node);
@@ -598,26 +597,26 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
 
   // The editor learns where the cursor is when the browser reports a change, which can come after a key pressed straight
   // after a click: the cursor is read from the page first, so Ctrl+Enter (or a ribbon button) acts where the cursor is.
-  const syncCursor = (v: any): void => {
+  const syncCursor = (v: EditorView): void => {
     try {
       v.domObserver?.flush();
     } catch {
       // The editor reads it a moment later anyway.
     }
   };
-  const cursorFirst = new pm.Plugin({ props: { handleKeyDown: (v: any) => (syncCursor(v), false) } });
+  const cursorFirst = new pm.Plugin({ props: { handleKeyDown: v => (syncCursor(v), false) } });
   const finder = findPlugin(pm);
   /** A footnote's number in the text (numbered in order by the layout); a click edits its words. */
   class FootnoteView {
     dom: HTMLElement;
-    node: any;
-    constructor(node: any, _v: any, getPos: () => number | undefined) {
+    node: PMNode;
+    constructor(node: PMNode, _v: EditorView, getPos: () => number | undefined) {
       this.node = node;
       this.dom = h('sup', { class: 'wp-fn', contenteditable: 'false', role: 'button', tabindex: -1 }, '#');
       this.dom.title = `Footnote: ${node.attrs.text}`;
       on(this.dom, 'click', () => void editFootnote(getPos()), app.signal);
     }
-    update(node: any): boolean {
+    update(node: PMNode): boolean {
       if (node.type !== this.node.type) return false;
       this.node = node;
       this.dom.title = `Footnote: ${node.attrs.text}`;
@@ -630,13 +629,13 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   /** A mail merge field: «Name», or the row's value while previewing. */
   class FieldView {
     dom: HTMLElement;
-    node: any;
-    constructor(node: any) {
+    node: PMNode;
+    constructor(node: PMNode) {
       this.node = node;
       this.dom = h('span', { class: 'wp-field', contenteditable: 'false', 'data-field': node.attrs.name }, `«${node.attrs.name}»`);
       showField(this.dom);
     }
-    update(node: any): boolean {
+    update(node: PMNode): boolean {
       if (node.type !== this.node.type || node.attrs.name !== this.node.attrs.name) return false;
       this.node = node;
       return true;
@@ -648,15 +647,15 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   /** The contents page: its title and one line per heading with its page, rebuilt by the layout. */
   class TocView {
     dom: HTMLElement;
-    node: any;
+    node: PMNode;
     sheet: Sheet | null;
-    constructor(node: any, sheet: Sheet | null = null) {
+    constructor(node: PMNode, sheet: Sheet | null = null) {
       this.node = node;
       this.sheet = sheet;
       this.dom = h('div', { class: 'wp-toc', contenteditable: 'false' });
       fillToc(this.dom, node, sheet);
     }
-    update(node: any): boolean {
+    update(node: PMNode): boolean {
       if (node.type !== this.node.type) return false;
       this.node = node;
       fillToc(this.dom, node, this.sheet);
@@ -669,7 +668,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
 
   // The pictures this window has had in its document: let go when it closes, if no other window has them.
   const pictures = pictureHolder(app.signal);
-  const holdPictures = (content: any) => content.descendants((n: any) => {
+  const holdPictures = (content: Fragment | PMNode) => content.descendants(n => {
     if (n.type.name === 'image' && n.attrs.src) pictures.add(n.attrs.src);
   });
   holdPictures(doc);
@@ -709,11 +708,11 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   const box = () => pageBox(page);
   const bodyWidth = () => box().w - box().left - box().right;
 
-  const nodeViews = {
-    image: (node: any, v: any, getPos: () => number | undefined) => new PictureView(node, v, getPos),
-    footnote: (node: any, v: any, getPos: () => number | undefined) => new FootnoteView(node, v, getPos),
-    field: (node: any) => new FieldView(node),
-    toc: (node: any) => new TocView(node),
+  const nodeViews: { [node: string]: NodeViewConstructor } = {
+    image: (node, v, getPos) => new PictureView(node, v, getPos),
+    footnote: (node, v, getPos) => new FootnoteView(node, v, getPos),
+    field: node => new FieldView(node),
+    toc: node => new TocView(node),
   };
   const view = new pm.EditorView(mount, {
     state,
@@ -721,7 +720,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     // reach the window), but typing, pasting and dropping are held back: a key must not answer the offer by accident.
     editable: () => true,
     handleTextInput: () => checkingCopies,
-    handleKeyDown: (_v: any, event: KeyboardEvent) => {
+    handleKeyDown: (_v, event) => {
       if (!checkingCopies) return false;
       const moves = /^(Arrow|Home|End|Page|Tab|Escape|Shift|Control|Alt|Meta)/.test(event.key);
       const windowKey = (event.ctrlKey || event.metaKey) && /^[sop]$/i.test(event.key);
@@ -731,18 +730,18 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     attributes: () => ({ class: 'wp-doc', spellcheck: spell ? 'true' : 'false', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Document', 'aria-busy': checkingCopies ? 'true' : 'false' }),
     nodeViews,
     // Ctrl+click on a link opens it in a new browser tab (a plain click puts the cursor there, as in Word).
-    handleClick: (v: any, pos: number, event: MouseEvent) => {
+    handleClick: (v, pos, event) => {
       if (!(event.ctrlKey || event.metaKey)) return false;
-      const href = v.state.doc.nodeAt(pos)?.marks.find((m: any) => m.type.name === 'link')?.attrs.href;
+      const href = v.state.doc.nodeAt(pos)?.marks.find(m => m.type.name === 'link')?.attrs.href;
       const safe = typeof href === 'string' ? linkHref(href) : null;
       if (!safe) return false;
       openInNewTab(new URL(safe));
       return true;
     },
     // What is copied or cut keeps its pictures, even if this window closes before they are pasted.
-    transformCopied: (slice: any) => {
+    transformCopied: slice => {
       const ids: string[] = [];
-      slice.content.descendants((n: any) => {
+      slice.content.descendants(n => {
         if (n.type.name === 'image' && n.attrs.src) ids.push(n.attrs.src);
       });
       noteCopied(ids);
@@ -762,7 +761,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
         return safe;
       }
     },
-    handlePaste: (_v: any, event: ClipboardEvent) => {
+    handlePaste: (_v, event) => {
       if (checkingCopies) return true;
       const files = [...(event.clipboardData?.files ?? [])].filter(f => PICTURE_TYPES.test(f.type));
       // Word and Excel give words as HTML with a picture of them too: those paste as the words.
@@ -770,7 +769,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       void insertPictureFiles(files);
       return true;
     },
-    handleDrop: (_v: any, event: DragEvent) => {
+    handleDrop: (_v, event) => {
       if (checkingCopies) {
         event.preventDefault();
         return true;
@@ -783,7 +782,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       void insertPictureFiles(files);
       return true;
     },
-    dispatchTransaction(tr: any) {
+    dispatchTransaction(tr) {
       const next = view.state.apply(tr);
       view.updateState(next);
       // A page setup change, or its Undo or Redo.
@@ -804,7 +803,8 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
 
   /** An editor with its paper: the one on screen, or the letters' sheet out of sight while a PDF of them is made. */
   interface Sheet {
-    view: any;
+    /** Null only while the letters' sheet is being made (its contents page asks for the sheet before its editor is there). */
+    view: EditorView | null;
     dom: HTMLElement;
     paper: HTMLElement;
     furniture: HTMLElement;
@@ -851,7 +851,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   /** Measures one sheet and works out its pages. True when its spaces moved, so it should be measured again. */
   function layOut(sheet: Sheet, measured?: () => void): boolean {
     const b = box();
-    const v = sheet.view;
+    const v = sheet.view!;
     css(sheet.dom, { 'padding-top': `${b.top}px`, 'padding-left': `${b.left}px`, 'padding-right': `${b.right}px`, 'padding-bottom': `${b.bottom}px`, width: `${b.w}px` });
     // Footnotes: numbered in order, and measured as they will stand at the foot of a page.
     const fns = [...sheet.dom.querySelectorAll<HTMLElement>('.wp-fn')];
@@ -859,7 +859,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       el.textContent = String(i + 1);
     });
     const noteTexts: string[] = [];
-    v.state.doc.descendants((n: any) => {
+    v.state.doc.descendants(n => {
       if (n.type === nodes.footnote) noteTexts.push(n.attrs.text);
       return true;
     });
@@ -870,9 +870,9 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     refreshToc(sheet);
     measured?.();
     css(sheet.dom, { 'min-height': `${sheet.pageCount * b.h + (sheet.pageCount - 1) * 24}px` });
-    const current = (pagesKey.getState(v.state).find() as any[]).map(d => ({ pos: d.from, height: d.spec.height ?? 0 }));
+    const current = pagesKey.getState(v.state)!.find().map(d => ({ pos: d.from, height: (d.spec.height as number | undefined) ?? 0 }));
     const decorations = spacerDecorations(pm, v.state.doc, laid.spacers);
-    if (!sameSpacers(laid.spacers, current) || !sameSpacers(laid.spacers, decorations.find().map((d: any) => ({ pos: d.from, height: d.spec.height ?? 0 })))) {
+    if (!sameSpacers(laid.spacers, current) || !sameSpacers(laid.spacers, decorations.find().map(d => ({ pos: d.from, height: (d.spec.height as number | undefined) ?? 0 })))) {
       v.dispatch(v.state.tr.setMeta(pagesKey, decorations).setMeta('addToHistory', false));
       return true;
     }
@@ -907,7 +907,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       .map(el => pageAt(g, (el.getBoundingClientRect().top - f.top) / f.k) + 1);
     for (const el of sheet.dom.querySelectorAll<HTMLElement>('.wp-toc')) fillTocPages(el, sheet);
   }
-  function fillToc(el: HTMLElement, node: any, sheet: Sheet | null): void {
+  function fillToc(el: HTMLElement, node: { readonly attrs: Attrs }, sheet: Sheet | null): void {
     const heads = headingsOf(sheet ? sheet.json() : viewRef ? viewRef.state.doc.toJSON() : { type: 'doc' });
     const known = sheet?.headingPages ?? headingPages;
     const rows = heads.map((head, i) => {
@@ -934,7 +934,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   function goToHeading(i: number): void {
     let n = -1;
     let target = -1;
-    view.state.doc.descendants((node: any, pos: number) => {
+    view.state.doc.descendants((node, pos) => {
       if (target >= 0) return false;
       if (node.type === nodes.table) return false;
       if (node.type === nodes.paragraph && /^h[123]$/.test(node.attrs.style) && node.textContent.trim()) {
@@ -963,10 +963,10 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   // ---- Commands --------------------------------------------------------------------------------------------------------
 
   /** The paragraphs the selection touches, with their positions. */
-  const selectedParagraphs = (st: any): Array<{ node: any; pos: number }> => {
-    const out: Array<{ node: any; pos: number }> = [];
+  const selectedParagraphs = (st: EditorState): Array<{ node: PMNode; pos: number }> => {
+    const out: Array<{ node: PMNode; pos: number }> = [];
     const { from, to } = st.selection;
-    st.doc.nodesBetween(from, to, (node: any, pos: number) => {
+    st.doc.nodesBetween(from, to, (node, pos) => {
       if (node.type === nodes.paragraph) out.push({ node, pos });
       return true;
     });
@@ -976,7 +976,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     }
     return out;
   };
-  const paraCmd = (patch: Record<string, unknown>) => (st: any, dispatch?: any): boolean => {
+  const paraCmd = (patch: Record<string, unknown>): Command => (st, dispatch) => {
     const paras = selectedParagraphs(st);
     if (!paras.length) return false;
     if (dispatch) {
@@ -987,7 +987,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     return true;
   };
   const styleCmd = (style: StyleId) => paraCmd({ style, word: null });
-  const exec = (cmd: (s: any, d?: any) => boolean) => {
+  const exec = (cmd: Command) => {
     cmd(view.state, view.dispatch);
     view.focus();
   };
@@ -1000,13 +1000,13 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     return linkHref(t);
   };
   /** The link around `pos` in its paragraph (the cursor inside it or just after it): its range and address. */
-  const linkAround = (st: any, pos: number): { from: number; to: number; href: string } | null => {
+  const linkAround = (st: EditorState, pos: number): { from: number; to: number; href: string } | null => {
     const $p = st.doc.resolve(pos);
     const parent = $p.parent;
     const start = $p.start();
     const kids: Array<{ from: number; to: number; href: string | null }> = [];
-    parent.forEach((child: any, off: number) => {
-      const href = child.marks.find((m: any) => m.type.name === 'link')?.attrs.href ?? null;
+    parent.forEach((child, off) => {
+      const href = child.marks.find(m => m.type.name === 'link')?.attrs.href ?? null;
       kids.push({ from: start + off, to: start + off + child.nodeSize, href });
     });
     let i = kids.findIndex(k => k.href && pos >= k.from && pos < k.to);
@@ -1026,8 +1026,8 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     const around = linkAround(st, from);
     if (from === to && around) ({ from, to } = around);
     let current: string | null = around?.href ?? null;
-    if (!current && from < to) st.doc.nodesBetween(from, to, (n: any) => {
-      current ??= n.marks?.find((m: any) => m.type === linkType)?.attrs.href ?? null;
+    if (!current && from < to) st.doc.nodesBetween(from, to, n => {
+      current ??= n.marks?.find(m => m.type === linkType)?.attrs.href ?? null;
     });
     const typed = await shell.dialogs.prompt({
       title: current ? 'Change the link' : 'Link',
@@ -1051,7 +1051,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   }
   /** A numbered list's format: how it counts and what goes round the number (null: 1. a. i. by depth). Not in a
    *  numbered list yet: the paragraphs become one first. */
-  const listFormatCmd = (kind: NumberKind | null, shape: NumberShape | null, outline = false) => (st: any, dispatch?: any): boolean => {
+  const listFormatCmd = (kind: NumberKind | null, shape: NumberShape | null, outline = false): Command => (st, dispatch) => {
     const $f = st.selection.$from;
     for (let d = $f.depth; d > 0; d--) {
       const n = $f.node(d);
@@ -1064,7 +1064,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   };
 
   /** Lists: the same kind again takes the paragraphs out of the list; the other kind changes it. */
-  const toggleList = (type: any) => (st: any, dispatch?: any): boolean => {
+  const toggleList = (type: NodeType): Command => (st, dispatch) => {
     const $f = st.selection.$from;
     for (let d = $f.depth; d > 0; d--) {
       const n = $f.node(d);
@@ -1077,7 +1077,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     return pm.wrapInList(type, type === nodes.ordered_list ? { order: 1 } : null)(st, dispatch);
   };
 
-  function insertPageBreak(st: any, dispatch?: any): boolean {
+  function insertPageBreak(st: EditorState, dispatch?: (tr: Transaction) => void): boolean {
     if (pm.isInTable(st)) return false;
     if (dispatch) {
       const tr = st.tr;
@@ -1100,34 +1100,34 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   }
 
   /** The marks at the cursor (or across the selection's start), to show on the toolbar. */
-  const marksHere = (): any[] => {
+  const marksHere = (): readonly Mark[] => {
     const st = view.state;
     return st.storedMarks ?? (st.selection.empty ? st.selection.$from.marks() : st.selection.$from.marksAcross?.(st.selection.$to) ?? st.selection.$from.marks()) ?? [];
   };
-  const hasMark = (type: any): boolean => {
+  const hasMark = (type: MarkType): boolean => {
     const st = view.state;
     const { from, to, empty } = st.selection;
     if (empty) return !!type.isInSet(marksHere());
     return st.doc.rangeHasMark(from, to, type);
   };
-  const markAttr = (type: any, attr: string): unknown => {
+  const markAttr = (type: MarkType, attr: string): unknown => {
     const st = view.state;
     const { from, to, empty } = st.selection;
     if (empty) return type.isInSet(marksHere())?.attrs[attr];
     let found: unknown;
-    st.doc.nodesBetween(from, to, (n: any) => {
+    st.doc.nodesBetween(from, to, n => {
       if (found === undefined && n.isText) found = type.isInSet(n.marks)?.attrs[attr];
       return found === undefined;
     });
     return found;
   };
   /** Sets a mark with these values on the selection (or for what is typed next); null takes it off. */
-  const setMark = (type: any, attrs: Record<string, unknown> | null) => {
+  const setMark = (type: MarkType, attrs: Record<string, unknown> | null) => {
     const st = view.state;
     const { from, to, empty } = st.selection;
     const tr = st.tr;
     if (empty) {
-      const rest = marksHere().filter((m: any) => m.type !== type);
+      const rest = marksHere().filter(m => m.type !== type);
       tr.setStoredMarks(attrs ? [...rest, type.create(attrs)] : rest);
     } else {
       tr.removeMark(from, to, type);
@@ -1153,7 +1153,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     const { from, to } = st.selection;
     const tr = st.tr;
     // The look goes; a link is not a look, so it stays (as in other word processors).
-    for (const t of Object.values(marks)) if ((t as { name: string }).name !== 'link') tr.removeMark(from, to, t);
+    for (const t of Object.values(marks)) if (t.name !== 'link') tr.removeMark(from, to, t);
     tr.setStoredMarks([]);
     for (const p of selectedParagraphs(st)) tr.setNodeMarkup(p.pos, undefined, { style: p.node.attrs.style, align: null, before: null, after: null, line: null, indent: null, first: null });
     view.dispatch(tr);
@@ -1176,7 +1176,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   };
 
   // Tables.
-  const tableHere = (): { node: any; pos: number } | null => {
+  const tableHere = (): { node: PMNode; pos: number } | null => {
     const $f = view.state.selection.$from;
     for (let d = $f.depth; d > 0; d--) if ($f.node(d).type === nodes.table) return { node: $f.node(d), pos: $f.before(d) };
     return null;
@@ -1201,7 +1201,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     view.dispatch(tr.scrollIntoView());
     view.focus();
   }
-  const tableCmd = (cmd: any) => () => exec(cmd);
+  const tableCmd = (cmd: Command) => () => exec(cmd);
   const setTableAttr = (patch: Record<string, unknown>) => {
     const t = tableHere();
     if (!t) return;
@@ -1215,7 +1215,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     const map = pm.TableMap.get(t.node);
     const w = Math.floor(bodyWidth() / map.width);
     const tr = view.state.tr;
-    t.node.descendants((cell: any, pos: number) => {
+    t.node.descendants((cell, pos) => {
       if (cell.type !== nodes.table_cell && cell.type !== nodes.table_header) return true;
       tr.setNodeMarkup(t.pos + 1 + pos, undefined, { ...cell.attrs, colwidth: Array(cell.attrs.colspan).fill(w) });
       return false;
@@ -1225,7 +1225,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   };
 
   // Pictures.
-  const pictureHere = (): { node: any; pos: number } | null => {
+  const pictureHere = (): { node: PMNode; pos: number } | null => {
     const sel = view.state.selection;
     return sel instanceof pm.NodeSelection && sel.node.type === nodes.image ? { node: sel.node, pos: sel.from } : null;
   };
@@ -1601,7 +1601,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     const d = view.state.doc;
     const text = d.textBetween(0, d.content.size, '\n', ' ');
     let paras = 0;
-    d.descendants((n: any) => {
+    d.descendants(n => {
       if (n.type === nodes.paragraph && n.textContent.trim()) paras++;
       return true;
     });
@@ -1721,7 +1721,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       state: pm.EditorState.create({ doc: schema.nodeFromJSON(merged), plugins: view.state.plugins }),
       editable: () => false,
       attributes: () => ({ class: 'wp-doc', spellcheck: 'false' }),
-      nodeViews: { ...nodeViews, toc: (node: any) => new TocView(node, sheet) },
+      nodeViews: { ...nodeViews, toc: node => new TocView(node, sheet) },
     });
     try {
       sheet.view = off;
@@ -1801,7 +1801,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       h('label', { class: 'chart-check' }, caseBox, ' Match case'), h('label', { class: 'chart-check' }, wordBox, ' Whole words'),
       findButton('×', 'Close (Esc)', () => closeFind())),
     replaceRow);
-  const findState = (): { query: string; opts: FindOptions; hits: Hit[]; current: number } => finder.key.getState(view.state);
+  const findState = (): FindState => finder.key.getState(view.state)!;
   const showCount = () => {
     const s = findState();
     findCount.textContent = !s.query ? '' : s.hits.length ? `${s.current + 1} of ${s.hits.length.toLocaleString()}` : 'Not found';
@@ -2303,11 +2303,11 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     scheduleLayout();
     view.focus();
   }
-  let wordsFor: any = null;
+  let wordsFor: PMNode | null = null;
   let wordsTimer = 0;
   let statusTimer = 0;
   let wordsAll = 0;
-  let wordsSel: any = null;
+  let wordsSel: Selection | null = null;
   /** The words of the whole document; with words chosen, "12 of 345 words" (as Word shows it). */
   function showWords(): void {
     const sel = view.state.selection;
@@ -2360,7 +2360,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     (['left', 'center', 'right'] as const).forEach((a, i) => press(picAlignBtns[i], align === a));
     STYLE_IDS.forEach((id, i) => press(styleBtns[i], style === id));
     const $f = st.selection.$from;
-    let list: any = null;
+    let list: NodeType | null = null;
     for (let d = $f.depth; d > 0 && !list; d--) if ($f.node(d).type === nodes.bullet_list || $f.node(d).type === nodes.ordered_list) list = $f.node(d).type;
     press(bulletBtn, list === nodes.bullet_list);
     press(numberBtn, list === nodes.ordered_list);
@@ -2385,7 +2385,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     } else syncStatus();
   }
   // Choosing a picture opens its tab once; after that the person picks the tab they want.
-  let lastPicture: any = null;
+  let lastPicture: PMNode | null = null;
   const pictureJustChosen = (): boolean => {
     const p = pictureHere();
     const fresh = !!p && p.node !== lastPicture;
@@ -2402,7 +2402,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   const paraNow = () => selectedParagraphs(st())[0]?.node;
   const alignNow = () => paraNow()?.attrs.align ?? 'left';
   const styleNow = () => (paraNow()?.attrs.style ?? 'normal') as StyleId;
-  const listNow = (): any => {
+  const listNow = (): NodeType | null => {
     const $f = st().selection.$from;
     for (let d = $f.depth; d > 0; d--) if ($f.node(d).type === nodes.bullet_list || $f.node(d).type === nodes.ordered_list) return $f.node(d).type;
     return null;
@@ -2415,8 +2415,8 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
     view.dispatch(st().tr.setSelection(new pm.AllSelection(st().doc)));
     view.focus();
   };
-  const run = (cmd: (s: any, d?: any) => boolean) => () => exec(cmd);
-  const markItem = (label: string, shortcut: string | undefined, type: any, attrs?: Record<string, unknown>): BarItem => ({
+  const run = (cmd: Command) => () => exec(cmd);
+  const markItem = (label: string, shortcut: string | undefined, type: MarkType, attrs?: Record<string, unknown>): BarItem => ({
     label, shortcut, checked: () => (attrs ? markAttr(type, 'pos') === attrs.pos : hasMark(type)), action: run(pm.toggleMark(type, attrs)),
   });
   const colourItems = (colours: Array<[string, string]>, none: string, pick: (hex: string | null) => void): BarItem[] => [
@@ -2426,7 +2426,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   ];
   const ALIGNS = [['left', 'Align left', 'Ctrl+L', 'align-left'], ['center', 'Centre', 'Ctrl+E', 'align-centre'], ['right', 'Align right', 'Ctrl+R', 'align-right'], ['justify', 'Justify', 'Ctrl+J', 'justify']] as const;
   const alignItem = ([a, label, shortcut, icon]: (typeof ALIGNS)[number]): BarItem => ({ label, shortcut, icon, checked: () => alignNow() === a, action: run(paraCmd({ align: a === 'left' ? null : a })) });
-  const inTableItem = (label: string, cmd: any, danger = false): BarItem => ({ label, danger, enabled: inTableNow, action: tableCmd(cmd) });
+  const inTableItem = (label: string, cmd: Command, danger = false): BarItem => ({ label, danger, enabled: inTableNow, action: tableCmd(cmd) });
   const helpText = () => void shell.dialogs.ask<true>({ title: 'Write', body: groupsOf('help')[0], buttons: [{ label: 'OK', value: true, primary: true }], cancel: true }).then(() => view.focus());
   /** The font and size boxes sit on the Classic toolbar while that look is shown (the ribbon's Home tab has them otherwise). */
   const fontHolder = h('span', { class: 'wp-classic-font' });

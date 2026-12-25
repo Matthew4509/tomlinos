@@ -6,9 +6,8 @@
 import { css, h } from '../../core/dom.ts';
 import { paginate, pageTop, type Geometry, type Pages, type Unit } from './layout.ts';
 import { fillLine, PX_PER_IN, type PageBox, type PageSetup } from './model.ts';
+import type { DecorationSet, EditorView, PMNode, ViewDesc } from './prosemirror-types.ts';
 import type { PM } from './schema.ts';
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** The grey gap between sheets on screen, in pixels at 100%. */
 export const GAP = 24;
@@ -56,11 +55,11 @@ const yOf = (f: Frame, y: number) => (y - f.top) / f.k;
  * the children once, side by side with the document's, finds them all in one pass. Undefined where none is found
  * (the caller then asks by position).
  */
-function childDescs(desc: any, node: any): any[] {
-  const out: any[] = [];
-  const kids: any[] = desc?.children ?? [];
+function childDescs(desc: ViewDesc | undefined, node: PMNode): Array<ViewDesc | undefined> {
+  const out: Array<ViewDesc | undefined> = [];
+  const kids: readonly ViewDesc[] = desc?.children ?? [];
   let j = 0;
-  node.forEach((child: any) => {
+  node.forEach(child => {
     let k = j;
     // (Only a few widgets, such as the spaces before a page, sit between one child's record and the next.)
     while (k < kids.length && k - j < 8 && kids[k].node !== child) k++;
@@ -72,13 +71,13 @@ function childDescs(desc: any, node: any): any[] {
   return out;
 }
 
-const domOfDesc = (desc: any): HTMLElement | null => (desc ? ((desc.nodeDOM ?? desc.dom) as HTMLElement | null) : null);
+const domOfDesc = (desc: ViewDesc | undefined): HTMLElement | null => (desc ? ((desc.nodeDOM ?? desc.dom) as HTMLElement | null) : null);
 
 /**
  * Where the line below `boundary` (on the strip) starts: the first of the paragraph's letters whose middle is below it,
  * found by halves (a few dozen measurements, however long the paragraph). Null when none is, or it cannot be told.
  */
-function lineStart(view: any, texts: Text[], f: Frame, boundary: number): number | null {
+function lineStart(view: EditorView, texts: Text[], f: Frame, boundary: number): number | null {
   const starts: number[] = [];
   let total = 0;
   for (const t of texts) {
@@ -122,7 +121,7 @@ function lineStart(view: any, texts: Text[], f: Frame, boundary: number): number
 }
 
 /** The lines of a paragraph, each with its own box (half way between one line's letters and the next's). */
-function paragraphUnits(view: any, node: any, pos: number, f: Frame, desc?: any): Measured[] {
+function paragraphUnits(view: EditorView, node: PMNode, pos: number, f: Frame, desc?: ViewDesc): Measured[] {
   const dom = (domOfDesc(desc) ?? view.nodeDOM(pos)) as HTMLElement | null;
   if (!dom || !(dom instanceof HTMLElement)) return [];
   const box = dom.getBoundingClientRect();
@@ -215,16 +214,16 @@ function paragraphUnits(view: any, node: any, pos: number, f: Frame, desc?: any)
 }
 
 /** The first place inside a cell where a spacer can go (the start of its first paragraph, or before its first block). */
-function cellStart(cell: any, cellPos: number): number {
+function cellStart(cell: PMNode, cellPos: number): number {
   return cell.firstChild?.isTextblock ? cellPos + 2 : cellPos + 1;
 }
 
-function tableUnits(view: any, table: any, pos: number, f: Frame, desc?: any): Measured[] {
+function tableUnits(view: EditorView, table: PMNode, pos: number, f: Frame, desc?: ViewDesc): Measured[] {
   const out: Measured[] = [];
   const outer = (domOfDesc(desc) ?? view.nodeDOM(pos)) as HTMLElement | null;
   const before = outer?.previousElementSibling;
   const rows = childDescs(desc, table);
-  table.forEach((row: any, offset: number, index: number) => {
+  table.forEach((row, offset, index) => {
     const rowPos = pos + 1 + offset;
     const tr = (domOfDesc(rows[index]) ?? view.nodeDOM(rowPos)) as HTMLElement | null;
     if (!tr) return;
@@ -245,7 +244,7 @@ function tableUnits(view: any, table: any, pos: number, f: Frame, desc?: any): M
       place: () => {
         if (index === 0) return { kind: 'at', pos };
         const cells: number[] = [];
-        row.forEach((cell: any, cellOffset: number) => cells.push(cellStart(cell, rowPos + 1 + cellOffset)));
+        row.forEach((cell, cellOffset) => cells.push(cellStart(cell, rowPos + 1 + cellOffset)));
         return { kind: 'cells', pos: cells };
       },
     });
@@ -253,7 +252,7 @@ function tableUnits(view: any, table: any, pos: number, f: Frame, desc?: any): M
   return out;
 }
 
-function blockUnits(view: any, node: any, pos: number, f: Frame, out: Measured[], desc?: any): void {
+function blockUnits(view: EditorView, node: PMNode, pos: number, f: Frame, out: Measured[], desc?: ViewDesc): void {
   const name = node.type.name;
   if (name === 'paragraph') out.push(...paragraphUnits(view, node, pos, f, desc));
   else if (name === 'table') out.push(...tableUnits(view, node, pos, f, desc));
@@ -267,7 +266,7 @@ function blockUnits(view: any, node: any, pos: number, f: Frame, out: Measured[]
   } else {
     // Lists (and list items): their paragraphs and tables, in order.
     const kids = childDescs(desc, node);
-    node.forEach((child: any, offset: number, i: number) => blockUnits(view, child, pos + 1 + offset, f, out, kids[i]));
+    node.forEach((child, offset, i) => blockUnits(view, child, pos + 1 + offset, f, out, kids[i]));
   }
 }
 
@@ -282,14 +281,14 @@ export interface Laid {
  * Measures the document as the editor shows it and works out the spacers its pages need. `noteHeights` are the
  * footnotes' heights at the foot of a page, in the order their numbers appear in the text.
  */
-export function measure(view: any, paper: HTMLElement, box: PageBox, noteHeights: number[] = []): Laid {
+export function measure(view: EditorView, paper: HTMLElement, box: PageBox, noteHeights: number[] = []): Laid {
   const f = frameOf(paper, box.w);
   let measured: Measured[] = [];
   const top = childDescs(view.docView, view.state.doc);
   // Paragraphs are taken whole at first; one with a footnote's number in it is not (paragraphUnits).
   wholeParagraphs = true;
   try {
-    view.state.doc.forEach((node: any, offset: number, i: number) => blockUnits(view, node, offset, f, measured, top[i]));
+    view.state.doc.forEach((node, offset, i) => blockUnits(view, node, offset, f, measured, top[i]));
   } finally {
     wholeParagraphs = false;
   }
@@ -304,7 +303,7 @@ export function measure(view: any, paper: HTMLElement, box: PageBox, noteHeights
   for (const m of measured) delete m.lines;
   // Each footnote belongs to the line (or table row) its number is on.
   const unitNotes: number[][] = measured.map(() => []);
-  [...(view.dom as HTMLElement).querySelectorAll('.wp-fn')].forEach((el, i) => {
+  [...view.dom.querySelectorAll('.wp-fn')].forEach((el, i) => {
     const r = el.getBoundingClientRect();
     const mid = yOf(f, (r.top + r.bottom) / 2);
     let best = -1;
@@ -328,7 +327,7 @@ export function measure(view: any, paper: HTMLElement, box: PageBox, noteHeights
 }
 
 /** The spacers as editor decorations (each a block of empty space the person cannot type into). */
-export function spacerDecorations(pm: PM, doc: any, spacers: Array<{ pos: number; height: number }>): any {
+export function spacerDecorations(pm: PM, doc: PMNode, spacers: Array<{ pos: number; height: number }>): DecorationSet {
   return pm.DecorationSet.create(doc, spacers.map(s => pm.Decoration.widget(s.pos, () => {
     const el = h('div', { class: 'wp-spacer', contenteditable: 'false', 'aria-hidden': 'true' });
     css(el, { height: `${s.height}px` });
@@ -388,7 +387,7 @@ export function drawFurniture(layer: HTMLElement, paper: HTMLElement, page: Page
 }
 
 /** Which page (1, 2, ...) the cursor is on, from its position on the strip. */
-export function pageOfCursor(view: any, paper: HTMLElement, box: PageBox): number {
+export function pageOfCursor(view: EditorView, paper: HTMLElement, box: PageBox): number {
   try {
     const c = view.coordsAtPos(view.state.selection.head);
     const f = frameOf(paper, box.w);

@@ -8,9 +8,8 @@
 import { cleanFace, cssFamily } from '../../core/fonts.ts';
 import { linkHref, NUMBER_KINDS, NUMBER_SHAPES, readListMark, STYLE_IDS, type StyleId } from './model.ts';
 import { imageByUrl, imageUrl } from './images.ts';
-import type { ProseMirrorBundle } from './prosemirror-types.ts';
+import type { Attrs, DOMOutputSpec, Mark, ParseRule, PMNode, ProseMirrorBundle, Schema } from './prosemirror-types.ts';
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 /** The ProseMirror bundle: only the names it exports (prosemirror-types.ts). */
 export type PM = ProseMirrorBundle;
 
@@ -313,7 +312,7 @@ export function paraAttrs(css: Record<string, string>): Record<string, unknown> 
 const STYLE_CLASS: Record<string, StyleId> = { msotitle: 'title', msoheading1: 'h1', msoheading2: 'h2', msoheading3: 'h3', msoheading4: 'h4', msoheading5: 'h5', msoheading6: 'h6' };
 
 /** The CSS a paragraph's own settings make (the style's own look comes from its class). */
-function paraCss(attrs: Record<string, any>): string {
+function paraCss(attrs: Attrs): string {
   const parts: string[] = [];
   if (attrs.align) parts.push(`text-align: ${attrs.align}`);
   if (attrs.before !== null) parts.push(`margin-top: ${attrs.before}pt`);
@@ -324,7 +323,7 @@ function paraCss(attrs: Record<string, any>): string {
   return parts.join('; ');
 }
 
-const markRule = (mark: string, read: (css: Record<string, string>, el: HTMLElement) => Record<string, unknown> | false | null): any => ({
+const markRule = (mark: string, read: (css: Record<string, string>, el: HTMLElement) => Record<string, unknown> | false | null): ParseRule => ({
   tag: '[style], [data-wp-style]',
   consuming: false,
   getAttrs: (el: HTMLElement) => read(readCss(styleOf(el)), el) || false,
@@ -350,7 +349,7 @@ function cellFromDom(el: HTMLElement): Record<string, unknown> {
   };
 }
 
-function cellToDom(tag: 'td' | 'th', node: any): any {
+function cellToDom(tag: 'td' | 'th', node: PMNode): DOMOutputSpec {
   const attrs: Record<string, string> = {};
   if (node.attrs.colspan !== 1) attrs.colspan = String(node.attrs.colspan);
   if (node.attrs.rowspan !== 1) attrs.rowspan = String(node.attrs.rowspan);
@@ -360,7 +359,7 @@ function cellToDom(tag: 'td' | 'th', node: any): any {
 }
 
 /** The editor's schema, built from the ProseMirror bundle (loaded when a Write window opens). */
-export function buildSchema(pm: PM): any {
+export function buildSchema(pm: PM): Schema {
   // `word`: the Word style a paragraph had in the file it came from (its look is in the other settings); kept when it
   // is saved back, until another style is chosen.
   // `lang`: on the first line of a code block read from Markdown, what followed its opening fence (```ts), so a save
@@ -387,7 +386,7 @@ export function buildSchema(pm: PM): any {
         attrs: pAttrs,
         // A line of pasted code (tidyPasted): its spaces kept, no space after it.
         parseDOM: [{ tag: 'p[data-wp-code]', preserveWhitespace: 'full', getAttrs: () => ({ style: 'normal', after: 0 }) }, pRule('p', null),pRule('h1', 'h1'), pRule('h2', 'h2'), pRule('h3', 'h3'), pRule('h4', 'h4'), pRule('h5', 'h5'), pRule('h6', 'h6')],
-        toDOM: (node: any) => {
+        toDOM: (node: PMNode) => {
           const css = paraCss(node.attrs);
           const attrs: Record<string, string> = { class: `wp-${node.attrs.style}` };
           if (css) attrs.style = css;
@@ -417,7 +416,7 @@ export function buildSchema(pm: PM): any {
             outline: el.hasAttribute('data-outline'),
           };
         } }],
-        toDOM: (node: any) => {
+        toDOM: (node: PMNode) => {
           const attrs: Record<string, string> = {};
           if (node.attrs.order !== 1) attrs.start = String(node.attrs.order);
           if (node.attrs.kind) attrs['data-kind'] = node.attrs.kind;
@@ -439,7 +438,7 @@ export function buildSchema(pm: PM): any {
         group: 'block',
         attrs: { borders: { default: true } },
         parseDOM: [{ tag: 'table', getAttrs: (el: HTMLElement) => ({ borders: !el.classList.contains('wp-noborders') }) }],
-        toDOM: (node: any) => ['table', { class: node.attrs.borders ? 'wp-table' : 'wp-table wp-noborders' }, ['tbody', 0]],
+        toDOM: (node: PMNode) => ['table', { class: node.attrs.borders ? 'wp-table' : 'wp-table wp-noborders' }, ['tbody', 0]],
       },
       table_row: {
         content: '(table_cell | table_header)*',
@@ -453,7 +452,7 @@ export function buildSchema(pm: PM): any {
         tableRole: 'cell',
         isolating: true,
         parseDOM: [{ tag: 'td', getAttrs: cellFromDom }],
-        toDOM: (node: any) => cellToDom('td', node),
+        toDOM: (node: PMNode) => cellToDom('td', node),
       },
       table_header: {
         content: 'block+',
@@ -461,7 +460,7 @@ export function buildSchema(pm: PM): any {
         tableRole: 'header_cell',
         isolating: true,
         parseDOM: [{ tag: 'th', getAttrs: cellFromDom }],
-        toDOM: (node: any) => cellToDom('th', node),
+        toDOM: (node: PMNode) => cellToDom('th', node),
       },
       page_break: {
         group: 'block',
@@ -478,7 +477,7 @@ export function buildSchema(pm: PM): any {
         atom: true,
         attrs: { text: { default: '' }, id: { default: 0 } },
         parseDOM: [{ tag: 'sup.wp-fn', getAttrs: (el: HTMLElement) => ({ text: (el.getAttribute('data-note') ?? '').slice(0, 4000), id: 0 }) }],
-        toDOM: (node: any) => ['sup', { class: 'wp-fn', 'data-note': node.attrs.text, contenteditable: 'false' }, '#'],
+        toDOM: (node: PMNode) => ['sup', { class: 'wp-fn', 'data-note': node.attrs.text, contenteditable: 'false' }, '#'],
       },
       // A mail merge field: «Name», filled in from a row of the list when letters are made.
       field: {
@@ -487,7 +486,7 @@ export function buildSchema(pm: PM): any {
         atom: true,
         attrs: { name: { default: '' } },
         parseDOM: [{ tag: 'span.wp-field', getAttrs: (el: HTMLElement) => ({ name: (el.getAttribute('data-field') ?? '').slice(0, 80) }) }],
-        toDOM: (node: any) => ['span', { class: 'wp-field', 'data-field': node.attrs.name, contenteditable: 'false' }, `«${node.attrs.name}»`],
+        toDOM: (node: PMNode) => ['span', { class: 'wp-field', 'data-field': node.attrs.name, contenteditable: 'false' }, `«${node.attrs.name}»`],
       },
       // A contents page: the headings and the pages they are on, kept up to date by the window.
       toc: {
@@ -507,7 +506,7 @@ export function buildSchema(pm: PM): any {
         atom: true,
         attrs: { xml: { default: '' }, label: { default: '' } },
         parseDOM: [{ tag: 'span.wp-opaque[data-wp-kept]', priority: 60, getAttrs: (el: HTMLElement) => keptPart(el.getAttribute('data-wp-kept')) ?? false }],
-        toDOM: (node: any) => ['span', { class: 'wp-opaque', contenteditable: 'false', 'data-wp-kept': keptToken(node.attrs.xml, node.attrs.label), title: `${node.attrs.label}: kept as it is in the Word file` }, node.attrs.label],
+        toDOM: (node: PMNode) => ['span', { class: 'wp-opaque', contenteditable: 'false', 'data-wp-kept': keptToken(node.attrs.xml, node.attrs.label), title: `${node.attrs.label}: kept as it is in the Word file` }, node.attrs.label],
       },
       opaque_block: {
         group: 'block',
@@ -516,7 +515,7 @@ export function buildSchema(pm: PM): any {
         // Word save writes nothing for it).
         attrs: { xml: { default: '' }, label: { default: '' }, md: { default: null } },
         parseDOM: [{ tag: 'div.wp-opaque-block[data-wp-kept]', priority: 60, getAttrs: (el: HTMLElement) => keptPart(el.getAttribute('data-wp-kept')) ?? false }],
-        toDOM: (node: any) => ['div', { class: 'wp-opaque-block', contenteditable: 'false', 'data-wp-kept': keptToken(node.attrs.xml, node.attrs.label, node.attrs.md), title: node.attrs.md ? 'Kept as it is in the file' : 'Kept as it is in the Word file' }, node.attrs.label],
+        toDOM: (node: PMNode) => ['div', { class: 'wp-opaque-block', contenteditable: 'false', 'data-wp-kept': keptToken(node.attrs.xml, node.attrs.label, node.attrs.md), title: node.attrs.md ? 'Kept as it is in the file' : 'Kept as it is in the Word file' }, node.attrs.label],
       },
       text: { group: 'inline' },
       hard_break: {
@@ -544,7 +543,7 @@ export function buildSchema(pm: PM): any {
             return { src: known, width: w > 0 ? w : null, height: hh > 0 ? hh : null, alt: (el.getAttribute('alt') ?? '').slice(0, 300) };
           },
         }],
-        toDOM: (node: any) => {
+        toDOM: (node: PMNode) => {
           const attrs: Record<string, string> = { src: imageUrl(node.attrs.src) ?? '', alt: node.attrs.alt, class: 'wp-img', 'data-img': node.attrs.src, draggable: 'true' };
           if (node.attrs.width) attrs.width = String(Math.round(node.attrs.width));
           if (node.attrs.height) attrs.height = String(Math.round(node.attrs.height));
@@ -561,7 +560,7 @@ export function buildSchema(pm: PM): any {
           const href = linkHref(el.getAttribute('href') ?? '');
           return href ? { href } : false;
         } }],
-        toDOM: (mark: any) => ['a', { href: mark.attrs.href, class: 'wp-link', title: `${mark.attrs.href} (Ctrl+click to open)`, rel: 'noopener noreferrer' }, 0],
+        toDOM: (mark: Mark) => ['a', { href: mark.attrs.href, class: 'wp-link', title: `${mark.attrs.href} (Ctrl+click to open)`, rel: 'noopener noreferrer' }, 0],
       },
       // Typeface, size and colour wrap the others, as a run in Word has them.
       font: {
@@ -570,7 +569,7 @@ export function buildSchema(pm: PM): any {
           const face = readFace(css['font-family']);
           return face ? { face } : false;
         }), { tag: 'font[face]', getAttrs: (el: HTMLElement) => { const face = readFace(el.getAttribute('face') ?? ''); return face ? { face } : false; } }],
-        toDOM: (mark: any) => ['span', { style: `font-family: ${cssFamily(mark.attrs.face)}` }, 0],
+        toDOM: (mark: Mark) => ['span', { style: `font-family: ${cssFamily(mark.attrs.face)}` }, 0],
       },
       size: {
         attrs: { pt: {} },
@@ -578,7 +577,7 @@ export function buildSchema(pm: PM): any {
           const pt = lengthPt(css['font-size']);
           return pt !== null && pt >= 1 && pt <= 400 ? { pt } : false;
         })],
-        toDOM: (mark: any) => ['span', { style: `font-size: ${mark.attrs.pt}pt` }, 0],
+        toDOM: (mark: Mark) => ['span', { style: `font-size: ${mark.attrs.pt}pt` }, 0],
       },
       color: {
         attrs: { value: {} },
@@ -587,7 +586,7 @@ export function buildSchema(pm: PM): any {
           // Black is the standard; very light text would vanish on white paper (pasted from a dark page).
           return c && c !== '#000000' && lightness(c) < 0.9 ? { value: c } : false;
         }), { tag: 'font[color]', getAttrs: (el: HTMLElement) => { const c = readColour(el.getAttribute('color') ?? ''); return c && c !== '#000000' ? { value: c } : false; } }],
-        toDOM: (mark: any) => ['span', { style: `color: ${mark.attrs.value}` }, 0],
+        toDOM: (mark: Mark) => ['span', { style: `color: ${mark.attrs.value}` }, 0],
       },
       highlight: {
         attrs: { value: { default: '#ffff00' } },
@@ -597,7 +596,7 @@ export function buildSchema(pm: PM): any {
             const c = readColour(css['background-color'] ?? css.background ?? css['mso-highlight']);
             return c && lightness(c) < 0.97 ? { value: c } : false;
           })],
-        toDOM: (mark: any) => ['mark', { style: `background-color: ${mark.attrs.value}` }, 0],
+        toDOM: (mark: Mark) => ['mark', { style: `background-color: ${mark.attrs.value}` }, 0],
       },
       strong: {
         parseDOM: [
@@ -627,7 +626,7 @@ export function buildSchema(pm: PM): any {
         excludes: 'vert',
         parseDOM: [{ tag: 'sup', attrs: { pos: 'super' } }, { tag: 'sub', attrs: { pos: 'sub' } },
           markRule('vert', css => (css['vertical-align'] === 'super' ? { pos: 'super' } : css['vertical-align'] === 'sub' ? { pos: 'sub' } : false))],
-        toDOM: (mark: any) => [mark.attrs.pos === 'sub' ? 'sub' : 'sup', 0],
+        toDOM: (mark: Mark) => [mark.attrs.pos === 'sub' ? 'sub' : 'sup', 0],
       },
     },
   });
