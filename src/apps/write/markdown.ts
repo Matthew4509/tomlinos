@@ -466,6 +466,14 @@ function inlineToMd(nodes: NodeJSON[] | undefined): string {
   return pieces.join('');
 }
 
+/**
+ * Whether the document holds a Markdown file's front matter (the block frontMatter keeps). A Word document has no place
+ * for it (its xml is empty, so writeDocx writes nothing), so the window asks before a save as .docx.
+ */
+export function hasFrontMatter(doc: NodeJSON): boolean {
+  return (doc.content ?? []).some(b => b.type === 'opaque_block' && typeof b.attrs?.md === 'string');
+}
+
 /** What saving as Markdown leaves out of this document (in words), so the window can ask first; empty: nothing. */
 export function markdownLoses(doc: NodeJSON): string[] {
   const lost = new Set<string>();

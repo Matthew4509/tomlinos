@@ -27,7 +27,7 @@ import { findBar } from './write/find-bar.ts';
 import { ribbonParts } from './write/ribbon-parts.ts';
 import { statusBar } from './write/status-bar.ts';
 import { pdfCannotShow } from '../core/pdf.ts';
-import { markdownLoses, readMarkdown, writeMarkdown } from './write/markdown.ts';
+import { hasFrontMatter, markdownLoses, readMarkdown, writeMarkdown } from './write/markdown.ts';
 import { readOdt } from './write/odt.ts';
 import { readRtf } from './write/rtf.ts';
 import { headerFooterDialog, marginsDialog, paragraphDialog, pictureSizeDialog, tableDialog } from './write/dialogs.ts';
@@ -1364,6 +1364,8 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       if (loses.length) return shell.dialogs.confirm({ title: 'Save as Markdown?', text: `Markdown keeps headings, bold, italic, lists and tables. These are left out of “${name}”: ${loses.join('; ')}. Save as a Word document (.docx) to keep them.`, ok: 'Save as Markdown', cancel: 'Cancel' });
     }
     if (as === 'docx') {
+      // A Markdown file's front matter (its settings block at the top) has no place in a Word document.
+      if (hasFrontMatter(view.state.doc.toJSON()) && !(await shell.dialogs.confirm({ title: 'Save without the front matter?', text: `A Word document has no place for the front matter at the top of this Markdown file (the grey “Front matter” label), so it is left out of “${name}”. Save as Markdown (.md) to keep it.`, ok: 'Save without it', cancel: 'Cancel' }))) return false;
       // A chart or text box pasted in from another Word file needs parts of that file: a new file holds its name only.
       const kinds = keptLeftOut(view.state.doc.toJSON(), source);
       if (kinds.length && !(await shell.dialogs.confirm({ title: 'Save without them?', text: `${kinds.slice(0, 3).join(', ')}${kinds.length > 3 ? ' and more' : ''} came from another Word file and cannot go into “${name}”: each is saved as its name in brackets. To keep them, copy them in from the original in Word.`, ok: 'Save anyway', cancel: 'Cancel' }))) return false;
