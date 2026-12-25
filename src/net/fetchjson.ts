@@ -114,3 +114,16 @@ export async function answerOf<T>(res: Response): Promise<T> {
 export async function fetchJson<T>(url: string, options: FetchJsonOptions = {}): Promise<T> {
   return answerOf<T>(await desktopFetch(url, options));
 }
+
+/**
+ * The server's own time, as its answer's Date header says (every web server sends one), or null when it cannot be had
+ * just now. For rules that must not trust this device's clock, such as the Recycle Bin's automatic clearing.
+ */
+export async function serverDate(): Promise<string | null> {
+  try {
+    const res = await fetch('./', { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' });
+    return res.headers.get('date');
+  } catch {
+    return null;
+  }
+}

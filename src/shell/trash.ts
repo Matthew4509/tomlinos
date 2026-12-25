@@ -428,6 +428,17 @@ function forget(meta: Meta, slots: string[]): void {
 }
 
 /** When the bin's automatic clearing would delete an item deleted at some time: items older than this go. */
+/**
+ * The time the Recycle Bin's automatic clearing goes by: the server's clock (its answer's Date header), not this
+ * device's, which can be set wrong (a clock a year fast would make every item look a year old and clear it for good).
+ * Null when the server's time cannot be read: the clearing then waits for the next time.
+ */
+export function clearingNow(serverDate: string | null): Date | null {
+  if (!serverDate) return null;
+  const at = Date.parse(serverDate);
+  return Number.isFinite(at) ? new Date(at) : null;
+}
+
 export function purgeCutoff(clear: 'days' | 'daily' | 'never', days: number, now = new Date()): number | null {
   if (clear === 'never') return null;
   if (clear === 'daily') return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();

@@ -27,7 +27,8 @@ import { StartMenu } from './startmenu.ts';
 import { buildTaskbar } from './taskbar.ts';
 import { Transfers } from './transfer.ts';
 import { JobList } from './jobs.ts';
-import { purgeCutoff, RecycleBin, TRASH_DIR } from './trash.ts';
+import { clearingNow, purgeCutoff, RecycleBin, TRASH_DIR } from './trash.ts';
+import { serverDate } from '../net/fetchjson.ts';
 import type { Account, AppDef, AppHandle, Clipboard, Shell } from './types.ts';
 import { WindowManager, type CloseAnswer } from './windows.ts';
 import { clearOldThreads } from '../apps/chat/agents.ts';
@@ -289,7 +290,12 @@ export class DesktopShell implements Shell {
 
   async applyBinPolicy(ask = false): Promise<boolean> {
     const { clear, days } = this.session.data.bin;
-    const cutoff = purgeCutoff(clear, days);
+    if (clear === 'never') return true;
+    // By the server's clock: this device's may be wrong (a year fast would clear everything for good). Unread, the
+    // automatic clearing waits; a change the person makes in Settings still asks first, with the count.
+    const now = clearingNow(await serverDate());
+    if (!now && !ask) return true;
+    const cutoff = purgeCutoff(clear, days, now ?? new Date());
     if (cutoff === null) return true;
     try {
       const due = await this.bin.dueBefore(cutoff);
