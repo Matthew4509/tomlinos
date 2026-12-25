@@ -83,6 +83,11 @@ export const chatApp: AppDef = {
       return;
     }
     const chat = ChatSession.for(shell);
+    /**
+     * Whether the conversation can be seen: the tab showing and this Chat's window not minimised (nor the Panel holding
+     * it). A message that arrives while it cannot is not counted as read, and its notice shows.
+     */
+    const onScreen = () => !document.hidden && app.root.isConnected && app.root.getClientRects().length > 0;
     // Opened with "agents" (Settings › AI, the Panel's AI link) it starts on the Agents tab; "agents:claude" or
     // "agents:openrouter" (Settings › AI's "Use Claude", "Use OpenRouter") also picks that AI when it is ready to use.
     const agentsArg = (a: string | undefined): { want?: CloudAgent } | null => {
@@ -193,7 +198,7 @@ export const chatApp: AppDef = {
       shownConv = c;
       shownVersion = version;
       if (fresh || nearBottom) list.scrollTop = list.scrollHeight;
-      if (!document.hidden) void chat.markRead(c);
+      if (onScreen()) void chat.markRead(c);
     }
 
     function renderPeople(): void {
@@ -335,14 +340,21 @@ export const chatApp: AppDef = {
       render();
       const c = conv();
       const info = chat.state?.convs[c];
-      if (view !== 'people' && view !== 'agents' && info && info.last > (chat.thread(c).at(-1)?.id ?? 0)) void chat.load(c).then(render, () => undefined);
+      if (view === 'people' || view === 'agents' || !info) return;
+      if (info.last > (chat.thread(c).at(-1)?.id ?? 0)) void chat.load(c).then(render, () => undefined);
+      // All of it on screen, and the count saying some is unread (it caught up after the thread was drawn): read now.
+      else if (info.unread > 0 && onScreen()) void chat.markRead(c);
     }, signal);
     chat.arrived.on(({ conv: c }) => {
-      if (c === conv() && view !== 'people' && view !== 'agents') return;
+      if (c === conv() && view !== 'people' && view !== 'agents' && onScreen()) return;
       const who = c === 'general' ? 'General' : chat.other(c)?.display ?? 'someone';
       shell.toast(`New message in ${c === 'general' ? who : `Direct from ${who}`}`);
     }, signal);
-    on(document, 'visibilitychange', () => !document.hidden && view !== 'agents' && void chat.markRead(conv()), signal);
+    on(document, 'visibilitychange', () => onScreen() && view !== 'agents' && void chat.markRead(conv()), signal);
+    // The window brought back from the taskbar (or the Panel holding it): what arrived meanwhile is seen now.
+    shell.windows.changed.on(() => {
+      if (onScreen() && view !== 'people' && view !== 'agents') void chat.markRead(conv());
+    }, signal);
 
     // Opened again while open (Settings › AI's "Open Chat › Agents"): go where that asks.
     app.onReopen(next => {

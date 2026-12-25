@@ -359,6 +359,93 @@ await step('W17-P1-5 (c): the keyboard on a Recent files row stays in the tile w
   eq(where, 'Recent files', 'where the keyboard is after the redraw');
 });
 
+
+// ---- Chat (W18), two accounts ----
+
+const BEA_PASS = 'meadow-copper-violet-31';
+const chatWin = (p = page) => p.locator('.win', { has: p.locator('.chat-app') }).last();
+let pageB = null;
+async function openAppOn(p, label) {
+  if (!(await p.locator('.start-filter').isVisible())) await p.locator('.start-btn').click();
+  await p.locator('.start-filter').fill(label);
+  await p.locator(`.start-menu [data-label="${label}"]`).first().click();
+}
+
+await step('W18 set-up: a second account (bea) signed in in a second browser', async () => {
+  const made = await page.evaluate(async ([pass, next]) => {
+    const r = await fetch('/api/auth.php?op=user-create', { method: 'POST', headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'bea', next, password: pass, display: 'Bea' }) });
+    return r.status + ' ' + (await r.text()).slice(0, 200);
+  }, [PASS, BEA_PASS]);
+  ok(made.startsWith('200'), 'user-create: ' + made);
+  const ctxB = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  pageB = await ctxB.newPage();
+  pageB.on('pageerror', e => problems.push('B pageerror: ' + e.message));
+  await pageB.goto(BASE);
+  await pageB.getByText('Log in for more').click({ timeout: 20000 }).catch(() => {});
+  await pageB.locator('.gate input[autocomplete=username]').fill('bea', { timeout: 20000 });
+  await pageB.locator('.gate input[type=password]').fill(BEA_PASS);
+  await pageB.locator('.gate-go').click();
+  for (let i = 0; i < 6; i++) {
+    if (await pageB.locator('#desktop .item').first().isVisible().catch(() => false)) break;
+    const h1 = await pageB.locator('.gate h1').innerText().catch(() => '');
+    if (await pageB.getByText('Before your desktop opens').isVisible().catch(() => false)) {
+      await pageB.getByLabel('Encrypt my files').uncheck().catch(() => {});
+      await pageB.getByRole('button', { name: 'Continue' }).click();
+    } else if (/recovery key/i.test(h1)) {
+      await pageB.locator('.gate .check-row input').check();
+      await pageB.getByRole('button', { name: 'Continue' }).click();
+    }
+    await pageB.waitForTimeout(1500);
+  }
+  await pageB.locator('#desktop .item').first().waitFor({ timeout: 20000 });
+});
+
+await step('W18-P1-3: a message that arrives while Chat is minimised on that conversation stays unread and is told, until Chat is seen', async () => {
+  ok(pageB, 'set-up: bea is signed in');
+  await openApp('chat');
+  await openAppOn(pageB, 'chat');
+  const a = chatWin(page);
+  const b = chatWin(pageB);
+  await page.waitForTimeout(9000); // both hand out keys
+  await a.getByRole('tab', { name: /Direct/ }).click();
+  await a.locator('.chat-person', { hasText: 'Bea' }).click();
+  const box = a.getByLabel('Message', { exact: true });
+  for (let i = 0; i < 20 && (await box.isDisabled()); i++) await page.waitForTimeout(500);
+  await box.fill('first hello');
+  await box.press('Enter');
+  await b.getByRole('tab', { name: /Direct/ }).click();
+  await b.locator('.chat-person', { hasText: 'Sample Owner' }).click();
+  await b.locator('.chat-msg .chat-text', { hasText: 'first hello' }).waitFor({ timeout: 15000 });
+  const dmUnread = () => pageB.evaluate(async () => {
+    const st = await (await fetch('/api/chat.php?op=state', { headers: { 'X-Desktop-Store': '1' } })).json();
+    return Object.entries(st.convs).filter(([c]) => c.startsWith('dm-')).map(([, v]) => v.unread);
+  });
+  // Seen on screen: read (once the count has caught up), before Chat is minimised.
+  for (let i = 0; i < 30 && JSON.stringify(await dmUnread()) !== '[0]'; i++) await pageB.waitForTimeout(500);
+  eq(await dmUnread(), [0], 'set-up: the first message is read while on screen');
+  await b.getByRole('button', { name: 'Minimise' }).first().click();
+  await box.fill('while you were away');
+  await box.press('Enter');
+  await a.locator('.chat-msg.mine .chat-text', { hasText: 'while you were away' }).waitFor({ timeout: 10000 });
+  const told = await pageB.locator('.toast', { hasText: 'New message' }).first().waitFor({ timeout: 12000 }).then(() => true, () => false);
+  await pageB.waitForTimeout(3000);
+  const unread = await pageB.evaluate(async () => {
+    const r = await fetch('/api/chat.php?op=state', { headers: { 'X-Desktop-Store': '1' } });
+    const s = await r.json();
+    return Object.entries(s.convs).filter(([c]) => c.startsWith('dm-')).map(([, v]) => v.unread);
+  });
+  eq(unread, [1], 'unread at bea\'s after 9 s minimised');
+  ok(told, 'no "New message" notice showed at bea\'s');
+  // Chat brought back: now it is seen.
+  await pageB.locator('.task', { hasText: 'Chat' }).first().click();
+  await pageB.waitForTimeout(4000);
+  const after = await pageB.evaluate(async () => {
+    const s = await (await fetch('/api/chat.php?op=state', { headers: { 'X-Desktop-Store': '1' } })).json();
+    return Object.entries(s.convs).filter(([c]) => c.startsWith('dm-')).map(([, v]) => v.unread);
+  });
+  eq(after, [0], 'unread once Chat is back on screen');
+});
+
 // ---- (new steps go above this line) ----
 
 await closeAll();
