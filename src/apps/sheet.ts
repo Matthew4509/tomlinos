@@ -16,8 +16,8 @@ import { longDateCode, shortDateCode, type DateOrder } from './sheet/dates.ts';
 import { createGrid } from './sheet/grid.ts';
 import { codeProblem, formatCode, isDateCode } from './sheet/numfmt.ts';
 import { addressOf, colName, SyntaxProblem } from './sheet/refs.ts';
-import { CellError, formatNumber, type CellStyle, type Line } from './sheet/values.ts';
-import { cutInWords, decodeText, keyOf, MAX_FILE_BYTES, sheetFileProblem, tooBigToSave, Workbook, type FindOptions, type Found, type Range } from './sheet/workbook.ts';
+import { CellError, formatNumber, type CellStyle } from './sheet/values.ts';
+import { cutInWords, decodeText, keyOf, MAX_FILE_BYTES, sheetFileProblem, tooBigToSave, Workbook, type Range } from './sheet/workbook.ts';
 import { openXlsx, saveOverLosses, saveXlsx, type XlsxReport } from './sheet/xlsx.ts';
 import { CHART_LABEL, CHART_TYPES } from './sheet/chart.ts';
 import { chartIcon, mountCharts } from './sheet/charts-ui.ts';
@@ -30,7 +30,10 @@ import { FONT_FACES, FONT_SIZES, STANDARD_SIZE, stepSize } from '../core/fonts.t
 import { activeTable, formatAsTableMenu, insertTableDialog, tableDesign, tableMenu, tableSummary, totalChoices } from './sheet/tables-ui.ts';
 import { dataRows as tableData } from './sheet/tables.ts';
 import { formatCellsDialog } from './sheet/format-ui.ts';
-import { filterRuleMenu, removeDuplicatesDialog, sortDialog, textToColumnsDialog, wholeRowsOrSelection } from './sheet/data-ui.ts';
+import { filterPanel } from './sheet/filter-panel.ts';
+import { findPanel } from './sheet/find-panel.ts';
+import { borderMenu, mergeCells, mergeMenu, mergedInSelection, moreOrFewerDecimals, styleByEdge, unmergeCells, type EdgeFn } from './sheet/commands.ts';
+import { removeDuplicatesDialog, sortDialog, textToColumnsDialog, wholeRowsOrSelection } from './sheet/data-ui.ts';
 import { activePivot, insertPivotDialog, mountPivotPane, pivotAnalyze, pivotMenu } from './sheet/pivot-ui.ts';
 import { classicIcon, type ClassicIcon } from './sheet/classic-icons.ts';
 import { classicBar, type BarMenu, type ClassicBar } from '../shell/menubar.ts';
@@ -111,22 +114,6 @@ const COMMON_CODES = [
   'd/mm/yyyy', 'dd/mm/yyyy', 'm/d/yyyy', 'yyyy-mm-dd', 'd mmm yyyy', 'd-mmm-yy', 'dddd, d mmmm yyyy', 'mmm-yy', 'mmmm yyyy',
   'h:mm', 'h:mm AM/PM', 'h:mm:ss', '[h]:mm:ss', 'dd/mm/yyyy h:mm', '@',
 ];
-
-/** Adds (+1) or takes away (-1) a decimal place in every number part of a format code ("0.00" to "0.000"). */
-function shiftDecimals(code: string, d: number): string {
-  return code.split(';').map(part => {
-    if (!/[0#?]/.test(part.replace(/"[^"]*"/g, ''))) return part;
-    const m = /\.([0#?]*)/.exec(part);
-    if (m) {
-      const run = d > 0 ? m[1] + '0' : m[1].slice(0, -1);
-      return part.slice(0, m.index) + (run ? `.${run}` : '') + part.slice(m.index + m[0].length);
-    }
-    if (d < 0) return part;
-    // No decimals yet: ".0" after the last placeholder.
-    const last = Math.max(part.lastIndexOf('0'), part.lastIndexOf('#'), part.lastIndexOf('?'));
-    return part.slice(0, last + 1) + '.0' + part.slice(last + 1);
-  }).join(';');
-}
 
 export const sheetApp: AppDef = {
   ...APPS.sheet,
@@ -597,102 +584,15 @@ export const sheetApp: AppDef = {
       ...PALETTE.map(([name, hex]) => ({ label: name, checked: activeStyle()[key] === hex, action: () => doStyle(s => ({ ...s, [key]: hex })) })),
     ];
 
-    /** A style change that depends on where each cell is in the selection (its outer edges): borders. One Undo. */
-    const edgeStyle = (fn: (s: CellStyle, edge: { t: boolean; b: boolean; l: boolean; r: boolean }) => CellStyle) => {
-      if (!grid.commit()) return;
-      const sel = wb.formatArea(wb.active, grid.sel());
-      try {
-        // One step: a single Undo takes the whole border back.
-        wb.batch(() => {
-          for (let row = sel.r0; row <= sel.r1; row++) {
-            for (let col = sel.c0; col <= sel.c1; col++) {
-              wb.setStyle(wb.active, { c0: col, r0: row, c1: col, r1: row }, s => fn(s, { t: row === sel.r0, b: row === sel.r1, l: col === sel.c0, r: col === sel.c1 }));
-            }
-          }
-        });
-        onChange();
-      } catch (error) {
-        void report(error);
-      }
-    };
-    const borderItems = (): MenuItem[] => {
-      const set = edgeStyle;
-      // Every line drawn takes the border colour chosen below (black when Automatic).
-      const pen = (s: CellStyle): CellStyle => ({ ...s, bc: penColour });
-      const edges = (line: Line, which: Array<'t' | 'b' | 'l' | 'r'>) => set((s, e) => {
-        const out = pen(s);
-        if (which.includes('t') && e.t) out.bt = line;
-        if (which.includes('b') && e.b) out.bb = line;
-        if (which.includes('l') && e.l) out.bl = line;
-        if (which.includes('r') && e.r) out.br = line;
-        return out;
-      });
-      return [
-        { label: 'Bottom border', action: () => edges(true, ['b']) },
-        { label: 'Top border', action: () => edges(true, ['t']) },
-        { label: 'Left border', action: () => edges(true, ['l']) },
-        { label: 'Right border', action: () => edges(true, ['r']) },
-        { separator: true },
-        { label: 'No borders', action: () => set(s => ({ ...s, bt: undefined, bb: undefined, bl: undefined, br: undefined, bc: undefined })) },
-        { label: 'All borders', action: () => set(s => ({ ...pen(s), bt: true, bb: true, bl: true, br: true })) },
-        { label: 'Outside borders', action: () => edges(true, ['t', 'b', 'l', 'r']) },
-        { label: 'Thick outside borders', action: () => edges('medium', ['t', 'b', 'l', 'r']) },
-        { separator: true },
-        { label: 'Double bottom border', action: () => edges('double', ['b']) },
-        { label: 'Thick bottom border', action: () => edges('medium', ['b']) },
-        { label: 'Top and bottom border', action: () => edges(true, ['t', 'b']) },
-        { label: 'Top and thick bottom border', action: () => set((s, e) => ({ ...pen(s), bt: e.t ? true : s.bt, bb: e.b ? 'medium' : s.bb })) },
-        { label: 'Top and double bottom border', action: () => set((s, e) => ({ ...pen(s), bt: e.t ? true : s.bt, bb: e.b ? 'double' : s.bb })) },
-        { separator: true },
-        {
-          label: 'Line colour',
-          submenu: [
-            { label: 'Automatic (black)', checked: !penColour, action: () => { penColour = undefined; } },
-            ...PALETTE.filter(([, hex]) => hex !== '#ffffff').map(([name, hex]) => ({ label: name, checked: penColour === hex, action: () => { penColour = hex; } })),
-          ],
-        },
-      ];
-    };
-    let penColour: string | undefined;
+    // Borders, merging and decimal places: the commands are in sheet/commands.ts.
+    const edgeStyle = (fn: EdgeFn) => styleByEdge(ctx, fn);
+    const borderItems = borderMenu(ctx, PALETTE);
     const bordersBtn = menuBtn([h('span', { class: 'rb-a' }, '▦'), h('span', { class: 'rb-caret', 'aria-hidden': 'true' }, '▾')], 'Borders', borderItems, 'wide-rb');
 
-    // Merge: one cell made of several. Only the top-left value is kept, so the person is asked when others would go.
-    const doMerge = async (how: 'center' | 'all' | 'across') => {
-      if (!grid.commit()) return;
-      const range = grid.sel();
-      if (range.c0 === range.c1 && (how === 'across' || range.r0 === range.r1)) {
-        await shell.dialogs.alert('Select more than one cell', how === 'across' ? 'Merge across joins the cells of each selected row: select two or more columns.' : 'Select the cells to join into one, then choose Merge again.');
-        return;
-      }
-      if (wb.mergeWouldLose(wb.active, range, how === 'across')) {
-        const ok = await shell.dialogs.confirm({ title: 'Merge these cells?', text: 'Merging keeps only the value in the top-left cell; the others are cleared. You can undo this with Ctrl+Z.', ok: 'Merge' });
-        if (!ok) return;
-      }
-      try {
-        wb.merge(wb.active, range, how);
-        grid.select(wb.growToMerges(wb.active, range), { col: range.c0, row: range.r0 });
-        onChange();
-      } catch (error) {
-        void report(error);
-      }
-      grid.focus();
-    };
-    /** Whether any merged cells overlap the selection. */
-    const anyMerged = () => {
-      const s = grid.sel();
-      return wb.sheets[wb.active].merges.some(m => m.c0 <= s.c1 && m.c1 >= s.c0 && m.r0 <= s.r1 && m.r1 >= s.r0);
-    };
-    const unmerge = () => {
-      if (!grid.commit()) return;
-      wb.unmerge(wb.active, grid.sel());
-      onChange();
-    };
-    const mergeItems = (): MenuItem[] => [
-      { label: 'Merge & Center', action: () => void doMerge('center') },
-      { label: 'Merge across (each row)', action: () => void doMerge('across') },
-      { label: 'Merge cells', action: () => void doMerge('all') },
-      { label: 'Unmerge cells', disabled: !anyMerged(), action: unmerge },
-    ];
+    const doMerge = (how: 'center' | 'all' | 'across') => mergeCells(ctx, how);
+    const anyMerged = () => mergedInSelection(ctx);
+    const unmerge = () => unmergeCells(ctx);
+    const mergeItems = (): MenuItem[] => mergeMenu(ctx);
     const mergeBtn = menuBtn('Merge ▾', 'Merge cells into one (Merge & Center, Merge across, Unmerge)', mergeItems);
 
     // Freeze panes: rows above and columns left of the active cell stay in view while the rest scrolls.
@@ -742,13 +642,7 @@ export const sheetApp: AppDef = {
       setNumberFormat(v);
       grid.focus();
     }, app.signal);
-    const decimals = (d: number) => doStyle(s => {
-      // A format code gets a place more or less in its number parts; a date or time is left as it is.
-      if (s.fmt === 'custom' && s.code) return isDateCode(s.code) ? s : { ...s, code: shiftDecimals(s.code, d) };
-      const current = s.dec ?? (s.fmt === 'percent' ? 0 : s.fmt ? 2 : 0);
-      const next = Math.max(0, Math.min(15, current + d));
-      return { ...s, fmt: s.fmt ?? 'number', dec: next };
-    });
+    const decimals = (d: number) => doStyle(s => moreOrFewerDecimals(s, d));
 
     /** More number formats: type any Excel format code (or pick one), with a sample of the selected cell. */
     async function moreFormats(): Promise<void> {
@@ -875,293 +769,12 @@ export const sheetApp: AppDef = {
       }
     };
 
-    // ---- Filter ----------------------------------------------------------------------------------------------------
-
-    /** Filter on or off (Ctrl+Shift+L). On: the table around the active cell (or the selected block) gets ▾ buttons. */
-    function toggleFilter(): void {
-      if (!grid.commit()) return;
-      const sheet = wb.sheets[wb.active];
-      try {
-        if (sheet.filter) {
-          wb.setFilter(wb.active, null);
-          shell.toast('Filter off: every row shows again.');
-        } else {
-          const s = grid.sel();
-          const a = grid.active();
-          const range = s.r1 > s.r0 && s.r1 < 4999 ? s : wb.currentRegion(wb.active, a.col, a.row);
-          if (wb.value(wb.active, a.col, a.row) === null && range.r0 === range.r1 && range.c0 === range.c1) {
-            void shell.dialogs.alert('Nothing to filter here', 'Click a cell in a table (a header row with rows of data under it), then turn Filter on.');
-            return;
-          }
-          wb.setFilter(wb.active, range);
-          grid.goTo(range.c0, range.r0);
-        }
-        onChange();
-      } catch (error) {
-        void report(error);
-      }
-    }
-
-    let filterBox: HTMLElement | null = null;
-    const closeFilter = () => {
-      filterBox?.remove();
-      filterBox = null;
-    };
-
-    /** The ▾ list on a filter header: sort, a search box, and a tick for each value; OK keeps the ticked rows in view. */
-    function openFilter(col: number, x: number, y: number): void {
-      closeFilter();
-      const f = wb.sheets[wb.active].filter;
-      if (!f) return;
-      const heading = wb.display(wb.active, col, f.range.r0) || `Column ${colName(col)}`;
-      const values = wb.filterValues(wb.active, col);
-      const kept = f.cols.get(col);
-      const ruled = f.rules?.has(col) ?? false;
-      const keptSet = kept ? new Set(kept.map(k => k.toLowerCase())) : null;
-      const done = new AbortController();
-      const close = () => {
-        done.abort();
-        closeFilter();
-        grid.focus();
-      };
-      const sortBtn = (asc: boolean) => {
-        const b = h('button', { type: 'button', class: 'filter-action' }, asc ? 'Sort A to Z (smallest first)' : 'Sort Z to A (largest first)');
-        on(b, 'click', () => {
-          try {
-            wb.sortFilter(wb.active, col, asc);
-            onChange();
-          } catch (error) {
-            void report(error);
-          }
-          close();
-        }, done.signal);
-        return b;
-      };
-      const clear = h('button', { type: 'button', class: 'filter-action', disabled: !kept && !ruled }, `Clear filter from “${heading.slice(0, 30)}”`);
-      // Number filters or Text filters (by what the column mostly holds): a menu of conditions, each with its own screen.
-      const ruleItems = filterRuleMenu(ctx, col);
-      const numeric = ruleItems.some(it => 'label' in it && it.label === 'Top 10...');
-      const rulesBtn = h('button', { type: 'button', class: 'filter-action', 'aria-haspopup': 'true' }, `${numeric ? 'Number' : 'Text'} filters ▸${ruled ? ' (on)' : ''}`);
-      on(rulesBtn, 'click', () => {
-        const r = rulesBtn.getBoundingClientRect();
-        close();
-        shell.menus.show(ruleItems, r.right, r.top);
-      }, done.signal);
-      on(clear, 'click', () => {
-        wb.filterBy(wb.active, col, null);
-        onChange();
-        close();
-      }, done.signal);
-      const search = h('input', { type: 'search', class: 'field filter-search', placeholder: 'Search', 'aria-label': 'Search the values', autocomplete: 'off', spellcheck: false });
-      const all = h('input', { type: 'checkbox' });
-      const ticks = values.map(v => {
-        const box = h('input', { type: 'checkbox' });
-        box.checked = !keptSet || keptSet.has(v.toLowerCase());
-        const row = h('label', { class: 'filter-value' }, box, h('span', {}, v === '' ? '(Blanks)' : v));
-        return { v, box, row };
-      });
-      const list = h('div', { class: 'filter-list', role: 'group', 'aria-label': `Values in ${heading}` }, h('label', { class: 'filter-value filter-all' }, all, h('span', {}, '(Select all)')), ...ticks.map(t => t.row));
-      const ok = h('button', { type: 'button', class: 'btn primary' }, 'OK');
-      const cancel = h('button', { type: 'button', class: 'btn' }, 'Cancel');
-      const shown = () => ticks.filter(t => !t.row.hidden);
-      const sync = () => {
-        const visible = shown();
-        all.checked = visible.length > 0 && visible.every(t => t.box.checked);
-        all.indeterminate = !all.checked && visible.some(t => t.box.checked);
-        // As in Excel, OK needs at least one value ticked (none ticked would hide every row).
-        ok.disabled = !ticks.some(t => t.box.checked && !t.row.hidden);
-      };
-      on(all, 'change', () => {
-        for (const t of shown()) t.box.checked = all.checked;
-        sync();
-      }, done.signal);
-      for (const t of ticks) on(t.box, 'change', sync, done.signal);
-      on(search, 'input', () => {
-        const q = search.value.trim().toLowerCase();
-        for (const t of ticks) {
-          t.row.hidden = q !== '' && !(t.v === '' ? '(blanks)' : t.v.toLowerCase()).includes(q);
-          // Searching ticks what it finds, as Excel's search box does.
-          if (q) t.box.checked = !t.row.hidden;
-        }
-        sync();
-      }, done.signal);
-      on(ok, 'click', () => {
-        const keep = ticks.filter(t => t.box.checked && !t.row.hidden).map(t => t.v);
-        try {
-          wb.filterBy(wb.active, col, keep.length === values.length ? null : keep);
-          const a = grid.active();
-          if (wb.sheets[wb.active].hiddenRows.has(a.row)) grid.goTo(col, f.range.r0);
-          onChange();
-        } catch (error) {
-          void report(error);
-        }
-        close();
-      }, done.signal);
-      on(cancel, 'click', close, done.signal);
-      const box = h('div', { class: 'filter-box', role: 'dialog', 'aria-label': `Filter ${heading}` },
-        sortBtn(true), sortBtn(false), clear, rulesBtn, search, list, h('div', { class: 'filter-buttons' }, ok, cancel));
-      on(box, 'keydown', (event: KeyboardEvent) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
-          close();
-        } else if (event.key === 'Enter' && event.target === search && !ok.disabled) {
-          event.preventDefault();
-          ok.click();
-        }
-      }, done.signal);
-      // A click outside closes it: listened for from the next turn, or the click that opened it would close it at once.
-      setTimeout(() => {
-        if (done.signal.aborted) return;
-        on(document, 'pointerdown', (event: PointerEvent) => {
-          if (event.target instanceof Node && !box.contains(event.target)) close();
-        }, done.signal);
-      }, 0);
-      app.root.append(box);
-      const host = app.root.getBoundingClientRect();
-      css(box, { left: Math.max(0, Math.min(x - host.left, host.width - 260)), top: Math.max(0, Math.min(y - host.top, host.height - 340)) });
-      filterBox = box;
-      sync();
-      search.focus();
-    }
+    // ---- Filter (the panel is in sheet/filter-panel.ts) --------------------------------------------------------------
+    const { toggleFilter, openFilter, closeFilter, isOpen: filterOpen } = filterPanel(ctx);
     grid.onFilterButton = openFilter;
 
-    // ---- Find and replace ------------------------------------------------------------------------------------------
-
-    let findPanel: HTMLElement | null = null;
-
-    /** Find (Ctrl+F) and Replace (Ctrl+H): a panel over the grid that stays open while the person works. */
-    function openFind(replace: boolean): void {
-      if (!grid.commit()) return;
-      if (findPanel) {
-        findPanel.dispatchEvent(new CustomEvent('find-mode', { detail: replace }));
-        return;
-      }
-      const done = new AbortController();
-      const what = h('input', { type: 'text', class: 'field', 'aria-label': 'Find what', autocomplete: 'off', spellcheck: false });
-      const by = h('input', { type: 'text', class: 'field', 'aria-label': 'Replace with', autocomplete: 'off', spellcheck: false });
-      const matchCase = h('input', { type: 'checkbox' });
-      const whole = h('input', { type: 'checkbox' });
-      const within = h('select', { class: 'field', 'aria-label': 'Within' }, h('option', { value: 'sheet' }, 'This sheet'), h('option', { value: 'book' }, 'Every sheet'));
-      const lookIn = h('select', { class: 'field', 'aria-label': 'Look in' }, h('option', { value: 'values' }, 'Values (what cells show)'), h('option', { value: 'formulas' }, 'Formulas (what is typed)'));
-      const status = h('p', { class: 'find-status', role: 'status', 'aria-live': 'polite' });
-      const next = h('button', { type: 'button', class: 'btn primary' }, 'Find next');
-      const one = h('button', { type: 'button', class: 'btn' }, 'Replace');
-      const every = h('button', { type: 'button', class: 'btn' }, 'Replace all');
-      const closeBtn = h('button', { type: 'button', class: 'btn' }, 'Close');
-      const byRow = h('label', { class: 'find-row' }, h('span', {}, 'Replace with'), by);
-      const lookRow = h('label', { class: 'find-row' }, h('span', {}, 'Look in'), lookIn);
-      const panel = h('div', { class: 'find-panel', role: 'dialog', 'aria-label': 'Find and replace' },
-        h('label', { class: 'find-row' }, h('span', {}, 'Find what'), what),
-        byRow,
-        h('div', { class: 'find-options' },
-          h('label', {}, matchCase, ' Match case'),
-          h('label', {}, whole, ' Match the whole cell'),
-          h('label', { class: 'find-row' }, h('span', {}, 'Within'), within),
-          lookRow),
-        h('p', { class: 'find-hint' }, '* stands for any run of characters, ? for any one; ~* finds a star.'),
-        status,
-        h('div', { class: 'find-buttons' }, next, one, every, closeBtn));
-      let replacing = replace;
-      const mode = (r: boolean) => {
-        replacing = r;
-        byRow.hidden = !r;
-        one.hidden = !r;
-        every.hidden = !r;
-        // Replace works on what is typed in cells (as in Excel), so it always looks in formulas.
-        lookRow.hidden = r;
-        status.textContent = '';
-        (r && what.value ? by : what).focus();
-        what.select();
-      };
-      const opts = (): FindOptions => ({
-        text: what.value, matchCase: matchCase.checked, wholeCell: whole.checked,
-        lookIn: replacing ? 'formulas' : (lookIn.value as 'values' | 'formulas'), allSheets: within.value === 'book',
-      });
-      /** Every match in view (cells in hidden rows and columns are skipped). */
-      const matches = (): Found[] => wb.findAll(wb.active, opts()).filter(m => !wb.sheets[m.s].hiddenRows.has(m.row) && !wb.sheets[m.s].hiddenCols.has(m.col));
-      const goTo = (m: Found) => {
-        if (m.s !== wb.active) {
-          if (!grid.setActiveSheet(m.s)) return;
-          drawTabs();
-        }
-        grid.goTo(m.col, m.row);
-      };
-      const findNext = (): Found | null => {
-        if (!what.value) {
-          status.textContent = 'Type what to find.';
-          return null;
-        }
-        const list = matches();
-        if (!list.length) {
-          status.textContent = `Nothing found for “${what.value}”.`;
-          return null;
-        }
-        // The next match after the active cell (sheets in order from this one, then rows, then columns), round to the first.
-        const a = grid.active();
-        const order = (m: Found) => ((m.s - wb.active + wb.sheets.length) % wb.sheets.length) * 1e9 + m.row * 1000 + m.col;
-        const here = a.row * 1000 + a.col;
-        const hit = list.find(m => order(m) > here) ?? list[0];
-        goTo(hit);
-        status.textContent = `${list.indexOf(hit) + 1} of ${list.length.toLocaleString()} ${list.length === 1 ? 'match' : 'matches'}.`;
-        return hit;
-      };
-      on(next, 'click', () => void findNext(), done.signal);
-      on(one, 'click', () => {
-        const a = grid.active();
-        const isMatch = matches().some(m => m.s === wb.active && m.col === a.col && m.row === a.row);
-        if (isMatch) {
-          if (wb.replaceOne(wb.active, a.col, a.row, opts(), by.value)) onChange();
-          else status.textContent = 'That would break the formula in this cell, so it was left as it is.';
-        }
-        findNext();
-      }, done.signal);
-      on(every, 'click', () => {
-        if (!what.value) {
-          status.textContent = 'Type what to find.';
-          return;
-        }
-        try {
-          const r = wb.replaceAll(wb.active, opts(), by.value);
-          onChange();
-          status.textContent = r.changed
-            ? `Replaced in ${r.changed.toLocaleString()} ${r.changed === 1 ? 'cell' : 'cells'}${r.skipped ? `; ${r.skipped} left as they were (the formula would break)` : ''}. Ctrl+Z takes it back.`
-            : r.skipped ? `Nothing replaced: in ${r.skipped} ${r.skipped === 1 ? 'cell' : 'cells'} the formula would break.` : `Nothing found for “${what.value}”.`;
-        } catch (error) {
-          void report(error);
-        }
-      }, done.signal);
-      const close = () => {
-        done.abort();
-        panel.remove();
-        findPanel = null;
-        grid.focus();
-      };
-      on(closeBtn, 'click', close, done.signal);
-      on(panel, 'keydown', (event: KeyboardEvent) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
-          close();
-        } else if (event.key === 'Enter' && (event.target === what || event.target === by)) {
-          event.preventDefault();
-          void findNext();
-        } else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && (event.key.toLowerCase() === 'f' || event.key.toLowerCase() === 'h')) {
-          event.preventDefault();
-          mode(event.key.toLowerCase() === 'h');
-        }
-        // Keys typed here stay here (Ctrl+B is not bold for the grid).
-        event.stopPropagation();
-      }, done.signal);
-      on(panel, 'find-mode', ((event: CustomEvent<boolean>) => mode(event.detail)) as EventListener, done.signal);
-      on(what, 'input', () => {
-        status.textContent = '';
-      }, done.signal);
-      app.signal.addEventListener('abort', () => done.abort());
-      findPanel = panel;
-      app.root.append(panel);
-      mode(replace);
-    }
+    // ---- Find and replace (the panel is in sheet/find-panel.ts) ----------------------------------------------------
+    const { openFind } = findPanel(ctx, () => drawTabs());
 
     const filterBtn = btn('Filter', 'Filter (Ctrl+Shift+L): ▾ buttons on the table\'s header row, to show only some rows', toggleFilter, 'text-rb');
     const findItems = (): MenuItem[] => [
@@ -2355,7 +1968,7 @@ export const sheetApp: AppDef = {
         else underBtn.click();
       } else if (event.key === 'Escape' && palette) {
         closePalette();
-      } else if (event.key === 'Escape' && filterBox) {
+      } else if (event.key === 'Escape' && filterOpen()) {
         closeFilter();
         grid.focus();
       }
