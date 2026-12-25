@@ -3,7 +3,8 @@
 // Run: node --test test/p2b-2-calendar.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dayArg, dayOfArg, eventsOn, nextShowing, parseIcs, repeatsAfter, writeIcs } from '../src/core/ical.ts';
+import { eventsOn, nextShowing, parseIcs, repeatsAfter, writeIcs } from '../src/core/ical.ts';
+import { dayArg, dayOfArg } from '../src/apps/calendar-words.ts';
 import { withoutEvent } from '../src/apps/calendar.ts';
 import { projectEntries } from '../src/apps/projects/data.ts';
 

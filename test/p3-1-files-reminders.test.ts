@@ -9,7 +9,8 @@ import { MemoryStore } from '../src/store/memory-store.ts';
 import { FileActions } from '../src/shell/actions.ts';
 import { RecycleBin } from '../src/shell/trash.ts';
 import type { Shell } from '../src/shell/types.ts';
-import { addDays, CALENDAR_PATH, dateKey, dayArg, writeIcs, type CalEvent } from '../src/core/ical.ts';
+import { addDays, dateKey, writeIcs, type CalEvent } from '../src/core/ical.ts';
+import { CALENDAR_PATH, dayArg } from '../src/apps/calendar-words.ts';
 import { startReminders } from '../src/shell/reminders.ts';
 import { closeClock } from '../src/apps/taskmanager.ts';
 

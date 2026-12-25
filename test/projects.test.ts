@@ -4,7 +4,8 @@
 // Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, eventsOn, nextShowing, occursOn, parseIcs, repeatLabel, repeatsAfter, stopRepeating, writeIcs, type CalEvent } from '../src/core/ical.ts';
+import { addDays, eventsOn, nextShowing, occursOn, parseIcs, repeatsAfter, stopRepeating, writeIcs, type CalEvent } from '../src/core/ical.ts';
+import { repeatLabel } from '../src/apps/calendar-words.ts';
 import {
   DEFAULT_ACTIONS, actionProblem, cleanActions, cleanSettings, endAfter, entryFrom, entryTitle, moveAction, newProject, parseProjects,
   projectEntries, removeAction, shortTitle, siteHref, sortProjects, writeProjects, type EntryForm,

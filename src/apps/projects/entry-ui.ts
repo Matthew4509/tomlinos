@@ -2,7 +2,8 @@
 // small month to click on), the time or All day, hours, Repeat daily / Run for N days, the reminder and one note box.
 // Enter saves (Shift+Enter in the note starts a new line); Escape closes it with nothing saved.
 import { h, on } from '../../core/dom.ts';
-import { REMIND_CHOICES, addDays, addMonths, dateKey, dayLabel, monthCells, weekdayNames, type CalEvent } from '../../core/ical.ts';
+import { addDays, addMonths, dateKey, dayLabel, monthCells, weekdayNames, type CalEvent } from '../../core/ical.ts';
+import { REMIND_CHOICES } from '../calendar-words.ts';
 import type { Shell } from '../../shell/types.ts';
 import { MAX_RUN_DAYS, defaultDay, entryFrom, type Project, type ProjectSettings } from './data.ts';
 

@@ -3,8 +3,8 @@
 // set reaches (tomorrow's for a reminder set a day ahead; a calendar file from elsewhere may say a week). Never a flood
 // of old ones after a long time away: only those due in the last 10 minutes. The saved settings remember up to when
 // reminders were shown, so a reload does not show the same one again.
-import { CALENDAR_PATH } from '../core/ical.ts';
-import { addDays, dateKey, dayArg, eventsOn, parseIcs, reminderAt, timeLabel, writeIcs, type CalEvent } from '../core/ical.ts';
+import { CALENDAR_PATH, dayArg } from '../apps/calendar-words.ts';
+import { addDays, dateKey, eventsOn, parseIcs, reminderAt, timeLabel, writeIcs, type CalEvent } from '../core/ical.ts';
 import { recordFile } from './recordfile.ts';
 import type { Shell } from './types.ts';
 

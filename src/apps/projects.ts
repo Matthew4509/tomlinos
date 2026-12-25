@@ -4,7 +4,8 @@
 // coming up for it and its past entries with their notes (its log). Settings (the gear) holds the defaults and the
 // button list. Projects are kept in Documents/Projects.json; what is booked is ordinary calendar events.
 import { css, h, on } from '../core/dom.ts';
-import { CALENDAR_PATH, REMIND_CHOICES, addDays, dateKey, dayArg, dayLabel, isTime, parseIcs, repeatLabel, repeatsAfter, stopRepeating, timeLabel, writeIcs, type CalEvent } from '../core/ical.ts';
+import { addDays, dateKey, dayLabel, isTime, parseIcs, repeatsAfter, stopRepeating, timeLabel, writeIcs, type CalEvent } from '../core/ical.ts';
+import { CALENDAR_PATH, REMIND_CHOICES, dayArg, repeatLabel } from './calendar-words.ts';
 import { serialQueue } from '../core/serial.ts';
 import { parseVcf } from '../core/vcard.ts';
 import { FsError } from '../fs/errors.ts';

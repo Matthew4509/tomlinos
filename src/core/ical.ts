@@ -8,18 +8,6 @@
 import { addDays, clockOf, dateKey, daysBetween, daysIn, weekdayOf } from './dates.ts';
 import { copiesInOrder, escapeValue, foldLine, idFromText, readLines, type ContentLine, type Copy, unescapeValue, uniqueIds, writeLine } from './lines.ts';
 
-/** Where the Calendar keeps its events (read by the Calendar and by the reminders). */
-export const CALENDAR_PATH = '/Documents/Calendar.ics';
-
-/** What another app passes to open the Calendar on a day (a file path starts with /, so the two never meet). */
-export const dayArg = (day: string): string => `day:${day}`;
-
-/** The day such an opening asks for; null for a file path, nothing, or a day that does not exist. */
-export function dayOfArg(arg: string | undefined): string | null {
-  const m = /^day:(\d{4}-\d{2}-\d{2})$/.exec(arg ?? '');
-  return m && isDate(m[1]) ? m[1] : null;
-}
-
 export type Repeat = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
 
 export interface CalEvent {
@@ -1010,30 +998,12 @@ export function stopRepeating(e: CalEvent, today: string): CalEvent {
   return { ...e, count: 0, until: today > e.date ? today : e.date };
 }
 
-const EVERY: Record<Exclude<Repeat, 'none'>, [string, string, string]> = {
-  daily: ['Every day', 'day', 'days'],
-  weekly: ['Every week', 'week', 'weeks'],
-  monthly: ['Every month', 'month', 'months'],
-  yearly: ['Every year', 'year', 'years'],
-};
-
-/** "Every day", "Every day, for 3 days", "Every week, until Sat 17 Oct 2026"; '' for none. */
-export function repeatLabel(e: Pick<CalEvent, 'repeat' | 'count' | 'until'>): string {
-  if (e.repeat === 'none') return '';
-  const [every, one, many] = EVERY[e.repeat];
-  if (e.count) return `${every}, for ${e.count} ${e.count === 1 ? one : many}`;
-  if (e.until && isDate(e.until)) return `${every}, until ${dayLabel(e.until, true)}`;
-  return every;
-}
-
 /** "Sat 17 Oct", or with the year "Sat 17 Oct 2026", in the person's language. */
 export function dayLabel(day: string, year = false): string {
   const [y, m, d] = day.split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) });
 }
 
-/** The reminder choices offered wherever an event is made (minutes before the start; -1 none). */
-export const REMIND_CHOICES: Array<[number, string]> = [[-1, 'No reminder'], [0, 'At the start'], [5, '5 minutes before'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [1440, '1 day before']];
 
 /**
  * The event as it shows on this day: a repeat written in another zone keeps its time there, so after a daylight-saving

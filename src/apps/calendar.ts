@@ -12,7 +12,7 @@ import { css, h, on } from '../core/dom.ts';
 import { FsError } from '../fs/errors.ts';
 import { baseName } from '../fs/names.ts';
 import { COUNTRIES, regionOf, schoolNote, schoolYears } from '../core/holidays.ts';
-import { CALENDAR_PATH, REMIND_CHOICES, addDays, addMonths, calendarName, dateKey, dayOfArg, eventsShownByDay, eventsShownOn, importEvents, icsWhole, importSummary, isDate, isTime, monthCells, occursOn, parseIcs, repeatLabel, timeLabel, weekdayNames, writeIcs, type CalEvent, type ImportReport, type Repeat } from '../core/ical.ts';
+import { addDays, addMonths, calendarName, dateKey, eventsShownByDay, eventsShownOn, importEvents, icsWhole, importSummary, isDate, isTime, monthCells, occursOn, parseIcs, timeLabel, weekdayNames, writeIcs, type CalEvent, type ImportReport, type Repeat } from '../core/ical.ts';
 import { ServiceApi } from '../net/service.ts';
 import { writeChosen } from '../shell/docwindow.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
@@ -23,6 +23,7 @@ import { formBusy } from '../shell/formbusy.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { helpMenu } from './classic-menus.ts';
+import { CALENDAR_PATH, REMIND_CHOICES, dayOfArg, repeatLabel } from './calendar-words.ts';
 import { COLOURS, MAX_SUBSCRIPTIONS, REFRESH_CHOICES, SETTINGS_PATH, SUBSCRIPTIONS_FOLDER, applyRefreshes, colourValue, fetchLink, fetchedLabel, keepFetched, holidayNotes, isDue, linkSite, normaliseLink, publicEvents, readSettings, schoolEvents, settingsDamaged, writeSettings, yearsAround, type CalendarSettings, type LinkFetched, type RefreshOutcome, type Subscription } from './calendar-sources.ts';
 
 export { CALENDAR_PATH };

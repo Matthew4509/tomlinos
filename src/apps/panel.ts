@@ -9,7 +9,8 @@
 // the panel closes them all, asking first if any has unsaved work.
 import { h, on } from '../core/dom.ts';
 import { readLocalJson } from '../core/local.ts';
-import { addDays, CALENDAR_PATH, dateKey, dayLabel, eventsShownOn, occursOn, parseIcs, timeLabel, type CalEvent } from '../core/ical.ts';
+import { addDays, dateKey, dayLabel, eventsShownOn, occursOn, parseIcs, timeLabel, type CalEvent } from '../core/ical.ts';
+import { CALENDAR_PATH } from './calendar-words.ts';
 import type { Entry } from '../fs/fs.ts';
 import { icon, type IconName } from '../shell/icons.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
