@@ -6,12 +6,12 @@
 declare(strict_types=1);
 
 /**
- * The front door of an AI key script: headers, the guard, a damaged cost book answered in words, and the signed-in
- * person. @return array{0: string, 1: string} the data folder and the person's id
+ * The front door of an AI key script, after api_headers() (which every door calls itself): the guard, a damaged cost
+ * book answered in words, and the signed-in person. @return array{0: string, 1: string} the data folder and the
+ * person's id
  */
 function ai_script_open(): array
 {
-    api_headers();
     api_guard();
     ai_answer_damaged_books();
     $config = api_config();

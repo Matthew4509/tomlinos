@@ -15,6 +15,7 @@ require __DIR__ . '/../lib/outbound.php';
 require __DIR__ . '/../lib/claude.php';
 require __DIR__ . '/../lib/aiturn.php';
 
+api_headers();
 [$root, $uid] = ai_script_open();
 $op = query_str('op');
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
