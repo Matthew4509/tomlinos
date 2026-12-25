@@ -682,7 +682,19 @@ export const projectsApp: AppDef = {
 
     // ---- Booking ---------------------------------------------------------------------------------------------------
     async function saveEntry(entry: CalEvent): Promise<void> {
-      if (!(await changeCalendar(list => [...list, entry]))) return;
+      try {
+        events = await calendar.change(list => [...list, entry]);
+      } catch (error) {
+        // The server may have taken it before its answer was lost: the calendar is read again before anything is
+        // said, so the row shows what the file holds and "save again" never books it twice.
+        const now = await calendar.load().catch(() => null);
+        if (now) events = now;
+        if (!now?.some(e => e.uid === entry.uid)) {
+          await shell.report('Could not save the calendar', error);
+          if (now && !busyForm) draw();
+          return;
+        }
+      }
       shell.toast(`In the calendar: ${dayWord(entry.date, today())}, ${timeLabel(entry)} · ${entry.title}`, { label: 'Open Calendar', run: () => void shell.openApp('calendar', dayArg(entry.date)) });
       if (!busyForm) draw();
     }

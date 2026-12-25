@@ -263,6 +263,39 @@ await step('W15-P2-5: the filter strip is one Tab stop, and the arrow keys move 
   ok(await buttons.first().evaluate(b => document.activeElement === b), 'Home goes to the first');
 });
 
+
+// ---- My Projects (W16) ----
+
+const projWin = () => page.locator('.win', { has: page.locator('.projects-app') }).last();
+const projRow = name => projWin().locator('.proj-row', { has: page.locator('.proj-name', { hasText: name }) });
+
+await step('W16-P1-2: a booking whose answer was lost is checked against the calendar: the row shows it, and nothing says to save again', async () => {
+  await openApp('my projects');
+  await projWin().locator('.proj-heading, .proj-page').first().waitFor({ timeout: 15000 });
+  await projWin().getByRole('button', { name: 'Add project' }).first().click();
+  await D().last().getByLabel('Name').fill('Lost reply row');
+  await D().last().getByRole('button', { name: 'Add' }).click();
+  await projRow('Lost reply row').first().waitFor();
+  await projRow('Lost reply row').getByRole('button', { name: 'Add new feature' }).click();
+  await D().last().getByLabel('What').waitFor();
+  // The server takes the save, but its answer never comes back.
+  await page.route(/store\.php/, async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await route.fetch().catch(() => {});
+    return route.abort('connectionreset');
+  });
+  await D().last().getByRole('button', { name: 'Save' }).click();
+  await page.waitForTimeout(2500);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  const said = (await D().count()) ? (await D().last().innerText()).replace(/\s+/g, ' ') : '';
+  if (said) await D().last().getByRole('button', { name: 'OK' }).click().catch(() => {});
+  const calendar = (await fsRead('/Documents/Calendar.ics')) ?? '';
+  eq(calendar.split('BEGIN:VEVENT').length - 1 >= 1 && /Lost reply row/.test(calendar), true, 'the calendar holds the booking');
+  ok(!/save again/i.test(said), 'a box says to save again: ' + said);
+  const next = await projRow('Lost reply row').locator('.proj-next').innerText();
+  ok(!/Nothing booked/.test(next), 'the row says: ' + next);
+});
+
 // ---- (new steps go above this line) ----
 
 await closeAll();
