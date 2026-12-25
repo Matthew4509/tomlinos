@@ -235,6 +235,12 @@ export class ServerStore implements Store {
       throw new StoreConflict(body.keys ?? []);
     }
     if (!res.ok) throw await this.failure(res);
-    return ((await storeJson(res, SAVE_NOT_CONFIRMED)).versions as Record<string, string> | undefined) ?? {};
+    // The server answers every record it wrote with its new version. An answer without them (a proxy's or host's own
+    // JSON page, "{}") did not come from the store, so nothing is taken as saved.
+    const versions = (await storeJson(res, SAVE_NOT_CONFIRMED)).versions;
+    if (!versions || typeof versions !== 'object' || Array.isArray(versions)) throw new StoreError(SAVE_NOT_CONFIRMED);
+    const got = versions as Record<string, unknown>;
+    if (ops.some(o => o.op === 'put' && typeof got[o.key] !== 'string')) throw new StoreError(SAVE_NOT_CONFIRMED);
+    return got as Record<string, string>;
   }
 }
