@@ -708,6 +708,17 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
       calendar.push(line.raw);
     }
   }
+  // A file cut short inside its last event: that event's lines are kept, closed (with any part left open in it), so the
+  // next save does not drop it without a word. It reads as an event from then on, as far as it was written.
+  if (cur) {
+    const open: string[] = [];
+    for (const raw of cur.raw) {
+      const m = /^(BEGIN|END):(.*)$/i.exec(raw);
+      if (m && m[1].toUpperCase() === 'BEGIN') open.push(m[2].trim());
+      else if (m) open.pop();
+    }
+    unread.push(['BEGIN:VEVENT', ...cur.raw, ...open.reverse().map(name => `END:${name}`), 'END:VEVENT']);
+  }
   // A moved showing is its own event: the repeat does not also show on the day it was moved from. Nothing about this
   // is written to the file, which says it already.
   for (const m of moved) {
