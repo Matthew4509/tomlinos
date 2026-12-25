@@ -81,8 +81,9 @@ function pictureNames(entries: Array<{ kind: string; name: string }>): string[] 
  */
 export function followFolder(names: string[], index: number, fresh: string[]): { names: string[]; index: number } {
   const showing = names[index];
-  if (showing === undefined) return { names: [...names], index };
   const list = [...fresh].sort(byName);
+  // Nothing showing because the folder's pictures were all deleted: one put back or added since is shown.
+  if (showing === undefined) return !names.length && list.length ? { names: list, index: 0 } : { names: [...names], index };
   let at = list.findIndex(n => nameKey(n) === nameKey(showing));
   if (at < 0) {
     list.push(showing);
@@ -92,7 +93,8 @@ export function followFolder(names: string[], index: number, fresh: string[]): {
   return { names: list, index: at };
 }
 
-async function showPictures(app: AppHandle, arg: string | undefined, setDelete: (fn: (() => Promise<void>) | null) => void): Promise<void> {
+/** The pictures of `arg`'s folder, from `arg` on (exported for the tests). */
+export async function showPictures(app: AppHandle, arg: string | undefined, setDelete: (fn: (() => Promise<void>) | null) => void): Promise<void> {
   const shell = app.shell;
   setDelete(null);
   if (!arg) {
@@ -183,7 +185,7 @@ async function showPictures(app: AppHandle, arg: string | undefined, setDelete: 
       });
       if (mine !== generation) return;
       // A drawing without its own width and height is drawn to fit whatever room it gets.
-      const size = img.naturalWidth && img.naturalHeight ? `${img.naturalWidth} × ${img.naturalHeight} pixels` : 'Drawing with no fixed size';
+      const size = img.naturalWidth && img.naturalHeight ? `${img.naturalWidth.toLocaleString()} × ${img.naturalHeight.toLocaleString()} pixels` : 'Drawing with no fixed size';
       status.textContent = `${size}, ${formatSize(entry.size)}`;
       readAhead();
     } catch (error) {
@@ -221,6 +223,8 @@ async function showPictures(app: AppHandle, arg: string | undefined, setDelete: 
         return;
       }
       generation++;
+      // A read of the folder sent before the delete landed would bring the deleted picture back.
+      listing++;
       drop(url);
       url = null;
       css(img, { display: 'none' });
@@ -246,9 +250,18 @@ async function showPictures(app: AppHandle, arg: string | undefined, setDelete: 
     } catch {
       return; // the folder cannot be read just now: the list stays as it is
     }
-    if (mine !== listing || app.signal.aborted || !names.length) return;
+    if (mine !== listing || app.signal.aborted) return;
+    const wasEmpty = !names.length;
     ({ names, index } = followFolder(names, index, fresh));
-    place();
+    if (!names.length) return;
+    if (!wasEmpty) {
+      place();
+      return;
+    }
+    // The folder was emptied, and a picture has come back (Undo, or one added): it shows, with its tools.
+    zoom.disabled = edit.disabled = false;
+    setDelete(deleteThis);
+    await show();
   }
   shell.changes.on(paths => {
     if (paths.some(p => nameKey(joinPath(p)) === nameKey(folder))) void relist();
