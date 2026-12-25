@@ -2,13 +2,13 @@
 // quality. Each model is loaded from the TOMLIN OS server (models/, put
 // there by tools/fetch-model.mjs), then given the same three jobs: summarise, rewrite, ask about a file. Writes the
 // timings and every answer to a Markdown report so the answers can be read and judged.
-//   (server on 3050 serving out/ and models/)  node tools/bench-models.mjs http://127.0.0.1:3050 report.md [model ids...]
+//   (server on 3050 serving out/ and models/)  node tools/dev/bench-models.mjs http://127.0.0.1:3050 report.md [model ids...]
 import { chromium } from 'playwright-core';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const [base = 'http://127.0.0.1:3050', out = 'bench.md', ...only] = process.argv.slice(2);
 const index = JSON.parse(readFileSync(join(root, 'models', 'models.json'), 'utf8')).models.filter(m => !only.length || only.includes(m.id));
 

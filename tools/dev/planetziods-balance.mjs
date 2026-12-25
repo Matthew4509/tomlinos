@@ -1,9 +1,9 @@
 // Planetziods Trade & Trust: balance by simulation. Plays many seeded computer-only games and prints what decides
 // them: how often each personality ends on the winning side, how often games reach the turn limit, how long they
 // last, whether alliances or lone players win, and whether trading or fighting paid.
-// Run from the repository folder:  node tools/planetziods-balance.mjs [games=600] [maxTurns=150]
-import { computerMoves, endTurn, newGame, sides, standings } from '../src/apps/planetziods/engine.ts';
-import { TEMPERS } from '../src/apps/planetziods/trust.ts';
+// Run from the repository folder:  node tools/dev/planetziods-balance.mjs [games=600] [maxTurns=150]
+import { computerMoves, endTurn, newGame, sides, standings } from '../../src/apps/planetziods/engine.ts';
+import { TEMPERS } from '../../src/apps/planetziods/trust.ts';
 
 const games = Number(process.argv[2]) || 600;
 const maxTurns = Number(process.argv[3]) || 150;

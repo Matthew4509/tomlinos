@@ -1,23 +1,13 @@
 // Screenshots of sign-in, My account (two-step QR), the lock screen, the spreadsheet screensaver, the RISC-V Studio and
 // the 2FA emulator, for a quick look (not a test). Run against a FRESH, EMPTY server: it sets up a made-up owner.
-//   node tools/shot-accounts.mjs [http://127.0.0.1:3043] [out-folder]
+//   node tools/dev/shot-accounts.mjs [http://127.0.0.1:3043] [out-folder]
 import { chromium } from 'playwright-core';
-import { createHmac } from 'node:crypto';
+import { totpNow } from '../../src/core/totp.ts';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:3043';
 const OUT = process.argv[3] ?? '.';
 const CHROME = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const PASS = 'orchard-lantern-harbour-58';
-const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-function code(secret) {
-  let bits = '';
-  for (const c of secret) bits += B32.indexOf(c).toString(2).padStart(5, '0');
-  const key = Buffer.from(bits.match(/.{8}/g).map(b => parseInt(b, 2)));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
-  const mac = createHmac('sha1', key).update(counter).digest();
-  return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1e6).padStart(6, '0');
-}
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -47,7 +37,7 @@ await w.locator('.acct-qr').waitFor();
 await w.locator('.acct-qr').scrollIntoViewIfNeeded();
 await shot('2-two-step-qr');
 const secret = (await w.locator('.acct-secret').innerText()).replace(/\s/g, '');
-await w.locator('.acct-form input[autocomplete=one-time-code]').fill(code(secret));
+await w.locator('.acct-form input[autocomplete=one-time-code]').fill((await totpNow(secret)).code);
 await w.getByRole('button', { name: 'Turn on', exact: true }).click();
 await w.locator('.acct-codes li').first().waitFor();
 await w.getByRole('button', { name: 'I have kept them somewhere safe' }).click();

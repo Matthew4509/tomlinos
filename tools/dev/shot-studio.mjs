@@ -1,5 +1,5 @@
 // Screenshots of the RISC-V Studio for a quick look (not a test): opens it from the Start menu, runs an example.
-//   node tools/shot-studio.mjs [http://127.0.0.1:3042] [out-folder]
+//   node tools/dev/shot-studio.mjs [http://127.0.0.1:3042] [out-folder]
 import { chromium } from 'playwright-core';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:3042';

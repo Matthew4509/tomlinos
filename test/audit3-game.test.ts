@@ -106,7 +106,7 @@ test('control: a whole game the computers play out after you are out ends in wel
 });
 
 test('control: the balance tool runs with its output sent to a file and odd arguments, and exits 0', () => {
-  const tool = fileURLToPath(new URL('../tools/planetziods-balance.mjs', import.meta.url));
+  const tool = fileURLToPath(new URL('../tools/dev/planetziods-balance.mjs', import.meta.url));
   const out = execFileSync(process.execPath, [tool, '3', '20'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   assert.match(out, /3 games, turn limit 20/);
 });
