@@ -262,6 +262,15 @@ export function toMenuItems(items: BarItem[], wrap: (action: () => void) => () =
   return out;
 }
 
+/**
+ * How much smaller (or bigger) than its own size an element is drawn now (a scale animation); 1 when it is drawn at its
+ * size (its own width is whole pixels, so up to a pixel apart is the same) or cannot be told.
+ */
+export function drawnScale(el: { getBoundingClientRect(): { width: number }; offsetWidth: number }): number {
+  const drawn = el.getBoundingClientRect().width;
+  return el.offsetWidth > 0 && drawn > 0 && Math.abs(drawn - el.offsetWidth) > 1 ? drawn / el.offsetWidth : 1;
+}
+
 /** How many of the items (left to right, these widths) fit in `room`, keeping `more` free for the » button when not all do. */
 export function fitCount(widths: number[], room: number, more: number): number {
   const total = widths.reduce((a, b) => a + b, 0);
@@ -495,8 +504,11 @@ export function classicBar(spec: BarSpec, opts: BarOptions): ClassicBar {
     const room = row.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
     if (room <= 0) return;
     const gap = parseFloat(cs.columnGap) || 0;
-    const widths = els.map((el, i) => (wanted(i) ? measure(el, widthOf, 'x', gap) : 0));
-    const n = fitCount(widths, room - 1, measure(more, widthOf, 'x', gap) + 2);
+    // Widths are read as drawn, and a window that is opening is drawn a little smaller for a moment (its scale
+    // animation): they are taken back to the row's own size, which its room is in, or the titles would not fit after.
+    const scale = drawnScale(row);
+    const widths = els.map((el, i) => (wanted(i) ? measure(el, widthOf, 'x', gap, scale) : 0));
+    const n = fitCount(widths, room - 1, measure(more, widthOf, 'x', gap, scale) + 2);
     spillPast(els, wanted, n, spill, more, i => row === toolbar && toolEls[i].entry === '|');
   }
   function fit(): void {

@@ -21,9 +21,10 @@ export const isOn = (getter: (() => boolean) | undefined, fallback = true): bool
 /**
  * The element's width (axis 'x', with its left and right margins and `gap`) or height ('y', with its top and bottom
  * margins), as last drawn: a hidden element that was drawn before is not shown again (and so never loses the
- * keyboard) to be measured.
+ * keyboard) to be measured. `scale` is how much smaller or bigger the element is drawn just now (a window's opening
+ * animation): the drawn size is taken back to its own size by it.
  */
-export function measure(el: HTMLElement, cache: WeakMap<HTMLElement, number>, axis: 'x' | 'y', gap = 0): number {
+export function measure(el: HTMLElement, cache: WeakMap<HTMLElement, number>, axis: 'x' | 'y', gap = 0, scale = 1): number {
   if (el.hidden && cache.has(el)) return cache.get(el)!;
   const was = el.hidden;
   // Only a hidden element never yet drawn is shown for a moment, and a hidden element never has the keyboard.
@@ -31,8 +32,8 @@ export function measure(el: HTMLElement, cache: WeakMap<HTMLElement, number>, ax
   const cs = getComputedStyle(el);
   const r = el.getBoundingClientRect();
   const v = axis === 'x'
-    ? r.width + (parseFloat(cs.marginLeft) || 0) + (parseFloat(cs.marginRight) || 0) + gap
-    : r.height + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0) + gap;
+    ? r.width / scale + (parseFloat(cs.marginLeft) || 0) + (parseFloat(cs.marginRight) || 0) + gap
+    : r.height / scale + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0) + gap;
   el.hidden = was;
   if (v > gap) cache.set(el, v);
   return v;
