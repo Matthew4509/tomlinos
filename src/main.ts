@@ -7,7 +7,7 @@ import { AuthApi, type AuthStatus, type PublicUser } from './auth/api.ts';
 import { forgetMemoryPasswords } from './apps/mail/account.ts';
 import { FilesVault } from './auth/files.ts';
 import { chooseEncryption, confirmDecryptScreen, encryptionOffScreen, openFilesScreen, showRecoveryKey, signIn, unlockFirst } from './auth/gate.ts';
-import { forgetKeys, lockPending, markLockPending, markSignOutPending, retrySignOutWhenOnline, signOutPending } from './auth/vault.ts';
+import { forgetKeys, markLockPending, pendingLock, markSignOutPending, retrySignOutWhenOnline, signOutPending } from './auth/vault.ts';
 import { h } from './core/dom.ts';
 import { OTHER_PERSON, onOtherPerson, setPageUser } from './net/fetchjson.ts';
 import { fitAboveKeyboard } from './core/keyboard.ts';
@@ -85,9 +85,10 @@ async function boot(root: HTMLElement): Promise<void> {
   document.getElementById('boot')?.remove();
   if (!status.signedIn) await forgetKeys();
   // The screen was locked while the server could not be reached, and the page reloaded before the lock got through:
-  // the server locks the session now, before anything is shown.
-  if (status.signedIn && !status.locked && status.user && (await lockPending(status.user.id))) {
-    status = await api.lock();
+  // the server locks the session now, before anything is shown, with the look it was locked with.
+  const pending = status.signedIn && !status.locked && status.user ? await pendingLock(status.user.id) : null;
+  if (pending) {
+    status = await api.lock(pending.look);
     await markLockPending(status.user!.id, false);
   }
   if (status.signedIn && status.locked) {

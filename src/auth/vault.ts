@@ -16,6 +16,7 @@
 // apart either. Nothing can be read or made up that way. test/harden-vault.test.ts H3.3 shows it.
 import { fromBase64, toBase64 } from '../core/base64.ts';
 import { base32Decode, base32Encode } from '../core/totp.ts';
+import type { LockLook } from './api.ts';
 
 export type VaultState = 'off' | 'migrating-on' | 'on' | 'migrating-off';
 export interface VaultKeys {
@@ -207,23 +208,44 @@ export async function restoreKey(userId: string): Promise<CryptoKey | null> {
 
 /**
  * A lock asked for while the server could not be reached: remembered here (beside the kept key, and forgotten with it) so
- * a reload, or another tab, locks the session on the server before showing anything.
+ * a reload, or another tab, locks the session on the server before showing anything. With it, the lock screen's look,
+ * which the reloaded page cannot read from the person's files before the unlock; the server is given it with the lock.
  */
-export async function markLockPending(userId: string, pending: boolean): Promise<void> {
+export async function markLockPending(userId: string, pending: boolean, look?: LockLook): Promise<void> {
   try {
-    if (pending) await withKeys('readwrite', s => s.put(Date.now(), `lock:${userId}`));
+    if (pending) await withKeys('readwrite', s => s.put(look ? { at: Date.now(), look } : Date.now(), `lock:${userId}`));
     else await withKeys('readwrite', s => s.delete(`lock:${userId}`));
   } catch {
     // Storage refused (a private window): the lock is still asked for again while this page stays open.
   }
 }
 
-export async function lockPending(userId: string): Promise<boolean> {
+/** Whether a lock is waiting to reach the server: null when not, otherwise the look it was asked with, if one was kept. */
+export async function pendingLock(userId: string): Promise<{ look?: LockLook } | null> {
+  let kept: unknown;
   try {
-    return typeof (await withKeys<unknown>('readonly', s => s.get(`lock:${userId}`))) === 'number';
+    kept = await withKeys<unknown>('readonly', s => s.get(`lock:${userId}`));
   } catch {
-    return false;
+    return null;
   }
+  if (typeof kept === 'number') return {};
+  if (!kept || typeof kept !== 'object' || typeof (kept as { at?: unknown }).at !== 'number') return null;
+  return { look: lockLookOf((kept as { look?: unknown }).look) };
+}
+
+export async function lockPending(userId: string): Promise<boolean> {
+  return (await pendingLock(userId)) !== null;
+}
+
+/** A kept look as the server takes it, or undefined (the default look) when it is not one. */
+export function lockLookOf(value: unknown): LockLook | undefined {
+  const v = value as { look?: unknown; words?: { title?: unknown; pass?: unknown; button?: unknown } } | null;
+  if (!v || typeof v !== 'object') return undefined;
+  if (v.look === 'default' || v.look === 'plain') return { look: v.look };
+  if (v.look !== 'custom' || !v.words) return undefined;
+  const { title, pass, button } = v.words;
+  if (typeof title !== 'string' || typeof pass !== 'string' || typeof button !== 'string') return undefined;
+  return { look: 'custom', words: { title, pass, button } };
 }
 
 /**

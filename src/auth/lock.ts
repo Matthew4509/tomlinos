@@ -17,7 +17,7 @@ import { localStatus } from '../core/local.ts';
 import { icon } from '../shell/icons.ts';
 import { SHEET_KINDS, type LockSettings, type LockWords } from '../shell/session.ts';
 import type { Shell } from '../shell/types.ts';
-import { AuthFailure, type AuthApi, type PublicUser } from './api.ts';
+import { AuthFailure, type AuthApi, type LockLook, type PublicUser } from './api.ts';
 import { OTHER_PERSON, pageUserId } from '../net/fetchjson.ts';
 import { unlockForm } from './gate.ts';
 import { lockPending, markLockPending } from './vault.ts';
@@ -175,7 +175,7 @@ export class LockScreen {
    */
   private holdLock(): void {
     const user = this.o.user();
-    if (user) void markLockPending(user.id, true);
+    if (user) void markLockPending(user.id, true, this.look());
     this.retry ??= window.setInterval(() => void this.lockServer(), 5000);
   }
 
@@ -186,8 +186,7 @@ export class LockScreen {
   private async lockServer(): Promise<'locked' | 'unreached' | 'ended'> {
     if (this.serverLocked) return 'locked';
     try {
-      const { look, words } = this.o.settings();
-      await this.o.api!.lock(look === 'custom' ? { look, words: { title: words.title, pass: words.pass, button: words.button } } : { look });
+      await this.o.api!.lock(this.look());
     } catch (error) {
       if (error instanceof AuthFailure && error.signedOut) {
         this.reset();
@@ -202,6 +201,12 @@ export class LockScreen {
     if (user) void markLockPending(user.id, false);
     this.channel?.postMessage('locked');
     return 'locked';
+  }
+
+  /** The lock screen's look as the server keeps it with the lock (said back to a reloaded page). */
+  private look(): LockLook {
+    const { look, words } = this.o.settings();
+    return look === 'custom' ? { look, words: { title: words.title, pass: words.pass, button: words.button } } : { look };
   }
 
   private stopRetry(): void {
