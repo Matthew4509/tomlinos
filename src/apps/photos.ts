@@ -214,9 +214,15 @@ export async function showPictures(app: AppHandle, arg: string | undefined, setD
     deleting = true;
     try {
       const name = names[index];
-      const done = await shell.actions.deleteToBin([joinPath(folder, name)]);
-      // Another picture opened meanwhile, or the picture was kept (protected, or too big for the bin and not deleted).
-      if (app.signal.aborted || done.kept || names[index] !== name) return;
+      // Deleted or moved elsewhere meanwhile (another window or tab): there is nothing to delete, so Pictures steps on
+      // as after a delete, rather than an error box over a count that is no longer true.
+      const gone = await shell.fs.stat(joinPath(folder, name)).then(e => !e, () => false);
+      if (app.signal.aborted || names[index] !== name) return;
+      if (!gone) {
+        const done = await shell.actions.deleteToBin([joinPath(folder, name)]);
+        // Another picture opened meanwhile, or the picture was kept (protected, or too big for the bin and not deleted).
+        if (app.signal.aborted || done.kept || names[index] !== name) return;
+      }
       ({ names, index } = afterDelete(names, index));
       if (names.length) {
         await show();
@@ -232,7 +238,7 @@ export async function showPictures(app: AppHandle, arg: string | undefined, setD
       label.textContent = '';
       prev.disabled = next.disabled = zoom.disabled = edit.disabled = true;
       app.setTitle(APPS.photos.title);
-      status.textContent = `${name} was moved to the Recycle Bin. No pictures are left in this folder: use File > Open to choose one.`;
+      status.textContent = `${name} ${gone ? 'is not there any more (it was moved or deleted elsewhere)' : 'was moved to the Recycle Bin'}. No pictures are left in this folder: use File > Open to choose one.`;
       setDelete(null);
     } finally {
       deleting = false;

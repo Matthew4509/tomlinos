@@ -28,12 +28,20 @@ async function pictures(files: string[]) {
   await fs.ensureFolder('/Pictures');
   for (const f of files) await fs.writeFile(`/Pictures/${f}`, new Uint8Array([1, 2, 3]));
   const changes = new Bus<string[]>();
+  const alerts: string[] = [];
   const shell = {
     fs,
     changes,
     openApp: () => {},
     actions: {
+      // As FileActions.deleteToBin does: an item no longer there gets a box, and is counted as kept.
       deleteToBin: async (paths: string[]) => {
+        const missing = [];
+        for (const p of paths) if (!(await fs.exists(p))) missing.push(p);
+        if (missing.length) {
+          alerts.push(`Some items could not be deleted: ${missing.join(', ')} is not there any more`);
+          return { binned: 0, kept: missing.length, gone: 0 };
+        }
         await bin.put(paths);
         changes.emit(['/Pictures']);
         return { binned: paths.length, kept: 0, gone: 0 };
@@ -47,8 +55,19 @@ async function pictures(files: string[]) {
   await showPictures(app as never, `/Pictures/${files[0]}`, fn => (del = fn));
   await settle();
   const button = (label: string) => root.querySelectorAll('button').find(b => b.getAttribute('aria-label') === label || b.textContent === label) as unknown as { disabled: boolean };
-  return { fs, bin, root, changes, del: () => del, button, status: () => root.querySelector('.statusbar')!.textContent };
+  return { fs, bin, root, changes, alerts, del: () => del, button, status: () => root.querySelector('.statusbar')!.textContent };
 }
+
+test('W8-P2-1: Del on a picture deleted elsewhere meanwhile steps on, with no error box and a true count', async () => {
+  const w = await pictures(['r1.png', 'r2.png', 'r3.png']);
+  assert.match(w.root.querySelector('.photo-label')!.textContent, /r1\.png\s+\(1 of 3\)/);
+  // Deleted in File Explorer; Pictures has not heard yet.
+  await w.fs.remove(['/Pictures/r1.png']);
+  await w.del()!();
+  await settle();
+  assert.deepEqual(w.alerts, []);
+  assert.match(w.root.querySelector('.photo-label')!.textContent, /r2\.png\s+\(1 of 2\)/);
+});
 
 test('W8-P1-1: a folder whose pictures were all deleted takes up a picture that comes back to it', () => {
   const emptied = afterDelete(['solo.png'], 0);
