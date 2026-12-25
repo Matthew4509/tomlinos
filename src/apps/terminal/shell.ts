@@ -91,47 +91,68 @@ export interface Word {
   literal: boolean;
 }
 
+/** A character of a command line as the shell reads it (shellChars). */
+export interface ShellChar {
+  /** Where it is in the line. */
+  i: number;
+  c: string;
+  /**
+   * 'bare': outside quotes and not escaped, so it can be a space between words, an operator (| ; & >) or a wildcard.
+   * 'quoted': inside quotes or after a backslash: always part of a word as it is. 'mark': a quote mark or an escaping
+   * backslash, which is read, not kept.
+   */
+  kind: 'bare' | 'quoted' | 'mark';
+}
+
 /**
- * Splits a command line into words: "double" and 'single' quotes, backslash escapes. Each word remembers whether a
- * wildcard in it was quoted: rm "Documents/*.txt" names one file, as in every shell, and used to bin every .txt.
+ * The one reading of quotes and escapes every part of the shell uses (words, the redirect, ; && || and |):
+ * "double" and 'single' quotes; a backslash escapes the next character outside quotes and inside double quotes, and is
+ * kept as it is inside single quotes and at the very end of the line.
+ */
+export function shellChars(line: string): ShellChar[] {
+  const out: ShellChar[] = [];
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    const escapes = c === '\\' && i + 1 < line.length && quote !== "'";
+    if (escapes) {
+      out.push({ i, c, kind: 'mark' }, { i: i + 1, c: line[i + 1], kind: 'quoted' });
+      i++;
+    } else if (quote) {
+      const closes = c === quote;
+      if (closes) quote = null;
+      out.push({ i, c, kind: closes ? 'mark' : 'quoted' });
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      out.push({ i, c, kind: 'mark' });
+    } else out.push({ i, c, kind: 'bare' });
+  }
+  return out;
+}
+
+/**
+ * Splits a command line into words (shellChars reads the quotes and escapes). Each word remembers whether a wildcard
+ * in it was quoted: rm "Documents/*.txt" names one file, as in every shell, and used to bin every .txt.
  */
 export function splitWordsQuoted(line: string): Word[] {
   const out: Word[] = [];
   let cur = '';
   let literal = false;
-  let quote: string | null = null;
   let started = false;
-  const add = (c: string, quoted: boolean) => {
-    cur += c;
-    if (quoted && (c === '*' || c === '?')) literal = true;
-  };
-  const push = () => {
-    out.push({ text: cur, literal });
-    cur = '';
-    literal = false;
-  };
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (quote) {
-      if (c === quote) quote = null;
-      else if (c === '\\' && quote === '"' && i + 1 < line.length) add(line[++i], true);
-      else add(c, true);
-    } else if (c === '"' || c === "'") {
-      quote = c;
-      started = true;
-    } else if (c === '\\' && i + 1 < line.length) {
-      add(line[++i], true);
-      started = true;
-    } else if (/\s/.test(c)) {
-      if (started) push();
+  for (const { c, kind } of shellChars(line)) {
+    if (kind === 'mark') started = true;
+    else if (kind === 'bare' && /\s/.test(c)) {
+      if (started) out.push({ text: cur, literal });
       cur = '';
+      literal = false;
       started = false;
     } else {
-      add(c, false);
+      cur += c;
+      if (kind === 'quoted' && (c === '*' || c === '?')) literal = true;
       started = true;
     }
   }
-  if (started) push();
+  if (started) out.push({ text: cur, literal });
   return out;
 }
 
@@ -140,17 +161,8 @@ export function splitWordsQuoted(line: string): Word[] {
  * escapes, with a space before it. The target is one word and may be quoted: echo hi > "my notes.txt".
  */
 export function findRedirect(line: string): { before: string; path: string; append: boolean } | null {
-  let quote: string | null = null;
   let at = -1;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (quote) {
-      if (c === quote) quote = null;
-      else if (c === '\\' && quote === '"') i++;
-    } else if (c === '"' || c === "'") quote = c;
-    else if (c === '\\') i++;
-    else if (c === '>') at = i;
-  }
+  for (const ch of shellChars(line)) if (ch.kind === 'bare' && ch.c === '>') at = ch.i;
   if (at < 0) return null;
   const append = at > 0 && line[at - 1] === '>';
   const start = append ? at - 1 : at;
@@ -175,7 +187,6 @@ export function splitPipelines(line: string): Pipeline[] | null {
   let stages: string[] = [];
   let after: Pipeline['after'] = ';';
   let start = 0;
-  let quote: string | null = null;
   const cut = (i: number) => {
     stages.push(line.slice(start, i).trim());
   };
@@ -184,25 +195,21 @@ export function splitPipelines(line: string): Pipeline[] | null {
     stages = [];
     after = next;
   };
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (quote) {
-      if (c === quote) quote = null;
-      else if (c === '\\' && quote === '"') i++;
-    } else if (c === '"' || c === "'") quote = c;
-    else if (c === '\\') i++;
-    else if (c === ';' || c === '|' || c === '&') {
-      const two = line[i + 1] === c && c !== ';';
-      if (c === '&' && !two) throw new Fail('bash: & (run in the background) is not supported here: this terminal runs one thing at a time.');
-      cut(i);
-      if (c === '|' && !two) {
-        start = i + 1;
-        continue;
-      }
-      end(c === ';' ? ';' : c === '&' ? '&&' : '||');
-      if (two) i++;
+  const chars = shellChars(line);
+  for (let k = 0; k < chars.length; k++) {
+    const { i, c, kind } = chars[k];
+    if (kind !== 'bare' || (c !== ';' && c !== '|' && c !== '&')) continue;
+    const two = line[i + 1] === c && c !== ';';
+    if (c === '&' && !two) throw new Fail('bash: & (run in the background) is not supported here: this terminal runs one thing at a time.');
+    cut(i);
+    if (c === '|' && !two) {
       start = i + 1;
+      continue;
     }
+    end(c === ';' ? ';' : c === '&' ? '&&' : '||');
+    // The second | or & is the next character, and bare too.
+    if (two) k++;
+    start = i + (two ? 2 : 1);
   }
   cut(line.length);
   // A ; at the very end is allowed, as in bash; any other empty command is not.
