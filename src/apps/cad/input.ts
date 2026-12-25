@@ -1,6 +1,7 @@
 // What can be typed on CAD Draft's command line: points as x,y (absolute), @dx,dy (from the last point), @length<angle
 // and length<angle (angles in degrees, anticlockwise from the right), a lone @ for the last point itself, sizes as
 // width,height, and numbers, which may be sums such as 600/2+15 or (35+5)*2. Nothing typed is ever run as code.
+import { CAD_DECIMAL_COMMA, readNumber } from '../../core/number.ts';
 import { P, add, polar, type Pt } from './geom.ts';
 
 /** A number or a small sum (+ - * / and brackets); null when it does not read as one. */
@@ -62,10 +63,7 @@ export function parseNumber(text: string): number | null {
  * figures either side of one comma count; 12,5.0 or 12, 5 stay a point.
  */
 export function decimalComma(text: string): number | null {
-  const m = /^([+-]?)(\d+),(\d+)$/.exec(text.trim());
-  if (!m) return null;
-  const v = Number(`${m[1]}${m[2]}.${m[3]}`);
-  return Number.isFinite(v) ? v : null;
+  return readNumber(text, CAD_DECIMAL_COMMA);
 }
 
 /** Splits "a,b" (or "a<b") into its two halves only at the top level, never inside brackets. */

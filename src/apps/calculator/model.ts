@@ -6,6 +6,7 @@
 //
 // The sheet: rows of Label | A | B | =, then two foot rows whose A, B and = are all sum cells. A cell's id never
 // changes when the window grows more rows: body rows are numbered, the foot rows are "f1" and "f2".
+import { CALCULATOR_NUMBER, readNumber } from '../../core/number.ts';
 
 export type Op = '+' | '−' | '×' | '÷';
 export const OPS: Op[] = ['+', '−', '×', '÷'];
@@ -30,15 +31,11 @@ function notLost(n: number, a: number, b: number): number {
 
 /**
  * A typed number: plain decimal, an optional sign and e-notation, commas only as thousands groups ("1,234.5").
- * "1,5", "0x10", "0b11", "1e" and "Infinity" are not numbers here. Null when it is not one.
+ * "1,5", "0x10", "0b11", "1e" and "Infinity" are not numbers here. Null when it is not one. (The rules: CALCULATOR_NUMBER
+ * in core/number.ts.)
  */
 export function parseNumber(text: string): number | null {
-  const raw = text.trim();
-  if (raw === '') return null;
-  const plain = /^[+-]?\d{1,3}(,\d{3})+(\.\d*)?$/.test(raw) ? raw.replace(/,/g, '') : raw;
-  if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(plain)) return null;
-  const n = Number(plain);
-  return Number.isFinite(n) ? n : null;
+  return readNumber(text, CALCULATOR_NUMBER);
 }
 
 /** How many decimal places a number holds as written at its shortest (0.1 → 1, 2.5e-7 → 8, 1e21 → 0). */

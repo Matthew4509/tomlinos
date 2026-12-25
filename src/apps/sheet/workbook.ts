@@ -3,6 +3,7 @@
 // file format. No page code here, so it can be tested without a browser.
 // A formula whose answer is a list (=SORT(A2:A9), =FILTER(...), =A1:A5*2) fills the cells below and to the right of it
 // ("spills"), as in Excel 365; nothing is stored in those cells, so typing in one of them stops the list (#SPILL!).
+import { CELL_NUMBER, CSV_DECIMAL_COMMA, plainNumber, readNumber } from '../../core/number.ts';
 import { daysInMonth, localeDateOrder, MAX_SERIAL, partsOf, readDateTime, serialOf, setDateBase, shortDateCode, type DateOrder } from './dates.ts';
 import { evaluateCell, givesList, leadingFunction, MAX_FORMULA_LENGTH, parseFormula, text as valueToText, type Context, type Grid, type Node } from './formula.ts';
 import { codeProblem, formatCode, isDateCode, type Formatted } from './numfmt.ts';
@@ -333,8 +334,8 @@ export interface Entry {
   wrap?: boolean;
 }
 
-/** A typed number: 1,234.5, -7, .5, 5. (a point with nothing after it, as Excel reads it), 1e3. */
-const NUMBER = /^[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d*)?(?:e[-+]?\d+)?$/i;
+/** A typed number: 1,234.5, -7, .5, 5. (a point with nothing after it, as Excel reads it), 1e3 (CELL_NUMBER). */
+const isNumber = (text: string) => plainNumber(text, CELL_NUMBER) !== null;
 
 /** True when a number's shown text holds every digit of the number (so writing it as shown loses nothing). */
 function keepsDigits(shownText: string, v: number): boolean {
@@ -470,25 +471,21 @@ export function parseEntry(input: string, order: DateOrder = 'dmy'): Entry {
   if (upper === 'TRUE') return { cell: { v: true } };
   if (upper === 'FALSE') return { cell: { v: false } };
   const pct = /^([-+]?[\d.,]+)%$/.exec(t);
-  if (pct && NUMBER.test(pct[1]) && /\d/.test(pct[1])) {
+  if (pct && isNumber(pct[1])) {
     const digits = pct[1].split('.')[1]?.length ?? 0;
     // Moving the point two places in the text, not dividing, gives the nearest number with no binary noise and every digit.
     return { cell: { v: Number(`${pct[1].replace(/,/g, '')}e-2`) }, fmt: { fmt: 'percent', dec: digits } };
   }
   const cur = /^(-?)\$\s?([\d.,]+)$/.exec(t);
-  if (cur && NUMBER.test(cur[2]) && /\d/.test(cur[2])) {
+  if (cur && isNumber(cur[2])) {
     return { cell: { v: Number(cur[1] + cur[2].replace(/,/g, '')) }, fmt: { fmt: 'currency', dec: cur[2].split('.')[1]?.length ?? 2 } };
   }
-  if (NUMBER.test(t) && /\d/.test(t)) {
-    const n = Number(t.replace(/,/g, ''));
-    if (Number.isFinite(n)) return { cell: { v: n } };
-  }
+  const n = readNumber(t, CELL_NUMBER);
+  if (n !== null) return { cell: { v: n } };
   // A number in brackets is a minus number, as accountants write it: (100) is -100.
   const neg = /^\(([\d.,]+)\)$/.exec(t);
-  if (neg && NUMBER.test(neg[1]) && /\d/.test(neg[1])) {
-    const n = Number(neg[1].replace(/,/g, ''));
-    if (Number.isFinite(n)) return { cell: { v: -n } };
-  }
+  const owed = neg ? readNumber(neg[1], CELL_NUMBER) : null;
+  if (owed !== null) return { cell: { v: -owed } };
   // A whole number and a fraction: 1 1/2 is 1.5, shown as a fraction (Excel). 1/2 alone is a date, as there.
   const frac = /^([-+]?)(\d{1,9}) (\d{1,5})\/(\d{1,5})$/.exec(t);
   if (frac && Number(frac[4]) > 0 && Number(frac[3]) < Number(frac[4])) {
@@ -3785,8 +3782,9 @@ export function splitDelimited(input: string, given?: '\t'): { rows: string[][];
  * text comes back as it was.
  */
 export function decimalComma(field: string): string {
-  const m = /^\s*([-+]?)(\d{1,3}(?:\.\d{3})+|\d+),(\d+)(%?)\s*$/.exec(field);
-  return m ? `${m[1]}${m[2].replace(/\./g, '')}.${m[3]}${m[4]}` : field;
+  const m = /^\s*(\S*?)(%?)\s*$/.exec(field);
+  const plain = m ? plainNumber(m[1], CSV_DECIMAL_COMMA) : null;
+  return m && plain !== null ? `${plain}${m[2]}` : field;
 }
 
 /**
