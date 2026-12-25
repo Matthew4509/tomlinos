@@ -22,10 +22,18 @@ export interface StoreRecord {
   data: Uint8Array;
 }
 
+/** How a long read is followed and stopped (a store that reads at once may ignore both). */
+export interface ReadWatch {
+  /** Hears the bytes come in: how many so far, and the whole size when the store knows it. */
+  progress?: (got: number, total: number | null) => void;
+  /** Stops the read: it fails with the signal's reason (an AbortError). */
+  signal?: AbortSignal;
+}
+
 export interface Store {
   /** What the person is told the files are kept in, e.g. "this desktop's server". */
   readonly label: string;
-  get(key: string): Promise<StoreRecord | null>;
+  get(key: string, watch?: ReadWatch): Promise<StoreRecord | null>;
   /** As get, for a record whose `version` the caller holds: 'same' when it still has that version (no bytes sent). */
   getIfChanged?(key: string, version: string): Promise<StoreRecord | null | 'same'>;
   /** Returns the new version of every key written ("" for a deleted key). Throws StoreConflict or StoreError. */

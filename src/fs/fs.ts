@@ -16,7 +16,7 @@
 import { serialQueue } from '../core/serial.ts';
 import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath, uniqueName, uniqueNameAmong } from './names.ts';
 import { FileChanged, FolderDamaged, FsError, RecordMissing } from './errors.ts';
-import { isStoreKey, newKey, ROOT_KEY, StoreConflict, StoreError, type Store, type StoreOp, type StoreRecord } from '../store/store.ts';
+import { isStoreKey, newKey, ROOT_KEY, StoreConflict, StoreError, type ReadWatch, type Store, type StoreOp, type StoreRecord } from '../store/store.ts';
 
 export interface Entry {
   name: string;
@@ -666,8 +666,8 @@ export class FileSystem {
     }
   }
 
-  async readRecord(key: string, name: string): Promise<Uint8Array> {
-    const record = await this.store.get(key);
+  async readRecord(key: string, name: string, watch?: ReadWatch): Promise<Uint8Array> {
+    const record = await this.store.get(key, watch);
     if (!record) throw new RecordMissing(key, name);
     return record.data;
   }
@@ -798,11 +798,12 @@ export class FileSystem {
     return splitPath(path).length === 0 || (await this.stat(path)) !== null;
   }
 
-  async readFile(path: string): Promise<Uint8Array> {
+  /** A file's bytes; `watch` follows a long read and can stop it (store.ts ReadWatch). */
+  async readFile(path: string, watch?: ReadWatch): Promise<Uint8Array> {
     const entry = await this.stat(path);
     if (!entry) throw new FsError(`"${baseName(path)}" is not there. It may have been moved or deleted.`);
     if (entry.kind !== 'file') throw new FsError(`"${entry.name}" is a folder, not a file.`);
-    return this.readRecord(entry.id, entry.name);
+    return this.readRecord(entry.id, entry.name, watch);
   }
 
   async readText(path: string): Promise<string> {

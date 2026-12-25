@@ -1,7 +1,7 @@
 // The store kept on this desktop's own server (server/api/store.php). It never keeps a copy in the browser, and it
 // never falls back to the browser if the server cannot be reached: the person is told instead.
 import { desktopHeaders, noticeOtherPerson } from '../net/fetchjson.ts';
-import { collapseOps, StoreConflict, StoreError, type ChargeRule, type Store, type StoreOp, type StoreRecord } from './store.ts';
+import { collapseOps, StoreConflict, StoreError, type ChargeRule, type ReadWatch, type Store, type StoreOp, type StoreRecord } from './store.ts';
 
 const OP_PUT = 1;
 const OP_DEL = 2;
@@ -63,6 +63,37 @@ function isStoreAbsent(res: Response): boolean {
   return mediaType(res) === 'application/octet-stream' && res.headers.get('X-Store-Absent') === '1' && !res.headers.get('X-Store-Version');
 }
 
+/**
+ * A record's bytes. With someone listening, they are read as they come and each piece is told (the whole size from
+ * Content-Length, unless the answer was compressed on the way, when that is not the size of what is read).
+ */
+async function bodyBytes(res: Response, watch?: ReadWatch): Promise<Uint8Array> {
+  const progress = watch?.progress;
+  if (!progress || !res.body) return new Uint8Array(await res.arrayBuffer());
+  const length = Number(res.headers.get('Content-Length'));
+  const packed = (res.headers.get('Content-Encoding') ?? 'identity').toLowerCase() !== 'identity';
+  const total = !packed && Number.isSafeInteger(length) && length > 0 ? length : null;
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let got = 0;
+  progress(0, total);
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    got += value.length;
+    progress(got, total !== null && got <= total ? total : null);
+  }
+  if (parts.length === 1) return parts[0];
+  const out = new Uint8Array(got);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
 /** The JSON of a 200 answer, or the plain "not the store" error when it is not JSON (an HTML page, say). */
 async function storeJson(res: Response, message = NOT_THE_STORE): Promise<Record<string, unknown>> {
   if (mediaType(res) === 'application/json') {
@@ -115,7 +146,9 @@ export class ServerStore implements Store {
       });
       noticeOtherPerson(res);
       return res;
-    } catch {
+    } catch (error) {
+      // Stopped on purpose (the read's own signal): that, not "could not be reached".
+      if (init.signal?.aborted) throw error;
       throw new StoreError(unheard);
     }
   }
@@ -126,13 +159,13 @@ export class ServerStore implements Store {
     return new StoreError(message, res.status);
   }
 
-  async get(key: string): Promise<StoreRecord | null> {
+  async get(key: string, watch?: ReadWatch): Promise<StoreRecord | null> {
     // absent=empty: "not there" comes back as a 200 the store marks, not a 404, which the browser would print as an
     // error in the console (the top folder of a new account is read before it is made, at every first start).
     // Only that marked answer means "not there". A 404 is not: the store never sends one when asked this way, so it
     // comes from something else (a host's "not found" page while its files are swapped in an update, a proxy), and
     // taken as "not there" it would let a settings file start again from empty over the person's real one.
-    return this.recordOf(await this.send(`${this.api}?key=${encodeURIComponent(key)}&absent=empty`, { method: 'GET' }));
+    return this.recordOf(await this.send(`${this.api}?key=${encodeURIComponent(key)}&absent=empty`, { method: 'GET', signal: watch?.signal }), watch);
   }
 
   /** As get, sending the version held: the server answers 304, with no body, when the record still has it. */
@@ -142,7 +175,7 @@ export class ServerStore implements Store {
     return this.recordOf(res);
   }
 
-  private async recordOf(res: Response): Promise<StoreRecord | null> {
+  private async recordOf(res: Response, watch?: ReadWatch): Promise<StoreRecord | null> {
     if (!res.ok) throw await this.failure(res);
     if (isStoreAbsent(res)) {
       await res.arrayBuffer().catch(() => undefined);
@@ -150,7 +183,7 @@ export class ServerStore implements Store {
     }
     if (!isStoreRecord(res)) throw new StoreError(NOT_THE_STORE);
     const version = res.headers.get('X-Store-Version') ?? '';
-    return { version, data: new Uint8Array(await res.arrayBuffer()) };
+    return { version, data: await bodyBytes(res, watch) };
   }
 
   /** What one record counts against the storage limit, as the server reckons it (store.php op=charge). */

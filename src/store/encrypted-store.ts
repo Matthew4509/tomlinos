@@ -7,7 +7,7 @@
 // other than this person's browser.
 import { isSealed, keyId, seal, unseal, type VaultState } from '../auth/vault.ts';
 import type { ServerStore } from './server-store.ts';
-import { StoreConflict, StoreError, type ChargeRule, type Store, type StoreOp, type StoreRecord } from './store.ts';
+import { StoreConflict, StoreError, type ChargeRule, type ReadWatch, type Store, type StoreOp, type StoreRecord } from './store.ts';
 
 const BATCH_BYTES = 8 * 1024 * 1024;
 const BATCH_RECORDS = 50;
@@ -116,8 +116,8 @@ export class EncryptedStore implements Store {
     return this.inner.chargeRule();
   }
 
-  async get(key: string): Promise<StoreRecord | null> {
-    const record = await this.inner.get(key);
+  async get(key: string, watch?: ReadWatch): Promise<StoreRecord | null> {
+    const record = await this.inner.get(key, watch);
     return record ? this.opened(key, record) : null;
   }
 

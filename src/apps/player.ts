@@ -155,14 +155,39 @@ async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promis
   app.setIcon(kind.icon);
   const loading = h('p', { class: 'app-message' }, 'Loading...');
   app.root.append(loading);
+  // Cancel stops the read (closing the window or opening another file does too).
+  const stop = new AbortController();
+  signal.addEventListener('abort', () => stop.abort(), { once: true });
   try {
     const entry = await shell.fs.stat(arg);
     if (!entry || entry.kind !== 'file') return message('That file is not there any more. It may have been moved or deleted.');
     if (entry.size > MAX_MEDIA_BYTES) return message(`This file is ${formatSize(entry.size)}. The player opens files up to ${formatSize(MAX_MEDIA_BYTES)}. You can download it from File Explorer.`);
     // The whole file is read before it can play (an encrypted file can only be read whole): its size says why a big one takes a while.
-    loading.textContent = `Loading ${formatSize(entry.size)}...`;
-    const bytes = await shell.fs.readFile(arg);
+    const words = `Loading ${formatSize(entry.size)}...`;
+    loading.textContent = words;
+    const bar = h('progress', { class: 'player-progress', max: 1, 'aria-label': `Loading ${name}` });
+    const cancel = h('button', { type: 'button', class: 'btn' }, 'Cancel');
+    cancel.addEventListener('click', () => stop.abort(), { signal });
+    app.root.replaceChildren(h('div', { class: 'player-loading' }, loading, bar, cancel));
+    let shownPct = -1;
+    const progress = (got: number, total: number | null) => {
+      if (!total) return bar.removeAttribute('value');
+      const pct = Math.floor((got / total) * 100);
+      if (pct === shownPct) return;
+      shownPct = pct;
+      bar.value = got / total;
+      loading.textContent = `${words} ${pct}%`;
+    };
+    let bytes: Uint8Array;
+    try {
+      bytes = await shell.fs.readFile(arg, { progress, signal: stop.signal });
+    } catch (error) {
+      if (!stop.signal.aborted) throw error;
+      bytes = new Uint8Array();
+    }
     if (signal.aborted) return;
+    // Stopped by Cancel: in a playlist too, nothing is skipped to (the person chose to stop).
+    if (stop.signal.aborted) return shown(`${name} was not opened: loading it was cancelled.`);
     const url = blobUrl(bytes, type);
     signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
     const isVideo = type.startsWith('video/');
