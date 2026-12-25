@@ -123,13 +123,21 @@ export function unlockForm(o: {
 
 /**
  * Shows the sign-in screen in `host` until someone is fully signed in, then removes it and resolves with their status.
- * `note` is shown above the form (why the person is being asked again, for instance).
+ * `note` is shown above the form (why the person is being asked again, for instance). `renote` is handed a way to change
+ * that note while the screen shows (the session changed again meanwhile, in another tab).
  */
-export function signIn(host: HTMLElement, api: AuthApi, start: AuthStatus, note = ''): Promise<AuthStatus> {
+export function signIn(host: HTMLElement, api: AuthApi, start: AuthStatus, note = '', renote?: (set: (text: string) => void) => void): Promise<AuthStatus> {
   return new Promise(resolve => {
     const abort = new AbortController();
     const signal = abort.signal;
     const panel = h('main', { class: 'gate-panel', 'aria-labelledby': 'gate-title' });
+    // Each step's note line, under its heading (hidden while it has nothing to say).
+    let noteLine: HTMLElement | null = null;
+    renote?.(text => {
+      if (signal.aborted || !noteLine) return;
+      noteLine.textContent = text;
+      noteLine.hidden = !text;
+    });
     const screen = h('div', { class: 'gate', role: 'dialog', 'aria-modal': 'true' }, panel);
     host.append(screen);
     const previousTitle = document.title;
@@ -150,7 +158,7 @@ export function signIn(host: HTMLElement, api: AuthApi, start: AuthStatus, note 
       panel.replaceChildren(
         ...(plain ? [] : [brand()]),
         h('h1', { id: 'gate-title' }, title),
-        ...(note ? [h('p', { class: 'gate-note', role: 'status' }, note)] : []),
+        (noteLine = h('p', { class: 'gate-note', role: 'status', hidden: !note }, note)),
         ...intro.map(t => h('p', { class: 'gate-intro' }, t)),
         form,
         ...(back ? [back] : []),

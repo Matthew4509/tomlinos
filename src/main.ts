@@ -194,6 +194,10 @@ async function boot(root: HTMLElement): Promise<void> {
 
   let shell: Shell | null = null;
   let asking: Promise<void> | null = null;
+  /** Changes the note of the sign-in screen this page shows after a sign-out, while it shows. */
+  let renote: ((text: string) => void) | null = null;
+  /** The latest word on the session that came while signing out, before that screen showed. */
+  let laterNote: string | null = null;
   const account: Account = {
     api,
     files,
@@ -204,6 +208,12 @@ async function boot(root: HTMLElement): Promise<void> {
     // The desktop is hidden while the sign-in screen shows. The same person signing in again carries on where they
     // were (unsaved work included); anyone else gets a fresh page, so no one sees another person's windows.
     signOut: message => {
+      // Already signed out here, and the session has changed again since (someone else signed in in another tab): the
+      // screen says the latest, not what it said first.
+      if (asking && message) {
+        if (renote) renote(message);
+        else laterNote = message;
+      }
       asking ??= (async () => {
         // A sign-out the server did not take (out of reach, or refused) is remembered in this browser and finished on
         // the next load, and this screen shows the sign-in all the same, saying so.
@@ -226,7 +236,9 @@ async function boot(root: HTMLElement): Promise<void> {
           : remembered ? 'You have signed out on this screen, but the server could not be reached to end the session there. It is ended when this browser is back online, or the next time TOMLIN OS is opened here.'
           : 'You have signed out on this screen, but the server could not be reached to end the session there, and this browser could not keep a note to end it later. Sign in and out again once you are connected.';
         const next = now.signedIn && !other ? now
-          : await signIn(root, api, other ? { signedIn: false, front: now.front } : now, other ? OTHER_PERSON : message ?? said);
+          : await signIn(root, api, other ? { signedIn: false, front: now.front } : now, laterNote ?? (other ? OTHER_PERSON : message ?? said), set => (renote = set));
+        laterNote = null;
+        renote = null;
         stopRetry();
         await markSignOutPending(false);
         if (next.user?.id === user.id) {
