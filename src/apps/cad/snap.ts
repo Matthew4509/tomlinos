@@ -24,6 +24,9 @@ const RANK: Record<Snap['kind'], number> = {
   end: 0, point: 0, intersection: 1, mid: 2, centre: 2, quadrant: 3, tangent: 4, perpendicular: 4, nearest: 6, grid: 7,
 };
 
+/** The most pieces near the pointer whose crossings are worked out on one move (the nearest ones): 200 make about 20,000 pairs. */
+const MAX_CROSSING_PIECES = 200;
+
 export interface SnapQuery {
   /** The pointer, in drawing units. */
   at: Pt;
@@ -69,8 +72,17 @@ export function findSnaps(ents: Ent[], q: SnapQuery): Snap[] {
   }
   if (m.has('intersection')) {
     // Only pieces passing within reach of the pointer can cross there.
-    const pieces: Piece[] = [];
-    for (const { pieces: ps } of close) for (const p of ps) if (dist(nearestOn(p, q.at), q.at) <= q.reach) pieces.push(p);
+    const near: Array<{ p: Piece; d: number }> = [];
+    for (const { pieces: ps } of close) {
+      for (const p of ps) {
+        const d = dist(nearestOn(p, q.at), q.at);
+        if (d <= q.reach) near.push({ p, d });
+      }
+    }
+    // Every pair's crossing is worked out, so only the nearest pieces are paired: thousands of lines through one point
+    // (Copy round a centre allows 10,000) made millions of pairs, all crossing at that point, on every pointer move.
+    if (near.length > MAX_CROSSING_PIECES) near.sort((x, y) => x.d - y.d).length = MAX_CROSSING_PIECES;
+    const pieces = near.map(n => n.p);
     for (let i = 0; i < pieces.length; i++) {
       for (let j = i + 1; j < pieces.length; j++) {
         for (const x of intersect(pieces[i], pieces[j])) if (dist(x, q.at) <= q.reach) out.push({ p: x, kind: 'intersection' });
