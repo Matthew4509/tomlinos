@@ -1,8 +1,9 @@
 // Work that could freeze the page, run in a worker with a time limit. Work running on the page cannot be interrupted;
 // a worker can be stopped. One worker, one job at a time: a new job stops the one before it, and on the time limit the
 // worker is stopped (a new one starts for the next job). When no worker can be started (the page's security policy does
-// not allow it), the job runs in the page instead, as it would without the worker, rather than not at all.
-// Light Code's pattern search uses it (apps/notepadpro/regexguard.ts).
+// not allow it), the job goes to the user's own `inPage` instead, which decides: Light Code's pattern search
+// (apps/notepadpro/regexguard.ts) refuses a pattern in plain words, since one could freeze the page, and still searches
+// words as typed; Photo Editor's filters (apps/photoedit/filterguard.ts) run in the page, as before the worker.
 
 /** The parts of a Worker the runner uses (a browser Worker, or a stand-in in the tests). */
 export interface WorkerLike {
@@ -22,7 +23,7 @@ export type WorkAnswer = { ok: true; value: unknown } | { ok: false; error: stri
 
 export interface TimedWorkerOptions<Job> {
   spawn: Spawn;
-  /** The same work done in the page, for when no worker can be started. */
+  /** What a job does when no worker can be started: the work done in the page, or an answer refusing it. */
   inPage(job: Job): WorkAnswer;
   /** The error a job ends with when it runs past its time. */
   tooSlow(): Error;
