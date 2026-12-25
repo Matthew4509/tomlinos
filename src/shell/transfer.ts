@@ -246,6 +246,7 @@ export class Transfers {
     }
     const failures: Failure[] = [...problems];
     let saved = 0;
+    let cutShort = false;
     const job = new Job(this.host, 'Uploading', this.shell.jobs);
     try {
       const fs = this.shell.fs;
@@ -304,13 +305,22 @@ export class Transfers {
       }
     } catch (error) {
       failures.push({ name: 'Upload', reason: describeError(error) });
+      cutShort = true;
     } finally {
       job.end();
     }
     if (failures.length) {
       const shown = failures.slice(0, 5).map(f => `“${f.name}”: ${f.reason}`);
       if (failures.length > 5) shown.push(`...and ${failures.length - 5} more.`);
-      await this.shell.dialogs.alert('Some things could not be uploaded', shown.join('\n'), 'Everything else that was picked was saved.');
+      // "Everything else" only when the upload went to its end and something was saved: not after Stop, nor when the
+      // upload could not start at all (the folder could not be read, say), nor when every file failed.
+      const files = picked.some(p => p.kind === 'file');
+      const rest = saved === 0 && (cutShort || job.signal.aborted || files)
+        ? 'Nothing was saved.'
+        : cutShort || job.signal.aborted
+          ? `${plural(saved, 'file')} saved before that; the rest were not.`
+          : 'Everything else that was picked was saved.';
+      await this.shell.dialogs.alert('Some things could not be uploaded', shown.join('\n'), rest);
     }
   }
 

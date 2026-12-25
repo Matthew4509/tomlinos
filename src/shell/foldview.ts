@@ -248,7 +248,8 @@ export function createFolderView(o: ViewOptions): FolderView {
       if (here !== n) host.insertBefore(n, here);
     });
     paintSelection();
-    if (hadFocus && focusKey) els.get(focusKey)?.focus({ preventScroll: true });
+    // An empty folder has no item to take the focus: the view itself keeps it, so the keyboard stays in the window.
+    if (hadFocus) (focusKey ? els.get(focusKey) : host)?.focus({ preventScroll: true });
     status();
   }
 
@@ -388,7 +389,8 @@ export function createFolderView(o: ViewOptions): FolderView {
   function status(): void {
     const real = items.filter(i => i.kind !== 'virtual').length;
     const n = selected.size;
-    o.onStatus?.(n ? `${plural(n, 'item')} selected` : plural(real, 'item'));
+    // A folder that could not be read is not "0 items": its words are in the view, and the status line says so.
+    o.onStatus?.(n ? `${plural(n, 'item')} selected` : failure ? 'This folder could not be read' : plural(real, 'item'));
   }
 
   // ---- Selection -----------------------------------------------------------------------------------------------
