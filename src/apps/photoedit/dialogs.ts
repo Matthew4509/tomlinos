@@ -90,9 +90,19 @@ export async function askNewPicture(shell: Shell): Promise<{ w: number; h: numbe
   return ok && sizeOk() ? { w: Math.round(Number(w.value)), h: Math.round(Number(hh.value)), white: white.checked } : null;
 }
 
-/** Image > Resize picture: the new width and height (the shape kept unless untied). `fits` says the layers would
- *  still have room at that size. Null when cancelled. */
-export async function askResizeTo(shell: Shell, size: { w: number; h: number }, layerCount: number, fits: (w: number, h: number) => boolean): Promise<{ w: number; h: number } | null> {
+/** Why a size typed in Resize picture or Canvas size cannot be used, or null when it can: a side out of range, or
+ *  `noRoom`'s reason (the layers would not have room at that size). Shown under the boxes, so the greyed-out button
+ *  always has its reason beside it. */
+function sizeProblem(w: HTMLInputElement, hh: HTMLInputElement, noRoom: (w: number, h: number) => string | null): string | null {
+  const [nw, nh] = [Number(w.value), Number(hh.value)];
+  if (!(nw >= 1 && nh >= 1)) return 'Type a width and a height of at least 1 pixel.';
+  if (nw > 20000 || nh > 20000) return 'Each side can be up to 20,000 pixels.';
+  return noRoom(nw, nh);
+}
+
+/** Image > Resize picture: the new width and height (the shape kept unless untied). `noRoom` says why the layers would
+ *  not have room at that size (null: they would). Null when cancelled. */
+export async function askResizeTo(shell: Shell, size: { w: number; h: number }, layerCount: number, noRoom: (w: number, h: number) => string | null): Promise<{ w: number; h: number } | null> {
   const w = h('input', { type: 'number', class: 'field num', min: 1, max: 20000, value: size.w, 'aria-label': 'Width' });
   const hh = h('input', { type: 'number', class: 'field num', min: 1, max: 20000, value: size.h, 'aria-label': 'Height' });
   const lock = h('input', { type: 'checkbox', checked: true });
@@ -111,18 +121,21 @@ export async function askResizeTo(shell: Shell, size: { w: number; h: number }, 
     }
     pct.textContent = `${Math.round((Number(w.value) / size.w) * 100)}%`;
   };
+  const why = h('p', { class: 'hint', role: 'status' });
+  const say = () => void (why.textContent = sizeProblem(w, hh, noRoom) ?? '');
   const ab = new AbortController();
-  w.addEventListener('input', () => sync('w'), { signal: ab.signal });
-  hh.addEventListener('input', () => sync('h'), { signal: ab.signal });
+  w.addEventListener('input', () => (sync('w'), say()), { signal: ab.signal });
+  hh.addEventListener('input', () => (sync('h'), say()), { signal: ab.signal });
+  lock.addEventListener('change', say, { signal: ab.signal });
   sync('w');
-  const room = () => fits(Number(w.value), Number(hh.value));
+  say();
   const ok = await shell.dialogs.ask({
     title: 'Resize picture',
-    body: h('div', { class: 'pe-form' }, h('label', {}, 'Width ', w), h('label', {}, 'Height ', hh), h('label', {}, lock, ' Keep the shape'), pct,
+    body: h('div', { class: 'pe-form' }, h('label', {}, 'Width ', w), h('label', {}, 'Height ', hh), h('label', {}, lock, ' Keep the shape'), pct, why,
       layerCount > 1 ? h('p', { class: 'hint' }, `Every layer (${layerCount}) is resized.`) : null),
     buttons: [{ label: 'Resize', value: true, primary: true }, { label: 'Cancel', value: false }],
     cancel: false,
-    primaryEnabled: () => [w, hh].every(i => Number(i.value) >= 1 && Number(i.value) <= 20000) && room(),
+    primaryEnabled: () => sizeProblem(w, hh, noRoom) === null,
   });
   ab.abort();
   if (!ok) return null;
@@ -130,8 +143,8 @@ export async function askResizeTo(shell: Shell, size: { w: number; h: number }, 
 }
 
 /** Image > Canvas size: the new size and where the picture stays in it, as the picture's offset in the new canvas.
- *  `fits` says the layers would still have room at that size. Null when cancelled. */
-export async function askCanvasTo(shell: Shell, size: { w: number; h: number }, fits: (w: number, h: number) => boolean): Promise<{ w: number; h: number; ox: number; oy: number } | null> {
+ *  `noRoom` says why the layers would not have room at that size (null: they would). Null when cancelled. */
+export async function askCanvasTo(shell: Shell, size: { w: number; h: number }, noRoom: (w: number, h: number) => string | null): Promise<{ w: number; h: number; ox: number; oy: number } | null> {
   const w = h('input', { type: 'number', class: 'field num', min: 1, max: 20000, value: size.w, 'aria-label': 'New width' });
   const hh = h('input', { type: 'number', class: 'field num', min: 1, max: 20000, value: size.h, 'aria-label': 'New height' });
   let anchor = 4;
@@ -148,14 +161,20 @@ export async function askCanvasTo(shell: Shell, size: { w: number; h: number }, 
     return b;
   });
   grid.append(...cells);
+  const why = h('p', { class: 'hint', role: 'status' });
+  const say = () => void (why.textContent = sizeProblem(w, hh, noRoom) ?? '');
+  const ab = new AbortController();
+  for (const i of [w, hh]) i.addEventListener('input', say, { signal: ab.signal });
+  say();
   const ok = await shell.dialogs.ask({
     title: 'Canvas size',
-    body: h('div', { class: 'pe-form' }, h('label', {}, 'Width ', w), h('label', {}, 'Height ', hh), h('div', {}, 'Where the picture stays:'), grid,
+    body: h('div', { class: 'pe-form' }, h('label', {}, 'Width ', w), h('label', {}, 'Height ', hh), why, h('div', {}, 'Where the picture stays:'), grid,
       h('p', { class: 'hint' }, 'Adds see-through space round the picture, or cuts its edges, without stretching it.')),
     buttons: [{ label: 'Change', value: true, primary: true }, { label: 'Cancel', value: false }],
     cancel: false,
-    primaryEnabled: () => [w, hh].every(i => Number(i.value) >= 1 && Number(i.value) <= 20000) && fits(Number(w.value), Number(hh.value)),
+    primaryEnabled: () => sizeProblem(w, hh, noRoom) === null,
   });
+  ab.abort();
   if (!ok) return null;
   const nw = Math.round(Number(w.value)), nh = Math.round(Number(hh.value));
   const ax = anchor % 3, ay = Math.floor(anchor / 3);

@@ -64,6 +64,35 @@ export function layerLimit(w: number, h: number): number {
   return Math.max(1, Math.min(MAX_LAYERS, Math.floor(LAYER_BUDGET / Math.max(1, w * h))));
 }
 
+/** What a flat file (.png, .jpg, .webp) is asked about, of each layer. */
+export interface FlatLayer {
+  visible: boolean;
+  mode: string;
+  text: unknown;
+  mask: unknown;
+}
+
+/**
+ * Whether a flat file leaves out part of the picture as it is here: more than one layer, editable text, a mask, or a
+ * hidden layer (left out of the file). Then the file is saved but the picture stays "not saved", so Close asks.
+ */
+export function flatLeavesOut(layers: readonly FlatLayer[]): boolean {
+  return layers.length > 1 || layers.some(l => l.text || l.mask || !l.visible);
+}
+
+/** The question asked before the layers go into a flat file: what it will hold, and what is lost. */
+export function flatQuestion(ext: string, name: string, layers: readonly FlatLayer[]): string {
+  const hidden = layers.filter(l => !l.visible).length;
+  const masks = layers.filter(l => l.mask).length;
+  const also = [
+    hidden ? `${hidden} hidden layer${hidden === 1 ? '' : 's'} left out` : '',
+    masks ? `${masks === 1 ? 'the mask' : `${masks} masks`} applied (what ${masks === 1 ? 'it hides is' : 'they hide is'} gone from the file)` : '',
+    layers.some(l => l.text) ? 'text no longer editable' : '',
+  ].filter(Boolean);
+  const last = also.length > 1 ? `${also.slice(0, -1).join(', ')} and ${also[also.length - 1]}` : also[0];
+  return `A .${ext} file holds one flat picture. “${name}” will have this picture as you see it, with its ${layers.length} layer${layers.length === 1 ? '' : 's'} joined${last ? `, ${last}` : ''}. To keep the layers, save a copy as .ora (OpenRaster; GIMP and Krita open it too).`;
+}
+
 /** "Layer 3": the first number not taken by a name of the form "<base> <n>". */
 export function nextName(names: string[], base = 'Layer'): string {
   const taken = new Set(names);

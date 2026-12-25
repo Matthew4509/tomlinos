@@ -168,7 +168,10 @@ export function readStack(xml: string): StackRead {
       if (layers.length > MAX_LAYERS) return;
       if (el.name === 'stack') {
         if (depth > 0 || el.attrs.name) notes.add('Layer groups were opened out into one list of layers; a group\'s own see-through amount and blend mode were not kept.');
-        if (depth > 20) continue;
+        if (depth > 20) {
+          notes.add('Layers inside more than 20 groups, one inside another, were left out.');
+          continue;
+        }
         walk(el, ox + num(el.attrs.x, 0), oy + num(el.attrs.y, 0), hidden || el.attrs.visibility === 'hidden', depth + 1);
       } else if (el.name === 'layer') {
         const src = el.attrs.src ?? '';

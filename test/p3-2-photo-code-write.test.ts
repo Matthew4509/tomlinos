@@ -42,10 +42,11 @@ test('photo editor: the words box holds 10,000 letters and says so when text is 
 
 test('photo editor: Resize leaves the other box alone while a box is empty or 0', () => {
   const src = read('src/apps/photoedit/dialogs.ts');
-  const sync = between(src, 'export async function askResizeTo', 'const room = ');
+  const sync = between(src, 'export async function askResizeTo', 'const why = ');
   assert.match(sync, /if \(!\(typed >= 1\)\)/, 'an empty or 0 box skips the linked-box sum');
-  // The Resize button stays off until both boxes hold a size.
-  assert.match(between(src, 'export async function askResizeTo', 'ab.abort();'), /primaryEnabled: \(\) => \[w, hh\]\.every\(i => Number\(i\.value\) >= 1/);
+  // The Resize button stays off until both boxes hold a size (and says why: walk W7-P1-1).
+  assert.match(between(src, 'export async function askResizeTo', 'ab.abort();'), /primaryEnabled: \(\) => sizeProblem\(w, hh, noRoom\) === null/);
+  assert.match(between(src, 'function sizeProblem', 'export async function askResizeTo'), /if \(!\(nw >= 1 && nh >= 1\)\)/);
 });
 
 test('light code: encodingLabel names the file\'s own encoding and a UTF-8 BOM', () => {

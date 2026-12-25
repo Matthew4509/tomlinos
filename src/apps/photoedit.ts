@@ -30,7 +30,7 @@ import { Doc, makeCanvas, makeLayer, paintText, surfaceOf, textBounds, type Laye
 import { clipRect, group, PixelPatch, TILE, unionRect, type HistoryMark, type Rect } from './photoedit/history.ts';
 import { combine, cropMask, ellipseMask, feather, invertMask, polygonMask, rectMask, rectSize, wandMask, type Combine, type Mask, type Point } from './photoedit/selection.ts';
 import { blurSharpenDab, cloneDab, DabPath, dabRect, dodgeBurnDab, healDab, makeCarry, makeStroke, smudgeDab, type Carry, type Dab, type StrokeState } from './photoedit/retouch.ts';
-import { blendInfo, copyName, moveItem, nextName, noRoomForLayer } from './photoedit/layers.ts';
+import { blendInfo, copyName, flatLeavesOut, flatQuestion, moveItem, nextName, noRoomForLayer } from './photoedit/layers.ts';
 import { buildOra, MAX_SIDE, openOra, OraProblem, thumbSize, type OraLayer, type TextOutline, type TextSpec } from './photoedit/ora.ts';
 import { boxBounds, corners, dragBox, HANDLES, handlePoint, hitHandle, isIdentity, type Box, type Handle } from './photoedit/transform.ts';
 import { FONT_FAMILIES } from './photoedit/text.ts';
@@ -723,17 +723,11 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   /** A flat file drops the layers: asked once per file name. False = do not save. */
   async function flatOk(dest: string): Promise<boolean | 'ora'> {
     if (extensionOf(dest) === 'ora') return true;
-    const extra = doc.layers.length > 1 || doc.layers.some(l => l.text || l.mask || l.mode !== 'normal' || !l.visible);
+    const extra = flatLeavesOut(doc.layers) || doc.layers.some(l => l.mode !== 'normal');
     if (extra && !flatAgreed.has(dest)) {
-      const hidden = doc.layers.filter(l => !l.visible).length;
-      const masks = doc.layers.filter(l => l.mask).length;
-      const also = [
-        hidden ? `${hidden} hidden layer${hidden === 1 ? '' : 's'} left out` : '',
-        masks ? `${masks === 1 ? 'the mask' : `${masks} masks`} applied (what ${masks === 1 ? 'it hides is' : 'they hide is'} gone from the file)` : '',
-      ].filter(Boolean);
       const answer = await shell.dialogs.ask<'flat' | 'ora' | 'no'>({
         title: 'Layers are not kept in this file',
-        text: `A .${extensionOf(dest)} file holds one flat picture. “${baseName(dest)}” will have this picture as you see it, with its ${doc.layers.length} layer${doc.layers.length === 1 ? '' : 's'} joined${also.length ? `, ${also.join(', ')}` : ''}, and text no longer editable. To keep the layers, save a copy as .ora (OpenRaster; GIMP and Krita open it too).`,
+        text: flatQuestion(extensionOf(dest), baseName(dest), doc.layers),
         buttons: [{ label: 'Save flat', value: 'flat', primary: true }, { label: 'Save as .ora instead...', value: 'ora' }, { label: 'Cancel', value: 'no' }],
         cancel: 'no',
       });
@@ -874,8 +868,8 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       // Taken before the wait: a change made while the file is being made stays unsaved.
       const edited = edits;
       const at = doc.history.mark();
-      // Layers (or text, or a mask) put into a flat file: the file is saved, the picture as it is here is not.
-      const flatLayers = extensionOf(dest) !== 'ora' && (doc.layers.length > 1 || doc.layers.some(l => l.text || l.mask));
+      // Layers (or text, a mask, or a hidden layer) put into a flat file: the file is saved, the picture as it is here is not.
+      const flatLayers = extensionOf(dest) !== 'ora' && flatLeavesOut(doc.layers);
       return { dest, edits: edited, at, flatLayers, bytes: await encode(extensionOf(dest)) };
     },
     async check(snap) {
@@ -1940,9 +1934,13 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     const got = await askCanvasTo(shell, { w: doc.width, h: doc.height }, roomAt);
     if (got) resizeCanvas('Canvas size', got.w, got.h, got.ox, got.oy);
   }
-  /** Whether every layer (and mask) still has room at this size: Resize and Canvas size are allowed only then. */
-  function roomAt(w: number, hh: number): boolean {
-    return w * hh <= MAX_PIXELS && !noRoomForLayer(w, hh, doc.withMasks().length - 1, maskCount());
+  /** Why not every layer (and mask) would have room at this size, or null when they would: Resize and Canvas size are
+   *  allowed only then, and show this reason beside their greyed-out button. */
+  function roomAt(w: number, hh: number): string | null {
+    if (w * hh > MAX_PIXELS) return `That is ${Math.round((w * hh) / 1e6).toLocaleString()} million pixels. Photo Editor holds up to ${MAX_PIXELS / 1e6} million (for example 8,000 × 6,000), so a picture it makes can always be opened again.`;
+    const masks = maskCount(), n = doc.layers.length;
+    if (!noRoomForLayer(w, hh, doc.withMasks().length - 1, masks)) return null;
+    return `${n} layer${n === 1 ? '' : 's'}${masks ? ` and ${masks} mask${masks === 1 ? '' : 's'}` : ''} at ${w.toLocaleString()} × ${hh.toLocaleString()} would be more than this browser can hold safely. Choose a smaller size, or merge or delete a layer first.`;
   }
   function resizeCanvas(label: string, nw: number, nh: number, ox: number, oy: number) {
     const canvases = new Map<Layer, HTMLCanvasElement>();
