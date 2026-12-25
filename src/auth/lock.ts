@@ -489,9 +489,17 @@ export class LockScreen {
       problem,
       h('div', { class: 'reader-login-buttons' }, cancel, go));
     this.layer.append(form);
-    on(cancel, 'click', () => {
+    const close = () => {
       form.remove();
       this.phase = 'saver';
+    };
+    on(cancel, 'click', close, signal);
+    // Escape closes the box back to the book, as Cancel does (the book itself still takes no Escape).
+    on(form, 'keydown', (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
     }, signal);
     on(form, 'submit', (event: SubmitEvent) => {
       event.preventDefault();

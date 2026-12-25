@@ -140,12 +140,12 @@ export function signIn(host: HTMLElement, api: AuthApi, start: AuthStatus, note 
     });
     const screen = h('div', { class: 'gate', role: 'dialog', 'aria-modal': 'true' }, panel);
     host.append(screen);
-    const previousTitle = document.title;
-
     const done = (status: AuthStatus) => {
       abort.abort();
       screen.remove();
-      document.title = previousTitle;
+      // The desktop's own name, not the title the page started with (the page's file is titled "Reader", for the
+      // reader front). Behind the reader front the tab keeps saying Reader, as after an unlock (unlockFirst).
+      document.title = plain ? 'Reader' : 'TOMLIN OS';
       resolve(status);
     };
 
