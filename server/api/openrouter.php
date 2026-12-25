@@ -14,19 +14,13 @@ require __DIR__ . '/../lib/http.php';
 require __DIR__ . '/../lib/auth.php';
 require __DIR__ . '/../lib/outbound.php';
 require __DIR__ . '/../lib/openrouter.php';
+require __DIR__ . '/../lib/aiturn.php';
 
-api_headers();
-api_guard();
-ai_answer_damaged_books();
-
-$config = api_config();
-$root = rtrim((string) $config['data_dir'], '/\\');
-[, , $user] = require_full($root);
-$uid = (string) $user['id'];
+[$root, $uid] = ai_script_open();
 $op = query_str('op');
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-$dollars = static fn (int $micro): float => round($micro / 1e6, 4);
-$letters = static fn (string $t): int => function_exists('mb_strlen') ? mb_strlen($t) : strlen($t);
+// OpenRouter's book keeps the model's name itself.
+$modelName = static fn (string $name): string => $name;
 
 if (!extension_loaded('openssl') || !extension_loaded('curl')) {
     api_fail(501, 'This server\'s PHP is missing "openssl" or "curl", which OpenRouter needs. The owner ticks both in cPanel > Select PHP Version > Extensions.');
@@ -39,7 +33,7 @@ switch ("$method $op") {
         $model = $s['model'] !== '' ? or_model($root, $s['model']) : null;
         api_json([
             'hasKey' => $s['key'] !== null, 'hint' => $s['hint'], 'model' => $s['model'], 'modelName' => $model['name'] ?? $s['model'],
-            'cap' => $s['cap'] / 100, 'spent' => $dollars(ai_ledger_total($l)), 'month' => ai_month(), 'maxOutput' => OR_MAX_OUTPUT,
+            'cap' => $s['cap'] / 100, 'spent' => ai_dollars(ai_ledger_total($l)), 'month' => ai_month(), 'maxOutput' => OR_MAX_OUTPUT,
         ]);
     }
 
@@ -53,24 +47,13 @@ switch ("$method $op") {
 
     case 'POST save': {
         $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
-        $wait = rate_take($root, $uid, 'or-save', 10, 3600);
-        if ($wait > 0) {
-            api_fail(429, 'That is 10 changes in an hour. Wait a while, then try again.', ['wait' => $wait]);
-        }
+        ai_brake($root, $uid, 'or-save', 10, 'That is 10 changes in an hour. Wait a while, then try again.');
         $s = or_settings($root, $uid);
         $model = body_str($body, 'model');
         if ($model !== '' && (!or_model_id_ok($model) || or_model($root, $model) === null)) {
             api_fail(400, 'Choose one of the models in the list.');
         }
-        // An empty box is not a limit of $0: it is refused, so a key is never saved switched off by mistake.
-        $capText = trim(body_str($body, 'cap'));
-        if ($capText === '' || !is_numeric($capText)) {
-            api_fail(400, 'Type a monthly limit in dollars ($0 stops it).');
-        }
-        $cap = (float) $capText;
-        if (!is_finite($cap) || $cap < 0 || $cap > AI_MAX_CAP_CENTS / 100) {
-            api_fail(400, 'The monthly limit must be between $0 and $' . (AI_MAX_CAP_CENTS / 100) . '.');
-        }
+        $cap = ai_cap_cents($body);
         $key = trim(body_str($body, 'key'));
         $sealed = $s['key'];
         $hint = $s['hint'];
@@ -96,7 +79,7 @@ switch ("$method $op") {
             $hint = substr($key, -4);
             auth_history_add($root, $uid, 'Saved an OpenRouter key (ending ' . $hint . ')');
         }
-        or_save_settings($root, $uid, ['key' => $sealed, 'hint' => $hint, 'model' => $model, 'cap' => (int) round($cap * 100), 'saved' => time()]);
+        or_save_settings($root, $uid, ['key' => $sealed, 'hint' => $hint, 'model' => $model, 'cap' => $cap, 'saved' => time()]);
         api_json(['ok' => true, 'hasKey' => $sealed !== null, 'hint' => $hint]);
     }
 
@@ -109,16 +92,8 @@ switch ("$method $op") {
         api_json(['ok' => true]);
     }
 
-    case 'GET log': {
-        $l = ai_ledger_read($root, $uid, ai_month(), OR_BOOK);
-        $rows = array_map(static fn ($r) => [
-            'at' => (int) ($r['at'] ?? 0), 'model' => (string) ($r['model'] ?? ''),
-            'in' => (int) ($r['in'] ?? 0), 'out' => (int) ($r['out'] ?? 0), 'cost' => $dollars((int) ($r['cost'] ?? 0)),
-            'note' => (string) ($r['note'] ?? ''), 'estimated' => !empty($r['est']),
-        ], array_reverse(array_slice($l['log'], -300)));
-        $over = $l['over'] === null ? null : ['at' => $l['over']['at'], 'model' => (string) ($l['over']['model']), 'cost' => $dollars($l['over']['cost']), 'most' => $dollars($l['over']['most'])];
-        api_json(['over' => $over, 'month' => ai_month(), 'spent' => $dollars(ai_ledger_total($l)), 'cap' => or_settings($root, $uid)['cap'] / 100, 'rows' => $rows]);
-    }
+    case 'GET log':
+        ai_log_answer(ai_ledger_read($root, $uid, ai_month(), OR_BOOK), or_settings($root, $uid)['cap'], $modelName);
 
     case 'POST chat':
         break;
@@ -129,29 +104,7 @@ switch ("$method $op") {
 
 // ---- A conversation turn, streamed ----
 $body = api_body_limited(AI_MAX_INPUT_CHARS * 4 + 65536, 'That is more text than one request may carry (about 400,000 letters). Send a shorter part.');
-if (!is_array($body['messages'] ?? null)) {
-    api_fail(400, 'The desktop sent a request the server could not read. Reload the page and try again.');
-}
-$messages = [];
-$chars = 0;
-$bytes = 0; // for the cost reserve: Chinese, Japanese or Korean run to a token a letter or more, 3 bytes each
-foreach (array_values($body['messages']) as $i => $m) {
-    $role = is_array($m) ? body_str($m, 'role') : '';
-    $content = is_array($m) ? body_str($m, 'content') : '';
-    // Turns alternate, starting and ending with the person.
-    if ($role !== ($i % 2 === 0 ? 'user' : 'assistant') || $content === '') {
-        api_fail(400, 'The conversation was not in the expected order. Start a new chat and try again.');
-    }
-    $chars += $letters($content);
-    $bytes += strlen($content);
-    $messages[] = ['role' => $role, 'content' => $content];
-}
-if (!$messages || count($messages) > 80 || count($messages) % 2 === 0) {
-    api_fail(400, 'The conversation was not in the expected order. Start a new chat and try again.');
-}
-if ($chars > AI_MAX_INPUT_CHARS) {
-    api_fail(413, 'That conversation is too long to send (about 400,000 letters). Start a new chat.');
-}
+[$messages, $bytes] = ai_turn_messages($body);
 
 $s = or_settings($root, $uid);
 try {
@@ -166,51 +119,16 @@ $model = $s['model'] !== '' ? or_model($root, $s['model']) : null;
 if ($model === null) {
     api_fail(409, 'Choose an OpenRouter model in Settings > AI first.', ['setup' => true]);
 }
-$wait = rate_take($root, $uid, 'or-chat', 120, 3600);
-if ($wait > 0) {
-    api_fail(429, 'That is 120 questions in an hour. Wait a few minutes, then carry on.', ['wait' => $wait]);
-}
+ai_brake($root, $uid, 'or-chat', 120, 'That is 120 questions in an hour. Wait a few minutes, then carry on.');
 $worst = or_worst_micro($model, $bytes);
-$reserve = ai_reserve($root, $uid, $s['cap'], $worst, null, OR_BOOK);
-if ($reserve === null) {
-    $l = ai_ledger_read($root, $uid, ai_month(), OR_BOOK);
-    if ($l['over'] !== null) {
-        api_fail(402, ai_over_words($l['over'], $l['over']['model']), ['cap' => true]);
-    }
-    $spent = ai_ledger_total($l);
-    api_fail(402, sprintf('This could pass your monthly OpenRouter limit of $%.2f (spent $%.2f so far this month; one answer from %s can cost up to $%.2f). Raise the limit in Settings > AI, choose a cheaper model, or wait until next month.', $s['cap'] / 100, $spent / 1e6, $model['name'], $worst / 1e6), ['cap' => true]);
-}
+$reserve = ai_reserve_or_refuse($root, $uid, $s['cap'], $worst, OR_BOOK, $modelName, static fn (int $spent): string => sprintf('This could pass your monthly OpenRouter limit of $%.2f (spent $%.2f so far this month; one answer from %s can cost up to $%.2f). Raise the limit in Settings > AI, choose a cheaper model, or wait until next month.', $s['cap'] / 100, $spent / 1e6, $model['name'], $worst / 1e6));
 
-ignore_user_abort(true);
-@ini_set('zlib.output_compression', '0');
-@set_time_limit(300);
-$started = false;
+$lines = new AiAnswerLines();
 $said = '';
 $estimated = false;
-$begin = static function () use (&$started): void {
-    if (!$started) {
-        $started = true;
-        while (ob_get_level() > 0) {
-            ob_end_clean();
-        }
-        header('Content-Type: application/x-ndjson; charset=utf-8');
-        header('X-Accel-Buffering: no');
-    }
-};
-$emit = static function (array $line) use ($begin): void {
-    $begin();
-    echo json_encode($line, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), "\n";
-    flush();
-};
-// Every second of a quiet stretch (a model thinking, OpenRouter's "processing" comments): an empty line, which the page
-// passes over, so a closed tab (Stop) shows here too, not only at the next words (AiStreamingBody).
-$pulse = static function () use ($begin): bool {
-    $begin();
-    echo "\n";
-    flush();
-
-    return (bool) connection_aborted();
-};
+// Every second of a quiet stretch (a model thinking, OpenRouter's "processing" comments): an empty line, so a closed tab
+// (Stop) shows here too; AiStreamingBody then marks itself stopped, read below.
+$pulse = $lines->pulse(...);
 $note = '';
 $r = ['in' => 0, 'out' => 0, 'cost' => null, 'stop' => '', 'error' => null, 'aborted' => false, 'done' => false];
 // True once OpenRouter took the request: from then on the model may have read the question and charged for it.
@@ -240,8 +158,8 @@ try {
     $taken = true;
     // Read as it arrives (AiStreamingBody), so the page sees each piece as it comes and Stop ends the request there.
     $body = new AiStreamingBody($res->getBody(), $pulse);
-    $r = or_read_stream($body, static function (string $t) use ($emit, &$said): void {
-        $emit(['t' => $t]);
+    $r = or_read_stream($body, static function (string $t) use ($lines, &$said): void {
+        $lines->emit(['t' => $t]);
         $said .= $t;
     }, static fn (): bool => (bool) connection_aborted());
     // Stopped during a quiet stretch: the body then read as ended.
@@ -253,24 +171,24 @@ try {
     }
     if ($r['error'] !== null) {
         $note = 'broke off';
-        $emit(['error' => or_error_words($r['error']['code'])[1]]);
+        $lines->emit(['error' => or_error_words($r['error']['code'])[1]]);
     } elseif (!$r['aborted'] && !$r['done'] && $r['stop'] === '') {
         // No reason to stop, no count and no closing "[DONE]": the connection dropped part way, so what came is
         // marked as a part, never shown as a finished answer.
         $note = 'broke off';
-        $emit(['error' => 'The connection to OpenRouter broke off before the answer finished. The part that came is shown.']);
+        $lines->emit(['error' => 'The connection to OpenRouter broke off before the answer finished. The part that came is shown.']);
     }
 } catch (Throwable $e) {
     unset($key);
     error_log('TOMLIN OS OpenRouter: ' . get_class($e));
-    if (!$started) {
+    if (!$lines->started) {
         // Not reached: nothing was charged. Reached, then lost before any words: the question may have been read and
         // charged, so it is booked at the most it could have cost, never at nothing.
         ai_book($root, $uid, $reserve, ['model' => $model['name'], 'in' => 0, 'out' => 0, 'cost' => $taken ? $worst : 0, 'note' => $taken ? 'broke off before any words: booked at the most it could cost' : 'could not reach OpenRouter'], null, OR_BOOK);
         api_fail(...or_error_words(0));
     }
     $note = 'broke off';
-    $emit(['error' => or_error_words(0)[1]]);
+    $lines->emit(['error' => or_error_words(0)[1]]);
 }
 if ($r['out'] === 0 && $said !== '') {
     // The final count never came: the words received stand in for it, counted at the most they could be (never past a
@@ -294,13 +212,4 @@ if ($r['cost'] === null && $r['in'] === 0 && $r['out'] === 0) {
 $r['in'] = max(0, $r['in']);
 $r['out'] = max(0, $r['out']);
 $cost = ai_book_after($root, $uid, $reserve, ['model' => $model['name'], 'in' => $r['in'], 'out' => $r['out'], 'cost' => $cost, 'note' => $note ?: ($r['stop'] === 'length' ? 'cut at the length limit' : ''), 'worst' => $worst] + ($estimated ? ['est' => true] : []), OR_BOOK);
-if ($cost === null) {
-    $emit(['error' => AI_BOOK_HELD_WORDS]);
-    exit;
-}
-$spentNow = ai_spent_now($root, $uid, OR_BOOK);
-$emit([
-    'done' => true, 'model' => $model['name'], 'in' => $r['in'], 'out' => $r['out'], 'cost' => $dollars($cost),
-    'stop' => $r['stop'] === 'length' ? 'max_tokens' : $r['stop'], 'spent' => $spentNow === null ? null : $dollars($spentNow), 'cap' => $s['cap'] / 100,
-]);
-exit;
+$lines->finish($cost, $root, $uid, OR_BOOK, $s['cap'], $model['name'], $r['in'], $r['out'], $r['stop'] === 'length' ? 'max_tokens' : $r['stop']);
