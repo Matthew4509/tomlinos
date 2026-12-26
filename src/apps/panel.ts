@@ -569,7 +569,7 @@ export const panelApp: AppDef = {
     function renderFocus(): void {
       const todayKey = dateKey(new Date());
       focusTile.hidden = !shell.hasApp('projects') || (!projectList.length && !projectsUnread);
-      const starred = sortProjects(projectList.filter(p => p.focus && !p.finished));
+      const starred = sortProjects(projectList.filter(p => p.focus && !p.finished && !p.removed));
       const rows = starred.map(p => {
         const n = nextFor(events, p.uid, todayKey, hoursMinutes(new Date()));
         const when = n ? (n.next === todayKey ? 'Today' : n.next === addDays(todayKey, 1) ? 'Tomorrow' : dayLabel(n.next)) : '';

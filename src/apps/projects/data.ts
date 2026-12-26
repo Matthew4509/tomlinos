@@ -2,7 +2,8 @@
 // tile and the tests can read them without loading the app.
 //
 // Projects live in Documents/Projects.json (a plain list a person can read), changed one record at a time through
-// recordFile like the calendar. Nothing is ever deleted from it: a finished project moves to the Finished list. What
+// recordFile like the calendar. Nothing is ever deleted from it: a finished project moves to the Finished list, and a
+// removed one is only hidden (marked removed) until it is put back. What
 // is booked for a project is an ordinary calendar event carrying the project's id (X-TOMLINOS-PROJECT), so it shows in
 // Calendar, in the Panel and in the reminders with nothing else to change; the project's past events, with their
 // notes, are its log.
@@ -25,6 +26,8 @@ export interface Project {
   finished: boolean;
   /** When it was added (ms since 1970). */
   created: number;
+  /** Removed: hidden from every list, the Panel and the booking windows, never erased; put back from Removed projects. */
+  removed?: boolean;
 }
 
 export interface ProjectSettings {
@@ -74,7 +77,7 @@ export function cleanProject(raw: unknown, giveId = false): Project | null {
   const name = text(r.name, 200).trim();
   if (!uid || !name) return null;
   const created = typeof r.created === 'number' && Number.isFinite(r.created) ? r.created : 0;
-  return { uid, name, site: text(r.site, 500).trim(), notes: text(r.notes, 20000), focus: r.focus === true, finished: r.finished === true, created };
+  return { uid, name, site: text(r.site, 500).trim(), notes: text(r.notes, 20000), focus: r.focus === true, finished: r.finished === true, created, ...(r.removed === true ? { removed: true } : {}) };
 }
 
 /** The file read record by record: each project with the record it came from, and the records the app cannot show
@@ -181,7 +184,10 @@ export function writeProjects(list: Project[], previous: string | null = null): 
     }
     const r = raw as Record<string, unknown>;
     const notes = typeof r.notes === 'string' && r.notes.length > p.notes.length && r.notes.slice(0, p.notes.length) === p.notes && p.notes.length === 20000 ? r.notes : p.notes;
-    out.push({ ...r, ...p, notes });
+    const merged: Record<string, unknown> = { ...r, ...p, notes };
+    // Put back: the mark read from the file goes too.
+    if (!p.removed) delete merged.removed;
+    out.push(merged);
   }
   for (const { at, raw } of before.other) out.splice(Math.min(at, out.length), 0, raw);
   return JSON.stringify(out, null, 1) + '\n';
