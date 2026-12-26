@@ -49,12 +49,17 @@ if ($op === 'check' && $method === 'GET') {
         $back = null; // nothing is offered to go back to until the update folder can be read
     }
     $current = update_current_version();
-    $out = ['current' => $current, 'owner' => $owner, 'back' => $back, 'latest' => null, 'newer' => false, 'error' => null];
+    $out = ['current' => $current === '' ? '?' : $current, 'owner' => $owner, 'back' => $back, 'latest' => null, 'newer' => false, 'error' => null];
+    // A VERSION that is not a version is said so, and the newest signed release can still be installed (W23-P1-6).
+    $unread = update_version_words($current);
+    if ($unread !== null) {
+        $out['unread'] = $unread;
+    }
     try {
         $r = update_fetch_release($config);
         // A note's date is the full time it was signed (tools/release.mjs); the owner is shown the day.
         $out['latest'] = ['version' => $r['version'], 'date' => substr($r['date'], 0, 10), 'notes' => $r['notes'], 'bytes' => $r['bytes']];
-        $out['newer'] = update_newer($r['version'], $current);
+        $out['newer'] = update_can_install($current, $r['version']);
     } catch (RuntimeException $e) {
         $out['error'] = $e->getMessage();
     }
@@ -81,7 +86,7 @@ $spend = auth_proof_spender($root, $user, $proof);
 try {
     if ($op === 'install') {
         $r = update_fetch_release($config);
-        if (!update_newer($r['version'], update_current_version())) {
+        if (!update_can_install(update_current_version(), $r['version'])) {
             api_fail(409, 'This TOMLIN OS is already up to date.');
         }
         update_check_offered($r, body_str($body, 'version'));

@@ -36,6 +36,8 @@ interface Check {
   newer: boolean;
   error: string | null;
   missing?: string[];
+  /** The VERSION file here does not hold a version: the words that say so (W23-P1-6). */
+  unread?: string;
 }
 
 /** One app in the store's signed list (api/apps.php op=list). */
@@ -363,7 +365,8 @@ export const appManagerApp: AppDef = {
       // This tab may still run the page from before an update made in another tab or on another device: it says so,
       // with Reload (which asks first about unsaved work, as any reload does), and never "Up to date".
       const stale = !!own && !!served && own !== served;
-      const rows: Array<HTMLElement | null> = [h('p', {}, `This TOMLIN OS is version ${c.current}.`)];
+      const unread = typeof c.unread === 'string' ? c.unread : '';
+      const rows: Array<HTMLElement | null> = [h('p', {}, unread || `This TOMLIN OS is version ${c.current}.`)];
       if (stale) {
         const reload = h('button', { type: 'button', class: 'btn primary ast-reload' }, 'Reload');
         on(reload, 'click', () => location.reload(), signal);
@@ -382,6 +385,7 @@ export const appManagerApp: AppDef = {
             h('h3', {}, "What's new"),
             h('p', { class: 'ast-notes' }, l.notes)),
         );
+        if (unread) rows.push(h('p', { class: 'hint ast-unread' }, `Installing puts ${l.version} on, and writes its version down again.`));
         if (c.owner) {
           if (c.missing?.length) rows.push(h('p', { class: 'hint' }, `${c.missing.join(' ')} Until then, update by unzipping the new version in cPanel.`));
           const install = h('button', { type: 'button', class: 'btn primary ast-act' }, `Install ${l.version}`);

@@ -63,6 +63,33 @@ export function checkBuild(bytes, version, head) {
   if (built.commit !== head) throw new Error(`The zip was built from commit ${String(built.commit).slice(0, 7)}, but ${head.slice(0, 7)} is checked out now. Run npm run package again.`);
 }
 
+/** How far this computer's clock may be from the network time when signing: a few minutes. */
+const CLOCK_SLACK_MS = 5 * 60_000;
+
+/**
+ * Refuses to sign while this computer's clock is more than five minutes from the network time (the Date of an answer
+ * from GitHub, given as text, or null when none came). A note or app list signed on a clock that ran fast would be
+ * refused by every server until that date (server/lib/seen.php), so it is stopped here first (B1).
+ */
+export function checkClock(networkDate, now = new Date()) {
+  const net = networkDate ? Date.parse(networkDate) : NaN;
+  if (!Number.isFinite(net)) throw new Error('This computer\'s clock could not be checked against the network time (no answer from GitHub). Connect to the internet, then run this again. Nothing was signed.');
+  const off = Math.round((now.getTime() - net) / 60_000);
+  if (Math.abs(now.getTime() - net) > CLOCK_SLACK_MS) {
+    throw new Error(`This computer's clock is ${Math.abs(off)} minutes ${off > 0 ? 'ahead of' : 'behind'} the network time (${new Date(net).toISOString()}). Set the clock right, then run this again. Nothing was signed.`);
+  }
+}
+
+/** The time GitHub's answer is dated with (its Date line), or null when it could not be reached. */
+export async function networkTime() {
+  try {
+    const answer = await fetch('https://api.github.com/', { method: 'HEAD', signal: AbortSignal.timeout(15_000) });
+    return answer.headers.get('date');
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The release note that is signed. Its date is the full time it was made (UTC), not only the day: a server refuses a
  * note older than the newest it has seen (server/lib/updater.php), so a second release the same day can't be hidden by
@@ -90,7 +117,7 @@ export function releaseSteps({ dir, version, notes, zip, head }) {
   ];
 }
 
-function main() {
+async function main() {
   // The private key's file, kept outside every repository: set TOMLINOS_RELEASE_KEY to its full path before running this.
   const keyPath = process.env.TOMLINOS_RELEASE_KEY;
   if (!keyPath || !existsSync(keyPath)) {
@@ -108,6 +135,7 @@ function main() {
   // The source goes up first, so the release's tag points at the commit the zip was built from.
   const head = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   checkBuild(bytes, version, head);
+  checkClock(await networkTime());
   const payload = Buffer.from(JSON.stringify(releaseNote({ version, notes, name, bytes })));
   const sig = sign(null, payload, createPrivateKey(readFileSync(keyPath)));
   const latest = join(root, 'releases', 'latest.json');
@@ -126,4 +154,4 @@ function main() {
 }
 
 // Run as a command only (the tests load the checks above without signing anything).
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
