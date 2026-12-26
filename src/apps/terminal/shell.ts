@@ -383,9 +383,10 @@ export class TerminalShell {
 
   /**
    * A text file's contents. head and tail of a file over MAX_READ get only its first or last MAX_READ bytes, cut at
-   * whole lines, so the start or end of a big log can still be seen.
+   * whole lines, so the start or end of a big log can still be seen. When those bytes hold no whole line (one line
+   * longer than MAX_READ), the part read is given and `cutLine` is called, for the command to say so.
    */
-  private async readText(path: string, arg: string, end?: 'head' | 'tail'): Promise<string> {
+  private async readText(path: string, arg: string, end?: 'head' | 'tail', cutLine?: () => void): Promise<string> {
     if (this.machine.virtual?.[path] !== undefined) return this.machine.virtual[path];
     this.refuseOutOf(path, arg);
     const e = await this.mustStat(path, arg);
@@ -395,12 +396,17 @@ export class TerminalShell {
       try {
         if (end === 'head') {
           const t = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, MAX_READ), { stream: true });
-          return t.slice(0, t.lastIndexOf('\n') + 1);
+          const nl = t.lastIndexOf('\n');
+          if (nl < 0) cutLine?.();
+          return nl < 0 ? t : t.slice(0, nl + 1);
         }
         let from = bytes.length - MAX_READ;
         while (from < bytes.length && (bytes[from] & 0xc0) === 0x80) from++;
         const t = utf8.decode(bytes.subarray(from));
-        return t.slice(t.indexOf('\n') + 1);
+        // The file's own last line end is not where a line starts.
+        const nl = t.slice(0, -1).indexOf('\n');
+        if (nl < 0) cutLine?.();
+        return t.slice(nl + 1);
       } catch (error) {
         if (error instanceof TypeError) throw new NotText(`${arg}: not a text file (try: open ${arg})`);
         throw error;
@@ -657,9 +663,12 @@ export class TerminalShell {
         for (const [i, f] of files.entries()) {
           if (files.length > 1) out.push({ text: `${i ? '\n' : ''}==> ${f} <==`, kind: 'dim' });
           // From line N on needs the whole file: one over 512 KB is refused rather than shown from part way.
-          const t = await this.readText(this.resolve(f), f, from ? undefined : cmd);
+          let longLine = false;
+          const t = await this.readText(this.resolve(f), f, from ? undefined : cmd, () => (longLine = true));
           const lines = t ? t.replace(/\n$/, '').split('\n') : [];
           for (const text of pick(lines)) out.push({ text });
+          // An error line, so it is never passed on as part of the file.
+          if (longLine) out.push({ text: `${cmd}: ${f}: its ${cmd === 'head' ? 'first' : 'last'} line is longer than 512 KB, so only the ${cmd === 'head' ? 'first' : 'last'} 512 KB of it are shown`, kind: 'err' });
         }
         return out;
       }

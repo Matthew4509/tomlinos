@@ -175,3 +175,21 @@ test('W27-P1-9: one damaged folder below makes find, du, tree and grep -r name i
   assert.ok(damaged(du), JSON.stringify(du));
   assert.ok(du.some(l => /at least/.test(l.text)), `du gives a lower bound, not a total: ${JSON.stringify(du)}`);
 });
+
+test('W27-P1-10: head and tail of a file over 512 KB made of one long line show the part read and say it was cut', async () => {
+  const { fs, lines, run } = await desktop();
+  await fs.writeText('/Documents/one-line.json', '[' + '1,'.repeat(400000) + '1]\n');
+  const head = await lines('head -n 1 Documents/one-line.json');
+  assert.equal(head[0].kind, undefined);
+  assert.ok(head[0].text.startsWith('[1,1,') && head[0].text.length > 500000, `head printed ${JSON.stringify(head.map(l => l.text.slice(0, 20)))}`);
+  assert.ok(head.some(l => l.kind === 'err' && /longer than 512 KB/.test(l.text)), JSON.stringify(head.map(l => l.text.slice(0, 80))));
+  const tail = await lines('tail -n 1 Documents/one-line.json');
+  assert.ok(tail[0].text.endsWith('1,1]') && tail[0].text.length > 500000, `tail printed ${JSON.stringify(tail.map(l => l.text.slice(-20)))}`);
+  assert.ok(tail.some(l => l.kind === 'err' && /longer than 512 KB/.test(l.text)));
+  // Piped on, the note is not passed as a line.
+  assert.deepEqual((await run('head -n 1 Documents/one-line.json | wc -l')).map(s => s.trim()).filter(s => /^\d+$/.test(s)), ['1']);
+  // A big file of ordinary lines is as before: whole lines, no note.
+  await fs.writeText('/Documents/big.log', 'line\n'.repeat(120000));
+  assert.deepEqual(await run('head -n 2 Documents/big.log'), ['line', 'line']);
+  assert.deepEqual(await run('tail -n 2 Documents/big.log'), ['line', 'line']);
+});
