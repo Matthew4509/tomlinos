@@ -64,6 +64,16 @@ export class TextHistory {
     this.redos = [];
   }
 
+  /**
+   * How many letters undo (or redo) would take out and put in for this text, or 0 when it would give no patch (nothing
+   * to undo, or the text has changed since). Nothing is taken off the list.
+   */
+  ready(way: 'undo' | 'redo', current: string): number {
+    const list = way === 'undo' ? this.undos : this.redos;
+    const top = list[list.length - 1];
+    return top && top.text === current ? Math.max(1, top.span.removed.length + top.span.inserted.length) : 0;
+  }
+
   /** The patch that takes the last big change back, if the text is still exactly as that change left it. */
   undo(current: () => string): Patch | null {
     const top = this.undos[this.undos.length - 1];

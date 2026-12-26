@@ -25,6 +25,8 @@ import { createRecovery } from '../shell/recovery.ts';
 
 /** Up to this many lines, a Replace all goes through the browser's own undo (fast enough, and it keeps the typing undone before it). */
 const NATIVE_UNDO_LINES = 200;
+/** An Undo or Redo of Light Notes' own that takes out and puts in this many letters or more goes in just after its key. */
+const BIG_STEP_LETTERS = 500_000;
 /** What the Save as window offers; the path it gives back already ends in the chosen kind's extension. */
 const SAVE_TYPES: FileTypeChoice[] = [
   { label: 'Text document', ext: ['txt'] },
@@ -352,11 +354,47 @@ export const editorApp: AppDef = {
 
     /** Big changes the browser's own undo list does not hold (see replaceEvery); Ctrl+Z and Ctrl+Y ask it first. */
     const history = new TextHistory();
-    const ownStep = (way: 'undo' | 'redo'): boolean => {
+    /** Undo and Redo steps waiting to be put in, in the order pressed (see ownStep). */
+    const waiting: Array<'undo' | 'redo'> = [];
+    const putIn = (way: 'undo' | 'redo') => {
       const patch = way === 'undo' ? history.undo(() => area.value) : history.redo(() => area.value);
       if (!patch) return false;
       area.setRangeText(patch.text, patch.start, patch.end);
-      select(patch.sel[0], patch.sel[1]);
+      area.focus();
+      area.setSelectionRange(patch.sel[0], patch.sel[1]);
+      return true;
+    };
+    const ownStep = (way: 'undo' | 'redo'): boolean => {
+      // A big step on its way: this one follows it, in order (it is looked at once that one is in).
+      if (waiting.length) {
+        waiting.push(way);
+        return true;
+      }
+      const size = history.ready(way, area.value);
+      if (!size) return false;
+      if (size < BIG_STEP_LETTERS) {
+        putIn(way);
+        scrollToCaret(area.selectionStart);
+        refresh();
+        return true;
+      }
+      // A big step goes in just after the key, not inside it: a text box changed inside a key press is laid out there
+      // and then, and again when it is drawn (a 4 MB note took a second longer to undo). Each patch is taken when it
+      // goes in, so a text changed in between is left alone rather than patched in the wrong place.
+      waiting.push(way);
+      window.setTimeout(() => {
+        while (waiting.length) {
+          const next = waiting.shift()!;
+          if (!app.signal.aborted) putIn(next);
+        }
+        // The caret is brought into view, and the status bar set, once the text box has been laid out to be drawn:
+        // done at once, they would lay out the whole text one more time first.
+        requestAnimationFrame(() => window.setTimeout(() => {
+          if (app.signal.aborted) return;
+          scrollToCaret(area.selectionStart);
+          refresh();
+        }, 0));
+      }, 0);
       return true;
     };
     /** Puts text in place of the selection so Ctrl+Z can take it back (setting .value would wipe the undo list). */
