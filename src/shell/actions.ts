@@ -111,8 +111,27 @@ export class FileActions {
 
   // ---- Deleting (to the Recycle Bin) ---------------------------------------------------------------------------
 
-  /** Returns what happened, for a caller that reports it in words of its own (the Terminal). */
+  /** Paths a delete is under way for: a second Delete press on them while it runs does nothing (the first does it). */
+  private deleting = new Set<string>();
+
+  /**
+   * Returns what happened, for a caller that reports it in words of its own (the Terminal). An item a delete already
+   * under way is doing, or one found gone when its move failed (deleted meanwhile, in another window or by an earlier
+   * press), is not counted as kept and gets no error box: what the delete was for is done.
+   */
   async deleteToBin(paths: string[]): Promise<{ binned: number; gone: number; kept: number }> {
+    const fresh = paths.filter(p => !this.deleting.has(joinPath(p)));
+    if (!fresh.length) return { binned: 0, gone: 0, kept: 0 };
+    const keys = fresh.map(p => joinPath(p));
+    for (const key of keys) this.deleting.add(key);
+    try {
+      return await this.deleteNow(fresh);
+    } finally {
+      for (const key of keys) this.deleting.delete(key);
+    }
+  }
+
+  private async deleteNow(paths: string[]): Promise<{ binned: number; gone: number; kept: number }> {
     const done = { binned: 0, gone: 0, kept: paths.length };
     const blocked = paths.map(p => ({ path: p, reason: protectedReason(p) })).filter(p => p.reason);
     const allowed = paths.filter(p => !protectedReason(p));
@@ -167,6 +186,16 @@ export class FileActions {
           done.kept -= full.length;
         }
         failures = failures.filter(f => !f.full);
+      }
+      // A move that failed because the item is not there any more: the delete's aim is met, so no box for it. Any other
+      // failure (the item still there, or the look itself failing) is still named.
+      const vanished = new Set<string>();
+      for (const f of failures) {
+        if (f.path && (await this.shell.fs.stat(f.path).then(e => !e, () => false))) vanished.add(f.path);
+      }
+      if (vanished.size) {
+        failures = failures.filter(f => !f.path || !vanished.has(f.path));
+        done.kept -= vanished.size;
       }
       done.binned = slots.length;
       done.kept -= slots.length;
