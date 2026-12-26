@@ -40,6 +40,8 @@ export interface ArchiveEntry {
    * read() refuses it with that reason, so an extract names it under "Left out" instead of losing it without a word.
    */
   leftOut?: string;
+  /** Cut short or otherwise not whole: listed (with why, in `leftOut`) so it is named, never unpacked in part. */
+  damaged?: boolean;
   /** The file's bytes. Aborting `signal` (Stop) ends a long unpack part-way, with ArchiveStopped. */
   read(signal?: AbortSignal): Promise<Uint8Array>;
 }
@@ -537,7 +539,11 @@ function paxRecords(data: Uint8Array): Map<string, string> {
   return out;
 }
 
-export function readTar(b: Uint8Array): ArchiveEntry[] {
+/**
+ * A .tar's entries. One cut short in its last file (a download that stopped, a full disk) still gives the files before
+ * it: the cut file is listed, and refuses to unpack, with words naming it, and `notes` (if given) is told what is missing.
+ */
+export function readTar(b: Uint8Array, notes?: string[]): ArchiveEntry[] {
   const entries: ArchiveEntry[] = [];
   let at = 0;
   let longName: string | null = null;
@@ -555,7 +561,26 @@ export function readTar(b: Uint8Array): ArchiveEntry[] {
     const type = String.fromCharCode(head[156] || 48);
     const dataAt = at + 512;
     const data = b.subarray(dataAt, dataAt + size);
-    if (data.length < size) throw new ArchiveError('This .tar is cut short.');
+    if (data.length < size) {
+      // Cut short inside this item: what came before is whole. Nothing is ever made from the part that is there.
+      const file = type === '0' || type === '7';
+      if (!entries.length && !file) throw new ArchiveError('This .tar is cut short.');
+      let raw = longName ?? text(head.subarray(0, 100));
+      if (longName === null && text(head.subarray(257, 262)) === 'ustar') {
+        const prefix = text(head.subarray(345, 500));
+        if (prefix) raw = prefix + '/' + raw;
+      }
+      const parts = safeParts(raw);
+      const before = entries.filter(e => !e.folder).length;
+      if (file && parts.length && !/[\/\\]$/.test(raw)) {
+        const name = parts.join('/');
+        const why = `“${name}” is cut short in this .tar: only ${formatSize(data.length)} of its ${formatSize(size)} are there, so it was not unpacked.`;
+        entries.push({ parts, folder: false, size, leftOut: why, damaged: true, read: async () => { throw new ArchiveError(why); } });
+        const rest = before ? ` The ${before === 1 ? 'file' : 'files'} before it ${before === 1 ? 'is' : 'are'} whole.` : '';
+        notes?.push(`This .tar is cut short: “${name}” is not whole and cannot be unpacked.${rest}`);
+      } else notes?.push('This .tar is cut short: its end is missing. The files listed are whole.');
+      return entries;
+    }
     at = dataAt + Math.ceil(size / 512) * 512;
     if (type === 'L') {
       longName = text(data);
@@ -621,6 +646,8 @@ export function readTar(b: Uint8Array): ArchiveEntry[] {
     }
     if (entries.length > MAX_ENTRIES) throw new ArchiveError(ZIP_WORDS.archive.many);
   }
+  // A piece of a header left at the end (not the zero blocks a .tar ends with): an item after these was cut off.
+  if (at < b.length && entries.length && b.subarray(at).some(x => x !== 0)) notes?.push('This .tar is cut short: its end is missing. The files listed are whole.');
   return entries;
 }
 
@@ -660,7 +687,7 @@ function gzipBody(b: Uint8Array, at: number): number {
  * Otherwise each member is read once, start to end: it ends where its packed stream ends, then its 8-byte trailer
  * (checksum and size, both checked), and the next member must start right there. Nothing is searched for.
  */
-async function gunzipAll(b: Uint8Array, signal?: AbortSignal): Promise<Uint8Array> {
+async function gunzipAll(b: Uint8Array, signal?: AbortSignal, notes?: string[]): Promise<Uint8Array> {
   try {
     return await unpack(b, 'gzip', MAX_TOTAL, signal);
   } catch (error) {
@@ -672,6 +699,13 @@ async function gunzipAll(b: Uint8Array, signal?: AbortSignal): Promise<Uint8Arra
   while (start < b.length) {
     // Zero bytes padding the end (some tape tools) are not another member.
     if (pieces.length && b.subarray(start).every(x => x === 0)) break;
+    // Other bytes that are not the start of another member (a tool that wrote past the end, a copy with something
+    // added): what came before checked out whole, so it is given, and the person told what was left.
+    if (pieces.length && (b[start] !== 0x1f || b[start + 1] !== 0x8b)) {
+      const extra = b.length - start;
+      notes?.push(`This .gz has ${extra === 1 ? '1 extra byte' : `${extra.toLocaleString('en-GB')} extra bytes`} after its end, which ${extra === 1 ? 'was' : 'were'} left out. What it holds is whole: its own check adds up.`);
+      break;
+    }
     const { out, end } = await inflateRaw(b, gzipBody(b, start), MAX_TOTAL - total, signal);
     if (end + 8 > b.length || u32(b, end) !== crc32(out) || u32(b, end + 4) !== out.length >>> 0) throw new ArchiveError(DAMAGED);
     pieces.push(out);
@@ -690,19 +724,20 @@ async function gunzipAll(b: Uint8Array, signal?: AbortSignal): Promise<Uint8Arra
 
 /**
  * Any of the three; `name` is the archive's own file name (used to name what a plain .gz holds). Aborting `signal`
- * stops the unpacking of a .gz part-way (ArchiveStopped).
+ * stops the unpacking of a .gz part-way (ArchiveStopped). An archive damaged only at its end (a .gz with bytes after
+ * it, a .tar cut short in its last file) gives what is whole, and `notes`, if given, is told what was not.
  */
-export async function readArchive(bytes: Uint8Array, name: string, signal?: AbortSignal): Promise<ArchiveEntry[]> {
+export async function readArchive(bytes: Uint8Array, name: string, signal?: AbortSignal, notes?: string[]): Promise<ArchiveEntry[]> {
   if (isZip(bytes)) return readZip(bytes);
   if (isGzip(bytes)) {
-    const inner = await gunzipAll(bytes, signal);
-    if (isTar(inner)) return readTar(inner);
+    const inner = await gunzipAll(bytes, signal, notes);
+    if (isTar(inner)) return readTar(inner, notes);
     const plain = gzipName(bytes) ?? (cleanName(name.replace(/\.(gz|tgz)$/i, '')) || 'file');
     // The gzip header's MTIME (seconds since 1970, 0 when not stored) is the date of the file it holds.
     const seconds = (bytes[4] | (bytes[5] << 8) | (bytes[6] << 16) | (bytes[7] << 24)) >>> 0;
     return [{ parts: [plain], folder: false, size: inner.length, modified: seconds ? seconds * 1000 : undefined, read: async () => inner }];
   }
-  if (isTar(bytes)) return readTar(bytes);
+  if (isTar(bytes)) return readTar(bytes, notes);
   // A zip with something in front of it (a self-extracting program) starts with other bytes but still ends in a zip.
   if (zipEnd(bytes) >= 0) return readZip(bytes);
   if (bytes[0] === 0x37 && bytes[1] === 0x7a) throw new ArchiveError('This is a .7z archive. This opener reads .zip, .gz and .tar only.');

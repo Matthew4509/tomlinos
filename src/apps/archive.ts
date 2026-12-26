@@ -86,13 +86,15 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
   app.root.append(h('p', { class: 'app-message' }, 'Reading... ', stopReading));
 
   let entries: ArchiveEntry[];
+  // What the reader had to leave out of an archive damaged only at its end (bytes after a .gz, a .tar cut short).
+  const notes: string[] = [];
   try {
     const entry = await shell.fs.stat(arg);
     if (!entry || entry.kind !== 'file') return message('That file is not there any more. It may have been moved or deleted.');
     if (entry.size > MAX_ARCHIVE_BYTES) return message(`This archive is ${formatSize(entry.size)}. The opener reads archives up to ${formatSize(MAX_ARCHIVE_BYTES)}. It is safe where it is.`);
     const bytes = await shell.fs.readFile(arg);
     if (reading.signal.aborted) throw new ArchiveStopped();
-    entries = await readArchive(bytes, archiveName, reading.signal);
+    entries = await readArchive(bytes, archiveName, reading.signal, notes);
   } catch (error) {
     if (error instanceof ArchiveStopped) {
       if (app.signal.aborted) return;
@@ -126,7 +128,9 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
   const list = h('div', { class: 'archive-list', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Inside the archive', tabindex: '0' });
   const files = entries.filter(e => !e.folder);
   const status = h('div', { class: 'statusbar', role: 'status' }, `${counted(files.length, 'file')}, ${formatSize(files.reduce((n, e) => n + e.size, 0))} unpacked`);
-  app.root.replaceChildren(h('div', { class: 'toolbar' }, allBtn, someBtn, upBtn, stopBtn, where), list, status);
+  // Said above the list for as long as the archive is open: what is listed is whole, and what is not is named.
+  const damage = notes.length ? h('p', { class: 'archive-note', role: 'note' }, notes.join(' ')) : null;
+  app.root.replaceChildren(h('div', { class: 'toolbar' }, allBtn, someBtn, upBtn, stopBtn, where), ...(damage ? [damage] : []), list, status);
 
   const keyOf = (parts: string[]) => parts.map(nameKey).join('/');
   // A file is chosen as itself, by its place in the archive, not by its name: "a.txt" ticked is not also "A.txt", and
@@ -166,14 +170,15 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
       // The tick box is no Tab stop of its own (Space on the row ticks it), so one Tab leaves a list of any length.
       const tick = h('input', { type: 'checkbox', tabindex: '-1', 'aria-label': `Choose ${row.name}`, checked: chosen.has(key) });
       const locked = !row.folder && row.entry?.locked;
-      // A link, device or the like in a .tar or a .zip: listed with why it is not made.
+      // A link, device or the like in a .tar or a .zip, or a file cut short: listed with why it is not made.
       const leftOut = row.folder ? undefined : row.entry?.leftOut;
+      const cut = !row.folder && row.entry?.damaged;
       const el = h('div', {
         class: 'archive-row', role: 'option', tabindex: '-1', 'aria-selected': String(chosen.has(key)),
         title: row.folder ? 'Double-click or press Enter to look inside' : locked ? 'Locked with a password: it cannot be opened or extracted here' : leftOut ?? 'Double-click or press Enter to open',
       },
         tick, icon(row.folder ? 'folder' : fileTypeOf(row.name).icon, 20), h('span', { class: 'archive-name' }, row.name),
-        h('span', { class: 'archive-size' }, row.folder ? '' : locked ? 'Locked' : leftOut ? 'Not a file' : formatSize(row.size)));
+        h('span', { class: 'archive-size' }, row.folder ? '' : locked ? 'Locked' : cut ? 'Cut short' : leftOut ? 'Not a file' : formatSize(row.size)));
       on(tick, 'change', () => {
         if (tick.checked) chosen.add(key);
         else chosen.delete(key);

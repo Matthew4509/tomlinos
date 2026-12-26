@@ -105,11 +105,12 @@ test('MED4-P0-2: several members are read one after another, each where the last
   assert.equal(dec(await m.read()).split('\n')[19999], 'line 19999');
 });
 
-test('MED4-P0-2: a damaged multi-member .gz (bad checksum, junk after, cut short) is refused in plain words', async () => {
+// (Junk after a whole member is given with a word since W24-P2-6: see w24-p2-6-p2-7-archive-end.test.ts.)
+test('MED4-P0-2: a damaged multi-member .gz (bad checksum, cut short) is refused in plain words', async () => {
   const one = gzipSync(enc('part one')), two = gzipSync(enc('part two'));
   const badSum = cat([one, two]);
   badSum[one.length - 8] ^= 1;
-  for (const bytes of [badSum, cat([one, enc('junkjunk!')]), cat([one, two.subarray(0, two.length - 3)])]) {
+  for (const bytes of [badSum, cat([one, two.subarray(0, two.length - 3)])]) {
     await assert.rejects(readArchive(bytes, 'x.gz'), (e: Error) => e instanceof ArchiveError && /damaged/.test(e.message));
   }
 });
