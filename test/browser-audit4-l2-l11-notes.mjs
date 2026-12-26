@@ -162,6 +162,20 @@ const copies = folder => page.evaluate(async f => {
     return [];
   }
 }, folder);
+// A copy is kept as its work first and its note (the name it had) a moment later: a page stopped between the two
+// leaves a copy offered as "Untitled", as it should. A step that stops the page to see the copy offered by its name
+// waits for both.
+const keptWhole = folder => page.evaluate(async f => {
+  const { FileSystem } = await import('/app/fs/fs.js');
+  const { ServerStore } = await import('/app/store/server-store.js');
+  const fs = new FileSystem(new ServerStore('api/store.php'));
+  try {
+    const names = (await fs.list(f, true)).filter(e => e.kind === 'file').map(e => e.name);
+    return names.filter(n => !n.endsWith('.note.json') && names.includes(n.replace(/\.[^.]*$/, '') + '.note.json'));
+  } catch {
+    return [];
+  }
+}, folder);
 /** The page going to the background, as when the lid closes: every window with unsaved work keeps a copy at once. */
 const toBackground = () => page.evaluate(() => {
   Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
@@ -194,7 +208,7 @@ await step('NOT4-P1-1: Light Notes keeps a recovery copy of unsaved text, and a 
   await lnBox().focus();
   await page.keyboard.type('unsaved words in Light Notes\nsecond line');
   await toBackground();
-  await waitFor('no recovery copy was kept in ' + NOTES_COPIES, async () => (await copies(NOTES_COPIES)).length === 1);
+  await waitFor('no recovery copy was kept in ' + NOTES_COPIES, async () => (await keptWhole(NOTES_COPIES)).length === 1);
   await crashAndReopen();
   await startApp('Light Notes');
   await offer().waitFor({ timeout: 10000 });
@@ -237,7 +251,7 @@ await step('NOT4-P1-1: Light Code keeps a copy of an unsaved tab; the next Light
   await page.keyboard.press('Control+End');
   await page.keyboard.type('const b = 2;');
   await toBackground();
-  await waitFor('no recovery copy was kept in ' + CODE_COPIES, async () => (await copies(CODE_COPIES)).length === 1);
+  await waitFor('no recovery copy was kept in ' + CODE_COPIES, async () => (await keptWhole(CODE_COPIES)).length === 1);
   await crashAndReopen();
   await startApp('Light Code');
   await offer().waitFor({ timeout: 15000 });
@@ -285,7 +299,7 @@ await step('NOT4-P1-1: a copy left by one person is in their own files: the seco
   await lnBox().focus();
   await page.keyboard.type('owner only text');
   await toBackground();
-  await waitFor('no copy kept', async () => (await copies(NOTES_COPIES)).length === 1);
+  await waitFor('no copy kept', async () => (await keptWhole(NOTES_COPIES)).length === 1);
   // A second person, made by the owner (the stand-in password is made for this run).
   const made = await context.request.post(`${BASE}/api/auth.php?op=user-create`, { headers: H, data: { name: 'secondperson', display: 'Second Person', next: SECOND_PASS, password: PASS } });
   ok(made.ok(), 'second person not made: ' + made.status() + ' ' + (await made.text()).slice(0, 200));
