@@ -492,7 +492,7 @@ body.is-dragging .win-body { pointer-events: none; }
 /* Apps: editor, pictures, player, PDF viewer. */
 .app-message { margin: 0; padding: 24px; text-align: center; color: var(--ink-soft); }
 .editor, .photos, .player, .pdf { display: flex; flex-direction: column; height: 100%; }
-.viewer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.viewer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; outline: none; }
 .editor-text { flex: 1; min-height: 60px; width: 100%; resize: none; border: 0; padding: 8px; font: 14px/1.4 ui-monospace, Consolas, "Courier New", monospace; color: var(--ink); background: #fff; outline: none; }
 .editor-status { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 /* A file Light Notes did not open: the note takes the text box's place. */
@@ -510,10 +510,10 @@ body.is-dragging .win-body { pointer-events: none; }
 .photo-img { margin: auto; display: block; }
 .photo-img.fit { max-width: 100%; max-height: 100%; object-fit: contain; }
 .player-media { flex: 1; min-height: 0; width: 100%; background: #000; }
-.player-stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; }
+.player-stage { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px; padding: 16px; }
 .player-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
 .player-audio { width: min(440px, 100%); }
-.player-loading { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; }
+.player-loading { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 16px; }
 .player-progress { width: min(320px, 100%); height: 14px; }
 .archive { display: flex; flex-direction: column; height: 100%; }
 .archive-where { margin-left: 8px; font-size: 13px; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -11,7 +11,7 @@ export const APPS = {
   calculator: { id: 'calculator', title: 'Calculator', icon: 'calculator', size: [296, 460], minSize: [280, 400], start: true, shelf: 'office' },
   photoedit: { id: 'photoedit', title: 'Photo Editor', icon: 'photoedit', size: [980, 660], minSize: [480, 360], start: true, shelf: 'office' },
   photos: { id: 'photos', title: 'Pictures', icon: 'photos', size: [680, 520], shelf: 'office' },
-  player: { id: 'player', title: 'Player', icon: 'player', size: [560, 400], shelf: 'office' },
+  player: { id: 'player', title: 'Player', icon: 'player', size: [560, 400], minSize: [320, 300], shelf: 'office' },
   pdf: { id: 'pdf', title: 'PDF Viewer', icon: 'pdfviewer', size: [720, 560], shelf: 'office' },
   sheet: { id: 'sheet', title: 'Spreadsheet', icon: 'sheet', size: [960, 620], minSize: [560, 360], start: true, shelf: 'office' },
   write: { id: 'write', title: 'Write', icon: 'write', size: [1000, 680], minSize: [420, 360], start: true, shelf: 'office' },
