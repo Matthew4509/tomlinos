@@ -114,8 +114,12 @@ async function fileText(path, p = page) {
   const mark = `END-${Math.random().toString(36).slice(2, 8)}`;
   const rows = w.locator('.panel-host:not([hidden]) .term-row');
   const start = await rows.count();
+  // While a command runs the line keeps the keyboard and an Enter waits: each line is typed once the last has finished.
+  const idle = async () => p.waitForFunction(i => i.getAttribute('aria-busy') !== 'true', await input.elementHandle(), { timeout: 15000 });
+  await idle();
   await input.fill(`cat "${path}"`);
   await input.press('Enter');
+  await idle();
   await input.fill(`echo ${mark}`);
   await input.press('Enter');
   await w.locator('.term-row', { hasText: mark }).last().waitFor({ timeout: 15000 });
