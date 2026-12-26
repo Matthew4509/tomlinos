@@ -68,7 +68,9 @@ if ($method !== 'POST' || !in_array($op, ['install', 'rollback'], true)) {
     api_fail(404, 'Unknown request.');
 }
 $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
-require_admin($user);
+if (!$owner) {
+    api_fail(403, 'Only the owner of this TOMLIN OS installs updates or goes back to an earlier version.');
+}
 // Replacing the site's own code, or putting an earlier version back, is as far-reaching as it gets: the owner's own
 // password (and code) first, as adding a person does, so someone at the owner's unlocked, unattended desktop cannot.
 // The two-step code is checked here but used up only once the change will go ahead (the release is downloaded and its

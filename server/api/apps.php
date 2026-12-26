@@ -45,7 +45,9 @@ if ($method !== 'POST' || !in_array($op, ['download', 'delete'], true)) {
     api_fail(404, 'Unknown request.');
 }
 $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
-require_admin($user);
+if (!$owner) {
+    api_fail(403, 'Only the owner of this TOMLIN OS can download apps to the server or delete them.');
+}
 // Putting code on this server or taking an app away from everyone reaches beyond the owner's own account: the owner's
 // own password (and code) first, as adding a person does, so someone at the owner's unlocked, unattended desktop cannot.
 // The two-step code is checked here but used up only at the point of no return (after the download is checked and
