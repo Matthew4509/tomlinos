@@ -314,10 +314,13 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
         await shell.dialogs.alert(`Extracted ${plural(done, 'file')} into “${target}”`, parts.join('\n\n'));
       }
     } catch (error) {
-      const { done } = run;
-      status.textContent = `Stopped after ${plural(done, 'file')}.`;
-      if (error instanceof ArchiveError) await shell.dialogs.alert('Could not extract everything', `${error.message} ${plural(done, 'file')} before it were extracted.`);
-      else await shell.report('Could not extract', error);
+      // Where the folder made for them is, as the end and Stop messages say: it stays, empty or part-filled.
+      const { done, target, root } = run;
+      const kept = target ? `${plural(done, 'file')} before it ${done === 1 ? 'was' : 'were'} extracted into “${target}”, in ${folder}; that folder stays as it is.` : 'Nothing was extracted.';
+      status.textContent = `Stopped after ${plural(done, 'file')}${target ? `, put in “${target}”` : ''}.`;
+      if (target) shell.toast(`Stopped: ${plural(done, 'file')} of ${fileCount} were extracted into “${target}”.`, { label: 'Open folder', run: () => void shell.openPath(root) });
+      if (error instanceof ArchiveError) await shell.dialogs.alert('Could not extract everything', `${error.message} ${kept}`);
+      else await shell.report(target ? `Could not extract everything into “${target}” (${plural(done, 'file')} before it ${done === 1 ? 'is' : 'are'} there)` : 'Could not extract', error);
     } finally {
       job.end();
       allBtn.disabled = false;

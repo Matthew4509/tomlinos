@@ -136,6 +136,7 @@ await step('set up the owner and put the test archives in Documents', async () =
   await page.locator('#desktop .item').first().waitFor({ timeout: 20000 });
   await fsWriteBytes('/Documents/w24/twins.zip', makeZip([['a.txt', 'lower'], ['A.txt', 'UPPER'], ['other.txt', 'o']]));
   await fsWriteBytes('/Documents/w24/same.zip', makeZip([['a.txt', 'first copy'], ['a.txt', 'second copy!!']]));
+  await fsWriteBytes('/Documents/w24/fails.zip', makeZip([['one.txt', '1'], ['two.txt', '2']]));
 });
 
 await step('W24-P1-1: ticking one of two files whose names differ only in case extracts that one only', async () => {
@@ -155,6 +156,18 @@ await step('W24-P1-5: two entries of one name each get a row of their own, with 
   const sizes = await aw().locator('.archive-size').allInnerTexts();
   ok(sizes.length === 2, `the list shows ${sizes.length} row(s): ${sizes.join(', ')}`);
   ok(sizes.join(' ').includes('10 bytes') && sizes.join(' ').includes('13 bytes'), 'sizes: ' + sizes.join(', '));
+});
+
+await step('W24-P1-7: an extract that fails part way says where the folder made for it is', async () => {
+  await openZip('/Documents/w24', 'fails.zip');
+  // The folder is made (the first save); the save of its files is refused by the server.
+  let commits = 0;
+  await page.route('**/api/store.php?op=commit*', route => (++commits >= 2 ? route.fulfill({ status: 503, body: 'down for a moment' }) : route.continue()));
+  const r = await extract(/Extract all/);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  const all = r.status + ' ' + r.said.join(' / ');
+  ok(/“fails”/.test(r.status), 'the status line does not name the folder: ' + r.status);
+  ok(r.said.some(s => s.includes('“fails”')), 'the box does not name the folder: ' + all);
 });
 
 if (problems.length) console.log('  page errors: ' + problems.join(' | '));
