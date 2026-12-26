@@ -490,8 +490,9 @@ export class TerminalShell {
         try {
           // Only what the last command prints reaches the screen; the rest is the next command's input.
           this.toScreen = i === p.stages.length - 1;
+          this.failed = false;
           said = await this.dispatch(stage);
-          ok = !said.some(l => l.kind === 'err');
+          ok = !this.failed && !said.some(l => l.kind === 'err');
         } catch (error) {
           said = this.said(error);
           ok = false;
@@ -525,6 +526,9 @@ export class TerminalShell {
    * rows anyway). Piped into another command or written to a file, every line is passed on.
    */
   private toScreen = true;
+
+  /** Set by a command that printed no error yet did not go well (a grep that matched nothing), for && and ||. */
+  private failed = false;
 
   /** Piped text as lines, the way a file's are read. */
   private stdinLines(): string[] {
@@ -903,6 +907,7 @@ export class TerminalShell {
     const many = files.length > 1 || recursive;
     let printed = 0;
     let full = false;
+    let matched = false;
     for (const f of files) {
       let text: string;
       try {
@@ -935,6 +940,7 @@ export class TerminalShell {
       if (flags.has('l')) {
         if (hits) out.push({ text: f.label });
       } else if (flags.has('c')) out.push({ text: `${many ? f.label + ':' : ''}${hits}` });
+      matched ||= hits > 0;
       if (full) break;
       await this.breathe();
     }
@@ -945,6 +951,8 @@ export class TerminalShell {
       out.push({ text: `grep: ${tooBig.length === 1 ? '1 file' : `${tooBig.length} files`} over 512 KB not searched (the terminal reads up to 512 KB): ${named}`, kind: 'err' });
     }
     if (cut) out.push(this.stoppedNote('grep'));
+    // No match is a failure for && and ||, as in bash; grep -c has printed its count (0 too), so it went well.
+    if (!matched && !flags.has('c')) this.failed = true;
     return out;
   }
 

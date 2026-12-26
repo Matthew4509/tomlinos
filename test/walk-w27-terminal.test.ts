@@ -78,3 +78,19 @@ test('W27-P1-2: tail -n +2 shows the file from line 2 on, as in bash, not its la
   // Plain tail -n 2 is as before.
   assert.deepEqual(await run('tail -n 2 Documents/five.txt'), ['d', 'e']);
 });
+
+test('W27-P1-3: a grep that matches nothing fails the && and || test, as in bash', async () => {
+  const { fs, run } = await desktop();
+  await fs.writeText('/Documents/a.txt', 'hello\n');
+  assert.deepEqual(await run('grep nomatch Documents/a.txt && echo FOUND'), []);
+  assert.deepEqual(await run('grep nomatch Documents/a.txt || echo NONE'), ['NONE']);
+  assert.deepEqual(await run('grep -l nomatch Documents/a.txt || echo NONE'), ['NONE']);
+  assert.deepEqual(await run('cat Documents/a.txt | grep nomatch || echo NONE'), ['NONE']);
+  // A match still goes well.
+  assert.deepEqual(await run('grep hello Documents/a.txt && echo FOUND'), ['hello', 'FOUND']);
+  assert.deepEqual(await run('grep -v nomatch Documents/a.txt && echo FOUND'), ['hello', 'FOUND']);
+  // The pipeline's result is its last command's: a grep with no match before wc does not fail it.
+  assert.deepEqual((await run('grep nomatch Documents/a.txt | wc -l && echo COUNTED')).map(s => s.trim()), ['0', 'COUNTED']);
+  // grep -c prints its count, 0 included, and is not counted as failing.
+  assert.deepEqual(await run('grep -c nomatch Documents/a.txt && echo COUNTED'), ['0', 'COUNTED']);
+});
