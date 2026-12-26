@@ -42,6 +42,8 @@ export interface ArchiveEntry {
   leftOut?: string;
   /** Cut short or otherwise not whole: listed (with why, in `leftOut`) so it is named, never unpacked in part. */
   damaged?: boolean;
+  /** A .zip entry that points at the packed bytes of an earlier one: listed (with why, in `leftOut`), never unpacked. */
+  shared?: boolean;
   /** The file's bytes. Aborting `signal` (Stop) ends a long unpack part-way, with ArchiveStopped. */
   read(signal?: AbortSignal): Promise<Uint8Array>;
 }
@@ -380,6 +382,8 @@ export function readZip(b: Uint8Array, as: keyof typeof ZIP_WORDS = 'archive'): 
   const entries: ArchiveEntry[] = [];
   let claimed = 0;
   let unnamed = 0;
+  // Where each file's packed bytes lie (its local header to the end of its data), to find entries that share them.
+  const spans: Array<{ index: number; from: number; to: number; size: number }> = [];
   for (let i = 0; i < count; i++) {
     if (at + 46 > b.length || u32(b, at) !== 0x02014b50) throw new ArchiveError('The table of contents of this .zip is damaged.');
     const madeOn = b[at + 5];
@@ -491,7 +495,30 @@ export function readZip(b: Uint8Array, as: keyof typeof ZIP_WORDS = 'archive'): 
       }
       throw new ArchiveError(`“${parts.join('/')}” is packed a way ${words.opener} does not read (method ${method}). Only the usual "deflate" and "stored" are read.`);
     };
+    if (local + 30 <= b.length && u32(b, local) === 0x04034b50) {
+      spans.push({ index: entries.length, from: local, to: local + 30 + u16(b, local + 26) + u16(b, local + 28) + packed, size });
+    }
     entries.push({ parts, folder, size, modified, locked: (flags & 1) !== 0, read });
+  }
+  // Entries that point into the packed bytes of another (a few KB written out as hundreds of MB): no zip program makes
+  // them, as each file has its own header and data. The first in the file comes out; the others are listed, left out
+  // and named, and do not count toward the size limit, as they are never unpacked.
+  spans.sort((x, y) => x.from - y.from || x.index - y.index);
+  // The span the next must start at or after: the last whole one, stretched over any that point into it.
+  let ownerIndex = -1;
+  let ownerTo = 0;
+  for (const s of spans) {
+    if (ownerIndex >= 0 && s.from < ownerTo) {
+      const e = entries[s.index];
+      const ownerName = entries[ownerIndex].parts.join('/');
+      const leftOut = `“${e.parts.join('/')}” shares its packed data with “${ownerName}” in this .zip, which zip programs never do, so it was not unpacked.`;
+      entries[s.index] = { ...e, leftOut, shared: true, read: async () => { throw new ArchiveError(leftOut); } };
+      claimed -= s.size;
+      ownerTo = Math.max(ownerTo, s.to);
+    } else {
+      ownerIndex = s.index;
+      ownerTo = s.to;
+    }
   }
   if (claimed > MAX_TOTAL) throw new ArchiveError(words.big);
   return entries;
