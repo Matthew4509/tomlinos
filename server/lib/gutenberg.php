@@ -32,6 +32,15 @@ function gutenberg_trim(string $cacheDir, int $max): void
     }
 }
 
+/** The whole of $path, or null when it cannot be read just now or not all of it came. */
+function gutenberg_read_whole(string $path): ?string
+{
+    clearstatcache(true, $path);
+    $size = @filesize($path);
+    $bytes = @file_get_contents($path);
+    return $bytes === false || $size === false || strlen($bytes) !== $size ? null : $bytes;
+}
+
 function gutenberg_fail(int $code, string $message): void
 {
     http_response_code($code);
@@ -56,8 +65,6 @@ function gutenberg_serve(string $rest, string $booksDir, string $cacheDir): bool
             gutenberg_fail(404, 'The book list has not been built yet. Run: node tools/build-gutenberg.mjs');
             return true;
         }
-        header('Content-Type: application/json');
-        header('Cache-Control: no-cache');
         if (!is_dir($cacheDir)) {
             mkdir($cacheDir, 0775, true);
         }
@@ -72,14 +79,28 @@ function gutenberg_serve(string $rest, string $booksDir, string $cacheDir): bool
                 $zipped = false;
             }
         }
+        // Read whole before anything is sent, as a book is: a file another program holds just now (a backup, a virus
+        // scan) would otherwise go out as headers and no list. The plain list stands in for a compressed one that cannot
+        // be read; when neither can, the Reader is told to try again.
+        $body = null;
+        $packed = false;
         if ($zipped && str_contains($_SERVER['HTTP_ACCEPT_ENCODING'] ?? '', 'gzip')) {
-            header('Content-Encoding: gzip');
-            header('Content-Length: ' . filesize($gz));
-            readfile($gz);
-        } else {
-            header('Content-Length: ' . filesize($file));
-            readfile($file);
+            $body = gutenberg_read_whole($gz);
+            $packed = $body !== null;
         }
+        $body ??= gutenberg_read_whole($file);
+        if ($body === null) {
+            header('Retry-After: 5');
+            gutenberg_fail(503, 'The book list is on this server, but it cannot be read just now (another program may be holding it). Try again in a minute.');
+            return true;
+        }
+        header('Content-Type: application/json');
+        header('Cache-Control: no-cache');
+        if ($packed) {
+            header('Content-Encoding: gzip');
+        }
+        header('Content-Length: ' . strlen($body));
+        echo $body;
         return true;
     }
     if (!preg_match('#^book/([1-9][0-9]{0,6})$#', $rest, $m)) {
