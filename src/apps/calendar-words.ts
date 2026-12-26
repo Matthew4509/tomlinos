@@ -2,7 +2,7 @@
 // day, and the words for a repeat and the reminder choices (Projects makes calendar events too). The .ics reading,
 // writing and repeat rules stay in core/ical.ts; this is only the Calendar's own naming and wording, kept apart from
 // the window so the shell's reminders carry it without loading the Calendar.
-import { dayLabel, isDate, type CalEvent, type Repeat } from '../core/ical.ts';
+import { dayLabel, everyOf, isDate, weekdaysOf, type CalEvent, type Repeat } from '../core/ical.ts';
 
 /** Where the Calendar keeps its events (read by the Calendar and by the reminders). */
 export const CALENDAR_PATH = '/Documents/Calendar.ics';
@@ -23,11 +23,23 @@ const EVERY: Record<Exclude<Repeat, 'none'>, [string, string, string]> = {
   yearly: ['Every year', 'year', 'years'],
 };
 
-/** "Every day", "Every day, for 3 days", "Every week, until Sat 17 Oct 2026"; '' for none. */
-export function repeatLabel(e: Pick<CalEvent, 'repeat' | 'count' | 'until'>): string {
+/** A weekday's short name (0 = Sunday) in the person's language: 5 January 2025 was a Sunday. */
+export const weekdayName = (day: number, style: 'short' | 'long' = 'short'): string => new Date(2025, 0, 5 + day).toLocaleDateString(undefined, { weekday: style });
+
+/**
+ * "Every day", "Every day, for 3 days", "Every week, until Sat 17 Oct 2026", "Every 2 weeks on Mon, Thu, 6 times";
+ * '' for none.
+ */
+export function repeatLabel(e: Pick<CalEvent, 'repeat' | 'count' | 'until' | 'every' | 'weekdays'>): string {
   if (e.repeat === 'none') return '';
-  const [every, one, many] = EVERY[e.repeat];
-  if (e.count) return `${every}, for ${e.count} ${e.count === 1 ? one : many}`;
+  const [plain, one, many] = EVERY[e.repeat];
+  const n = everyOf(e);
+  const days = weekdaysOf(e);
+  // Monday first, as the month is drawn.
+  const named = [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map(d => weekdayName(d));
+  const every = `${n > 1 ? `Every ${n} ${many}` : plain}${named.length ? ` on ${named.join(', ')}` : ''}`;
+  const custom = n > 1 || named.length > 0;
+  if (e.count) return custom ? `${every}, ${e.count} ${e.count === 1 ? 'time' : 'times'}` : `${every}, for ${e.count} ${e.count === 1 ? one : many}`;
   if (e.until && isDate(e.until)) return `${every}, until ${dayLabel(e.until, true)}`;
   return every;
 }

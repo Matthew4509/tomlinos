@@ -97,12 +97,13 @@ test('a floating repeat moved here is written in the zone, with its skipped days
     return writeIcs([{ ...e, start: '08:00' }], old);
   });
   assert.deepEqual(line(out, 'DTSTART'), [`DTSTART;TZID=${MADE}:20261201T080000`]);
-  assert.deepEqual(line(out, 'EXDATE'), [`EXDATE;TZID=${MADE}:20261203T090000`]);
+  // The skipped showing is named at the new time, as the standard matches it by its start (gap 8).
+  assert.deepEqual(line(out, 'EXDATE'), [`EXDATE;TZID=${MADE}:20261203T080000`]);
   const utc = inZone('UTC', () => {
     const [e] = parseIcs(old);
     return writeIcs([{ ...e, start: '08:00' }], old);
   });
-  assert.deepEqual(line(utc, 'EXDATE'), ['EXDATE:20261203T090000Z']);
+  assert.deepEqual(line(utc, 'EXDATE'), ['EXDATE:20261203T080000Z']);
   // The skipped day is still skipped where it was made.
   const days = inZone(MADE, () => ['2026-12-02', '2026-12-03', '2026-12-04'].map(d => eventsShownOn(parseIcs(out), d).length));
   assert.deepEqual(days, [1, 0, 1]);
