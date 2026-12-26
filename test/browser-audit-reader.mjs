@@ -270,7 +270,7 @@ await step('W26-P2-5 at phone width (375 x 812) Next page stays on screen, with 
   ok(!off.length, `Next page off screen: ${JSON.stringify(off)}`);
 });
 
-await step('at the smallest window size the page-turn buttons can be reached', async () => {
+await step('W26-P2-5 at the smallest window size the page-turn buttons can be reached', async () => {
   await page.evaluate(() => { document.querySelector('.reader-app-frame').src = 'reader/index.html'; });
   const f = F();
   await f.locator('.r-tile', { hasText: 'Sherlock' }).click({ timeout: 60000 });
@@ -283,7 +283,7 @@ await step('at the smallest window size the page-turn buttons can be reached', a
   await page.mouse.up();
   await page.waitForTimeout(800);
   const m = await RF().evaluate(() => ({ vh: innerHeight, next: document.querySelector('.r-page-btn.is-next').getBoundingClientRect().bottom }));
-  if (m.next > m.vh) info('RD-P1-7', `at the Reader's own smallest size (360 x 380) Next page sits at ${Math.round(m.next)} px in a ${m.vh} px frame: off screen, and the frame does not scroll, so mouse and touch users cannot turn pages (keys still work).`);
+  ok(m.next <= m.vh, `W26-P2-5 / RD-P1-7: at the Reader's own smallest size (360 x 380) Next page sits at ${Math.round(m.next)} px in a ${m.vh} px frame: off screen, and the frame does not scroll, so mouse and touch users cannot turn pages (keys still work).`);
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed${failures.length ? ':\n  ' + failures.join('\n  ') : ''}`);

@@ -174,6 +174,10 @@ div.r-tile-book { cursor: default; }
 @media (max-width: 760px) {
   .r-app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .r-column { max-height: 46vh; }
+  /* Reading: the page's bars (and a line or two of the page) are given room first; the book column above takes what
+     is left, up to 46% of the height, and scrolls when that is less than it holds. */
+  .r-app[data-view="book"] { grid-template-rows: minmax(0, auto) minmax(min-content, 1fr); }
+  .r-app[data-view="book"] .r-column { overflow-y: auto; }
   .r-ribbon, .r-about { display: none; }
   .r-book { padding: 12px 18px 4px; }
   .r-book-title { font-size: 20px; }
