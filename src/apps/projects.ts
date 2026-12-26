@@ -9,6 +9,7 @@ import { CALENDAR_PATH, REMIND_CHOICES, dayArg, repeatLabel } from './calendar-w
 import { serialQueue } from '../core/serial.ts';
 import { parseVcf } from '../core/vcard.ts';
 import { FsError } from '../fs/errors.ts';
+import { describeError } from '../shell/dialogs.ts';
 import { formBusy } from '../shell/formbusy.ts';
 import { classicBar, toolTip, type BarMenu, type ToolButton, type ToolEntry } from '../shell/menubar.ts';
 import { keepDamaged } from '../shell/jsonfile.ts';
@@ -235,26 +236,60 @@ export const projectsApp: AppDef = {
 
     /** The last change to the projects still being saved: the next waits for it, so each is made on top of the one before. */
     const saving = serialQueue();
+    /**
+     * A change whose save failed may still have been made: the server can take it and the answer be lost on the way
+     * back. The file is read again first; when it holds the change (`landed`, or by default: it reads as this change
+     * made over the list as it was), that is success, so nothing says "save again", which would make it twice
+     * (W16-P1-2 for bookings; here for every other write). The list shown is then the file's.
+     */
+    async function heldAfterAll<T>(read: () => Promise<T[]>, before: T[], apply: (list: T[]) => T[], landed?: (list: T[]) => boolean): Promise<T[] | null> {
+      const now = await read().catch(() => null);
+      if (!now) return null;
+      const there = landed ? landed(now) : JSON.stringify(now) === JSON.stringify(apply(before));
+      return there ? now : null;
+    }
+
+    /**
+     * Says a save failed. After My Projects was closed (End now in the Task Manager) there is nothing left to try again
+     * in: the words say the change was not made and what the file keeps (W21-P1-4, as for documents).
+     */
+    async function saveFailed(title: string, what: string, error: unknown): Promise<void> {
+      if (!signal.aborted) return shell.report(title, error);
+      await shell.dialogs.alert('Change not saved', `My Projects was closed before its save finished, and the save then failed, so the change was not made. ${what} keeps what it held before.`, describeError(error));
+    }
+
     /** Saves one change to the projects; false (after saying why) when it could not be saved. */
-    async function changeProjects(apply: (list: Project[]) => Project[]): Promise<boolean> {
+    async function changeProjects(apply: (list: Project[]) => Project[], landed?: (list: Project[]) => boolean): Promise<boolean> {
+      const before = projects;
       try {
         projects = await saving(() => file.change(apply));
         return true;
       } catch (error) {
         // The edit form asks the person what to keep (askClash).
         if (error instanceof EditClash) throw error;
-        await shell.report('Could not save your projects', error);
+        const now = await heldAfterAll(() => file.load(), before, apply, landed);
+        if (now) {
+          projects = now;
+          return true;
+        }
+        await saveFailed('Could not save your projects', 'Your projects file', error);
         return false;
       }
     }
     const patch = (uid: string, fields: Partial<Project>) => changeProjects(list => patchProject(list, uid, fields));
 
     async function changeCalendar(apply: (list: CalEvent[]) => CalEvent[]): Promise<boolean> {
+      const before = events;
       try {
         events = await calendar.change(apply);
         return true;
       } catch (error) {
-        await shell.report('Could not save the calendar', error);
+        const now = await heldAfterAll(() => calendar.load(), before, apply);
+        if (now) {
+          events = now;
+          return true;
+        }
+        await saveFailed('Could not save the calendar', 'The calendar', error);
         return false;
       }
     }
@@ -690,7 +725,7 @@ export const projectsApp: AppDef = {
         const now = await calendar.load().catch(() => null);
         if (now) events = now;
         if (!now?.some(e => e.uid === entry.uid)) {
-          await shell.report('Could not save the calendar', error);
+          await saveFailed('Could not save the calendar', 'The calendar', error);
           if (now && !busyForm) draw();
           return;
         }
@@ -734,7 +769,7 @@ export const projectsApp: AppDef = {
       });
       if (!ok || !name.value.trim()) return;
       const p = newProject(name.value, site.value, notes.value);
-      if (await changeProjects(list => [...list, p])) {
+      if (await changeProjects(list => [...list, p], list => list.some(x => x.uid === p.uid))) {
         if (view.kind !== 'list') view = { kind: 'list' };
         draw();
         body.querySelector<HTMLElement>(`[data-key="open-${p.uid}"]`)?.focus();
