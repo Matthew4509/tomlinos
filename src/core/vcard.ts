@@ -219,14 +219,22 @@ function quotedPrintable(text: string): string {
 }
 
 /**
+ * vCard 2.1's rules, one set for reading and writing alike: a backslash marks only a semicolon inside one part of a
+ * value made of parts (N, ADR, ORG); anywhere else a backslash is just a backslash, "\n" is not a line break, and a
+ * comma is not marked. (3.0 and 4.0 mark commas, semicolons, line breaks and backslashes in every value.)
+ */
+const PARTED_21 = new Set(['N', 'ADR', 'ORG']);
+const split21 = (value: string): string[] => value.split(/(?<!\\);/).map(p => p.replace(/\\;/g, ';'));
+
+/**
  * How a card writes a fresh line. vCard 3.0 and 4.0 escape commas, semicolons and line breaks with a backslash. A 2.1
- * reader knows only a backslash before a semicolon between parts, and reads letters past plain ASCII, or a line break,
- * only when the line says CHARSET=UTF-8 and quoted-printable, as phones that write 2.1 do.
+ * card marks only a semicolon inside a part (PARTED_21), and gives letters past plain ASCII, or a line break, only on a
+ * line that says CHARSET=UTF-8 and quoted-printable, as phones that write 2.1 do.
  */
 function freshFor(version: string): Fresh {
   if (version !== '2.1') return (name, parts, sep = ';') => writeLine(name, parts.map(escapeValue).join(sep));
   return (name, parts, sep = ';') => {
-    const text = parts.map(p => (sep === ';' && parts.length > 1 ? p.replace(/;/g, '\\;') : p)).join(sep);
+    const text = PARTED_21.has(name) ? parts.map(p => p.replace(/;/g, '\\;')).join(';') : parts.join(sep);
     return /^[\x20-\x7e]*$/.test(text) ? fold21(`${name}:${text}`) : foldLine(`${name};CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:${quotedPrintable(text)}`);
   };
 }
@@ -317,28 +325,32 @@ function readVcf(text: string): { contacts: Contact[]; unread: string[][]; group
     } else if (cur && keep) {
       raw.push(line.raw);
       const value = valueText(line);
-      const v = unescapeValue(value);
+      // A 2.1 card is read by the rules it is written by (PARTED_21).
+      const v21 = keep.version === '2.1';
+      const v = v21 ? value : unescapeValue(value);
+      const parts = v21 ? split21 : splitParts;
       const field = FIELD_OF[line.name];
       if (field) (keep.raw[field] ??= []).push(line.raw);
       if (line.name === 'UID') keep.uid = value.slice(0, 200);
       else if (line.name === 'VERSION') keep.version = value.trim().slice(0, 10);
       else if (line.name === 'FN') cur.name = v.slice(0, 500);
       else if (line.name === 'N') {
-        const [family, given, middle] = splitParts(value);
+        const [family, given, middle] = parts(value);
         nameFromN = [given, middle, family].filter(Boolean).join(' ');
         // A card made here has the whole name as "family" and nothing as "given": that says nothing about which is which.
         if (given) [cur.given, cur.family] = [given.slice(0, 500), (family ?? '').slice(0, 500)];
-      } else if (line.name === 'ORG') cur.org = splitParts(value).filter(Boolean).join(', ').slice(0, 500);
+      } else if (line.name === 'ORG') cur.org = parts(value).filter(Boolean).join(', ').slice(0, 500);
       else if (line.name === 'TITLE') cur.title = v.trim().slice(0, 200);
       else if (line.name === DESCRIPTION) cur.description = v.replace(/\s+/g, ' ').trim().slice(0, 300);
-      // A list split on unescaped commas; a card may have more than one CATEGORIES line.
-      else if (line.name === 'CATEGORIES') cur.groups = cleanGroups([...cur.groups, ...value.split(/(?<!\\),/).map(unescapeValue)]);
+      // A list split on unescaped commas (on a 2.1 card, which marks no comma, on every comma); a card may have more
+      // than one CATEGORIES line.
+      else if (line.name === 'CATEGORIES') cur.groups = cleanGroups([...cur.groups, ...(v21 ? value.split(',') : value.split(/(?<!\\),/).map(unescapeValue))]);
       else if (line.name === FAVOURITE) cur.favourite = /^\s*(1|true|yes)\s*$/i.test(value);
       // A vCard 4.0 number may be a link (tel:+1-555-0100): the number is shown.
       else if (line.name === 'TEL') addTo(cur, keep, 'phones', v.trim().replace(/^tel:/i, '').slice(0, 60), line.raw);
       else if (line.name === 'EMAIL') addTo(cur, keep, 'emails', v.trim().slice(0, 200), line.raw);
       else if (line.name === 'ADR' && !cur.address) {
-        keep.adr = splitParts(value);
+        keep.adr = parts(value);
         cur.address = keep.adr.filter(Boolean).join(', ').slice(0, 500);
       }
       else if (line.name === 'BDAY') {
