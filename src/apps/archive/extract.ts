@@ -5,6 +5,8 @@
 // window (../archive.ts) chooses the folder, shows the progress and the Stop button, and says how it went.
 import { joinPath, nameKey, uniqueNameAmong } from '../../fs/names.ts';
 import { ArchiveError, ArchiveStopped, type ArchiveEntry } from '../../core/unzip.ts';
+import { formatSize } from '../../core/format.ts';
+import { StoreError } from '../../store/store.ts';
 
 /** Folders inside folders an extract makes, at most: a deeper entry is left out (and said), not a near-endless walk. */
 export const MAX_DEPTH = 64;
@@ -88,15 +90,37 @@ export async function extractEntries(
   // Files of one folder are written in batches, one save each, so the folder's list is sent once per batch, not once
   // per file (which grew with the square of the count: thousands of files took hours). A batch is all or nothing.
   let batch: Array<{ name: string; data: Uint8Array; modified?: number }> = [];
+  // Each batch file's name as the archive shows it, for "left out" words.
+  let batchShown: string[] = [];
   let batchDir = '';
   let batchBytes = 0;
+  /** The server's own refusal of a save as too big for one request (its 413). A full store (507) is not this. */
+  const tooBig = (error: unknown) => error instanceof StoreError && error.status === 413;
   const flush = async () => {
     if (!batch.length) return;
     const files = batch;
+    const shown = batchShown;
     batch = [];
+    batchShown = [];
     batchBytes = 0;
-    await fs.writeFiles(batchDir, files);
-    run.done += files.length;
+    try {
+      await fs.writeFiles(batchDir, files);
+      run.done += files.length;
+      return;
+    } catch (error) {
+      // Refused whole as too big for one save, so nothing of it was written: each file is sent on its own, and one the
+      // server will not take even alone is left out and named. Any other failure (a full store, say) stops the extract.
+      if (!tooBig(error)) throw error;
+    }
+    for (let i = 0; i < files.length; i++) {
+      try {
+        await fs.writeFiles(batchDir, [files[i]]);
+        run.done++;
+      } catch (error) {
+        if (!tooBig(error)) throw error;
+        run.skipped.push(`“${shown[i]}” (${formatSize(files[i].data.length)}) is too big for this server to take in one save`);
+      }
+    }
   };
   for (const e of pick) {
     if (o.aborted()) return 'aborted';
@@ -140,6 +164,7 @@ export async function extractEntries(
     batchDir = dirPath;
     // Each file keeps the date the archive stores for it (today's only when it stores none).
     batch.push({ name: fileName, data: bytes, modified: e.modified });
+    batchShown.push(shownAs);
     batchBytes += bytes.length;
     if (batch.length >= BATCH_FILES || batchBytes >= BATCH_BYTES) await flush();
     if (o.stopped()) break;
