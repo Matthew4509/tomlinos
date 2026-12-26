@@ -174,6 +174,10 @@ async function readBook(bytes: Uint8Array, fallbackTitle: string, signal?: Abort
     pages.push(text);
     size += text.length;
   }
-  if (!pages.length) throw new BookError('This EPUB book has no text the Reader can show (it may be locked or only pictures).');
+  if (!pages.length) {
+    // A contents list that could not be read whole names no pages, or not all of them: that is the reason, not locks.
+    if (opf.getElementsByTagName('parsererror').length) throw new BookError('This EPUB book’s list of its pages is damaged, so the Reader cannot tell which pages hold its text.');
+    throw new BookError('This EPUB book has no text the Reader can show (it may be locked or only pictures).');
+  }
   return { title: meta('title') || fallbackTitle, author: meta('creator'), text: pages.join('\n\n\n') };
 }
