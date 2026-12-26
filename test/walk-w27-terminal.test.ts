@@ -206,3 +206,63 @@ test('W27-P2 (quotes): a line with a quote left open is refused in words, and no
   // Closed quotes, an escaped quote mark and a quote inside the other kind are as before.
   assert.deepEqual((await lines(`echo "it's" 'a "b"' it\\'s`)).map(l => l.text), [`it's a "b" it's`]);
 });
+
+test('W27-P2-1: echo a > one.txt > two.txt makes both files, as bash does, and only the last gets the output', async () => {
+  const { fs, run } = await desktop();
+  assert.deepEqual(await run('echo a > Documents/one.txt > Documents/two.txt'), []);
+  assert.equal(await fs.readText('/Documents/one.txt'), '');
+  assert.equal(await fs.readText('/Documents/two.txt'), 'a\n');
+  // > empties an earlier file that has something in it, >> leaves it as it is, as in bash.
+  await fs.writeText('/Documents/keep.txt', 'kept\n');
+  await run('echo b >> Documents/keep.txt > Documents/two.txt');
+  assert.equal(await fs.readText('/Documents/keep.txt'), 'kept\n');
+  assert.equal(await fs.readText('/Documents/two.txt'), 'b\n');
+  await run('echo c > Documents/keep.txt >> Documents/two.txt');
+  assert.equal(await fs.readText('/Documents/keep.txt'), '');
+  assert.equal(await fs.readText('/Documents/two.txt'), 'b\nc\n');
+});
+
+test('W27-P2 (redirects): a>b, 2>, a trailing > and < are redirected or refused in words, never printed as text', async () => {
+  const { fs, run, lines } = await desktop();
+  await run('cd Documents');
+  // No spaces, and the redirect before the words: redirected, as in bash.
+  assert.deepEqual(await run('echo a>b.txt'), []);
+  assert.equal(await fs.readText('/Documents/b.txt'), 'a\n');
+  assert.deepEqual(await run('echo more>>b.txt'), []);
+  assert.equal(await fs.readText('/Documents/b.txt'), 'a\nmore\n');
+  assert.deepEqual(await run('> c.txt echo first words'), []);
+  assert.equal(await fs.readText('/Documents/c.txt'), 'first words\n');
+  assert.deepEqual(await run('echo x 1> d.txt'), []);
+  assert.equal(await fs.readText('/Documents/d.txt'), 'x\n');
+  // A number joined to a word is part of the word: echo a2>e.txt writes "a2".
+  await run('echo a2>e.txt');
+  assert.equal(await fs.readText('/Documents/e.txt'), 'a2\n');
+  // A redirect alone makes the file empty.
+  assert.deepEqual(await run('> empty.txt'), []);
+  assert.equal(await fs.readText('/Documents/empty.txt'), '');
+  // What is not done here is refused, and nothing is written or printed as text.
+  const refused = async (line: string, words: RegExp) => {
+    const out = await lines(line);
+    assert.equal(out.length, 1, `${line}: ${JSON.stringify(out)}`);
+    assert.equal(out[0].kind, 'err', line);
+    assert.match(out[0].text, words, line);
+  };
+  await refused('echo hi >', /> needs a file name after it/);
+  await refused('echo hi >>', />> needs a file name after it/);
+  await refused('echo hi > ; echo after', /> needs a file name after it/);
+  await refused('echo hi 2> err.txt', /2> is not supported here: only > and >> are/);
+  await refused('echo hi 2>&1', /2>&1 is not supported here/);
+  await refused('echo hi &> err.txt', /&> is not supported here/);
+  await refused('echo hi >& err.txt', />& is not supported here/);
+  await refused('cat < b.txt', /< \(reading a file in\) is not supported here/);
+  assert.equal(await fs.stat('/Documents/err.txt'), null);
+  // Quoted or escaped, > is a letter as before.
+  assert.deepEqual(await run('echo "a > b" a\\>b'), ['a > b a>b']);
+  // A command that prints nothing writes an empty file, not one blank line.
+  await fs.mkdir('/Documents/none');
+  await run('ls none > list.txt');
+  assert.equal(await fs.readText('/Documents/list.txt'), '');
+  // >| writes over a file, as >.
+  await run('echo over >| b.txt');
+  assert.equal(await fs.readText('/Documents/b.txt'), 'over\n');
+});

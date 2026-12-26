@@ -1,12 +1,12 @@
-// The Terminal reads quotes and escapes in one place (shellChars in src/apps/terminal/shell.ts). The three scanners it
-// replaces are copied here as they were, and the new words, redirect and ; && || | splitting are checked against them
+// The Terminal reads quotes and escapes in one place (shellChars in src/apps/terminal/shell.ts). The scanners it
+// replaced for words and for ; && || | are copied here as they were, and the new ones are checked against them
 // over every line up to five characters of quotes, backslashes, operators, spaces and letters, and many longer ones.
 // Its commands are described in one table (COMMAND_TABLE): Tab's list and the option checks come from it, and the
 // hand-grouped help names only commands from it.
 // Run: node --test test/p3-g3-g-terminal.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { COMMANDS, commandSpec, findRedirect, isCommand, shellChars, splitPipelines, splitWordsQuoted, TYPED_COMMANDS } from '../src/apps/terminal/shell.ts';
+import { COMMANDS, commandSpec, isCommand, readRedirects, shellChars, splitPipelines, splitWordsQuoted, TYPED_COMMANDS } from '../src/apps/terminal/shell.ts';
 
 // ---- As they were ----
 function oldWords(line: string) {
@@ -47,26 +47,6 @@ function oldWords(line: string) {
   }
   if (started) push();
   return out;
-}
-function oldRedirect(line: string) {
-  let quote: string | null = null;
-  let at = -1;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (quote) {
-      if (c === quote) quote = null;
-      else if (c === '\\' && quote === '"') i++;
-    } else if (c === '"' || c === "'") quote = c;
-    else if (c === '\\') i++;
-    else if (c === '>') at = i;
-  }
-  if (at < 0) return null;
-  const append = at > 0 && line[at - 1] === '>';
-  const start = append ? at - 1 : at;
-  if (start === 0 || !/\s/.test(line[start - 1])) return null;
-  const target = oldWords(line.slice(at + 1));
-  if (target.length !== 1 || !target[0].text) return null;
-  return { before: line.slice(0, start - 1), path: target[0].text, append };
 }
 function oldPipelines(line: string) {
   const out: Array<{ after: string; stages: string[] }> = [];
@@ -135,15 +115,21 @@ function* lines(): Generator<string> {
   }
 }
 
-test('words, the redirect and the pipelines are read exactly as the three old scanners read them', () => {
+test('words and the pipelines are read exactly as the old scanners read them, and no line upsets the redirect reader', () => {
   let n = 0;
   for (const line of lines()) {
     assert.deepEqual(splitWordsQuoted(line), oldWords(line), `words of ${JSON.stringify(line)}`);
-    assert.deepEqual(findRedirect(line), oldRedirect(line), `redirect of ${JSON.stringify(line)}`);
+    try {
+      readRedirects(line);
+    } catch (error) {
+      assert.match((error as Error).message, /^bash: /, `redirects of ${JSON.stringify(line)}`);
+    }
+    n++;
+    // &> >& and >| are redirects now (W27-P2 (redirects)), read by readRedirects, so ; && || | no longer split them.
+    if (/>&|&>|>\|/.test(line)) continue;
     const now = outcome(() => splitPipelines(line));
     const was = outcome(() => oldPipelines(line));
     assert.equal(now.startsWith('throws: bash: &') ? 'throws: background' : now, was, `pipelines of ${JSON.stringify(line)}`);
-    n++;
   }
   assert.ok(n > 250_000);
 });

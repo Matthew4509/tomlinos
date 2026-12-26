@@ -221,20 +221,59 @@ export function splitWordsQuoted(line: string): Word[] {
   return out;
 }
 
+/** Where a command's output goes: > file (written over) or >> file (added to its end). */
+export interface Redirect {
+  path: string;
+  append: boolean;
+}
+
 /**
- * The one redirect at the end of a line (echo text > file, echo text >> file), found outside quotes and backslash
- * escapes, with a space before it. The target is one word and may be quoted: echo hi > "my notes.txt".
+ * Takes the output redirects out of one command, as bash reads them: anywhere in it, with or without spaces
+ * (echo a>b.txt, > b.txt echo a), found outside quotes and backslash escapes; the file name is one word and may be
+ * quoted (echo hi > "my notes.txt"). With several, each file is made and the last gets the output, as in bash. What
+ * this shell does not do is refused in words rather than printed as text: a > with no file name, the error output
+ * (2>, &>, >&) and reading a file in (<).
  */
-export function findRedirect(line: string): { before: string; path: string; append: boolean } | null {
-  let at = -1;
-  for (const ch of shellChars(line)) if (ch.kind === 'bare' && ch.c === '>') at = ch.i;
-  if (at < 0) return null;
-  const append = at > 0 && line[at - 1] === '>';
-  const start = append ? at - 1 : at;
-  if (start === 0 || !/\s/.test(line[start - 1])) return null;
-  const target = splitWordsQuoted(line.slice(at + 1));
-  if (target.length !== 1 || !target[0].text) return null;
-  return { before: line.slice(0, start - 1), path: target[0].text, append };
+export function readRedirects(line: string): { before: string; targets: Redirect[] } {
+  // shellChars gives one entry per character of the line, so chars[k] is line[k].
+  const chars = shellChars(line);
+  const bare = (k: number, test: RegExp) => k >= 0 && k < chars.length && chars[k].kind === 'bare' && test.test(chars[k].c);
+  const targets: Redirect[] = [];
+  let before = '';
+  let kept = 0;
+  for (let k = 0; k < chars.length; k++) {
+    if (bare(k, /</)) throw new Fail('bash: < (reading a file in) is not supported here: name the file instead (cat notes.txt, grep text notes.txt).');
+    if (!bare(k, />/)) continue;
+    // A number written just before > (2> errors.txt) picks which output goes; only 1, the ordinary output, is done here.
+    let start = k;
+    while (bare(start - 1, /\d/)) start--;
+    if (start < k && start > 0 && !bare(start - 1, /\s/)) start = k;
+    const fd = start < k ? line.slice(start, k) : '';
+    if (bare(start - 1, /&/)) start--;
+    let end = k + 1;
+    const append = bare(end, />/);
+    if (append) end++;
+    // >| writes over a file, as > does.
+    else if (bare(end, /\|/)) end++;
+    const op = line.slice(start, end);
+    if ((fd && fd !== '1') || line[start] === '&' || bare(end, /&/)) {
+      const shown = bare(end, /&/) ? op + (/^&\d*/.exec(line.slice(end))?.[0] ?? '') : op;
+      throw new Fail(`bash: ${shown} is not supported here: only > and >> are, for what a command prints (its error messages always show on screen).`);
+    }
+    while (bare(end, /\s/)) end++;
+    let path = '';
+    let named = false;
+    for (; end < chars.length && !bare(end, /[\s<>|;&]/); end++) {
+      named = true;
+      if (chars[end].kind !== 'mark') path += chars[end].c;
+    }
+    if (!path) throw new Fail(named ? `bash: ${op} "": No such file or directory` : `bash: ${op} needs a file name after it (echo hi ${op} notes.txt).`);
+    targets.push({ path, append });
+    before += line.slice(kept, start) + ' ';
+    kept = end;
+    k = end - 1;
+  }
+  return { before: before + line.slice(kept), targets };
 }
 
 /** One pipeline of a command line (commands joined by |), and how it follows the one before (; && or ||). */
@@ -264,6 +303,9 @@ export function splitPipelines(line: string): Pipeline[] | null {
   for (let k = 0; k < chars.length; k++) {
     const { i, c, kind } = chars[k];
     if (kind !== 'bare' || (c !== ';' && c !== '|' && c !== '&')) continue;
+    // The & of &> and >&, and the | of >|, are part of a redirect, which readRedirects reads (and says what it makes of).
+    const nextTo = (at: number) => chars[at]?.kind === 'bare' && chars[at].c === '>';
+    if (c !== ';' && (nextTo(k - 1) || (c === '&' && nextTo(k + 1)))) continue;
     const two = line[i + 1] === c && c !== ';';
     if (c === '&' && !two) throw new Fail('bash: & (run in the background) is not supported here: this terminal runs one thing at a time.');
     cut(i);
@@ -510,6 +552,8 @@ export class TerminalShell {
     let list: Pipeline[] | null;
     try {
       list = splitPipelines(line);
+      // A redirect with no file name (or one not done here) refuses the whole line before any of it runs, as bash does.
+      for (const stage of list?.flatMap(p => p.stages) ?? []) readRedirects(stage);
     } catch (error) {
       return this.said(error);
     }
@@ -573,12 +617,13 @@ export class TerminalShell {
   }
 
   private async dispatch(line: string): Promise<Line[]> {
-    // One redirect at the end: echo text > file, echo text >> file.
-    const found = findRedirect(line);
-    const redirect = found && { path: found.path, append: found.append };
-    if (found) line = found.before;
+    // The redirects (echo text > file, >> file): with several, the last one gets the output and the others are made.
+    const { before: rest, targets } = readRedirects(line);
+    const redirect = targets.at(-1) ?? null;
+    line = rest;
     const [first, ...raw] = splitWordsQuoted(line);
-    const cmd = first.text;
+    // Only a redirect (> notes.txt) makes the file, empty, as in bash.
+    const cmd = first?.text ?? '';
     // "--" ends the options, as in every Debian command: rm -- -odd removes a file called -odd.
     const dashes = cmd === 'echo' ? -1 : raw.findIndex(w => w.text === '--' && !w.literal);
     const named = dashes >= 0 ? raw.slice(dashes + 1) : [];
@@ -592,12 +637,20 @@ export class TerminalShell {
     const known = commandSpec(cmd)?.options;
     if (known !== undefined) for (const f of flags) if (!known.includes(f)) throw invalidOption(cmd, f);
     const path = redirect ? this.resolve(redirect.path) : '';
-    if (redirect) this.refuseInto(parentPath(path), `bash: ${redirect.path}`);
+    for (const t of targets) this.refuseInto(parentPath(this.resolve(t.path)), `bash: ${t.path}`);
     if (redirect) this.toScreen = false;
-    const out = await this.command(cmd, args, flags, plain);
+    const out = first ? await this.command(cmd, args, flags, plain) : [];
     if (!redirect) return out;
-    // echo -n leaves off the line end, in a file as on screen.
-    const text = out.filter(l => l.kind !== 'err').map(l => l.text).join('\n') + (cmd === 'echo' && args[0] === '-n' ? '' : '\n');
+    // The files before the last are made, as in bash: > leaves one empty, >> makes one that is not there.
+    for (const t of targets.slice(0, -1)) {
+      const at = this.resolve(t.path);
+      const was = await this.stat(at);
+      if (was?.kind === 'folder') throw new Fail(`${t.path}: Is a directory`);
+      if (!t.append || !was) await this.machine.fs.writeText(at, '', t.append ? { mustBeNew: true } : {});
+    }
+    // echo -n leaves off the line end, in a file as on screen; a command that printed nothing writes nothing.
+    const printed = out.filter(l => l.kind !== 'err');
+    const text = printed.length ? printed.map(l => l.text).join('\n') + (cmd === 'echo' && args[0] === '-n' ? '' : '\n') : '';
     const e = await this.stat(path);
     if (e?.kind === 'folder') throw new Fail(`${redirect.path}: Is a directory`);
     const before = redirect.append && e ? await this.readText(path, redirect.path) : '';
