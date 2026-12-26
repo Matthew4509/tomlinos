@@ -20,6 +20,7 @@ import { APPS } from './catalog.ts';
 import { ChatSession } from './chat/session.ts';
 import { joinPath } from '../fs/names.ts';
 import { dayName, listPads, padLabel, PAD_FOLDER, readPad, savePadFile } from './panel/scratchpad.ts';
+import { newestFirst, savedWhen } from './panel/saved-time.ts';
 import { endsIn, latestRun, standing } from './panel/today.ts';
 import { saveOver } from '../shell/savefile.ts';
 import { andList, clockTime as hoursMinutes, nextFor, parseProjects, PROJECTS_PATH, shortTitle, sortProjects, startOn, type Project } from './projects/data.ts';
@@ -349,7 +350,7 @@ export const panelApp: AppDef = {
       const pads = await listPads(shell.fs);
       padList.replaceChildren(...pads.map(p => {
         const b = h('button', { type: 'button', class: 'pad-item' + (p.name === padFile ? ' on' : ''), role: 'option', 'aria-selected': String(p.name === padFile) },
-          padLabel(p.name), h('span', { class: 'panel-sub' }, new Date(p.modified).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })));
+          padLabel(p.name), h('span', { class: 'panel-sub' }, savedWhen(p.modified)));
         on(b, 'click', () => void openPad(p.name), signal);
         return b;
       }));
@@ -602,8 +603,8 @@ export const panelApp: AppDef = {
           if (await isThere(folder)) unread.push(folder.slice(1));
         }
       }
-      found.sort((a, b) => b.entry.modified - a.entry.modified);
-      const shown = found.slice(0, 6);
+      // A time ahead of the clock here counts as now (saved-time.ts).
+      const shown = newestFirst(found, f => f.entry.modified).slice(0, 6);
       const drawn = JSON.stringify([shown.map(f => [f.folder, f.entry.name, f.entry.modified]), unread]);
       if (drawn === recentDrawn) return;
       recentDrawn = drawn;
@@ -611,7 +612,7 @@ export const panelApp: AppDef = {
       const had = recentList.contains(document.activeElement) ? ((document.activeElement as HTMLElement).dataset.key ?? '') : null;
       recentList.replaceChildren(...shown.map(({ folder, entry }) => {
         const b = h('button', { type: 'button', class: 'panel-row panel-row-btn', 'data-key': `${folder}/${entry.name}` },
-          h('span', { class: 'panel-row-main' }, entry.name, h('span', { class: 'panel-sub' }, `${folder.slice(1)} · ${new Date(entry.modified).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`)));
+          h('span', { class: 'panel-row-main' }, entry.name, h('span', { class: 'panel-sub' }, `${folder.slice(1)} · ${savedWhen(entry.modified)}`)));
         // One click, Enter or Space opens it, as any other button; the second click of a double-click is not a second open.
         on(b, 'click', (e: MouseEvent) => e.detail < 2 && void shell.openPath(`${folder}/${entry.name}`), signal);
         b.title = 'Open';
