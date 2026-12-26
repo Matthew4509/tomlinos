@@ -41,6 +41,9 @@ function theirs(base: string, name: string): string {
   return dir;
 }
 
+/** Puts tetris on the list of apps on this server: an app not on it is refused, its folder left alone (W22-P2-3). */
+const onTheList = (data: string) => writeFileSync(join(data, 'appstore.json'), '{"tetris":{"title":"Tetris"}}');
+
 function folders(): { base: string; data: string; web: string; apps: string } {
   const base = tempDir('tomlinos-l-links-');
   const data = join(base, 'data');
@@ -56,6 +59,7 @@ test('C35: deleting an app removes a link inside its folder, never what the link
   mkdirSync(join(f.apps, 'tetris'));
   writeFileSync(join(f.apps, 'tetris', 'index.html'), 'x');
   if (!link(keep, join(f.apps, 'tetris', 'saves'))) return t.skip('this host will not make a link to a folder');
+  onTheList(f.data);
   assert.equal(php(`appstore_delete('tetris', $data, $web); echo 'done';`, f.data, f.web), 'done');
   assert.equal(readFileSync(join(keep, 'photos', 'cat.jpg'), 'utf8'), 'precious', 'the linked folder lost its files');
   assert.equal(existsSync(join(f.apps, 'tetris')), false, "the app's folder is still there");
@@ -67,6 +71,7 @@ test('C35: an app whose folder is itself a link: the link goes, the folder it po
   const keep = theirs(f.base, 'their-app');
   writeFileSync(join(keep, 'index.html'), 'x');
   if (!link(keep, join(f.apps, 'tetris'))) return t.skip('this host will not make a link to a folder');
+  onTheList(f.data);
   assert.equal(php(`appstore_delete('tetris', $data, $web); echo 'done';`, f.data, f.web), 'done');
   assert.equal(readFileSync(join(keep, 'photos', 'cat.jpg'), 'utf8'), 'precious', 'the linked folder lost its files');
   assert.ok(existsSync(join(keep, 'index.html')));

@@ -126,3 +126,50 @@ test('W22-P2-10: a signed catalogue file that starts with a byte-order mark is r
     rmSync(s.base, { recursive: true, force: true });
   }
 });
+
+// W22-P2-3: deleting an app that is not on the list answered "done", removed a folder put in apps/ by hand, and used up
+// the owner's code. It is refused before the code is used, and the folder is left alone.
+test('W22-P2-3: deleting an app that is not on this server is refused, the code is not used, and a hand-made folder stays', { skip: noPhp }, () => {
+  const s = server();
+  try {
+    mkdirSync(join(s.web, 'apps', 'zzz'), { recursive: true });
+    writeFileSync(join(s.web, 'apps', 'zzz', 'index.html'), 'by hand');
+    writeFileSync(join(s.data, 'appstore.json'), '{}');
+    const out = store(s, `try { appstore_delete('zzz', $data, $web, static function () { echo 'SPENT '; }); echo 'ok'; } catch (RuntimeException $e) { echo 'ERR ', $e->getCode(), ' ', $e->getMessage(); }`);
+    assert.equal(out, 'ERR 404 There is no app by that name on this server. Nothing was changed.');
+    assert.ok(existsSync(join(s.web, 'apps', 'zzz', 'index.html')), 'the hand-made folder was removed');
+    assert.match(store(s, `try { appstore_delete('explorer', $data, $web, static function () { echo 'SPENT '; }); } catch (RuntimeException $e) { echo 'ERR ', $e->getCode(); }`), /^ERR 404$/);
+    // A listed app is still deleted, and its code used once.
+    assert.equal(store(s, download(appZip(s, 'alpha', { 'index.html': 'A' }))), 'alpha');
+    assert.equal(store(s, `appstore_delete('alpha', $data, $web, static function () { echo 'SPENT '; }); echo 'ok';`), 'SPENT ok');
+    assert.equal(here(s), '[]');
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
+
+// W22-P2-11: the owner's two-step or recovery code was used up before the app's folder was moved, so a folder in use
+// ("Nothing was changed") still cost a code. The folder is moved first now; only then is the code used.
+test('W22-P2-11: a delete or update refused because the folder is in use does not use up the code', { skip: noPhp || (process.platform !== 'win32' && 'a folder with an open file can be moved here') }, () => {
+  const s = server();
+  try {
+    assert.equal(store(s, download(appZip(s, 'alpha', { 'index.html': 'A' }))), 'alpha');
+    const hold = `$held = fopen("$web/apps/alpha/index.html", 'r');`;
+    const del = store(s, `${hold} appstore_delete('alpha', $data, $web, static function () { echo 'SPENT '; }); echo 'ok';`);
+    assert.match(del, /^ERR RuntimeException The app could not be deleted \(its folder is in use\)\. Nothing was changed, and your code was not used\./);
+    assert.equal(here(s), '["alpha"]');
+    const newer = { ...appZip(s, 'alpha', { 'index.html': 'A2' }), version: '1.1' };
+    const up = store(s, `${hold} echo appstore_download(json_decode(${JSON.stringify(JSON.stringify(newer))}, true), $data, $web, static function () { echo 'SPENT '; })['version'];`);
+    assert.match(up, /^ERR RuntimeException The old copy of "alpha" could not be moved aside \(it is in use\)\. Nothing was changed, and your code was not used\./);
+    assert.equal(readFileSync(join(s.web, 'apps', 'alpha', 'index.html'), 'utf8'), 'A');
+    // Nothing held: each change uses its code once.
+    assert.equal(store(s, `echo appstore_download(json_decode(${JSON.stringify(JSON.stringify(newer))}, true), $data, $web, static function () { echo 'SPENT '; })['version'];`), 'SPENT 1.1');
+    // A code that turns out used meanwhile: the folders go back as they were.
+    const refused = store(s, `appstore_delete('alpha', $data, $web, static function () { throw new RuntimeException('code used', 403); });`);
+    assert.equal(refused, 'ERR RuntimeException code used');
+    assert.equal(readFileSync(join(s.web, 'apps', 'alpha', 'index.html'), 'utf8'), 'A2');
+    assert.equal(here(s), '["alpha"]');
+  } finally {
+    rmSync(s.base, { recursive: true, force: true });
+  }
+});
