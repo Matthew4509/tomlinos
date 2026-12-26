@@ -124,6 +124,12 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
   app.root.replaceChildren(h('div', { class: 'toolbar' }, allBtn, someBtn, upBtn, stopBtn, where), list, status);
 
   const keyOf = (parts: string[]) => parts.map(nameKey).join('/');
+  // A file is chosen as itself, by its place in the archive, not by its name: "a.txt" ticked is not also "A.txt", and
+  // two entries of one name are each their own row.
+  const place = new Map(entries.map((e, i) => [e, i]));
+  const fileKey = (e: ArchiveEntry) => '#' + place.get(e);
+  /** The key a row is ticked under: a folder's folded path and "/", or the file entry's own. */
+  const rowKey = (row: Row) => (row.folder || !row.entry ? keyOf([...here, row.name]) + '/' : fileKey(row.entry));
   const under = (e: ArchiveEntry, parts: string[]) => e.parts.length > parts.length && parts.every((p, i) => nameKey(e.parts[i]) === nameKey(p));
 
   /** What sits directly in the folder `here`: files, and folders (named or implied by a file's path). */
@@ -134,7 +140,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
       const name = e.parts[here.length];
       const folder = e.folder || e.parts.length > here.length + 1;
       // Folders whose names fold together are one folder; files keep a row each, as they are extracted each under a name.
-      const key = folder ? nameKey(name) + '/' : '\0' + name;
+      const key = folder ? nameKey(name) + '/' : fileKey(e);
       const row: Row = byKey.get(key) ?? { name, folder, size: 0 };
       if (!e.folder) row.size += e.size;
       if (!folder) row.entry = e;
@@ -151,7 +157,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
     upBtn.disabled = here.length === 0;
     someBtn.disabled = chosen.size === 0;
     shown = rows().map(row => {
-      const key = keyOf([...here, row.name]) + (row.folder ? '/' : '');
+      const key = rowKey(row);
       const tick = h('input', { type: 'checkbox', 'aria-label': `Choose ${row.name}`, checked: chosen.has(key) });
       const locked = !row.folder && row.entry?.locked;
       // A link, device or the like in a .tar: listed with why it is not made.
@@ -324,10 +330,10 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
   on(upBtn, 'click', goUp, app.signal);
   on(allBtn, 'click', () => void extract(entries), app.signal);
   on(someBtn, 'click', () => {
-    const keys = [...chosen];
+    const folders = [...chosen].filter(c => c.endsWith('/'));
     void extract(entries.filter(e => {
-      const k = keyOf(e.parts);
-      return keys.some(c => (c.endsWith('/') ? (k + '/').startsWith(c) : k === c));
+      const k = keyOf(e.parts) + '/';
+      return chosen.has(fileKey(e)) || folders.some(c => k.startsWith(c));
     }));
   }, app.signal);
   render();
