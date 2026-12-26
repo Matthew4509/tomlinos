@@ -33,7 +33,9 @@ function update_current_version(?string $priv = null): string
     $file = $priv . '/VERSION';
     clearstatcache(true, $file);
     if (is_file($file)) {
-        return trim((string) file_get_contents($file));
+        // A byte-order mark in front (an editor added it) is not part of the version: kept, it would rank above every
+        // number, so every release, older ones too, would look newer.
+        return trim(preg_replace('/^\xEF\xBB\xBF/', '', (string) file_get_contents($file)));
     }
     $pkg = json_decode((string) @file_get_contents(dirname($priv) . '/package.json'), true);
 
@@ -58,13 +60,21 @@ function update_missing(string $webRoot): array
     return $missing;
 }
 
+/** Why the update address gave no note, from its answer's status: none there yet (404, 410), or failing just now. */
+function update_feed_words(int $status): string
+{
+    return in_array($status, [404, 410], true)
+        ? "The update address has no update note yet (it answered $status). Nothing was changed."
+        : "The update address could not give its update note just now (it answered $status). Try again later. Nothing was changed.";
+}
+
 /** Fetches, checks and reads the signed release note. Throws RuntimeException with words for the owner. */
 function update_fetch_release(array $config): array
 {
     $source = (string) ($config['update_source'] ?? UPDATE_DEFAULT_SOURCE);
     $signed = outbound_get_json($source);
     if (isset($signed['_status'])) {
-        throw new RuntimeException('The update address has no update note yet (it answered ' . (int) $signed['_status'] . '). Nothing was changed.');
+        throw new RuntimeException(update_feed_words((int) $signed['_status']));
     }
 
     return update_read_release($signed, trim((string) @file_get_contents(__DIR__ . '/release-key.txt')));
@@ -97,13 +107,16 @@ function update_read_release(array $signed, string $keyB64, ?string $priv = null
     $release = ['version' => (string) $r['version'], 'date' => (string) ($r['date'] ?? ''), 'notes' => (string) ($r['notes'] ?? ''),
         'zip' => (string) $r['zip'], 'sha256' => (string) $r['sha256'], 'bytes' => (int) ($r['bytes'] ?? 0)];
     $dated = static fn (string $d): bool => (bool) preg_match('/^\d{4}-\d{2}-\d{2}/', $d);
+    // A note dated with the day only ("2026-12-28") is compared by the day: as text it would sort before every time on
+    // that same day, so a newer note would be refused as older.
+    $order = static fn (string $a, string $b): int => strlen($a) === 10 || strlen($b) === 10 ? strcmp(substr($a, 0, 10), substr($b, 0, 10)) : strcmp($a, $b);
     $seen = update_release_seen($priv);
     if ($dated($release['date'])) {
-        if ($seen !== null && strcmp($release['date'], $seen['date']) < 0) {
+        if ($seen !== null && $order($release['date'], $seen['date']) < 0) {
             throw new RuntimeException(sprintf('The update note offered (%s, dated %s) is older than one this server has already seen (%s, dated %s), so it was ignored: it may be a replayed copy. Nothing was changed.',
                 $release['version'], substr($release['date'], 0, 10), $seen['version'], substr($seen['date'], 0, 10)));
         }
-        if ($seen === null || strcmp($release['date'], $seen['date']) > 0) {
+        if ($seen === null || $order($release['date'], $seen['date']) > 0) {
             // Not remembered, an older replayed note would be believed next time: refused instead.
             if (!update_write_file(update_dir($priv) . '/release-seen.json', (string) json_encode(['version' => $release['version'], 'date' => $release['date']]))) {
                 throw new RuntimeException('The update folder could not be written (is the disk full?). Nothing was changed.');
