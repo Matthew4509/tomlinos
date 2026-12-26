@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { FileSystem } from '../src/fs/fs.ts';
 import { MemoryStore } from '../src/store/memory-store.ts';
 import { protectedReason } from '../src/shell/actions.ts';
-import { TerminalShell, type Machine } from '../src/apps/terminal/shell.ts';
+import { lsDate, TerminalShell, type Machine } from '../src/apps/terminal/shell.ts';
 import { makeTrainingMachine } from '../src/apps/terminal/training.ts';
 
 async function desktop(store = new MemoryStore()) {
@@ -101,7 +101,8 @@ test('W27-P1-4: Tab completes a name holding & ; ( ) or a quote mark into a line
   for (const name of names) await fs.writeText(`/Documents/${name}`, `inside ${name}\n`);
   await run('cd Documents');
   for (const name of names) {
-    const typed = 'cat ' + name.slice(0, name.length - 5).replace(/ /g, '\\ ');
+    // Typed escaped, as the shell needs it: a bare && or ; starts a new command, whose name Tab then completes.
+    const typed = 'cat ' + name.slice(0, name.length - 5).replace(/([ &;()'])/g, '\\$1');
     const { line } = await sh.complete(typed);
     assert.deepEqual(await run(line), [`inside ${name}`], `Tab on ${JSON.stringify(typed)} gave ${JSON.stringify(line)}`);
   }
@@ -192,4 +193,210 @@ test('W27-P1-10: head and tail of a file over 512 KB made of one long line show 
   await fs.writeText('/Documents/big.log', 'line\n'.repeat(120000));
   assert.deepEqual(await run('head -n 2 Documents/big.log'), ['line', 'line']);
   assert.deepEqual(await run('tail -n 2 Documents/big.log'), ['line', 'line']);
+});
+
+test('W27-P2 (quotes): a line with a quote left open is refused in words, and nothing of it runs', async () => {
+  const { fs, lines } = await desktop();
+  for (const line of ['echo "hello > Documents/q.txt', "echo it's here > Documents/q.txt", 'touch "Documents/q.txt']) {
+    const out = await lines(line);
+    assert.equal(out.length, 1, JSON.stringify(out));
+    assert.equal(out[0].kind, 'err');
+    assert.match(out[0].text, /quote is never closed, so nothing was run/, line);
+  }
+  assert.equal(await fs.stat('/Documents/q.txt'), null, 'nothing was written');
+  // Closed quotes, an escaped quote mark and a quote inside the other kind are as before.
+  assert.deepEqual((await lines(`echo "it's" 'a "b"' it\\'s`)).map(l => l.text), [`it's a "b" it's`]);
+});
+
+test('W27-P2-1: echo a > one.txt > two.txt makes both files, as bash does, and only the last gets the output', async () => {
+  const { fs, run } = await desktop();
+  assert.deepEqual(await run('echo a > Documents/one.txt > Documents/two.txt'), []);
+  assert.equal(await fs.readText('/Documents/one.txt'), '');
+  assert.equal(await fs.readText('/Documents/two.txt'), 'a\n');
+  // > empties an earlier file that has something in it, >> leaves it as it is, as in bash.
+  await fs.writeText('/Documents/keep.txt', 'kept\n');
+  await run('echo b >> Documents/keep.txt > Documents/two.txt');
+  assert.equal(await fs.readText('/Documents/keep.txt'), 'kept\n');
+  assert.equal(await fs.readText('/Documents/two.txt'), 'b\n');
+  await run('echo c > Documents/keep.txt >> Documents/two.txt');
+  assert.equal(await fs.readText('/Documents/keep.txt'), '');
+  assert.equal(await fs.readText('/Documents/two.txt'), 'b\nc\n');
+});
+
+test('W27-P2 (redirects): a>b, 2>, a trailing > and < are redirected or refused in words, never printed as text', async () => {
+  const { fs, run, lines } = await desktop();
+  await run('cd Documents');
+  // No spaces, and the redirect before the words: redirected, as in bash.
+  assert.deepEqual(await run('echo a>b.txt'), []);
+  assert.equal(await fs.readText('/Documents/b.txt'), 'a\n');
+  assert.deepEqual(await run('echo more>>b.txt'), []);
+  assert.equal(await fs.readText('/Documents/b.txt'), 'a\nmore\n');
+  assert.deepEqual(await run('> c.txt echo first words'), []);
+  assert.equal(await fs.readText('/Documents/c.txt'), 'first words\n');
+  assert.deepEqual(await run('echo x 1> d.txt'), []);
+  assert.equal(await fs.readText('/Documents/d.txt'), 'x\n');
+  // A number joined to a word is part of the word: echo a2>e.txt writes "a2".
+  await run('echo a2>e.txt');
+  assert.equal(await fs.readText('/Documents/e.txt'), 'a2\n');
+  // A redirect alone makes the file empty.
+  assert.deepEqual(await run('> empty.txt'), []);
+  assert.equal(await fs.readText('/Documents/empty.txt'), '');
+  // What is not done here is refused, and nothing is written or printed as text.
+  const refused = async (line: string, words: RegExp) => {
+    const out = await lines(line);
+    assert.equal(out.length, 1, `${line}: ${JSON.stringify(out)}`);
+    assert.equal(out[0].kind, 'err', line);
+    assert.match(out[0].text, words, line);
+  };
+  await refused('echo hi >', /> needs a file name after it/);
+  await refused('echo hi >>', />> needs a file name after it/);
+  await refused('echo hi > ; echo after', /> needs a file name after it/);
+  await refused('echo hi 2> err.txt', /2> is not supported here: only > and >> are/);
+  await refused('echo hi 2>&1', /2>&1 is not supported here/);
+  await refused('echo hi &> err.txt', /&> is not supported here/);
+  await refused('echo hi >& err.txt', />& is not supported here/);
+  await refused('cat < b.txt', /< \(reading a file in\) is not supported here/);
+  assert.equal(await fs.stat('/Documents/err.txt'), null);
+  // Quoted or escaped, > is a letter as before.
+  assert.deepEqual(await run('echo "a > b" a\\>b'), ['a > b a>b']);
+  // A command that prints nothing writes an empty file, not one blank line.
+  await fs.mkdir('/Documents/none');
+  await run('ls none > list.txt');
+  assert.equal(await fs.readText('/Documents/list.txt'), '');
+  // >| writes over a file, as >.
+  await run('echo over >| b.txt');
+  assert.equal(await fs.readText('/Documents/b.txt'), 'over\n');
+});
+
+test('W27-P2 (help): the help names |, ;, && and || and says what each does', async () => {
+  const { run } = await desktop();
+  const help = await run('help');
+  for (const [op, words] of [['|', /pass what one command prints on to the next/], [';', /run one command, then the next/], ['&&', /only if the one before went well/], ['||', /only if the one before went wrong/]] as const) {
+    const line = help.find(l => l.includes(` ${op} `) && words.test(l));
+    assert.ok(line, `the help has no line for ${op}: ${JSON.stringify(help)}`);
+  }
+  // Each example in the help runs as it says.
+  const { fs, run: run2 } = await desktop();
+  await fs.writeText('/Documents/t.txt', 'text here\n');
+  assert.deepEqual(await run2('cd Documents ; ls | grep txt'), ['t.txt']);
+  assert.match((await run2('cd folder || mkdir folder')).join(' '), /No such file or directory/);
+  assert.ok(await fs.stat('/Documents/folder'), 'mkdir ran after the cd that went wrong');
+  assert.deepEqual(await run2('cd folder && pwd'), ['/Documents/folder']);
+});
+
+test('W27-P2 (ls -l): "total" is the KB the files take, not how many there are; a date over six months old shows its year', async () => {
+  const { fs, run } = await desktop();
+  await fs.mkdir('/Documents/sizes');
+  await fs.writeText('/Documents/sizes/a.txt', 'x'.repeat(3000));
+  await fs.writeText('/Documents/sizes/b.txt', 'y'.repeat(2000));
+  await fs.mkdir('/Documents/sizes/inner');
+  const long = await run('ls -l Documents/sizes');
+  assert.equal(long[0], 'total 5', JSON.stringify(long));
+  assert.equal((await run('ls -lh Documents/sizes'))[0], 'total 4.9 KB');
+  // A file named alone has no total, as in ls.
+  assert.ok(!(await run('ls -l Documents/sizes/a.txt')).some(l => l.startsWith('total')));
+  // Dates: the time within the last six months; the year (and no time) for older, or for a date well ahead.
+  const now = Date.UTC(2026, 11, 26, 12, 0);
+  const lastYear = lsDate(Date.UTC(2025, 11, 26, 5, 10), now);
+  assert.match(lastYear, /2025/);
+  assert.doesNotMatch(lastYear, /\d\d:\d\d/);
+  const recent = lsDate(Date.UTC(2026, 9, 1, 5, 10), now);
+  assert.match(recent, /\d\d:\d\d/);
+  assert.doesNotMatch(recent, /2026/);
+  assert.match(lsDate(Date.UTC(2027, 5, 1), now), /2027/);
+  assert.equal(lsDate(0, now), '');
+  // ls -l itself: with this device's clock a year on, the files made today show their year.
+  const real = Date.now;
+  const made = new Date().getFullYear();
+  Date.now = () => real() + 400 * 86400000;
+  try {
+    const later = await run('ls -l Documents/sizes');
+    assert.ok(later.slice(1).every(l => l.includes(String(made))), JSON.stringify(later));
+  } finally {
+    Date.now = real;
+  }
+});
+
+test('W27-P2 (ls into a pipe): ls passes folder names on without the / it shows on screen', async () => {
+  const { fs, run } = await desktop();
+  assert.ok((await run('ls')).includes('Documents/'), 'on screen the / stays');
+  assert.deepEqual(await run('ls | grep Doc'), ['Documents']);
+  assert.deepEqual(await run('ls | grep /'), []);
+  await run('ls > Documents/list.txt');
+  assert.equal(await fs.readText('/Documents/list.txt'), 'Desktop\nDocuments\nMusic\nPictures\nVideos\n');
+});
+
+test('W27-P2 (empty pipe): a command that passes nothing on gives nothing, not one blank line', async () => {
+  const { fs, run, lines } = await desktop();
+  await fs.mkdir('/Documents/emptydir');
+  await fs.writeText('/Documents/empty.txt', '');
+  assert.deepEqual(await run('ls Documents/emptydir | cat'), []);
+  assert.deepEqual(await run('ls Documents/emptydir | head'), []);
+  assert.deepEqual(await run('ls Documents/emptydir | tail -n 3'), []);
+  assert.deepEqual(await run('ls Documents/emptydir | grep -v x'), []);
+  assert.deepEqual(await run('grep -v x Documents/empty.txt'), []);
+  assert.deepEqual((await run('ls Documents/emptydir | grep -c x')).map(s => s.trim()), ['0']);
+  assert.deepEqual((await run('ls Documents/emptydir | wc -l')).map(s => s.trim()), ['0']);
+  // A name that matches nothing: ls says so, and cat after it prints no blank line.
+  const none = await lines('ls Documents/nothing* | cat');
+  assert.equal(none.length, 1, JSON.stringify(none));
+  assert.equal(none[0].kind, 'err');
+  // An empty line that was printed is still passed on.
+  assert.deepEqual(await run('echo | cat'), ['']);
+});
+
+test('W27-P2 (two names): du and tree take each name given, and cd with two names is refused', async () => {
+  const { fs, sh, run, lines } = await desktop();
+  await fs.mkdir('/Documents/a');
+  await fs.mkdir('/Music/b');
+  await fs.writeText('/Documents/a/one.txt', 'x'.repeat(2048));
+  await fs.writeText('/Music/b/two.txt', 'y'.repeat(4096));
+  assert.deepEqual(await run('du Documents Music'), ['2\tDocuments', '4\tMusic']);
+  const tree = await run('tree Documents Music');
+  for (const name of ['Documents', 'one.txt', 'Music', 'two.txt']) assert.ok(tree.some(l => l.endsWith(name)), `${name} not in ${JSON.stringify(tree)}`);
+  assert.equal(tree.filter(l => /director/.test(l)).length, 2, 'a summary for each');
+  // One name, and none, are as before.
+  assert.deepEqual(await run('du Music'), ['4\tMusic']);
+  assert.equal((await run('cd Documents; du')).at(-1), '2\t.');
+  await run('cd /');
+  const cd = await lines('cd Documents Music');
+  assert.deepEqual(cd, [{ text: 'bash: cd: too many arguments', kind: 'err' }]);
+  assert.equal(sh.cwd, '/', 'cd went nowhere');
+  assert.deepEqual(await run('cd Documents && pwd'), ['/Documents']);
+});
+
+test('W27-P2 (Tab): Tab completes inside an open quote, and offers commands after | ; && and ||', async () => {
+  const { fs, sh, run } = await desktop();
+  await fs.writeText('/Documents/Tom & Jerry.txt', 'cat and mouse\n');
+  await fs.writeText("/Documents/it's.txt", 'quoted\n');
+  await fs.mkdir('/Documents/My Folder');
+  await fs.writeText('/Documents/My Folder/inside.txt', 'in here\n');
+  await run('cd Documents');
+  // Inside "...": the name is completed in the quote, and a file's quote is closed.
+  const tom = await sh.complete('cat "Tom');
+  assert.equal(tom.line, 'cat "Tom & Jerry.txt" ');
+  assert.deepEqual(await run(tom.line), ['cat and mouse']);
+  // Inside '...', a ' in the name is closed, escaped and opened again.
+  const its = await sh.complete("cat 'it");
+  assert.equal(its.line, "cat 'it'\\''s.txt' ");
+  assert.deepEqual(await run(its.line), ['quoted']);
+  // A folder stays open for the next Tab.
+  const folder = await sh.complete('cat "My F');
+  assert.equal(folder.line, 'cat "My Folder/');
+  const inside = await sh.complete(folder.line + 'in');
+  assert.equal(inside.line, 'cat "My Folder/inside.txt" ');
+  assert.deepEqual(await run(inside.line), ['in here']);
+  // After | ; && and ||, the word is a command.
+  assert.equal((await sh.complete('ls | gr')).line, 'ls | grep ');
+  assert.equal((await sh.complete('ls ; who')).line, 'ls ; whoami ');
+  assert.equal((await sh.complete('ls&&pw')).line, 'ls&&pwd ');
+  assert.equal((await sh.complete('ls || hostn')).line, 'ls || hostname ');
+  assert.deepEqual((await sh.complete('ls | h')).choices, ['head', 'help', 'history', 'hostname']);
+  // The word after the command is still a file, and so is a redirect's.
+  assert.equal((await sh.complete('ls | grep x To')).line, 'ls | grep x Tom\\ \\&\\ Jerry.txt ');
+  assert.equal((await sh.complete('echo hi > Tom')).line, 'echo hi > Tom\\ \\&\\ Jerry.txt ');
+  assert.equal((await sh.complete('echo hi >Tom')).line, 'echo hi >Tom\\ \\&\\ Jerry.txt ');
+  // As before: the first word, and an escaped space.
+  assert.equal((await sh.complete('gre')).line, 'grep ');
+  assert.equal((await sh.complete('cat My\\ F')).line, 'cat My\\ Folder/');
 });

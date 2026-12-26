@@ -120,7 +120,11 @@ export const COMMANDS: Array<[string, string]> = [
   ['cp [-r] from… to', 'copy'],
   ['mv from… to', 'move or rename'],
   ['rm [-r] [-f] path…', 'move to the Recycle Bin (on the desktop)'],
-  ['echo text [> file | >> file]', 'print, or write/append to a file'],
+  ['echo text [> file | >> file]', 'print, or write/append to a file (after any command too)'],
+  ['ls | grep text', 'pass what one command prints on to the next'],
+  ['cd folder ; ls', 'run one command, then the next'],
+  ['mkdir folder && cd folder', 'run the next only if the one before went well'],
+  ['cd folder || mkdir folder', 'run the next only if the one before went wrong'],
   ['open file', 'open it in its desktop app'],
   ['ssh training', 'log in to the pretend Debian training machine'],
   ['scp training:file .', 'copy a file from the training machine to here'],
@@ -139,6 +143,17 @@ export function globToRegex(glob: string, ignoreCase = true): RegExp {
   return new RegExp(`^${body}$`, ignoreCase ? 'i' : '');
 }
 const hasGlob = (s: string) => /[*?]/.test(s);
+
+/**
+ * ls -l's date, as ls gives it: the day and time for the last six months, and the day and year (no time) for anything
+ * older, or more than an hour ahead of this device's clock, so last year's file never reads as this year's.
+ */
+export function lsDate(modified: number, now = Date.now()): string {
+  if (!modified) return '';
+  const recent = modified > now - 182.5 * 86400000 && modified <= now + 3600000;
+  const shown: Intl.DateTimeFormatOptions = recent ? { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false } : { month: 'short', day: '2-digit', year: 'numeric' };
+  return new Date(modified).toLocaleString(undefined, shown);
+}
 
 /** A word of a command line, and whether any of its * or ? was quoted or escaped (then it is a name, not a pattern). */
 export interface Word {
@@ -165,6 +180,16 @@ export interface ShellChar {
  * kept as it is inside single quotes and at the very end of the line.
  */
 export function shellChars(line: string): ShellChar[] {
+  return readShell(line).chars;
+}
+
+/** The quote mark (" or ') left open at the end of the line, or null when every quote is closed. */
+export function openQuote(line: string): string | null {
+  return readShell(line).open;
+}
+
+/** shellChars, and the quote still open at the end of the line (Tab completes inside it; Enter refuses the line). */
+function readShell(line: string): { chars: ShellChar[]; open: string | null } {
   const out: ShellChar[] = [];
   let quote: string | null = null;
   for (let i = 0; i < line.length; i++) {
@@ -182,7 +207,7 @@ export function shellChars(line: string): ShellChar[] {
       out.push({ i, c, kind: 'mark' });
     } else out.push({ i, c, kind: 'bare' });
   }
-  return out;
+  return { chars: out, open: quote };
 }
 
 /**
@@ -211,20 +236,59 @@ export function splitWordsQuoted(line: string): Word[] {
   return out;
 }
 
+/** Where a command's output goes: > file (written over) or >> file (added to its end). */
+export interface Redirect {
+  path: string;
+  append: boolean;
+}
+
 /**
- * The one redirect at the end of a line (echo text > file, echo text >> file), found outside quotes and backslash
- * escapes, with a space before it. The target is one word and may be quoted: echo hi > "my notes.txt".
+ * Takes the output redirects out of one command, as bash reads them: anywhere in it, with or without spaces
+ * (echo a>b.txt, > b.txt echo a), found outside quotes and backslash escapes; the file name is one word and may be
+ * quoted (echo hi > "my notes.txt"). With several, each file is made and the last gets the output, as in bash. What
+ * this shell does not do is refused in words rather than printed as text: a > with no file name, the error output
+ * (2>, &>, >&) and reading a file in (<).
  */
-export function findRedirect(line: string): { before: string; path: string; append: boolean } | null {
-  let at = -1;
-  for (const ch of shellChars(line)) if (ch.kind === 'bare' && ch.c === '>') at = ch.i;
-  if (at < 0) return null;
-  const append = at > 0 && line[at - 1] === '>';
-  const start = append ? at - 1 : at;
-  if (start === 0 || !/\s/.test(line[start - 1])) return null;
-  const target = splitWordsQuoted(line.slice(at + 1));
-  if (target.length !== 1 || !target[0].text) return null;
-  return { before: line.slice(0, start - 1), path: target[0].text, append };
+export function readRedirects(line: string): { before: string; targets: Redirect[] } {
+  // shellChars gives one entry per character of the line, so chars[k] is line[k].
+  const chars = shellChars(line);
+  const bare = (k: number, test: RegExp) => k >= 0 && k < chars.length && chars[k].kind === 'bare' && test.test(chars[k].c);
+  const targets: Redirect[] = [];
+  let before = '';
+  let kept = 0;
+  for (let k = 0; k < chars.length; k++) {
+    if (bare(k, /</)) throw new Fail('bash: < (reading a file in) is not supported here: name the file instead (cat notes.txt, grep text notes.txt).');
+    if (!bare(k, />/)) continue;
+    // A number written just before > (2> errors.txt) picks which output goes; only 1, the ordinary output, is done here.
+    let start = k;
+    while (bare(start - 1, /\d/)) start--;
+    if (start < k && start > 0 && !bare(start - 1, /\s/)) start = k;
+    const fd = start < k ? line.slice(start, k) : '';
+    if (bare(start - 1, /&/)) start--;
+    let end = k + 1;
+    const append = bare(end, />/);
+    if (append) end++;
+    // >| writes over a file, as > does.
+    else if (bare(end, /\|/)) end++;
+    const op = line.slice(start, end);
+    if ((fd && fd !== '1') || line[start] === '&' || bare(end, /&/)) {
+      const shown = bare(end, /&/) ? op + (/^&\d*/.exec(line.slice(end))?.[0] ?? '') : op;
+      throw new Fail(`bash: ${shown} is not supported here: only > and >> are, for what a command prints (its error messages always show on screen).`);
+    }
+    while (bare(end, /\s/)) end++;
+    let path = '';
+    let named = false;
+    for (; end < chars.length && !bare(end, /[\s<>|;&]/); end++) {
+      named = true;
+      if (chars[end].kind !== 'mark') path += chars[end].c;
+    }
+    if (!path) throw new Fail(named ? `bash: ${op} "": No such file or directory` : `bash: ${op} needs a file name after it (echo hi ${op} notes.txt).`);
+    targets.push({ path, append });
+    before += line.slice(kept, start) + ' ';
+    kept = end;
+    k = end - 1;
+  }
+  return { before: before + line.slice(kept), targets };
 }
 
 /** One pipeline of a command line (commands joined by |), and how it follows the one before (; && or ||). */
@@ -254,6 +318,9 @@ export function splitPipelines(line: string): Pipeline[] | null {
   for (let k = 0; k < chars.length; k++) {
     const { i, c, kind } = chars[k];
     if (kind !== 'bare' || (c !== ';' && c !== '|' && c !== '&')) continue;
+    // The & of &> and >&, and the | of >|, are part of a redirect, which readRedirects reads (and says what it makes of).
+    const nextTo = (at: number) => chars[at]?.kind === 'bare' && chars[at].c === '>';
+    if (c !== ';' && (nextTo(k - 1) || (c === '&' && nextTo(k + 1)))) continue;
     const two = line[i + 1] === c && c !== ';';
     if (c === '&' && !two) throw new Fail('bash: & (run in the background) is not supported here: this terminal runs one thing at a time.');
     cut(i);
@@ -494,9 +561,14 @@ export class TerminalShell {
     this.history.push(line);
     if (this.history.length > 500) this.history.shift();
     this.lastYield = Date.now();
+    // bash would wait for the rest of the line; here a quote left open is said, and nothing runs.
+    const open = openQuote(line);
+    if (open) return [{ text: `bash: the ${open} quote is never closed, so nothing was run. Add the closing ${open} and run the line again.`, kind: 'err' }];
     let list: Pipeline[] | null;
     try {
       list = splitPipelines(line);
+      // A redirect with no file name (or one not done here) refuses the whole line before any of it runs, as bash does.
+      for (const stage of list?.flatMap(p => p.stages) ?? []) readRedirects(stage);
     } catch (error) {
       return this.said(error);
     }
@@ -556,16 +628,18 @@ export class TerminalShell {
 
   /** Piped text as lines, the way a file's are read. */
   private stdinLines(): string[] {
-    return (this.stdin ?? '').replace(/\n$/, '').split('\n');
+    // Nothing piped in is no lines, not one empty line (ls emptydir | cat prints nothing).
+    return this.stdin ? this.stdin.replace(/\n$/, '').split('\n') : [];
   }
 
   private async dispatch(line: string): Promise<Line[]> {
-    // One redirect at the end: echo text > file, echo text >> file.
-    const found = findRedirect(line);
-    const redirect = found && { path: found.path, append: found.append };
-    if (found) line = found.before;
+    // The redirects (echo text > file, >> file): with several, the last one gets the output and the others are made.
+    const { before: rest, targets } = readRedirects(line);
+    const redirect = targets.at(-1) ?? null;
+    line = rest;
     const [first, ...raw] = splitWordsQuoted(line);
-    const cmd = first.text;
+    // Only a redirect (> notes.txt) makes the file, empty, as in bash.
+    const cmd = first?.text ?? '';
     // "--" ends the options, as in every Debian command: rm -- -odd removes a file called -odd.
     const dashes = cmd === 'echo' ? -1 : raw.findIndex(w => w.text === '--' && !w.literal);
     const named = dashes >= 0 ? raw.slice(dashes + 1) : [];
@@ -579,12 +653,20 @@ export class TerminalShell {
     const known = commandSpec(cmd)?.options;
     if (known !== undefined) for (const f of flags) if (!known.includes(f)) throw invalidOption(cmd, f);
     const path = redirect ? this.resolve(redirect.path) : '';
-    if (redirect) this.refuseInto(parentPath(path), `bash: ${redirect.path}`);
+    for (const t of targets) this.refuseInto(parentPath(this.resolve(t.path)), `bash: ${t.path}`);
     if (redirect) this.toScreen = false;
-    const out = await this.command(cmd, args, flags, plain);
+    const out = first ? await this.command(cmd, args, flags, plain) : [];
     if (!redirect) return out;
-    // echo -n leaves off the line end, in a file as on screen.
-    const text = out.filter(l => l.kind !== 'err').map(l => l.text).join('\n') + (cmd === 'echo' && args[0] === '-n' ? '' : '\n');
+    // The files before the last are made, as in bash: > leaves one empty, >> makes one that is not there.
+    for (const t of targets.slice(0, -1)) {
+      const at = this.resolve(t.path);
+      const was = await this.stat(at);
+      if (was?.kind === 'folder') throw new Fail(`${t.path}: Is a directory`);
+      if (!t.append || !was) await this.machine.fs.writeText(at, '', t.append ? { mustBeNew: true } : {});
+    }
+    // echo -n leaves off the line end, in a file as on screen; a command that printed nothing writes nothing.
+    const printed = out.filter(l => l.kind !== 'err');
+    const text = printed.length ? printed.map(l => l.text).join('\n') + (cmd === 'echo' && args[0] === '-n' ? '' : '\n') : '';
     const e = await this.stat(path);
     if (e?.kind === 'folder') throw new Fail(`${redirect.path}: Is a directory`);
     const before = redirect.append && e ? await this.readText(path, redirect.path) : '';
@@ -611,6 +693,8 @@ export class TerminalShell {
       case 'pwd':
         return [{ text: this.cwd }];
       case 'cd': {
+        // bash refuses a second name rather than going to the first and passing over the rest.
+        if (plain.length > 1) throw new Fail('bash: cd: too many arguments');
         const target = plain[0] === '-' ? this.previous : plain[0] ? this.resolve(plain[0]) : this.machine.home;
         const e = await this.mustStat(target, plain[0] ?? '~');
         if (e.kind !== 'folder') throw new Fail(`cd: ${plain[0]}: Not a directory`);
@@ -696,9 +780,12 @@ export class TerminalShell {
       case 'find':
         return this.find(args);
       case 'du':
-        return this.du(plain[0] ?? '.', flags.has('h'));
-      case 'tree':
-        return this.tree(plain[0] ?? '.');
+      case 'tree': {
+        // Each name given, one after another, as du and tree do (they used to look at the first only).
+        const out: Line[] = [];
+        for (const a of plain.length ? plain : ['.']) for (const l of cmd === 'du' ? await this.du(a, flags.has('h')) : await this.tree(a)) out.push(l);
+        return out;
+      }
       case 'mkdir': {
         if (!plain.length) throw new Fail('mkdir: missing operand');
         for (const a of plain) {
@@ -831,14 +918,17 @@ export class TerminalShell {
       entries.sort((a, b) => a.name.localeCompare(b.name));
       if (targets.length > 1) out.push({ text: `${t}:` });
       if (flags.has('l')) {
-        out.push({ text: `total ${entries.length}`, kind: 'dim' });
+        // What the files listed take, in KB as ls counts it (or as -h shows sizes); a file named alone has no total.
+        const bytes = entries.reduce((n, x) => n + x.size, 0);
+        if (e.kind === 'folder') out.push({ text: `total ${flags.has('h') ? formatSize(bytes) : Math.ceil(bytes / 1024)}`, kind: 'dim' });
         for (const x of entries) {
-          const when = x.modified ? new Date(x.modified).toLocaleString(undefined, { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+          const when = lsDate(x.modified);
           const size = flags.has('h') ? formatSize(x.size) : String(x.size);
           out.push({ text: `${x.kind === 'folder' ? 'drwxr-xr-x' : '-rw-r--r--'} ${this.machine.user} ${size.padStart(9)} ${when.padEnd(13)} ${x.name}`, kind: x.kind === 'folder' ? 'dir' : undefined });
         }
       } else {
-        for (const x of entries) out.push({ text: x.name + (x.kind === 'folder' ? '/' : ''), kind: x.kind === 'folder' ? 'dir' : undefined });
+        // The / after a folder's name is for the screen: into a pipe or a file the names go as they are, as ls gives them.
+        for (const x of entries) out.push({ text: x.name + (x.kind === 'folder' && this.toScreen ? '/' : ''), kind: x.kind === 'folder' ? 'dir' : undefined });
       }
     }
     return out;
@@ -965,7 +1055,8 @@ export class TerminalShell {
         continue;
       }
       const lines = text.split('\n');
-      if (text.endsWith('\n')) lines.pop();
+      // An empty file, or nothing piped in, has no lines (not one empty one).
+      if (text.endsWith('\n') || !text) lines.pop();
       let hits = 0;
       for (let i = 0; i < lines.length; i++) {
         if (i % 5000 === 0) await this.breathe();
@@ -1207,16 +1298,19 @@ export class TerminalShell {
 
   /** Tab: completes the last word against the folder it points into; returns the new line, or the choices. */
   async complete(line: string): Promise<{ line: string; choices: string[] }> {
-    // The word starts after the last space that is not escaped: "My\ F" is one word, My F.
+    // The word starts after the last space or operator (| ; && > <) outside quotes and escapes, read by shellChars as
+    // Enter reads the line: "My\ F" is one word, My F, and so is "My F while its quote is still open. A lone & is
+    // taken as part of a name (Tom\ &\ J), as before: this shell runs nothing in the background.
+    const { chars, open } = readShell(line);
+    const bareAmp = (k: number) => chars[k]?.kind === 'bare' && chars[k].c === '&';
     let at = 0;
-    for (let i = 0; i < line.length; i++) {
-      if (line[i] === '\\') i++;
-      else if (/\s/.test(line[i])) at = i + 1;
-    }
-    const word = line.slice(at).replace(/\\(.)/g, '$1');
-    if (at === 0) {
+    for (const ch of chars) if (ch.kind === 'bare' && (/[\s|;<>]/.test(ch.c) || (bareAmp(ch.i) && (bareAmp(ch.i - 1) || bareAmp(ch.i + 1))))) at = ch.i + 1;
+    const word = chars.slice(at).filter(ch => ch.kind !== 'mark').map(ch => ch.c).join('');
+    // A command is what comes first on the line, and after | ; && or || (a path with a / is a file, even there).
+    const before = chars.slice(0, at).filter(ch => !(ch.kind === 'bare' && /\s/.test(ch.c))).at(-1);
+    if ((!before || (before.kind === 'bare' && /[|;&]/.test(before.c))) && !word.includes('/')) {
       const hits = TYPED_COMMANDS.filter(n => n.startsWith(word));
-      return hits.length === 1 ? { line: hits[0] + ' ', choices: [] } : { line, choices: hits };
+      return hits.length === 1 ? { line: line.slice(0, at) + hits[0] + ' ', choices: [] } : { line, choices: hits };
     }
     const slash = word.lastIndexOf('/');
     const dirArg = slash >= 0 ? word.slice(0, slash) || '/' : '.';
@@ -1229,15 +1323,21 @@ export class TerminalShell {
     }
     // Every character the shell reads as more than a letter of a name is escaped: spaces, quote marks, backslashes, and
     // the & ; ( ) a name may hold (| < > * ? it may not), so the line Tab gives names that one item.
-    const quote = (s: string) => s.replace(/([\s'"\\&;()])/g, '\\$1');
+    // Inside a quote still open the name is given inside it: there only " and \ need a backslash, and a ' inside '...' is
+    // closed, escaped and opened again ('it'\''s.txt'). A file's name then gets its closing quote; a folder's waits for more.
+    const quote =
+      open === '"' ? (s: string) => s.replace(/(["\\])/g, '\\$1')
+      : open === "'" ? (s: string) => s.replace(/'/g, "'\\''")
+      : (s: string) => s.replace(/([\s'"\\&;()])/g, '\\$1');
+    const start = line.slice(0, at) + (open ?? '') + (slash >= 0 ? quote(word.slice(0, slash + 1)) : '');
     if (entries.length === 1) {
       const e = entries[0];
-      return { line: line.slice(0, at) + (slash >= 0 ? quote(word.slice(0, slash + 1)) : '') + quote(e.name) + (e.kind === 'folder' ? '/' : ' '), choices: [] };
+      return { line: start + quote(e.name) + (e.kind === 'folder' ? '/' : (open ?? '') + ' '), choices: [] };
     }
     // Several: fill in what they all share, and list them.
     let common = entries[0]?.name ?? '';
     for (const e of entries) while (!e.name.toLowerCase().startsWith(common.toLowerCase())) common = common.slice(0, -1);
-    const filled = common.length > stem.length ? line.slice(0, at) + (slash >= 0 ? quote(word.slice(0, slash + 1)) : '') + quote(common) : line;
+    const filled = common.length > stem.length ? start + quote(common) : line;
     return { line: filled, choices: entries.map(e => e.name + (e.kind === 'folder' ? '/' : '')).sort() };
   }
 }
