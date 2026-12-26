@@ -266,3 +266,19 @@ test('W27-P2 (redirects): a>b, 2>, a trailing > and < are redirected or refused 
   await run('echo over >| b.txt');
   assert.equal(await fs.readText('/Documents/b.txt'), 'over\n');
 });
+
+test('W27-P2 (help): the help names |, ;, && and || and says what each does', async () => {
+  const { run } = await desktop();
+  const help = await run('help');
+  for (const [op, words] of [['|', /pass what one command prints on to the next/], [';', /run one command, then the next/], ['&&', /only if the one before went well/], ['||', /only if the one before went wrong/]] as const) {
+    const line = help.find(l => l.includes(` ${op} `) && words.test(l));
+    assert.ok(line, `the help has no line for ${op}: ${JSON.stringify(help)}`);
+  }
+  // Each example in the help runs as it says.
+  const { fs, run: run2 } = await desktop();
+  await fs.writeText('/Documents/t.txt', 'text here\n');
+  assert.deepEqual(await run2('cd Documents ; ls | grep txt'), ['t.txt']);
+  assert.match((await run2('cd folder || mkdir folder')).join(' '), /No such file or directory/);
+  assert.ok(await fs.stat('/Documents/folder'), 'mkdir ran after the cd that went wrong');
+  assert.deepEqual(await run2('cd folder && pwd'), ['/Documents/folder']);
+});
