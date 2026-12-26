@@ -32,10 +32,14 @@ function listed(lines: string[]): string {
   return shown.join('\n');
 }
 
-/** "photos.tar.gz" -> "photos". */
+/**
+ * "photos.tar.gz" -> "photos". The spaces and dots a folder name may not start or end with come off ("a..zip" -> "a",
+ * "Report final .zip" -> "Report final"), or the folder made for it would be refused and nothing could be extracted.
+ */
 export function archiveStem(name: string): string {
   const stripped = name.replace(/\.(tar\.gz|tgz|tar|zip|gz)$/i, '');
-  return stripped && stripped !== name ? stripped : splitExtension(name)[0] || 'Extracted';
+  const stem = stripped && stripped !== name ? stripped : splitExtension(name)[0];
+  return stem.trim().replace(/[\s.]+$/, '') || 'Extracted';
 }
 
 /** The new folder an archive's files go into, beside names already `taken`: "photos.v1 (2)", as a folder's dot is part of its name. */
