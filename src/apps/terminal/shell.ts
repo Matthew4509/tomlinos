@@ -1304,7 +1304,8 @@ export class TerminalShell {
     // The files grep -r passes over for their size: named at the end, so a search that missed them never reads as "no match".
     const tooBig: string[] = [];
     // A name that is not there is said, and the other files are still searched, as bash's grep does.
-    await this.eachName('grep', await this.expand(targets), out, async t => {
+    const named = await this.expand(targets);
+    await this.eachName('grep', named, out, async t => {
       const path = this.resolve(t);
       const e = await this.mustStat(path, `grep: ${t}`);
       if (e.kind === 'file') files.push({ path, label: t });
@@ -1319,7 +1320,8 @@ export class TerminalShell {
         }
       } else out.push({ text: `grep: ${t}: Is a directory`, kind: 'err' });
     });
-    const many = files.length > 1 || recursive;
+    // Each line is labelled with its file when more than one name was given, as in bash, even if only one could be read.
+    const many = files.length > 1 || named.length > 1 || recursive;
     let printed = 0;
     let full = false;
     let matched = false;

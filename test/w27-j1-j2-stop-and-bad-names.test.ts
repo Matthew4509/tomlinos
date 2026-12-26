@@ -170,3 +170,9 @@ test('W27-P1-6: mkdir m1 x m2 makes m1 and m2 and says x exists; touch goes on p
   assert.ok(await fs.stat('/Documents/t1') && await fs.stat('/Documents/t3'));
   assert.ok(t.some(l => /cannot touch 'nofolder\/t2'/.test(l)), JSON.stringify(t));
 });
+
+test('W27-P1-11: grep with two names, one not there, still labels the lines of the one read with its name, as bash does', async () => {
+  const { fs, run } = await desktop();
+  await fs.writeText('/Documents/a.txt', 'one\n');
+  assert.deepEqual(await run('grep one Documents/nope.txt Documents/a.txt'), ['grep: Documents/nope.txt: No such file or directory', 'Documents/a.txt:one']);
+});
