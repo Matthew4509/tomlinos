@@ -231,6 +231,44 @@ await step('W26-P2-7 a late answer for the page a reopen replaced never reaches 
   ok(Array.isArray(await shelfIds()), 'the shelf still answers');
 });
 
+/** Store writes answered 503 while `on`: the server refusing for a moment. */
+const refuseWrites = on => (on
+  ? page.route(u => u.href.includes('store.php'), r => (r.request().method() === 'POST' ? r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"busy"}' }) : r.continue()))
+  : page.unrouteAll());
+const placeOf = async id => (await ask([{ type: 'reader-place-get', id }]))[0].place;
+
+await step('W26-P1-1 a place save the server refuses is kept once it answers again, with no further page turn', async () => {
+  await ask([{ type: 'reader-place-set', id: 'pg-301', place: { chapter: 5, ratio: 0 } }]);
+  await refuseWrites(true);
+  const [refused] = await ask([{ type: 'reader-place-set', id: 'pg-301', place: { chapter: 10, ratio: 0 } }]);
+  await refuseWrites(false);
+  ok(refused.error, `the save was not refused: ${JSON.stringify(refused)}`);
+  // Tried again quietly within half a minute; nothing was said (it was kept well within a minute).
+  await page.waitForTimeout(32000);
+  const place = await placeOf('pg-301');
+  ok(place?.chapter === 10, `after the server answered again the place is ${JSON.stringify(place)}, not chapter 10`);
+  ok(!(await page.locator('.toast', { hasText: 'could not be kept' }).count()), 'a word was shown for a hiccup that was mended');
+});
+
+await step('W26-P1-1 a refused place save is tried again when the Reader closes, and said only if it still fails', async () => {
+  await refuseWrites(true);
+  await ask([{ type: 'reader-place-set', id: 'pg-302', place: { chapter: 7, ratio: 0.5 } }]);
+  await refuseWrites(false);
+  await W().locator('.win-close').first().click();
+  await page.waitForTimeout(1500);
+  await openReader();
+  const place = await placeOf('pg-302');
+  ok(place?.chapter === 7, `kept at the close: ${JSON.stringify(place)}`);
+  ok(!(await page.locator('.toast', { hasText: 'could not be kept' }).count()), 'a word was shown though the place was kept');
+  // Still refused at the close: the person is told the book opens where it was last kept.
+  await refuseWrites(true);
+  await ask([{ type: 'reader-place-set', id: 'pg-303', place: { chapter: 2, ratio: 0 } }]);
+  await W().locator('.win-close').first().click();
+  await page.locator('.toast', { hasText: 'Your place in the book could not be kept' }).first().waitFor({ timeout: 10000 });
+  await refuseWrites(false);
+  await openReader();
+});
+
 await step('W26-P2-5 at phone width (375 x 812) Next page stays on screen, with the chapters shown or not, and in a shorter screen', async () => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.waitForTimeout(600);

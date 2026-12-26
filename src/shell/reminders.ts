@@ -3,10 +3,11 @@
 // set reaches (tomorrow's for a reminder set a day ahead; a calendar file from elsewhere may say a week). Never a flood
 // of old ones after a long time away: only those due in the last 10 minutes, or whose event has not started yet. The
 // saved settings remember up to when
-// reminders were shown, so a reload does not show the same one again.
+// reminders were shown, so a reload does not show the same one again, and the person's other tabs are told at once.
 import { CALENDAR_PATH, dayArg } from '../apps/calendar-words.ts';
 import { addDays, dateKey, eventsOn, parseIcs, reminderAt, timeLabel, writeIcs, type CalEvent } from '../core/ical.ts';
 import { recordFile } from './recordfile.ts';
+import { parseSession, SESSION_PATH } from './session.ts';
 import type { Shell } from './types.ts';
 
 const LATE_LIMIT = 10 * 60000;
@@ -39,11 +40,38 @@ export function dueReminders(events: CalEvent[], now: number, after: number): Ar
   return out;
 }
 
+/** The "reminded until" mark as saved now (another tab may have shown a reminder since this one read it); 0 if unknown. */
+async function savedMark(fs: Shell['fs']): Promise<number> {
+  try {
+    return parseSession(JSON.parse(await fs.readText(SESSION_PATH))).remindedUntil;
+  } catch {
+    return 0;
+  }
+}
+
 export function startReminders(shell: Shell, signal: AbortSignal): void {
   const file = recordFile(shell.fs, CALENDAR_PATH, parseIcs, writeIcs);
   let events: CalEvent[] = [];
   const load = () => file.load().then(list => (events = list), () => (events = []));
-  const check = () => {
+  const who = () => shell.account?.user().id ?? null;
+  /** Takes up a later mark (another tab's, or the one saved), never one dated ahead of the clock. */
+  const takeMark = (until: number) => {
+    if (Number.isFinite(until) && until > shell.session.data.remindedUntil && until <= Date.now() + MARK_ALLOWANCE) shell.session.data.remindedUntil = until;
+  };
+  // The same person's other tabs in this browser are told when reminders were shown, so each shows only once.
+  const tabs = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('tomlinos-reminders') : null;
+  if (tabs) {
+    tabs.onmessage = event => {
+      const m = event.data as { until?: unknown; who?: unknown } | null;
+      if (m && typeof m.until === 'number' && m.who === who()) takeMark(m.until);
+    };
+    signal.addEventListener('abort', () => tabs.close(), { once: true });
+  }
+  const show = async () => {
+    if (!dueReminders(events, Date.now(), shell.session.data.remindedUntil).length) return;
+    // Something is due: the mark as saved now is read first, in case another tab has just shown it.
+    takeMark(await savedMark(shell.fs));
+    if (signal.aborted) return;
     const now = Date.now();
     const due = dueReminders(events, now, shell.session.data.remindedUntil);
     const today = dateKey(new Date(now));
@@ -57,8 +85,30 @@ export function startReminders(shell: Shell, signal: AbortSignal): void {
     // Written only when something was shown, so the settings file is not saved every 30 seconds.
     if (due.length) {
       shell.session.data.remindedUntil = now;
-      shell.session.touch();
+      tabs?.postMessage({ until: now, who: who() });
+      // Saved at once, so a tab whose turn comes next reads the new mark.
+      await shell.session.flush();
     }
+  };
+  // One check at a time in this tab, and one at a time across this browser's tabs where the browser can tell (a
+  // calendar change reaches every tab at once): the one whose turn comes second reads the mark the first saved.
+  let running = false;
+  let again = false;
+  const check = (): void => {
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+    const turn = locks ? locks.request('tomlinos-reminders', show) : show();
+    void turn.catch(() => undefined).then(() => {
+      running = false;
+      if (again && !signal.aborted) {
+        again = false;
+        check();
+      }
+    });
   };
   void load().then(check);
   file.watch(shell.changes, signal, list => {

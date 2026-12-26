@@ -18,7 +18,21 @@ const ok = (v, what) => { if (!v) throw new Error(what); };
 const magic = (() => { const b = new Uint8Array(8000 * 3); for (let i = 0; i < 8000; i++) b.set([0x1f, 0x8b, 0x08], i * 3); return gzipSync(b, { level: 0 }); })();
 // Two members, the first unpacking to 300 MB: read member by member, this takes seconds.
 const slow = Buffer.concat([gzipSync(Buffer.alloc(300 * 1024 * 1024), { level: 9 }), gzipSync(Buffer.from('end'))]);
-const files = { 'magic.gz': magic, 'slow.gz': slow };
+/** A ustar header and data for one file (W24-P2-7's cut .tar). */
+function tarEntry(name, data) {
+  const head = Buffer.alloc(512);
+  head.write(name, 0); head.write('0000644\0', 100); head.write('0000000\0', 108); head.write('0000000\0', 116);
+  head.write(data.length.toString(8).padStart(11, '0') + '\0', 124); head.write((1_600_000_000).toString(8).padStart(11, '0') + '\0', 136);
+  head.write('        ', 148); head[156] = 48; head.write('ustar\0', 257); head.write('00', 263);
+  let sum = 0;
+  for (const b of head) sum += b;
+  head.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+  return Buffer.concat([head, data, Buffer.alloc((512 - (data.length % 512)) % 512)]);
+}
+// W24-P2-6: a .gz with other bytes after its end; W24-P2-7: a .tar cut short in its last file.
+const junk = Buffer.concat([gzipSync(Buffer.from('hello world')), Buffer.from('junkjunk!')]);
+const cut = Buffer.concat([tarEntry('a.txt', Buffer.from('alpha')), tarEntry('big.bin', Buffer.alloc(4000, 7)).subarray(0, 512 + 1500)]);
+const files = { 'magic.gz': magic, 'slow.gz': slow, 'junk.txt.gz': junk, 'cut.tar': cut };
 for (const [n, b] of Object.entries(files)) writeFileSync(join(DIR, n), b);
 
 const context = await chromium.launchPersistentContext(join(DIR, 'chrome-profile-' + Date.now()), { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, viewport: { width: 1400, height: 900 } });
@@ -78,6 +92,22 @@ await step('MED4-P0-2: a 23 KB crafted .gz full of gzip-header bytes opens in un
   await item('magic.gz').dblclick();
   await aw().locator('.archive-list').waitFor({ timeout: 5000 });
   console.log(`       listed after ${Date.now() - t0} ms: ${(await aw().locator('.statusbar').innerText()).trim()}`);
+  await closeArchives();
+});
+
+await step('W24-P2-6, W24-P2-7: a .gz with junk after it and a .tar cut short open, list what is whole and say what is not', async () => {
+  await item('junk.txt.gz').dblclick();
+  await aw().locator('.archive-list').waitFor({ timeout: 5000 });
+  const gzNote = (await aw().locator('.archive-note').innerText()).trim();
+  ok(/9 extra bytes after its end, which were left out/.test(gzNote), `the .gz says: ${gzNote}`);
+  ok((await aw().locator('.archive-row').count()) === 1, 'the file inside the .gz is not listed');
+  await closeArchives();
+  await item('cut.tar').dblclick();
+  await aw().locator('.archive-list').waitFor({ timeout: 5000 });
+  const tarNote = (await aw().locator('.archive-note').innerText()).trim();
+  ok(/“big\.bin” is not whole/.test(tarNote), `the .tar says: ${tarNote}`);
+  const rows = await aw().locator('.archive-row').allInnerTexts();
+  ok(rows.length === 2 && rows.some(t => /a\.txt/.test(t)) && rows.some(t => /big\.bin[\s\S]*Cut short/.test(t)), `rows: ${JSON.stringify(rows)}`);
   await closeArchives();
 });
 

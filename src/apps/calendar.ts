@@ -23,7 +23,7 @@ import { formBusy } from '../shell/formbusy.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { helpMenu } from './classic-menus.ts';
-import { CALENDAR_PATH, REMIND_CHOICES, dayOfArg, repeatLabel } from './calendar-words.ts';
+import { CALENDAR_PATH, REMIND_CHOICES, dayOfArg, repeatLabel, repeatSkipHint } from './calendar-words.ts';
 import { COLOURS, MAX_SUBSCRIPTIONS, REFRESH_CHOICES, SETTINGS_PATH, SUBSCRIPTIONS_FOLDER, applyRefreshes, colourValue, fetchLink, fetchedLabel, keepFetched, holidayNotes, isDue, linkSite, normaliseLink, publicEvents, readSettings, schoolEvents, settingsDamaged, writeSettings, yearsAround, type CalendarSettings, type LinkFetched, type RefreshOutcome, type Subscription } from './calendar-sources.ts';
 
 export { CALENDAR_PATH };
@@ -466,6 +466,15 @@ export const calendarApp: AppDef = {
       };
       syncEnds();
       repeatSel.addEventListener('change', syncEnds, { signal });
+      // Monthly on the 31st (or 29th, 30th) leaves out the months without that day: said before the person relies on it.
+      const skips = h('p', { class: 'hint cal-skips' });
+      const syncSkips = () => {
+        skips.textContent = repeatSkipHint(repeatSel.value as Repeat, dateIn.value);
+        skips.hidden = !skips.textContent;
+      };
+      syncSkips();
+      repeatSel.addEventListener('change', syncSkips, { signal });
+      dateIn.addEventListener('change', syncSkips, { signal });
       const remindSel = h('select', { class: 'field', 'aria-label': 'Reminder' }, ...REMINDS.map(([v, l]) => h('option', { value: v }, l)));
       remindSel.value = String(REMINDS.some(r => r[0] === e.remind) ? e.remind : -1);
       const notesIn = h('textarea', { class: 'field', rows: 4, 'aria-label': 'Notes' });
@@ -488,6 +497,7 @@ export const calendarApp: AppDef = {
         h('label', { class: 'form-row' }, 'Ends on, if a later day ', endDayIn),
         h('label', { class: 'form-row' }, 'Where ', whereIn),
         h('label', { class: 'form-row' }, 'Repeats ', repeatSel),
+        skips,
         ends,
         h('label', { class: 'form-row' }, 'Reminder ', remindSel),
         h('label', { class: 'form-row' }, 'Notes ', notesIn),

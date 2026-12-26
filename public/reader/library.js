@@ -366,11 +366,19 @@ function titleCase(t) {
   }).join(' ');
 }
 
-export function parseGutenberg(text) {
+/** How near the top a Gutenberg START marker must be, and how near the end its END marker, to be taken as one. */
+const MARK_LINES = { start: 300, end: 1000 };
+
+/**
+ * A book's lines and chapters. A Gutenberg text file (from the library, a saved book, or one opened from the files)
+ * loses the licence pages above its START marker and below its END marker: only a marker near the top (or the end)
+ * counts, so a book that quotes one further in keeps every page. An EPUB (`epub`) has no such pages: nothing is cut.
+ */
+export function parseGutenberg(text, { epub = false } = {}) {
   const all = text.replace(/\r\n?/g, '\n').split('\n');
-  const s = all.findIndex(l => /^\*\*\*\s*START OF (THE|THIS) PROJECT GUTENBERG/i.test(l));
+  const s = epub ? -1 : all.findIndex((l, i) => i < MARK_LINES.start && /^\*\*\*\s*START OF (THE|THIS) PROJECT GUTENBERG/i.test(l));
   // Only an END marker below the START marker ends the book: a stray one above it would leave nothing.
-  const e = all.findIndex((l, i) => i > s && /^\*\*\*\s*END OF (THE|THIS) PROJECT GUTENBERG/i.test(l));
+  const e = epub ? -1 : all.findIndex((l, i) => i > s && i >= all.length - MARK_LINES.end && /^\*\*\*\s*END OF (THE|THIS) PROJECT GUTENBERG/i.test(l));
   const lines = all.slice(s < 0 ? 0 : s + 1, e < 0 ? all.length : e);
   const blank = i => i < 0 || i >= lines.length || !lines[i].trim();
   const found = [];

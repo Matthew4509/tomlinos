@@ -156,6 +156,21 @@ await step('NOTE CAL-P1: in a small window the day panel and the form fill the w
   ok(gap < 8 && gridHeight > 100, `empty band under the panel: ${gap}px; month height with the form open: ${Math.round(gridHeight)}px`);
 });
 
+await step('W14-P2-7: an event on 31 January set to Every month says shorter months are skipped; on the 15th it says nothing', async () => {
+  const w = await openCalendar();
+  await w.getByRole('button', { name: 'New event' }).click();
+  const hint = w.locator('.cal-skips');
+  await w.getByLabel('Date').fill('2027-01-31');
+  await w.getByLabel('Repeats').selectOption('monthly');
+  await hint.waitFor({ state: 'visible', timeout: 3000 });
+  eq((await hint.textContent()).trim(), 'Months with no 31st are skipped.', 'hint on the 31st');
+  await w.getByLabel('Date').fill('2027-01-15');
+  await hint.waitFor({ state: 'hidden', timeout: 3000 });
+  await w.getByLabel('Date').fill('2027-01-31');
+  await w.getByLabel('Repeats').selectOption('weekly');
+  await hint.waitFor({ state: 'hidden', timeout: 3000 });
+});
+
 await closeAll().catch(() => {});
 await browser.close();
 if (problems.length) console.log('page errors:\n  ' + problems.join('\n  '));

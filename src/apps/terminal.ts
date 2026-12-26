@@ -46,6 +46,7 @@ export const terminalApp: AppDef = {
         return said.join('\n');
       },
       open: path => shell.openPath(path),
+      edit: path => shell.openApp('editor', path),
     };
     const term = new TerminalShell(desktop, makeTrainingMachine);
 

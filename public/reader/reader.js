@@ -260,7 +260,8 @@ const prev = () => !lines ? undefined : (page > 0 ? go(page - 1) : piece > 0 ? s
 
 /** A Gutenberg book (a row of the library, or a saved book) and its text, opened like any other work. */
 function openBook(meta, text) {
-  const { lines: bookLines, chapters } = parseGutenberg(text);
+  // An EPUB from the files is a book of its own: no Gutenberg licence pages to cut, even if it quotes the markers.
+  const { lines: bookLines, chapters } = parseGutenberg(text, { epub: meta.epub === true });
   const genres = meta.genres ?? [];
   const a = { id: 'gutenberg', name: meta.author, years: meta.years ? `(${meta.years})` : '', about: meta.about ?? `Project Gutenberg eBook #${meta.id}.${genres.length ? ` ${genres.slice(0, 3).join(', ')}.` : ''}` };
   // Poems and plays keep their lines; everything else is prose, reflowed into paragraphs.
@@ -488,7 +489,7 @@ async function start() {
     ui.home.replaceChildren(h('p', { class: 'r-note', text: 'Opening the book...' }));
     try {
       const b = await shelf.file();
-      await openBook({ id: b.key ?? 'file', title: b.title, author: b.author, about: 'From your files.' }, b.text);
+      await openBook({ id: b.key ?? 'file', title: b.title, author: b.author, about: 'From your files.', epub: b.epub === true }, b.text);
     } catch (e) {
       ui.home.replaceChildren(h('p', { class: 'r-note', text: `Could not open that book: ${e.message}` }));
     }
