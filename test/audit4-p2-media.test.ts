@@ -172,7 +172,7 @@ test('MED4-P2-6: subtitles too big, or that cannot be read, are named for the st
   const video = {} as HTMLVideoElement;
   const signal = new AbortController().signal;
   const big = await addSubtitles(fake({ '/Videos/film.vtt': 6 * 1024 * 1024 }) as never, '/Videos/film.mp4', video, signal);
-  assert.match(String(big), /^Subtitles film\.vtt not shown: 6\.0 MB, more than the 5\.0 MB the player reads$/);
+  assert.match(String(big), /^Subtitles film\.vtt not shown: it is 6\.0 MB, more than the 5\.0 MB the player reads$/);
   const bad = await addSubtitles(fake({ '/Videos/film.srt': 'unreadable' }) as never, '/Videos/film.mp4', video, signal);
   assert.match(String(bad), /Subtitles film\.srt not shown: the file could not be read/);
   assert.equal(await addSubtitles(fake({}) as never, '/Videos/film.mp4', video, signal), null, 'no subtitles: nothing to say');
