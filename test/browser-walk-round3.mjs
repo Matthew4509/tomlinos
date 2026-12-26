@@ -196,6 +196,34 @@ await step('W25-P2-8: a playlist where nothing can be played says so, not only t
   await playerWin().locator('.app-message', { hasText: 'Nothing in allbad.m3u could be played: none of the 2 files it names could be opened.' }).waitFor({ timeout: 15000 });
 });
 
+await step('W25-P1-1, W25-P2-2: Windows paths beside the playlist play; Next and Previous move along it, greyed at the ends', async () => {
+  await fsWrite('/Music/pc-one.wav', [...wav(20)]);
+  await fsWrite('/Music/Album/pc-two.wav', [...wav(20)]);
+  await fsWrite('/Music/pc-three.wav', [...wav(20)]);
+  await fsWrite('/Music/pc.m3u', 'D:\\Media\\Music\\pc-one.wav\r\nD:\\Media\\Music\\Album\\pc-two.wav\r\npc-three.wav\r\n');
+  await openInExplorer('Music', 'pc.m3u');
+  await page.locator('.toast', { hasText: '2 Windows paths (such as C:\\Music\\song.mp3) were found beside the playlist' }).first().waitFor({ timeout: 15000 });
+  const status = () => playerWin().locator('.statusbar').innerText();
+  const button = name => playerWin().getByRole('button', { name, exact: true });
+  await playerWin().locator('.statusbar', { hasText: '1 of 3 in pc.m3u' }).waitFor({ timeout: 15000 });
+  ok((await button('Previous').getAttribute('aria-disabled')) === 'true', 'Previous is not greyed at the first item');
+  await button('Next').click();
+  await playerWin().locator('.statusbar', { hasText: '2 of 3 in pc.m3u' }).waitFor({ timeout: 15000 });
+  ok((await playerWin().locator('.player-name').innerText()) === 'pc-two.wav', 'the second item is not pc-two.wav');
+  await playerWin().locator('audio').focus();
+  await page.keyboard.press('Control+f');
+  await playerWin().locator('.statusbar', { hasText: '3 of 3 in pc.m3u' }).waitFor({ timeout: 15000 });
+  ok((await button('Next').getAttribute('aria-disabled')) === 'true', 'Next is not greyed at the last item: ' + (await status()));
+  await page.keyboard.press('Control+b');
+  await playerWin().locator('.statusbar', { hasText: '2 of 3 in pc.m3u' }).waitFor({ timeout: 15000 });
+  await closeAll();
+  // A single file has no Previous or Next.
+  await openInExplorer('Music', 'tone.wav');
+  await playerWin().locator('audio').waitFor({ timeout: 15000 });
+  ok(!(await button('Next').isVisible()), 'Next shows for a single file');
+  await closeAll();
+});
+
 /** The store address of a file's bytes, found by opening it once in the Player: the GET whose body is `size` bytes or near. */
 async function recordUrl(folder, name, size) {
   let found = null;
