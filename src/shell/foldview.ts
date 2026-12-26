@@ -4,6 +4,7 @@
 import { css, h, isPrecisePointer, on } from '../core/dom.ts';
 import { formatDate, formatSize, plural } from '../core/format.ts';
 import { type Entry } from '../fs/fs.ts';
+import { FolderDamaged } from '../fs/errors.ts';
 import { joinPath, nameKey, splitPath } from '../fs/names.ts';
 import { describeError } from './dialogs.ts';
 import { coalesced } from './coalesce.ts';
@@ -95,6 +96,9 @@ export function createFolderView(o: ViewOptions): FolderView {
   let anchor: string | null = null;
   let focusKey: string | null = null;
   let failure: string | null = null;
+  /** The folder (or one on the way to it) has a damaged record: Explorer offers Repair this folder (E1). */
+  let damaged: FolderDamaged | null = null;
+  let repairRow: HTMLElement | null = null;
   let generation = 0;
   let priority: string[] = [];
   let typeBuffer = '';
@@ -135,6 +139,7 @@ export function createFolderView(o: ViewOptions): FolderView {
     const mine = ++generation;
     let next: Item[] = [];
     let problem: string | null = null;
+    let broken: FolderDamaged | null = null;
     try {
       const path = o.path();
       const entries = await shell.fs.list(path);
@@ -148,6 +153,7 @@ export function createFolderView(o: ViewOptions): FolderView {
       }));
     } catch (error) {
       problem = describeError(error, { oneFileCall: true });
+      if (error instanceof FolderDamaged) broken = error;
     }
     if (mine !== generation) return;
     next.push(...(o.virtual ?? []).map(v => ({ key: v.key, name: v.name, kind: 'virtual' as const, path: '', virtual: v, typeLabel: 'Shortcut' })));
@@ -155,6 +161,7 @@ export function createFolderView(o: ViewOptions): FolderView {
     items = next;
     byKey = new Map(items.map(i => [i.key, i]));
     failure = problem;
+    damaged = broken;
     for (const key of [...selected]) if (!byKey.has(key)) selected.delete(key);
     if (anchor && !byKey.has(anchor)) anchor = null;
     if (focusKey && !byKey.has(focusKey)) focusKey = null;
@@ -239,6 +246,7 @@ export function createFolderView(o: ViewOptions): FolderView {
     } else if (failure) {
       next.push(h('p', { class: 'fv-empty', role: 'status' }, failure));
     }
+    if (!desktop && damaged) next.push(repairOffer(damaged));
     // Only what changed is touched: gone elements are removed and new ones put in their place; a kept element is not
     // taken out and put back (replaceChildren did that to every icon whenever one disappeared).
     const keep = new Set(next);
@@ -314,6 +322,42 @@ export function createFolderView(o: ViewOptions): FolderView {
       }
     }
     if (dirty) shell.session.touch();
+  }
+
+  /**
+   * The way out of a damaged folder record (E1): Repair this folder puts back every item that can still be read, keeps
+   * the damaged list as a file beside the folder, and says what may be left out. Asked for, never done by itself.
+   */
+  function repairOffer(error: FolderDamaged): HTMLElement {
+    if (!repairRow) {
+      const button = h('button', { type: 'button', class: 'btn fv-repair' }, 'Repair this folder');
+      on(button, 'click', () => void repair(button), signal);
+      repairRow = h('div', { class: 'fv-empty fv-repair-row' },
+        h('p', { class: 'hint' }, 'Repair puts back every item whose name can still be read, and keeps the damaged list as a file beside the folder. Items named only in the damaged part may be left out of the folder; their contents are not deleted.'),
+        button,
+        h('p', { class: 'hint fv-repair-id' }, ''));
+    }
+    repairRow.querySelector('.fv-repair-id')!.textContent = `Record: ${error.key}`;
+    return repairRow;
+  }
+
+  async function repair(button: HTMLButtonElement): Promise<void> {
+    button.disabled = true;
+    try {
+      const mended = await shell.fs.repairPath(o.path());
+      if (!mended) {
+        await shell.dialogs.alert('Nothing needed repairing', 'This folder and the folders on the way to it can be read now. It is shown again.');
+      } else {
+        const n = mended.entries.length;
+        const kept = mended.keptAs ? `The damaged list is kept as “${mended.keptAs}”, in case something is missing.` : 'Part of its list was missing altogether, so there was nothing to keep.';
+        await shell.dialogs.alert('Folder repaired', `“${mended.path}” was repaired: ${plural(n, 'item')} could still be read and ${n === 1 ? 'is' : 'are'} shown again. ${kept} Items named only in the damaged part may be left out; their contents are still in the store, and a store check on the server can find them. Nothing was deleted.`);
+      }
+    } catch (error) {
+      await shell.dialogs.error('Could not repair this folder', error);
+    } finally {
+      button.disabled = false;
+      void refresh();
+    }
   }
 
   function iconFor(item: Item): IconName {
@@ -427,6 +471,17 @@ export function createFolderView(o: ViewOptions): FolderView {
   const realSelected = () => selectedItems().filter(i => i.kind !== 'virtual');
 
   // ---- Opening, renaming, making -------------------------------------------------------------------------------
+
+/** At most this many chosen items open at once (Enter, Open), so a big selection never floods the desktop with windows. */
+  const OPEN_AT_ONCE = 10;
+
+  /** Opens the chosen items, up to OPEN_AT_ONCE; when more were chosen, says how many were left and why (L7). */
+  function openChosen(): void {
+    const chosen = selectedItems();
+    chosen.slice(0, OPEN_AT_ONCE).forEach(open);
+    const left = chosen.length - OPEN_AT_ONCE;
+    if (left > 0) shell.toast(`${OPEN_AT_ONCE} of ${chosen.length} opened: at most ${OPEN_AT_ONCE} open at once, so ${plural(left, 'item was', 'items were')} not opened. Choose those and press Enter to open them.`);
+  }
 
   function open(item: Item): void {
     if (item.kind === 'virtual') item.virtual!.open();
@@ -599,7 +654,7 @@ export function createFolderView(o: ViewOptions): FolderView {
     else if (key === 'End') go(order.length - 1);
     else if (key === 'Enter' && !event.altKey) {
       event.preventDefault();
-      for (const item of selectedItems().slice(0, 10)) open(item);
+      openChosen();
     } else if (key === 'Enter' && event.altKey) {
       event.preventDefault();
       const only = realSelected();
@@ -845,7 +900,7 @@ export function createFolderView(o: ViewOptions): FolderView {
         ? [...new Set([...fileTypeOf(one.name).apps, 'editor', 'notepadpro'])].map(id => shell.apps().find(a => a.id === id)).filter(a => a !== undefined)
         : [];
       return [
-        { label: 'Open', action: () => chosen.slice(0, 10).forEach(open) },
+        { label: 'Open', action: openChosen },
         ...(withApps.length > 1 ? [{ label: 'Open with', submenu: withApps.map(a => ({ label: a.title, action: () => void shell.openApp(a.id, one!.path) })) }] : []),
         { separator: true },
         { label: 'Cut', hint: 'Ctrl+X', action: () => shell.actions.setClipboard('cut', paths) },
@@ -927,7 +982,7 @@ export function createFolderView(o: ViewOptions): FolderView {
     selectedPaths: () => realSelected().map(i => i.path),
     commands: {
       chosen: () => selected.size,
-      open: () => selectedItems().slice(0, 10).forEach(open),
+      open: openChosen,
       rename: () => {
         if (selected.size === 1) startRename([...selected][0]);
       },
