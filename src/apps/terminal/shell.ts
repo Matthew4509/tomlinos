@@ -501,6 +501,28 @@ export class TerminalShell {
   }
 
   /**
+   * grep -r: a file the walk has just listed is read by its entry, in one store read, rather than looked up in its
+   * folder twice more first (3000 files took 150 s). One saved meanwhile (its old record gone) is read by its path.
+   */
+  private async readListed(path: string, arg: string, entry: Entry): Promise<string> {
+    if (!entry.id) return this.readText(path, arg);
+    this.refuseOutOf(path, arg);
+    let bytes: Uint8Array;
+    try {
+      bytes = await this.machine.fs.readRecord(entry.id, entry.name);
+    } catch (error) {
+      if (!(error instanceof RecordMissing)) throw error;
+      return this.readText(path, arg);
+    }
+    try {
+      return utf8.decode(bytes);
+    } catch (error) {
+      if (error instanceof TypeError) throw new NotText(`${arg}: not a text file (try: open ${arg})`);
+      throw error;
+    }
+  }
+
+  /**
    * Expands wildcard words (*.txt, and a wildcard in a folder part too, as in Doc* followed by /x.txt) against the
    * folders they point into, one part of the path at a time. A pattern matching nothing stays as typed, and so does
    * one that was quoted or escaped (a Word marked literal), and an option (-r), unless `names` says every word is a
@@ -848,9 +870,10 @@ export class TerminalShell {
             await this.mustBeFolder(parentPath(path), `touch: cannot touch '${a}'`);
             await fs.writeFile(path, new Uint8Array(0), { mustBeNew: true });
           } else if (e.kind === 'file') {
-            // A new "modified" time, written over the same copy that was read, so a save made in between is not undone.
+            // A new "modified" time and nothing else: only its folder's record is written, the file's bytes are neither
+            // read nor sent again, and only over the same copy that was read, so a save made in between is not undone.
             try {
-              await fs.writeFile(path, await this.readBytes(path, a), { replacing: 'id' in e ? e.id : '' });
+              await fs.setModified(path, Date.now(), { replacing: 'id' in e ? e.id : '' });
             } catch (error) {
               if (error instanceof FileChanged) throw new Fail(`touch: '${a}' was changed in another window while this ran, so it was left as that change made it.`);
               throw error;
@@ -1059,7 +1082,7 @@ export class TerminalShell {
     const needle = fold ? pattern.toLowerCase() : pattern;
     const recursive = flags.has('r') || flags.has('R');
     const out: Line[] = [];
-    const files: Array<{ path: string; label: string }> = piped ? [{ path: '', label: '(standard input)' }] : [];
+    const files: Array<{ path: string; label: string; entry?: Entry }> = piped ? [{ path: '', label: '(standard input)' }] : [];
     let cut = false;
     // The files grep -r passes over for their size: named at the end, so a search that missed them never reads as "no match".
     const tooBig: string[] = [];
@@ -1073,7 +1096,7 @@ export class TerminalShell {
         for (const d of walked.damaged) out.push(this.damagedNote('grep', this.shown(d, t, path), 'not searched'));
         for (const w of walked.items) {
           if (w.entry.kind !== 'file') continue;
-          if (w.entry.size <= MAX_READ) files.push({ path: w.path, label: this.shown(w.path, t, path) });
+          if (w.entry.size <= MAX_READ) files.push({ path: w.path, label: this.shown(w.path, t, path), entry: w.entry });
           else tooBig.push(this.shown(w.path, t, path));
         }
       } else out.push({ text: `grep: ${t}: Is a directory`, kind: 'err' });
@@ -1085,7 +1108,7 @@ export class TerminalShell {
     for (const f of files) {
       let text: string;
       try {
-        text = piped ? (this.stdin ?? '') : await this.readText(f.path, f.label);
+        text = piped ? (this.stdin ?? '') : f.entry ? await this.readListed(f.path, f.label, f.entry) : await this.readText(f.path, f.label);
       } catch (error) {
         // Pictures and other non-text files are skipped, as grep -I does. Any other refusal (too big, a System file, a
         // read that failed) is said: passed over in silence, it would look exactly like "no match".

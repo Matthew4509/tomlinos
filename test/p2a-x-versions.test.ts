@@ -116,7 +116,13 @@ test('Terminal: echo >> does not write over a save made between its read and its
 test('Terminal: touch does not put back an older copy over a save made while it ran', async () => {
   const t = await terminal();
   await t.fs.writeText('/Documents/a.txt', 'old');
-  t.between(() => t.fs.writeText('/Documents/a.txt', 'newer'));
+  // touch reads no bytes (it changes the date alone), so the other save lands just before it changes the date.
+  const setModified = t.fs.setModified.bind(t.fs);
+  t.fs.setModified = async (...args: Parameters<typeof setModified>) => {
+    t.fs.setModified = setModified;
+    await t.fs.writeText('/Documents/a.txt', 'newer');
+    return setModified(...args);
+  };
   const out = await t.run('touch Documents/a.txt');
   assert.equal(await t.fs.readText('/Documents/a.txt'), 'newer');
   assert.match(out.join('\n'), /changed/i);

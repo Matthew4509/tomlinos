@@ -3,7 +3,7 @@
 // Run: node --test test/walk-w27-p2-messages.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FileSystem } from '../src/fs/fs.ts';
+import { FileSystem, FileChanged } from '../src/fs/fs.ts';
 import { MemoryStore } from '../src/store/memory-store.ts';
 import { StoreError, type StoreOp } from '../src/store/store.ts';
 import { protectedReason } from '../src/shell/actions.ts';
@@ -154,4 +154,36 @@ test('W27-P2 (messages: scp ..): scp reads .. in the training path as the traini
   assert.equal(said, 'scp: ../x: No such file');
   assert.match((await run('scp training:../learner/./notes/../README.txt Documents'))[0], /^README\.txt/);
   assert.match(await fs.readText('/Documents/README.txt'), /training machine/);
+});
+
+test('W27-P2 (grep and speed: grep -r): grep -r reads each file once, by the entry the walk listed, not three times', async () => {
+  const store = new WatchedStore();
+  const { fs, run } = await desktop(store);
+  await fs.mkdir('/Documents/many');
+  await fs.writeFiles('/Documents/many', Array.from({ length: 60 }, (_, i) => ({ name: `f${i}.txt`, data: new TextEncoder().encode(i % 10 ? 'hay\n' : 'needle\n') })));
+  store.gets = [];
+  const out = await run('grep -r needle Documents/many');
+  assert.equal(out.length, 6, JSON.stringify(out));
+  // 60 file reads, and a few for the folders on the way: not 180.
+  assert.ok(store.gets.length <= 60 + 10, `grep -r made ${store.gets.length} store reads for 60 files`);
+});
+
+test('W27-P2 (grep and speed: touch): touch on a file changes its date alone, without reading or writing its bytes again', async () => {
+  const store = new WatchedStore();
+  const { fs, run } = await desktop(store);
+  const big = new Uint8Array(200_000).fill(65);
+  await fs.writeFile('/Documents/big.bin', big);
+  const before = (await fs.stat('/Documents/big.bin'))!;
+  await new Promise(resolve => setTimeout(resolve, 5));
+  store.gets = [];
+  store.puts = [];
+  assert.deepEqual(await run('touch Documents/big.bin'), []);
+  const after = (await fs.stat('/Documents/big.bin'))!;
+  assert.ok(after.modified > before.modified, 'the date moved on');
+  assert.equal(after.id, before.id, 'the same bytes record');
+  assert.ok(!store.gets.includes(before.id), 'the bytes were not read');
+  assert.deepEqual(store.puts.filter(k => k === before.id || !store.gets.includes(k)), [], `only folder records were written: ${JSON.stringify(store.puts)}`);
+  assert.deepEqual(await fs.readFile('/Documents/big.bin'), big);
+  // Over the copy that was looked at only: one saved meanwhile is left as it is.
+  await assert.rejects(fs.setModified('/Documents/big.bin', Date.now(), { replacing: 'another-copy' }), FileChanged);
 });
