@@ -341,7 +341,7 @@ export class DesktopShell implements Shell {
 
   setTheme(theme: Theme): void {
     this.session.data.theme = theme;
-    this.session.touch();
+    this.session.touchSoon();
     this.applyTheme();
     // The same person's other tabs in this browser take the scheme at once, as they take file changes.
     this.themeTabs?.postMessage({ theme, who: this.account?.user().id ?? null });
@@ -411,7 +411,7 @@ export class DesktopShell implements Shell {
 
   async setWallpaper(wallpaper: Wallpaper): Promise<void> {
     this.session.data.wallpaper = wallpaper;
-    this.session.touch();
+    this.session.touchSoon();
     await this.applyWallpaper();
   }
 
@@ -640,7 +640,9 @@ export async function startDesktop(root: HTMLElement, store: Store, account: Acc
   }
   on(window, 'beforeunload', (event: BeforeUnloadEvent) => {
     void shell.session.flush();
-    if (shell.windows.hasUnsaved()) {
+    // Unsaved documents, or a setting chosen a moment ago that is not on the server yet (W19-P0-1): the browser asks
+    // first. Icon places and window sizes never ask (Session.touch).
+    if (shell.windows.hasUnsaved() || shell.session.unsavedChoice) {
       event.preventDefault();
       event.returnValue = '';
     }

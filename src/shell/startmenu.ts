@@ -220,7 +220,7 @@ export class StartMenu {
     // ---- Pin and unpin ----
     const setPinned = (ids: string[]) => {
       shell.session.data.pinned = ids;
-      shell.session.touch();
+      shell.session.touchSoon();
       paint();
     };
     const pinMenu = (target: Element | null) => {

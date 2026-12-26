@@ -148,7 +148,7 @@ export const settingsApp: AppDef = {
       bin.clear = clearSel.value as typeof bin.clear;
       void shell.applyBinPolicy(true).then(ok => {
         if (!ok) Object.assign(bin, before);
-        else shell.session.touch();
+        else void shell.session.saveNow();
         showBin();
       });
     }, app.signal);
@@ -163,7 +163,7 @@ export const settingsApp: AppDef = {
       bin.days = n;
       void shell.applyBinPolicy(true).then(ok => {
         if (!ok) bin.days = before;
-        else shell.session.touch();
+        else void shell.session.saveNow();
         showBin();
       });
     }, app.signal);
@@ -175,7 +175,7 @@ export const settingsApp: AppDef = {
       }
       binProblem.textContent = '';
       bin.limitMb = n;
-      shell.session.touch();
+      void shell.session.saveNow();
       showBin();
     }, app.signal);
     showBin();
