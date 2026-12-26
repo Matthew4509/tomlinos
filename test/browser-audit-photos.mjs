@@ -395,6 +395,60 @@ await step('a 260 × 160 window (the smallest it allows) keeps ←, →, Full si
   eq(bad, [], 'buttons that cannot be clicked');
 });
 
+// ---- Gap 9: File > Print in Pictures ----
+/** Swaps the browser's print box for a look at what would be printed, taken while it would be on paper. */
+async function stubPrint() {
+  await page.evaluate(() => {
+    window.__printed = null;
+    window.print = () => {
+      const holder = document.querySelector('body > .sheet-print');
+      window.__printed = {
+        printing: document.body.classList.contains('printing-sheet'),
+        pages: holder ? [...holder.querySelectorAll('.print-sheet-page')].map(p => {
+          const img = p.querySelector('img');
+          return { blob: img.src.startsWith('blob:'), loaded: img.complete && img.naturalWidth > 0, w: img.style.width, h: img.style.height, cls: p.className };
+        }) : [],
+      };
+    };
+  });
+}
+
+await step('gap 9: File > Print prints the picture showing, fitted to the page, portrait or landscape; actual size is 96 pixels to the inch', async () => {
+  await openPic('a-red.png');
+  await stubPrint();
+  await V().locator('.cbar-title[data-menu="File"]').click();
+  await page.locator('.menu').getByText('Print...', { exact: true }).first().click();
+  const d = page.locator('.dialog', { hasText: 'Print “a-red.png”' });
+  await d.waitFor();
+  // A wide picture starts landscape, fitted to the page.
+  eq(await d.locator('select[aria-label="Which way round"]').inputValue(), 'landscape', 'wide picture: landscape');
+  eq(await d.locator('select[aria-label="Size"]').inputValue(), 'fit', 'fit to the page first');
+  ok((await d.innerText()).includes('prints 253 × 190 mm'), 'the size it prints: ' + (await d.innerText()));
+  await d.locator('select[aria-label="Size"]').selectOption('actual');
+  ok((await d.innerText()).includes('prints 11 × 8 mm'), 'actual size: ' + (await d.innerText()));
+  await d.locator('select[aria-label="Which way round"]').selectOption('portrait');
+  await d.getByRole('button', { name: 'Print...' }).click();
+  await page.waitForFunction(() => window.__printed, null, { timeout: 10000 });
+  const p = await page.evaluate(() => window.__printed);
+  ok(p.printing, 'printing mode while the print box is up');
+  eq(p.pages.length, 1, 'one page');
+  ok(p.pages[0].blob && p.pages[0].loaded, 'a loaded picture: ' + JSON.stringify(p.pages[0]));
+  eq([p.pages[0].w, p.pages[0].h], ['10.58mm', '7.94mm'], '40 × 30 pixels at 96 to the inch');
+  ok(p.pages[0].cls.includes('paper-a4-portrait'), 'on an A4 portrait page: ' + p.pages[0].cls);
+  // The print over, what was added is gone.
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  eq(await page.evaluate(() => [!!document.querySelector('body > .sheet-print'), document.body.classList.contains('printing-sheet')]), [false, false], 'cleaned up after');
+  // Ctrl+P in Pictures opens the same box (not the office printers).
+  await V().locator('.photo-view').focus();
+  await page.keyboard.press('Control+p');
+  const again = page.locator('.dialog', { hasText: 'Print “a-red.png”' });
+  await again.waitFor();
+  eq(await again.locator('select[aria-label="Size"]').inputValue(), 'actual', 'the size chosen last time is kept');
+  await again.getByRole('button', { name: 'Cancel' }).click();
+  await again.waitFor({ state: 'detached' });
+  eq(await page.locator('.win', { has: page.locator('.op') }).count(), 0, 'no office printer window');
+});
+
 await step('no errors in the page', async () => {
   eq(problems.filter(p => !/status of 404/.test(p)), [], 'problems');
 });

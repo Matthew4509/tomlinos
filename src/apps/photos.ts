@@ -1,5 +1,5 @@
 // Pictures: shows one picture at a time, fitted to the window or at full size, and steps through the other
-// pictures in the same folder with the arrow keys. A picture is shown as an image only, so scripts inside an SVG
+// pictures in the same folder with the arrow keys. File > Print prints the one showing (shell/print-picture.ts). A picture is shown as an image only, so scripts inside an SVG
 // never run.
 import { css, h, on } from '../core/dom.ts';
 import { errorWords } from '../shell/dialogs.ts';
@@ -13,6 +13,7 @@ import { blobUrl, mediaTypeOf } from '../core/media.ts';
 import { pictureTooBig } from '../core/imagesize.ts';
 import { APPS } from './catalog.ts';
 import { openableViewer } from './viewer.ts';
+import { printPicture } from '../shell/print-picture.ts';
 
 const MAX_IMAGE_BYTES = 60 * 1024 * 1024;
 
@@ -25,10 +26,16 @@ export const photosApp: AppDef = {
     app.root.classList.add('photos');
     /** Sends the picture showing to the Recycle Bin (none while no picture shows). */
     let deleteShown: (() => Promise<void>) | null = null;
+    /** Prints the picture showing (none while no picture shows). */
+    let printShown: (() => Promise<void>) | null = null;
     // File > Delete and the Del key (the menu bar runs it): no "are you sure" box, as the Recycle Bin is the undo.
-    const fileItems: BarItem[] = [{ label: 'Delete', icon: 'delete', shortcut: 'Delete', enabled: () => !!deleteShown, action: () => void deleteShown?.() }];
+    const fileItems: BarItem[] = [
+      { label: 'Print...', icon: 'print', shortcut: 'Ctrl+P', enabled: () => !!printShown, action: () => void printShown?.() },
+      { separator: true },
+      { label: 'Delete', icon: 'delete', shortcut: 'Delete', enabled: () => !!deleteShown, action: () => void deleteShown?.() },
+    ];
     return openableViewer(app, arg, { name: 'Pictures', openTitle: 'Open a picture', folder: '/Pictures', types: PICTURE_TYPES, fileItems,
-      load: (a, path) => showPictures(a, path, fn => (deleteShown = fn)) });
+      load: (a, path) => showPictures(a, path, fn => (deleteShown = fn), fn => (printShown = fn)) });
   },
 };
 
@@ -94,9 +101,11 @@ export function followFolder(names: string[], index: number, fresh: string[]): {
 }
 
 /** The pictures of `arg`'s folder, from `arg` on (exported for the tests). */
-export async function showPictures(app: AppHandle, arg: string | undefined, setDelete: (fn: (() => Promise<void>) | null) => void): Promise<void> {
+export async function showPictures(app: AppHandle, arg: string | undefined, setDelete: (fn: (() => Promise<void>) | null) => void, setPrint: (fn: (() => Promise<void>) | null) => void = () => {}): Promise<void> {
   const shell = app.shell;
   setDelete(null);
+  setPrint(null);
+  app.signal.addEventListener('abort', () => setPrint(null), { once: true });
   if (!arg) {
     app.setTitle(APPS.photos.title);
     app.root.append(h('p', { class: 'app-message' }, 'Use File > Open to choose a picture.'));
@@ -113,6 +122,8 @@ export async function showPictures(app: AppHandle, arg: string | undefined, setD
   let index = Math.max(0, names.findIndex(n => nameKey(n) === nameKey(baseName(arg))));
   let fitted = true;
   let url: string | null = null;
+  /** The picture showing, as read, for File > Print (null while none shows). */
+  let shown: { name: string; bytes: Uint8Array; type: string } | null = null;
   let generation = 0;
   /** The next picture's bytes, read while this one is looked at, so stepping on shows it at once. `id` is the file's
    *  store key, which a save changes, so a picture saved meanwhile is read again. */
@@ -157,6 +168,8 @@ export async function showPictures(app: AppHandle, arg: string | undefined, setD
     place();
     app.setTitle(name);
     status.textContent = 'Loading...';
+    shown = null;
+    setPrint(null);
     try {
       const path = joinPath(folder, name);
       const entry = await shell.fs.stat(path);
@@ -187,6 +200,8 @@ export async function showPictures(app: AppHandle, arg: string | undefined, setD
       // A drawing without its own width and height is drawn to fit whatever room it gets.
       const size = img.naturalWidth && img.naturalHeight ? `${img.naturalWidth.toLocaleString()} × ${img.naturalHeight.toLocaleString()} pixels` : 'Drawing with no fixed size';
       status.textContent = `${size}, ${formatSize(entry.size)}`;
+      shown = { name, bytes, type };
+      setPrint(printThis);
       readAhead();
     } catch (error) {
       if (mine !== generation) return;
@@ -205,6 +220,13 @@ export async function showPictures(app: AppHandle, arg: string | undefined, setD
   };
   on(prev, 'click', () => step(-1), app.signal);
   on(next, 'click', () => step(1), app.signal);
+  /** File > Print: the picture showing, as its own file holds it. */
+  async function printThis(): Promise<void> {
+    const now = shown;
+    if (!now) return;
+    await printPicture(shell, now.name, async () => new Blob([now.bytes as BlobPart], { type: now.type }), img.naturalWidth, img.naturalHeight);
+    view.focus({ preventScroll: true });
+  }
   const editThis = () => {
     if (names.length) void shell.openApp('photoedit', joinPath(folder, names[index]));
   };
@@ -229,6 +251,8 @@ export async function showPictures(app: AppHandle, arg: string | undefined, setD
         return;
       }
       generation++;
+      shown = null;
+      setPrint(null);
       // A read of the folder sent before the delete landed would bring the deleted picture back.
       listing++;
       drop(url);

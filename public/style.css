@@ -766,6 +766,9 @@ body.is-dragging .win-body { pointer-events: none; }
 
 /* Printing a sheet: only its pages go to paper, each on a page of its own size (named pages). */
 .sheet-print { display: none; }
+/* One picture on a page (Photo Editor, Pictures: shell/print-picture.ts), in the middle of the paper. */
+.picture-print-page { display: flex; align-items: center; justify-content: center; overflow: hidden; box-sizing: border-box; }
+.picture-print-form { display: flex; flex-direction: column; gap: 8px; min-width: 300px; }
 @page sheet-a4-portrait { size: A4 portrait; margin: 0; }
 @page sheet-a4-landscape { size: A4 landscape; margin: 0; }
 @page sheet-letter-portrait { size: letter portrait; margin: 0; }
@@ -1192,6 +1195,10 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .contacts-search { position: relative; display: flex; align-items: center; margin-left: 4px; }
 .contacts-search .ti { position: absolute; left: 6px; color: var(--ink-soft); pointer-events: none; }
 .contacts-search .contacts-find { width: 220px; padding-left: 26px; font-size: 13px; }
+/* Another .vcf open here ("Add these to my contacts"), and the Import and Export windows. */
+.contacts-other { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 5px 8px; background: var(--face-hi); color: var(--ink); border-bottom: 1px solid var(--line); font-size: 13px; }
+.contacts-import-files { margin: 4px 0 8px; padding-left: 20px; font-size: 13px; }
+.contacts-export { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 /* All, Favourites and each group: one on at a time. */
 .contacts-filters { display: flex; flex-wrap: wrap; gap: 4px; padding: 5px 8px; background: var(--face); border-bottom: 1px solid var(--line); }
 .contacts-filter { display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink); font-size: 12px; cursor: pointer; }

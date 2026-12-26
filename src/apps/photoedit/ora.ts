@@ -253,6 +253,8 @@ export interface OraOpened {
   layerPng(layer: OraLayer): Promise<Uint8Array>;
   /** Another PNG the stack names for this layer (its mask parts), checked the same way. */
   partPng(path: string, layer: OraLayer): Promise<Uint8Array>;
+  /** The whole picture as one PNG (mergedimage.png), checked the same way: what Layer > Add picture as layer puts in. */
+  mergedPng(): Promise<Uint8Array>;
 }
 
 /** Opens the zip and reads stack.xml; every layer's PNG is checked (packed size, declared pixels) before decoding. */
@@ -298,5 +300,6 @@ export async function openOra(bytes: Uint8Array): Promise<OraOpened> {
     }
     return bytes;
   };
-  return { stack, notes, layerPng: l => png(l.src, l), partPng: png };
+  const whole: OraLayer = { name: 'mergedimage.png', src: 'mergedimage.png', x: 0, y: 0, opacity: 1, visible: true, locked: false, mode: 'normal' };
+  return { stack, notes, layerPng: l => png(l.src, l), partPng: png, mergedPng: () => png(whole.src, whole) };
 }
