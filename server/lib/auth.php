@@ -1396,13 +1396,20 @@ function confirm_identity(string $dataDir, array $user, array $body, bool $spend
     if ($wait > 0) {
         api_fail(429, sprintf('Too many wrong tries. Wait %s, then try again.', wait_words($wait)), ['wait' => $wait]);
     }
+    // A wrong password or a wrong code here goes into the sign-in history, as a wrong sign-in does: guessing at an
+    // unlocked desktop left alone then leaves a trace. Repeats fold into one line with a count; nothing typed is kept.
     if (!password_verify(body_str($body, 'password'), $user['hash'])) {
+        auth_history_add($dataDir, $user['id'], 'Wrong password while signed in (asked before a change)');
         api_fail(403, 'That password is not right, so nothing was changed. Type your current password.');
     }
     $proof = [];
     if (!empty($user['totp']['enabled'])) {
         $proof = auth_code_proof($dataDir, $user, body_str($body, 'code'));
         if ($proof === null || ($spend && !auth_proof_use($dataDir, $user, $proof))) {
+            // An empty box is a code not typed, not a guess.
+            if ($proof === null && trim(body_str($body, 'code')) !== '') {
+                auth_history_add($dataDir, $user['id'], 'Wrong two-step code while signed in (asked before a change)');
+            }
             api_fail(403, AUTH_CODE_USED);
         }
     }
