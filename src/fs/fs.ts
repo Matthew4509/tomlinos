@@ -14,7 +14,7 @@
 // Saving over a file writes its bytes to a NEW record and deletes the old one in the same commit. That way the
 // folder record changes too, so two devices saving the same file are caught like any other clash.
 import { serialQueue } from '../core/serial.ts';
-import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath, uniqueName, uniqueNameAmong } from './names.ts';
+import { baseName, damagedName, joinPath, nameKey, nameProblem, parentPath, splitPath, uniqueName, uniqueNameAmong } from './names.ts';
 import { FileChanged, FolderDamaged, FsError, RecordMissing } from './errors.ts';
 import { isStoreKey, newKey, ROOT_KEY, StoreConflict, StoreError, type ReadWatch, type Store, type StoreOp, type StoreRecord } from '../store/store.ts';
 
@@ -844,7 +844,7 @@ export class FileSystem {
 
   /**
    * Mends the folder at `path` when a record it is kept in is damaged or gone (FolderDamaged): each damaged record is
-   * first kept, whole, as a file beside the folder ("Trash.damaged-1733300000000.json", hidden when the folder is), then
+   * first kept, whole, as a file beside the folder ("Trash.damaged-2026-12-26-140502.json", hidden when the folder is), then
    * the folder is written again with every entry that can still be read (mendFolderText for a damaged record). Both in one
    * change, over the copies read, so a mend made meanwhile in another window is not done twice. No file or folder record
    * is deleted: what a damaged record no longer names stays in the store (the server's store check lists it). Null when
@@ -893,7 +893,7 @@ export class FileSystem {
       if (!damaged.length && !gone) return { result: null, changed: [] };
       let keptAs = '';
       if (damaged.length) {
-        const keptName = uniqueName(`${entry.name}.damaged-${Date.now()}.json`, parent.entries.map(e => e.name), false);
+        const keptName = uniqueName(damagedName(entry.name), parent.entries.map(e => e.name), false);
         const keptId = newKey();
         const bytes = damaged.length === 1 ? damaged[0] : utf8.encode(damaged.map(d => fromUtf8.decode(d)).join('\n'));
         c.putBytes(keptId, bytes);

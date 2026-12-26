@@ -51,7 +51,7 @@ test('a damaged file is kept aside under another name, and what can be read of i
   assert.deepEqual(await file.load(), { items: ['old', 'older'] });
   await file.change(v => void v.items.push('new'));
   assert.deepEqual((await file.read()).items, ['old', 'older', 'new']);
-  const aside = (await fs.list('/System', true)).filter(e => /^list\.damaged-\d+\.json$/.test(e.name));
+  const aside = (await fs.list('/System', true)).filter(e => /^list\.damaged-\d{4}-\d\d-\d\d-\d{6}\.json$/.test(e.name));
   assert.equal(aside.length, 1);
   assert.equal(await fs.readText(`/System/${aside[0].name}`), '{"items":["old","older","cut');
 });

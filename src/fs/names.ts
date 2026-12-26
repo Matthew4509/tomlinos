@@ -91,6 +91,16 @@ export function splitExtension(name: string): [string, string] {
 }
 
 /** The first of "name", "name (2)", "name (3)"... not already taken. A name near the 255-byte limit is shortened to make room. */
+/**
+ * The name a damaged copy is kept under, beside the file it was: "Projects.damaged-2026-12-26-140502.json", by the date
+ * and time (on this device, to the second) it was set aside, so a person can tell when. Two in one second are told
+ * apart by the caller (uniqueName).
+ */
+export function damagedName(stem: string, when = new Date()): string {
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${stem}.damaged-${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())}-${two(when.getHours())}${two(when.getMinutes())}${two(when.getSeconds())}.json`;
+}
+
 export function uniqueName(name: string, taken: Iterable<string>, folder = false): string {
   return uniqueNameAmong(name, new Set([...taken].map(nameKey)), folder);
 }

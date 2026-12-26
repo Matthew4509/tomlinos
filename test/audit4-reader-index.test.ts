@@ -37,7 +37,7 @@ async function setUp(path: string, text: string) {
   return { fs, state, told, idx: readerIndexes(fs, m => told.push(m)) };
 }
 
-const asideOf = async (fs: FileSystem, stem: string) => (await fs.list('/System', true)).filter(e => new RegExp(`^${stem}\\.damaged-\\d+\\.json$`).test(e.name));
+const asideOf = async (fs: FileSystem, stem: string) => (await fs.list('/System', true)).filter(e => new RegExp(`^${stem}\\.damaged-\\d{4}-\\d\\d-\\d\\d-\\d{6}(?: \\(\\d+\\))?\\.json$`).test(e.name));
 
 const SHELF_DAMAGE: [string, string, number[]][] = [
   ['cut short', goodShelf.slice(0, Math.floor(goodShelf.length * 0.75)), [1]],

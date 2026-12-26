@@ -16,7 +16,7 @@ import { addDays, addMonths, calendarName, dateKey, eventsShownByDay, eventsShow
 import { ServiceApi } from '../net/service.ts';
 import { writeChosen } from '../shell/docwindow.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
-import { changeFile } from '../shell/jsonfile.ts';
+import { changeFile, keepDamaged } from '../shell/jsonfile.ts';
 import { classicBar, type BarItem } from '../shell/menubar.ts';
 import { MAX_RECORD_FILE, decodeText, recordFile } from '../shell/recordfile.ts';
 import { formBusy } from '../shell/formbusy.ts';
@@ -673,8 +673,7 @@ export const calendarApp: AppDef = {
           apply(settings);
           let aside = '';
           if (text !== null && settingsDamaged(text)) {
-            aside = `/System/calendar.damaged-${Date.now()}.json`;
-            await shell.fs.writeText(aside, text, { hidden: true, mustBeNew: true });
+            aside = await keepDamaged(shell.fs, SETTINGS_PATH, text, true);
           }
           return { id: entry?.id ?? '', text: writeSettings(settings), result: aside };
         }, { hidden: true });
