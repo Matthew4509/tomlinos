@@ -343,3 +343,23 @@ test('W27-P2 (empty pipe): a command that passes nothing on gives nothing, not o
   // An empty line that was printed is still passed on.
   assert.deepEqual(await run('echo | cat'), ['']);
 });
+
+test('W27-P2 (two names): du and tree take each name given, and cd with two names is refused', async () => {
+  const { fs, sh, run, lines } = await desktop();
+  await fs.mkdir('/Documents/a');
+  await fs.mkdir('/Music/b');
+  await fs.writeText('/Documents/a/one.txt', 'x'.repeat(2048));
+  await fs.writeText('/Music/b/two.txt', 'y'.repeat(4096));
+  assert.deepEqual(await run('du Documents Music'), ['2\tDocuments', '4\tMusic']);
+  const tree = await run('tree Documents Music');
+  for (const name of ['Documents', 'one.txt', 'Music', 'two.txt']) assert.ok(tree.some(l => l.endsWith(name)), `${name} not in ${JSON.stringify(tree)}`);
+  assert.equal(tree.filter(l => /director/.test(l)).length, 2, 'a summary for each');
+  // One name, and none, are as before.
+  assert.deepEqual(await run('du Music'), ['4\tMusic']);
+  assert.equal((await run('cd Documents; du')).at(-1), '2\t.');
+  await run('cd /');
+  const cd = await lines('cd Documents Music');
+  assert.deepEqual(cd, [{ text: 'bash: cd: too many arguments', kind: 'err' }]);
+  assert.equal(sh.cwd, '/', 'cd went nowhere');
+  assert.deepEqual(await run('cd Documents && pwd'), ['/Documents']);
+});

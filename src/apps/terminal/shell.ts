@@ -693,6 +693,8 @@ export class TerminalShell {
       case 'pwd':
         return [{ text: this.cwd }];
       case 'cd': {
+        // bash refuses a second name rather than going to the first and passing over the rest.
+        if (plain.length > 1) throw new Fail('bash: cd: too many arguments');
         const target = plain[0] === '-' ? this.previous : plain[0] ? this.resolve(plain[0]) : this.machine.home;
         const e = await this.mustStat(target, plain[0] ?? '~');
         if (e.kind !== 'folder') throw new Fail(`cd: ${plain[0]}: Not a directory`);
@@ -778,9 +780,12 @@ export class TerminalShell {
       case 'find':
         return this.find(args);
       case 'du':
-        return this.du(plain[0] ?? '.', flags.has('h'));
-      case 'tree':
-        return this.tree(plain[0] ?? '.');
+      case 'tree': {
+        // Each name given, one after another, as du and tree do (they used to look at the first only).
+        const out: Line[] = [];
+        for (const a of plain.length ? plain : ['.']) for (const l of cmd === 'du' ? await this.du(a, flags.has('h')) : await this.tree(a)) out.push(l);
+        return out;
+      }
       case 'mkdir': {
         if (!plain.length) throw new Fail('mkdir: missing operand');
         for (const a of plain) {
