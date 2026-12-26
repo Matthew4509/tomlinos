@@ -3,7 +3,7 @@
 // way in, so a damaged or hand-edited file falls back to defaults field by field instead of breaking the desktop.
 // Nothing here lists files the person has opened: window prefs are per app, and a folder's view prefs are capped.
 import { FsError, type FileSystem } from '../fs/fs.ts';
-import { changeFile, readOrMissing } from './jsonfile.ts';
+import { changeFile, keepDamaged, readOrMissing } from './jsonfile.ts';
 
 export type Wallpaper = { kind: 'colour'; value: string } | { kind: 'picture'; path: string };
 /** The colour scheme: Xfce (Greybird, as Debian's Xfce ships it; the default), the blue original, olive green, silver or dark. */
@@ -448,10 +448,9 @@ export class Session {
     }
   }
 
-  /** Keeps a damaged settings file as /System/session.damaged-<time>.json and says so once. */
+  /** Keeps a damaged settings file as /System/session.damaged-<date and time>.json and says so once. */
   private async setAside(text: string): Promise<void> {
-    const name = `/System/session.damaged-${Date.now()}.json`;
-    await this.fs.writeText(name, text, { hidden: true, mustBeNew: true });
+    const name = await keepDamaged(this.fs, SESSION_PATH, text, true);
     this.onSaveError(new FsError(`Your desktop settings file was damaged. It is kept as ${name}, and your settings start again from the defaults.`));
   }
 

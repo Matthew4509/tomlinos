@@ -5,6 +5,7 @@
 // (day-month-year, such as "27-09-2026"). Plain files: Files, Light Notes and the Terminal all see them, and a backup copies them.
 import { cleanName, joinPath, uniqueName } from '../../fs/names.ts';
 import { FsError, type Entry, type FileSystem } from '../../fs/fs.ts';
+import { newestFirst } from './saved-time.ts';
 
 export const PAD_FOLDER = '/Documents/Scratch pad';
 export const PAD_EXTENSION = '.txt';
@@ -31,11 +32,12 @@ export interface Pad {
   modified: number;
 }
 
-/** Every pad, newest first. */
+/** Every pad, newest first (a time ahead of the clock here counts as now). */
 export async function listPads(fs: FileSystem): Promise<Pad[]> {
   try {
     const entries = await fs.list(PAD_FOLDER);
-    return entries.filter(e => e.kind === 'file' && /\.txt$/i.test(e.name)).map(e => ({ name: e.name, modified: e.modified })).sort((a, b) => b.modified - a.modified);
+    const pads = entries.filter(e => e.kind === 'file' && /\.txt$/i.test(e.name)).map(e => ({ name: e.name, modified: e.modified }));
+    return newestFirst(pads, p => p.modified);
   } catch {
     return [];
   }

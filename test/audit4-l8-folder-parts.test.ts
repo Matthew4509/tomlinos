@@ -135,7 +135,7 @@ test('L8 FIL3-P1-12: a damaged or missing part is "damaged", never part of the f
   await assert.rejects(fs.list('/Documents/big'), FolderDamaged);
   const mended = await fs.mendFolder('/Documents/big');
   assert.ok(mended);
-  assert.match(mended.keptAs, /^\/Documents\/big\.damaged-\d+\.json$/);
+  assert.match(mended.keptAs, /^\/Documents\/big\.damaged-\d{4}-\d\d-\d\d-\d{6}\.json$/);
   assert.equal(await fs.readText(mended.keptAs), cut, 'the damaged part is kept as it was');
   const after = await fs.list('/Documents/big');
   // Only the last two or three entries of the cut part are lost from the list (their records are still kept).

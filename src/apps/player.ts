@@ -169,6 +169,25 @@ export function unreadableSubtitles(vtt: string): string | null {
   return null;
 }
 
+/**
+ * A WAV file that holds no sound: RIFF/WAVE whose data part is missing or empty (a header and nothing else). Read from
+ * its bytes, because Chrome reports such a file as endless, not as 0 seconds. Any other file: false.
+ */
+export function wavIsEmpty(b: Uint8Array): boolean {
+  const text = (at: number) => String.fromCharCode(b[at], b[at + 1], b[at + 2], b[at + 3]);
+  if (b.length < 12 || text(0) !== 'RIFF' || text(8) !== 'WAVE') return false;
+  let at = 12;
+  let n = 0;
+  for (; n < 1000 && at + 8 <= b.length; n++) {
+    const size = b[at + 4] + (b[at + 5] << 8) + (b[at + 6] << 16) + ((b[at + 7] << 24) >>> 0);
+    // A data part counts by what is there: its stated size may be 0, or more than the file holds.
+    if (text(at) === 'data') return size === 0 || at + 8 >= b.length;
+    at += 8 + size + (size & 1);
+  }
+  // No data part at all (not a walk stopped by its cap, which says nothing).
+  return n < 1000;
+}
+
 /** A size for words like "it is 5.0 MB, more than the 5.0 MB...": the exact bytes when the rounded sizes would read the same. */
 function sizeOver(size: number, most: number): string {
   const shown = formatSize(size);
@@ -346,6 +365,30 @@ async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promis
       (media as HTMLMediaElement).autoplay = true;
     }
     app.root.replaceChildren(isVideo ? media : h('div', { class: 'player-stage' }, icon('music', 96), h('div', { class: 'player-name' }, name), media), status);
+    // What the browser found in the file, said before it plays. A video with no picture (sound only) is known once its
+    // details are read, and is shown as music rather than as a black box. Nothing to play at all: a length of 0. Chrome
+    // gives a WAV of only its header an endless length, as it does a short recorded .webm that plays well, so that WAV
+    // is told by its own bytes (wavIsEmpty); any file whose length turns 0 when played is said then.
+    let toldEmpty = false;
+    const sayEmpty = () => {
+      if (toldEmpty || signal.aborted) return;
+      toldEmpty = true;
+      status.textContent += isVideo ? '. This file has nothing in it to play.' : '. This file has no sound in it.';
+    };
+    const pictureOrNot = () => {
+      if (signal.aborted) return;
+      if (media.duration === 0) return sayEmpty();
+      if (isVideo && (media as HTMLVideoElement).videoWidth === 0) {
+        media.className = 'player-audio player-sound-only';
+        app.root.replaceChildren(h('div', { class: 'player-stage' }, icon('music', 96), h('div', { class: 'player-name' }, name), media), status);
+        status.textContent += '. No picture in this file.';
+      }
+    };
+    media.addEventListener('durationchange', () => media.duration === 0 && sayEmpty(), { signal });
+    if (wavIsEmpty(bytes)) sayEmpty();
+    // (readyState 1 = the details are read.)
+    if (media.readyState >= 1) pictureOrNot();
+    else media.addEventListener('loadedmetadata', pictureOrNot, { once: true, signal });
   } catch (error) {
     // A late failure for a file the window has moved on from shows nothing over the one that followed it.
     if (signal.aborted) return;

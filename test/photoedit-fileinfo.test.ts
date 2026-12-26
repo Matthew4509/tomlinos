@@ -44,7 +44,7 @@ test('a plain PNG, JPEG and WebP hold nothing that is lost', () => {
 
 test('a PNG: moving (APNG), camera details, print size, colour profile and 16-bit colour', () => {
   const f = factsOf(pngFile([['acTL', [0, 0, 0, 2, 0, 0, 0, 0]], ['eXIf', [1, 2]], ['pHYs', [...be32(2835), ...be32(2835), 1]], ['iCCP', [...enc('sRGB'), 0, 0, 1]]], 16));
-  assert.deepEqual(f, { animated: true, details: true, printSize: true, profile: true, deep: true, cmyk: false });
+  assert.deepEqual(f, { animated: true, details: true, printSize: true, profile: true, deep: true, cmyk: false, cutShort: false });
   assert.equal(lostBySaving(f).length, 4);
   assert.equal(factsOf(pngFile([['pHYs', [...be32(1), ...be32(1), 0]]])).printSize, false, 'unit 0 is only a shape');
   assert.equal(factsOf(pngFile([['iTXt', [...enc('XML:com.adobe.xmp'), 0, 0, 0, 0, 0]]])).details, true, 'XMP counts as details');
@@ -57,14 +57,14 @@ test('a JPEG: EXIF, XMP, a JFIF print size, an ICC profile, CMYK and 12-bit', ()
     [0xe2, [...enc('ICC_PROFILE\0'), 1, 1]],
     [0xc0, sof(12, 4)],
   ]));
-  assert.deepEqual(f, { animated: false, details: true, printSize: true, profile: true, deep: true, cmyk: true });
+  assert.deepEqual(f, { animated: false, details: true, printSize: true, profile: true, deep: true, cmyk: true, cutShort: false });
   assert.match(lostBySaving(f).join('; '), /date, the camera, and sometimes the place.*print size.*colour profile.*16-bit.*CMYK/);
   assert.equal(factsOf(jpegFile([[0xe1, [...enc('http://ns.adobe.com/xap/1.0/'), 0]]])).details, true);
   assert.equal(factsOf(jpegFile([[0xe0, [...enc('JFIF\0'), 1, 2, 0, 0, 1, 0, 1, 0, 0]]])).printSize, false, 'units 0: no print size');
 });
 
 test('a WebP: moving, details and a profile from its VP8X flags, or from its own chunks', () => {
-  assert.deepEqual(factsOf(webpFile([['VP8X', [0x02 | 0x08 | 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0]]])), { animated: true, details: true, printSize: false, profile: true, deep: false, cmyk: false });
+  assert.deepEqual(factsOf(webpFile([['VP8X', [0x02 | 0x08 | 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0]]])), { animated: true, details: true, printSize: false, profile: true, deep: false, cmyk: false, cutShort: false });
   const f = factsOf(webpFile([['VP8X', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]], ['ANIM', [0, 0, 0, 0, 0, 0]], ['EXIF', [1]], ['ICCP', [1, 2]]]));
   assert.equal(f.animated && f.details && f.profile, true);
 });

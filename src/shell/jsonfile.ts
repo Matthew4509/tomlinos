@@ -4,7 +4,7 @@
 // never taken as empty, and a damaged one is kept beside it under another name before anything is written over it.
 import type { FileSystem } from '../fs/fs.ts';
 import { FileChanged, FsError, RecordMissing } from '../fs/fs.ts';
-import { baseName, parentPath } from '../fs/names.ts';
+import { baseName, damagedName, joinPath, parentPath, uniqueName } from '../fs/names.ts';
 
 const TRIES = 5;
 
@@ -161,11 +161,15 @@ export function jsonFile<T>(fs: FileSystem, path: string, clean: (raw: unknown) 
   };
 }
 
-/** A damaged copy kept beside the file ("trash.damaged-1733300000000.json"), so what it held can still be found. */
+/**
+ * A damaged copy kept beside the file ("trash.damaged-2026-12-26-140502.json", damagedName), so what it held can still
+ * be found; a second one in the same second gets a name of its own ("... (2).json").
+ */
 export async function keepDamaged(fs: FileSystem, path: string, text: string, hidden: boolean): Promise<string> {
   const stem = baseName(path).replace(/\.json$/i, '');
   const folder = parentPath(path);
-  const keptAs = `${folder === '/' ? '' : folder}/${stem}.damaged-${Date.now()}.json`;
+  const taken = await fs.list(folder, true).then(list => list.map(e => e.name), () => []);
+  const keptAs = joinPath(folder, uniqueName(damagedName(stem), taken));
   await fs.writeText(keptAs, text, { hidden, mustBeNew: true });
   return keptAs;
 }
