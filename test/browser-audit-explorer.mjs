@@ -364,47 +364,58 @@ await step('E-P0-7: in the Open window, the arrow keys move through the list whe
 // ---- Earlier versions (gap 4) --------------------------------------------------------------------------------------
 
 await step('gap 4: a file saved over keeps an earlier version; the Earlier versions window lists it, restores it and deletes it', async () => {
+  // Windows an earlier step left open (the Open window's Light Code) are closed, so they do not cover File Explorer.
+  for (const w of await page.locator('.win').all()) {
+    if (!(await w.locator('.explorer').count())) await w.getByRole('button', { name: 'Close' }).first().click({ timeout: 3000 }).catch(() => {});
+  }
+  await ew().locator('input.search').fill('');
   await typePath('/Documents');
   await ew().locator('.crumb', { hasText: 'Documents' }).waitFor();
-  await item('note.txt').dblclick();
+  writeFileSync(join(dir, 'gap4.txt'), 'hello');
+  await ew().locator('.explorer-view').focus();
+  await page.keyboard.press('ContextMenu');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), menuPick(['Upload from your computer', 'Files...'])]);
+  await chooser.setFiles([join(dir, 'gap4.txt')]);
+  await item('gap4.txt').waitFor({ timeout: 10000 });
+  await item('gap4.txt').dblclick();
   const n = page.locator('.win', { has: page.locator('.editor') }).first();
   await page.waitForFunction(() => document.querySelector('.editor textarea')?.value === 'hello');
   await n.locator('textarea').fill('hello again');
   await n.locator('textarea').press('Control+s');
-  await page.locator('.toast', { hasText: 'Saved “note.txt”' }).waitFor();
+  await page.locator('.toast', { hasText: 'Saved “gap4.txt”' }).waitFor();
   await n.getByRole('button', { name: 'Close' }).click();
-  await item('note.txt').click({ button: 'right' });
+  await item('gap4.txt').click({ button: 'right' });
   await menuPick(['Earlier versions...']);
-  const d = page.locator('.dialog', { hasText: 'Earlier versions of “note.txt”' });
+  const d = page.locator('.dialog', { hasText: 'Earlier versions of “gap4.txt”' });
   await d.waitFor();
   eq(await d.locator('select.versions-list option').count(), 1, 'one earlier version listed');
-  ok((await d.locator('select.versions-list option').first().innerText()).includes('5 B'), 'the version shows its size');
+  ok((await d.locator('select.versions-list option').first().innerText()).includes('5 bytes'), 'the version shows its size');
   await shot('earlier-versions');
   // Open: a copy is downloaded under a name that says when it was saved.
   const [download] = await Promise.all([page.waitForEvent('download'), d.getByRole('button', { name: 'Open' }).click()]);
-  ok(/^note \(\d{4}-\d\d-\d\d \d\d\.\d\d\)\.txt$/.test(download.suggestedFilename()), 'download name: ' + download.suggestedFilename());
+  ok(/^gap4 \(\d{4}-\d\d-\d\d \d\d\.\d\d\)\.txt$/.test(download.suggestedFilename()), 'download name: ' + download.suggestedFilename());
   // Restore: the old contents are back, and what was there is kept as a version (so the restore can be undone).
-  const d2 = page.locator('.dialog', { hasText: 'Earlier versions of “note.txt”' });
+  const d2 = page.locator('.dialog', { hasText: 'Earlier versions of “gap4.txt”' });
   await d2.waitFor();
   await d2.getByRole('button', { name: 'Restore' }).click();
   await page.locator('.toast', { hasText: 'is back as it was' }).waitFor();
-  const d3 = page.locator('.dialog', { hasText: 'Earlier versions of “note.txt”' });
+  const d3 = page.locator('.dialog', { hasText: 'Earlier versions of “gap4.txt”' });
   await d3.waitFor();
   eq(await d3.locator('select.versions-list option').count(), 1, 'the contents saved over by Restore are kept as a version');
-  ok((await d3.locator('select.versions-list option').first().innerText()).includes('11 B'), 'that version is the 11-byte one');
+  ok((await d3.locator('select.versions-list option').first().innerText()).includes('11 bytes'), 'that version is the 11-byte one');
   // Delete version: asked first, then gone.
   await d3.getByRole('button', { name: 'Delete version' }).click();
   await page.locator('.dialog', { hasText: 'cannot be undone' }).getByRole('button', { name: 'Delete version' }).click();
   const d4 = page.locator('.dialog', { hasText: 'There are no earlier versions of this file yet' });
   await d4.waitFor();
   await d4.getByRole('button', { name: 'Close' }).click();
-  await item('note.txt').dblclick();
+  await item('gap4.txt').dblclick();
   await page.waitForFunction(() => document.querySelector('.editor textarea')?.value === 'hello');
   await page.locator('.win', { has: page.locator('.editor') }).first().getByRole('button', { name: 'Close' }).click();
 });
 
 await step('gap 4: Properties of a file says how many earlier versions it has and opens the window', async () => {
-  await item('note.txt').click();
+  await item('gap4.txt').click();
   await page.keyboard.press('Alt+Enter');
   const p = page.locator('.dialog', { hasText: 'Earlier versions' }).first();
   await p.waitFor();
