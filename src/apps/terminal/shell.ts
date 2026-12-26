@@ -607,14 +607,20 @@ export class TerminalShell {
       }
       case 'head':
       case 'tail': {
-        // -n N, -nN and -N all set the count; any other option is refused.
+        // -n N, -nN and -N all set the count; any other option is refused. tail -n +N, as in bash, is from line N on.
         let n = 10;
+        let from = 0;
         const files: string[] = [];
         const count = (v: string | undefined) => {
-          const k = Number(v);
+          const plus = cmd === 'tail' && v !== undefined && /^\+\d+$/.test(v);
+          const k = Number(plus ? v.slice(1) : v);
           if (v === undefined || v === '' || !Number.isInteger(k) || k < 0) throw new Fail(`${cmd}: invalid number of lines: '${v ?? ''}'`);
-          return k;
+          // +0 and +1 are both the whole file.
+          from = plus ? Math.max(1, k) : 0;
+          return plus ? n : k;
         };
+        // slice(-0) is the whole file, so "tail -n 0" is spelt out: nothing.
+        const pick = (lines: string[]) => (cmd === 'head' ? lines.slice(0, n) : from ? lines.slice(from - 1) : n === 0 ? [] : lines.slice(-n));
         for (let i = 0; i < args.length; i++) {
           const a = args[i];
           if (a === '-n') n = count(args[++i]);
@@ -623,18 +629,15 @@ export class TerminalShell {
           else if (a.length > 1 && a.startsWith('-')) throw invalidOption(cmd, a[1]);
           else files.push(a);
         }
-        if (!files.length && this.stdin !== null) {
-          const lines = this.stdinLines();
-          return (cmd === 'head' ? lines.slice(0, n) : n === 0 ? [] : lines.slice(-n)).map(text => ({ text }));
-        }
+        if (!files.length && this.stdin !== null) return pick(this.stdinLines()).map(text => ({ text }));
         if (!files.length) throw new Fail(`${cmd}: which file?`);
         const out: Line[] = [];
         for (const [i, f] of files.entries()) {
           if (files.length > 1) out.push({ text: `${i ? '\n' : ''}==> ${f} <==`, kind: 'dim' });
-          const t = await this.readText(this.resolve(f), f, cmd);
+          // From line N on needs the whole file: one over 512 KB is refused rather than shown from part way.
+          const t = await this.readText(this.resolve(f), f, from ? undefined : cmd);
           const lines = t ? t.replace(/\n$/, '').split('\n') : [];
-          // slice(-0) is the whole file, so "tail -n 0" is spelt out: nothing.
-          for (const text of cmd === 'head' ? lines.slice(0, n) : n === 0 ? [] : lines.slice(-n)) out.push({ text });
+          for (const text of pick(lines)) out.push({ text });
         }
         return out;
       }

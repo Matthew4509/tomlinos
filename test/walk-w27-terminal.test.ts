@@ -61,3 +61,20 @@ test('W27-P0-2: grep inside a pipe passes every matching line on, and its "stopp
   assert.equal(shown.filter(l => l.text === 'z').length, 2000);
   assert.ok(shown.some(l => l.kind === 'err' && /stopped after 2000/.test(l.text)), 'the note says the screen stopped');
 });
+
+test('W27-P1-2: tail -n +2 shows the file from line 2 on, as in bash, not its last two lines', async () => {
+  const { fs, run } = await desktop();
+  await fs.writeText('/Documents/five.txt', 'a\nb\nc\nd\ne\n');
+  assert.deepEqual(await run('tail -n +2 Documents/five.txt'), ['b', 'c', 'd', 'e']);
+  assert.deepEqual(await run('tail -n+4 Documents/five.txt'), ['d', 'e']);
+  assert.deepEqual(await run('tail -n +1 Documents/five.txt'), ['a', 'b', 'c', 'd', 'e']);
+  assert.deepEqual(await run('tail -n +0 Documents/five.txt'), ['a', 'b', 'c', 'd', 'e']);
+  assert.deepEqual(await run('cat Documents/five.txt | tail -n +3'), ['c', 'd', 'e']);
+  // A file over 512 KB is refused for +N (from its start, the part read would not reach its end), not cut short.
+  await fs.writeText('/Documents/big.log', 'line\n'.repeat(120000));
+  const big = await run('tail -n +2 Documents/big.log');
+  assert.equal(big.length, 1);
+  assert.match(big[0], /too big/);
+  // Plain tail -n 2 is as before.
+  assert.deepEqual(await run('tail -n 2 Documents/five.txt'), ['d', 'e']);
+});
