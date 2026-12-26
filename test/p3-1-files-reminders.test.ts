@@ -143,7 +143,7 @@ test('a reminder for tomorrow opens the Calendar on tomorrow, not today', async 
   const shell = {
     fs,
     changes: { on() {} },
-    session: { data: { remindedUntil: 0 }, touch() {} },
+    session: { data: { remindedUntil: 0 }, touch() {}, flush: async () => {} },
     notify: (title: string, _text: string, action?: { label: string; run: () => void }) => void notes.push({ title, action }),
     openApp: async (id: string, arg?: string) => void opened.push([id, arg]),
   } as unknown as Shell;
