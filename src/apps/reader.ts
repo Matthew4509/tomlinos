@@ -18,6 +18,10 @@ export const SHELF_PATH = '/System/reader-books.json';
 /** Where each Gutenberg book was left (chapter, how far through), kept with the person's files, not in the browser. */
 export const PLACES_PATH = '/System/reader-places.json';
 const PLACES_MAX = 500;
+/** A place the store would not take is tried again this often, and the person told when one is this long unkept. */
+const PLACE_RETRY_MS = 30000;
+const PLACE_TELL_MS = 60000;
+type Place = { chapter: number; ratio: number };
 /** The largest book file the Reader opens from the files. */
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
@@ -276,6 +280,74 @@ export const readerApp: AppDef = {
     /** Books whose kept place could not be read when they were last opened in this window. */
     const placeUnread = new Set<string>();
 
+    /**
+     * Writes a book's place, in turn with the other index changes. False when it was left as it is on purpose (its
+     * kept place could not be read when the book was opened); throws when the store would not take it. `still` is asked
+     * in turn, just before writing: a quiet retry gives way to a newer place sent meanwhile.
+     */
+    function writePlace(id: string, place: Place, still: () => boolean = () => true): Promise<boolean> {
+      return inTurn(async () => {
+        if (!still()) return true;
+        let kept = true;
+        await indexes.places.change(all => {
+          if (placeUnread.has(id) && all[id]) {
+            kept = false;
+            return UNCHANGED;
+          }
+          delete all[id];
+          all[id] = place;
+          // Only the most recent books are kept.
+          return Object.fromEntries(Object.entries(all).slice(-PLACES_MAX));
+        });
+        if (kept) placeUnread.delete(id);
+        return kept;
+      });
+    }
+
+    /**
+     * Places the store would not take (the server busy or out of reach for a moment): the newest for each book, tried
+     * again quietly every half minute while the window is open, and once more when it closes. The person is told only
+     * when one still has not been kept a minute on, or at the close, since the book would then open at an older place.
+     */
+    const unkept = new Map<string, { place: Place; since: number; why: string }>();
+    let retryTimer = 0;
+    let toldUnkept = false;
+    const why = (error: unknown) => (error instanceof Error ? error.message : String(error));
+    const notKept = (id: string, place: Place, error: unknown) => {
+      unkept.set(id, { place, since: unkept.get(id)?.since ?? Date.now(), why: why(error) });
+      if (!retryTimer) retryTimer = window.setInterval(() => void retryPlaces(false), PLACE_RETRY_MS);
+    };
+    const placeKept = (id: string) => {
+      unkept.delete(id);
+      if (unkept.size) return;
+      clearInterval(retryTimer);
+      retryTimer = 0;
+      toldUnkept = false;
+    };
+    async function retryPlaces(closing: boolean): Promise<void> {
+      for (const [id, wait] of [...unkept]) {
+        try {
+          await writePlace(id, wait.place, () => unkept.get(id) === wait);
+          if (unkept.get(id) === wait) placeKept(id);
+        } catch (error) {
+          wait.why = why(error);
+        }
+      }
+      const oldest = Math.min(...[...unkept.values()].map(w => w.since));
+      if (!unkept.size || (!closing && (toldUnkept || Date.now() - oldest < PLACE_TELL_MS))) return;
+      const reason = [...unkept.values()][0].why;
+      if (closing) shell.toast(`Your place in the book could not be kept (${reason}). It opens where it was last kept.`);
+      else {
+        toldUnkept = true;
+        shell.toast(`Your place in the book could not be kept just now (${reason}). It is tried again while the Reader is open.`);
+      }
+    }
+    signal.addEventListener('abort', () => {
+      clearInterval(retryTimer);
+      retryTimer = 0;
+      if (unkept.size) void retryPlaces(true);
+    }, { once: true });
+
     async function save(book: Record<string, unknown>): Promise<void> {
       const id = Number(book.id);
       const text = typeof book.text === 'string' ? book.text : '';
@@ -349,28 +421,21 @@ export const readerApp: AppDef = {
           });
           return;
         }
-        inTurn(async () => {
-          const p = (d.place ?? {}) as { chapter?: unknown; ratio?: unknown };
-          const chapter = Number(p.chapter);
-          const ratio = Number(p.ratio);
-          if (!Number.isInteger(chapter) || chapter < 0 || !(ratio >= 0 && ratio <= 1)) return fail(new Error('not a place'));
-          // The place could not be read when this book was opened, so the Reader started it from the beginning: a
-          // place kept for it is left as it is (until the book is opened again and its place read), not replaced.
-          let kept = true;
-          await indexes.places.change(all => {
-            if (placeUnread.has(id) && all[id]) {
-              kept = false;
-              return UNCHANGED;
-            }
-            delete all[id];
-            all[id] = { chapter, ratio };
-            // Only the most recent books are kept.
-            return Object.fromEntries(Object.entries(all).slice(-PLACES_MAX));
-          });
-          if (!kept) return fail(new Error('The place kept for this book could not be read when it was opened, so it was left as it is.'));
-          placeUnread.delete(id);
+        const p = (d.place ?? {}) as { chapter?: unknown; ratio?: unknown };
+        const chapter = Number(p.chapter);
+        const ratio = Number(p.ratio);
+        if (!Number.isInteger(chapter) || chapter < 0 || !(ratio >= 0 && ratio <= 1)) return fail(new Error('not a place'));
+        // The place could not be read when this book was opened, so the Reader started it from the beginning: a
+        // place kept for it is left as it is (until the book is opened again and its place read), not replaced.
+        writePlace(id, { chapter, ratio }).then(done => {
+          placeKept(id);
+          if (!done) return fail(new Error('The place kept for this book could not be read when it was opened, so it was left as it is.'));
           reply({ ok: true });
-        }).catch(fail);
+        }, error => {
+          // Refused by the store: kept here and tried again quietly (see `unkept`).
+          notKept(id, { chapter, ratio }, error);
+          fail(error);
+        });
       } else if (d.type === 'reader-close') app.close();
     }, signal);
   },
