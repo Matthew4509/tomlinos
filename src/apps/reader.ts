@@ -10,6 +10,7 @@ import type { AppDef } from '../shell/types.ts';
 import type { FileSystem } from '../fs/fs.ts';
 import { jsonFile, UNCHANGED } from '../shell/jsonfile.ts';
 import { serialQueue } from '../core/serial.ts';
+import { decodeFile } from './notepad/text.ts';
 import { APPS } from './catalog.ts';
 
 export const BOOKS_FOLDER = '/Documents/Books';
@@ -38,6 +39,14 @@ export function bookFileName(title: string, author: string): string {
   // the 255-byte limit (100 Chinese or Japanese letters are 300 bytes).
   const short = cleanName(Array.from(base).slice(0, 100).join(''));
   return cleanName(`${short === 'Untitled' ? 'Book' : short}.txt`);
+}
+
+/**
+ * A text book's words from its bytes, in the encoding the file is in, as Light Notes reads it: UTF-8, UTF-16 (with its
+ * mark or without), or the Windows code page older programs saved in. Bytes that are not text are read as UTF-8.
+ */
+export function bookText(bytes: Uint8Array): string {
+  return decodeFile(bytes)?.text ?? new TextDecoder().decode(bytes);
 }
 
 /** Only rows that make sense: a Gutenberg number, a title, a path in Documents › Books. */
@@ -257,7 +266,7 @@ export const readerApp: AppDef = {
       }
       // A saved book is named "Title - Author.txt".
       const cut = title.lastIndexOf(' - ');
-      const text = await fs.readText(filePath);
+      const text = bookText(await fs.readFile(filePath));
       return cut > 0 ? { title: title.slice(0, cut), author: title.slice(cut + 3), text, key } : { title, author: '', text, key };
     }
 
