@@ -5,6 +5,8 @@
 // Groups are the card's CATEGORIES (phones and Outlook read them). The favourite star and the one-line description
 // have no field of their own in the format, so they are X-TOMLINOS-FAVOURITE and X-TOMLINOS-DESCRIPTION: another
 // program keeps them or drops them, and the card is still a plain vCard.
+// Import and export (cardsToAdd, exportVcf): cards from another .vcf (2.1, 3.0 or 4.0, any number in a file) are added
+// to the address book each on its own, and any chosen contacts are written to a .vcf of their own.
 import { copiesInOrder, escapeValue, foldLine, idFromText, isQuotedPrintable, readLines, splitParts, unescapeValue, uniqueIds, writeLine, type ContentLine, type Copy } from './lines.ts';
 
 /**
@@ -385,6 +387,74 @@ function readVcf(text: string): { contacts: Contact[]; unread: string[][]; group
     c.keep.was.groups = valueOf(c, 'groups');
   }
   return { contacts: out, unread, groups };
+}
+
+/**
+ * A contact written on its own, away from the file it was read from: a group it had only from that file's group card
+ * (Apple's, vCard 4.0's) goes in its own CATEGORIES, as the group card does not come with it. Nothing else changes.
+ */
+export function standAlone(c: Contact): Contact {
+  const out: Contact = { ...c, groups: [...c.groups], phones: [...c.phones], emails: [...c.emails] };
+  if (c.keep) {
+    out.keep = { ...c.keep, lines: [...c.keep.lines], raw: { ...c.keep.raw }, was: { ...c.keep.was } };
+    // A value no field ever has: the groups are written fresh, all of them.
+    if (c.keep.memberOf?.length) {
+      out.keep.memberOf = undefined;
+      out.keep.was.groups = '';
+    }
+  }
+  return out;
+}
+
+/**
+ * What makes two contacts the same, for Import's "skip the ones already there": every field shown here alike, with
+ * spaces, the letter case of the name and emails, the spacing of a phone number and the order of a list left aside.
+ * The star is not part of it.
+ */
+export function cardKey(c: Contact): string {
+  const t = (s: string) => s.replace(/\s+/g, ' ').trim();
+  return JSON.stringify([
+    t(c.name).toLowerCase(), t(c.org), t(c.title), t(c.description), c.groups.map(g => g.toLowerCase()).sort(),
+    c.phones.map(p => p.replace(/[^\d+]/g, '')).sort(), c.emails.map(e => e.trim().toLowerCase()).sort(),
+    t(oneLine(c.address)).toLowerCase(), c.birthday, c.notes.trim(),
+  ]);
+}
+
+/**
+ * Contacts read from another file, made ready to add to an address book that holds `book`: each written on its own
+ * (standAlone), with a UID of its own (a new one when the book, or a card added before it, has its UID already). `same`
+ * counts those just like one already there or one before it in `incoming` (cardKey); with `skipSame` they are left out.
+ */
+export function cardsToAdd(book: Contact[], incoming: Contact[], skipSame: boolean): { add: Contact[]; same: number } {
+  const keys = new Set(book.map(cardKey));
+  const uids = new Set(book.flatMap(c => [memberKey(c.keep?.uid || c.uid), c.uid.toLowerCase()]));
+  const add: Contact[] = [];
+  let same = 0;
+  for (const c of incoming) {
+    const key = cardKey(c);
+    if (keys.has(key)) {
+      same++;
+      if (skipSame) continue;
+    }
+    keys.add(key);
+    const out = standAlone(c);
+    let uid = (out.keep?.uid || out.uid).trim();
+    if (!uid || uids.has(memberKey(uid)) || uids.has(uid.toLowerCase())) uid = crypto.randomUUID();
+    uids.add(memberKey(uid));
+    uids.add(uid.toLowerCase());
+    out.uid = uid;
+    if (out.keep) {
+      out.keep.uid = uid;
+      out.keep.copy = undefined;
+    }
+    add.push(out);
+  }
+  return { add, same };
+}
+
+/** A .vcf of these contacts alone (File > Export contacts), each card as the address book holds it. */
+export function exportVcf(contacts: Contact[]): string {
+  return writeVcf(contacts.map(standAlone));
 }
 
 /**

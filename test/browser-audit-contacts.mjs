@@ -30,6 +30,9 @@ async function step(name, fn) {
 const ok = (v, what) => {
   if (!v) throw new Error(what);
 };
+const eq9 = (a, b, what) => {
+  if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`);
+};
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
@@ -214,6 +217,112 @@ await step('FAULT CON-P1-14: Escape leaves the edit form (asking if changed) and
   await ask.getByRole('button', { name: 'Keep editing' }).click();
   ok((await w.getByLabel('Notes').inputValue()) === 'not yet saved', 'the typed notes were lost');
 });
+
+// ---- Gap 5: File > Import contacts adds to the address book, File > Export contacts, and "Add these to my contacts" ----
+const card9 = (...lines) => ['BEGIN:VCARD', ...lines, 'END:VCARD'];
+const vcfOf = (...cards) => [...cards.flat(), ''].join('\r\n');
+const friends = vcfOf(
+  card9('VERSION:2.1', 'N:Müller;Jürgen', 'FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:J=C3=BCrgen M=C3=BCller', 'TEL;CELL:+49 30 1234567'),
+  card9('VERSION:4.0', 'UID:urn:uuid:dee-4', 'FN:Dee Park', 'TEL;VALUE=uri;TYPE=cell:tel:+1-555-0100'),
+  // Just like Cara as the book holds her after the steps above.
+  card9('VERSION:3.0', 'UID:cara-elsewhere', 'FN:Cara Clay', 'TEL:020 7946 0000', 'NOTE:met at the fair'),
+);
+const more = vcfOf(card9('VERSION:3.0', 'UID:eve-1', 'FN:Eve Stone', 'EMAIL:eve@example.com'));
+const club = vcfOf(card9('VERSION:4.0', 'UID:gus-1', 'FN:Gus Moss'), card9('VERSION:3.0', 'UID:eve-1', 'FN:Eve Stone', 'EMAIL:eve@example.com'));
+const names = w => w.locator('.person-row .person-name').allInnerTexts().then(n => n.map(s => s.replace(' ★', '').trim()));
+
+await step('gap 5: upload three .vcf files into Documents', async () => {
+  const dir = tempDir('tomlinos-gap5-contacts-');
+  writeFileSync(join(dir, 'Friends export.vcf'), friends);
+  writeFileSync(join(dir, 'More.vcf'), more);
+  writeFileSync(join(dir, 'Club.vcf'), club);
+  const w = await documents();
+  const chooser = page.waitForEvent('filechooser');
+  await w.getByRole('button', { name: 'Upload' }).click();
+  (await chooser).setFiles(['Friends export.vcf', 'More.vcf', 'Club.vcf'].map(n => join(dir, n)));
+  for (const n of ['Friends export', 'More', 'Club']) await w.locator('.item', { hasText: n }).first().waitFor({ timeout: 15000 });
+});
+
+await step('gap 5: File > Import contacts reads two files (vCard 2.1, 3.0 and 4.0) and adds them, skipping the one already there', async () => {
+  const w = await openContacts();
+  const before = (await names(w)).length;
+  await w.locator('.cbar-title[data-menu="File"]').click();
+  await page.locator('.menu').getByText('Import contacts...', { exact: true }).first().click();
+  await page.locator('.dialog .pick-row', { hasText: 'Friends export.vcf' }).first().dblclick();
+  const ask = page.locator('.dialog', { hasText: 'Import contacts' }).filter({ hasText: 'Add 3 contacts' });
+  await ask.waitFor();
+  ok((await ask.innerText()).includes('Friends export.vcf: 3 contacts'), 'the file and its count: ' + (await ask.innerText()));
+  const skip = ask.getByLabel(/Skip the one already in your contacts/);
+  ok(await skip.isChecked(), 'skipping the one already there is ticked');
+  await ask.getByRole('button', { name: 'Choose another file too...' }).click();
+  await page.locator('.dialog .pick-row', { hasText: 'More.vcf' }).first().dblclick();
+  const ask2 = page.locator('.dialog', { hasText: 'Add 4 contacts' });
+  await ask2.waitFor();
+  ok((await ask2.innerText()).includes('More.vcf: 1 contact'), 'both files listed: ' + (await ask2.innerText()));
+  await ask2.getByRole('button', { name: 'Add them' }).click();
+  await page.locator('.toast', { hasText: 'Added 3 contacts to your contacts; 1 already there was skipped.' }).first().waitFor({ timeout: 10000 });
+  const now = await names(w);
+  eq9(now.length, before + 3, 'three more in the list');
+  for (const n of ['Jürgen Müller', 'Dee Park', 'Eve Stone']) ok(now.includes(n), `${n} added: ${now}`);
+  eq9(now.filter(n => n === 'Cara Clay').length, 1, 'Cara once');
+  await choose(w, 'Dee Park');
+  ok((await w.locator('.person-facts').innerText()).includes('+1-555-0100'), 'the 4.0 phone shows');
+  const text = await downloadText('Contacts');
+  ok(/^VERSION:2\.1$/m.test(text) && /FN:Dee Park/.test(text), 'kept in Contacts.vcf');
+});
+
+await step('gap 5: File > Export contacts saves only the one chosen, or everyone, to a .vcf named in the Save window', async () => {
+  const w = await openContacts();
+  await choose(w, 'Dee Park');
+  await w.locator('.cbar-title[data-menu="File"]').click();
+  await page.locator('.menu').getByText('Export contacts...', { exact: true }).first().click();
+  const which = page.locator('.dialog', { hasText: 'Which contacts go in the file?' });
+  await which.waitFor();
+  await which.getByLabel('Only Dee Park').check();
+  await which.getByRole('button', { name: 'Next...' }).click();
+  const save = page.locator('.dialog input[aria-label="File name"]');
+  await save.waitFor();
+  eq9(await save.inputValue(), 'Dee Park.vcf', 'named after her');
+  await page.locator('.dialog').getByRole('button', { name: 'Export' }).click();
+  await page.locator('.toast', { hasText: 'Exported 1 contact to “Dee Park.vcf”.' }).first().waitFor();
+  const one = await downloadText('Dee Park');
+  eq9(one.match(/BEGIN:VCARD/g)?.length, 1, 'one card');
+  ok(one.includes('FN:Dee Park'), 'hers: ' + one);
+  const w2 = await openContacts();
+  const all = (await names(w2)).length;
+  await w2.locator('.cbar-title[data-menu="File"]').click();
+  await page.locator('.menu').getByText('Export contacts...', { exact: true }).first().click();
+  // Nobody chosen and everyone shown: no question of which, straight to the Save window.
+  await page.locator('.dialog input[aria-label="File name"]').fill('Everyone.vcf');
+  await page.locator('.dialog').getByRole('button', { name: 'Export' }).click();
+  await page.locator('.toast', { hasText: `Exported ${all} contacts to “Everyone.vcf”.` }).first().waitFor();
+  eq9((await downloadText('Everyone')).match(/BEGIN:VCARD/g)?.length, all, 'everyone');
+});
+
+await step('gap 5: another .vcf opens as it is, and "Add these to my contacts" adds its cards, skipping the one already there', async () => {
+  const e = await documents();
+  await e.locator('.item', { hasText: 'Club' }).first().dblclick();
+  const w = page.locator('.win', { has: page.locator('.contacts-app') }).filter({ hasText: 'Club.vcf - Contacts' });
+  await w.locator('.statusbar').filter({ hasText: /2 contacts/ }).waitFor({ timeout: 10000 });
+  ok((await w.locator('.contacts-other').innerText()).includes('This is “Club.vcf”, not your own contacts.'), 'says whose file it is');
+  eq9((await names(w)).sort(), ['Eve Stone', 'Gus Moss'], 'only this file’s cards are shown');
+  await w.getByRole('button', { name: 'Add these to my contacts' }).click();
+  const ask = page.locator('.dialog', { hasText: 'Add 2 contacts' });
+  await ask.waitFor();
+  ok(!(await ask.getByRole('button', { name: 'Choose another file too...' }).count()), 'no other files offered here');
+  await ask.getByRole('button', { name: 'Add them' }).click();
+  const toast = page.locator('.toast', { hasText: 'Added 1 contact to your contacts; 1 already there was skipped.' }).first();
+  await toast.waitFor({ timeout: 10000 });
+  await toast.getByRole('button', { name: 'Open my contacts' }).click();
+  const mine = page.locator('.win', { has: page.locator('.contacts-app') }).filter({ hasNotText: 'Club.vcf - Contacts' }).last();
+  await mine.locator('.person-row', { hasText: 'Gus Moss' }).waitFor({ timeout: 10000 });
+  eq9((await names(mine)).filter(n => n === 'Eve Stone').length, 1, 'Eve once');
+  // File Explorer is opened afresh (the one above is still in Documents).
+  await closeAll();
+  const club2 = await downloadText('Club');
+  eq9(club2.match(/BEGIN:VCARD/g)?.length, 2, 'Club.vcf itself is left as it was');
+});
+
 
 await browser.close();
 console.log(`${passed} passed, ${failures.length} failed`);

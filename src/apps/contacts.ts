@@ -1,15 +1,19 @@
 // Contacts: a menu bar and toolbar across the top, a row of filter buttons (All, Favourites, Family, Friends, Work and
 // any other group), a searchable list on the left and the chosen person's card on the right (click Edit to change it).
 // Kept in Documents/Contacts.vcf, a standard contacts file a phone or mail program can import; any .vcf opens here too.
+// File > Import contacts adds the cards of one or more other .vcf files to that address book (skipping the ones
+// already there exactly, if the person agrees); File > Export contacts saves everyone, those shown, or the one chosen
+// to a .vcf of their own. Another .vcf opened here is shown as it is, with "Add these to my contacts".
 // Like the calendar, every change reads the file again and changes only that one contact.
 // The list is one keyboard stop: Up/Down move through it, Down from the search box enters it, Enter or F2 edits the
 // chosen person, Delete deletes them (asking first). Ctrl+F goes to the search box, Alt+N starts a new contact.
 import { h, on } from '../core/dom.ts';
 import { FsError } from '../fs/errors.ts';
 import { formBusy } from '../shell/formbusy.ts';
-import { baseName } from '../fs/names.ts';
+import { baseName, nameKey, parentPath } from '../fs/names.ts';
 import { isDate } from '../core/ical.ts';
-import { cleanGroups, emptyContact, MAX_GROUP_NAME, MAX_GROUPS, nameParts, parseVcf, STANDARD_GROUPS, writeVcf, type Contact } from '../core/vcard.ts';
+import { cardsToAdd, cleanGroups, emptyContact, exportVcf, MAX_GROUP_NAME, MAX_GROUPS, nameParts, parseVcf, STANDARD_GROUPS, writeVcf, type Contact } from '../core/vcard.ts';
+import { pickFile, pickSave, writeChosen, type FileTypeChoice } from '../shell/filepicker.ts';
 import { decodeText, recordFile } from '../shell/recordfile.ts';
 import { classicBar, type BarItem } from '../shell/menubar.ts';
 import { toolIcon } from '../shell/toolicons.ts';
@@ -18,6 +22,14 @@ import { APPS } from './catalog.ts';
 import { helpMenu } from './classic-menus.ts';
 
 export const CONTACTS_PATH = '/Documents/Contacts.vcf';
+const VCF_TYPES: FileTypeChoice[] = [{ label: 'Contacts (vCard)', ext: ['vcf'] }];
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** A file name for one person's card: their name without the letters a file name cannot have. */
+export function cardFileName(name: string): string {
+  const safe = name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+$/g, '');
+  return `${[...safe].slice(0, 80).join('').trim() || 'Contact'}.vcf`;
+}
 
 const lines = (text: string) => text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
 // One collator for every sort: localeCompare with options builds one on each comparison, slow on a big list.
@@ -183,6 +195,11 @@ export const contactsApp: AppDef = {
   async launch(app, arg) {
     const shell = app.shell;
     const file = recordFile(shell.fs, arg ?? CONTACTS_PATH, text => parseVcf(text).sort(byName), writeVcf);
+    /** The person's own address book: the file shown, or (when another .vcf is open here) Documents/Contacts.vcf. */
+    const isBook = nameKey(file.path) === nameKey(CONTACTS_PATH);
+    const book = isBook ? file : recordFile(shell.fs, CONTACTS_PATH, text => parseVcf(text).sort(byName), writeVcf);
+    /** True while Import is asking or adding. */
+    let importing = false;
     app.root.classList.add('contacts-app');
     if (arg) app.setTitle(`${baseName(arg)} - Contacts`);
 
@@ -250,6 +267,10 @@ export const contactsApp: AppDef = {
         { label: 'File', items: [
           { label: 'New contact', icon: 'person-add', shortcut: 'Alt+N', enabled: () => !saving, action: () => void startNew() },
           { separator: true },
+          ...(isBook ? [] : [{ label: 'Add these to my contacts', enabled: () => !!people.length && !saving && !importing, action: () => void addThese() } satisfies BarItem]),
+          { label: 'Import contacts...', enabled: () => !saving && !importing, action: () => void importContacts() },
+          { label: 'Export contacts...', enabled: () => !!people.length && !saving, action: () => void exportContacts() },
+          { separator: true },
           { label: 'Close', icon: 'close', action: () => app.close() },
         ] },
         { label: 'Edit', items: [
@@ -281,7 +302,11 @@ export const contactsApp: AppDef = {
         { widget: h('label', { class: 'contacts-search' }, toolIcon('find'), find) },
       ],
     }, { layer: shell.menus, signal: app.signal, scope: app.root, doc: () => rowOf(chosen) ?? find, label: 'Contacts menu bar' });
-    app.root.append(bar.el, filters, h('div', { class: 'contacts-main' }, list, card), count);
+    const addTheseBtn = h('button', { type: 'button', class: 'btn' }, 'Add these to my contacts');
+    const otherFile = isBook ? null : h('div', { class: 'contacts-other', role: 'note' },
+      h('span', {}, `This is “${baseName(file.path)}”, not your own contacts.`), addTheseBtn);
+    on(addTheseBtn, 'click', () => void addThese(), app.signal);
+    app.root.append(bar.el, ...(otherFile ? [otherFile] : []), filters, h('div', { class: 'contacts-main' }, list, card), count);
 
     const rowOf = (uid: string | null) => (uid ? list.querySelector<HTMLElement>(`[data-uid="${CSS.escape(uid)}"]`) : null);
 
@@ -317,10 +342,11 @@ export const contactsApp: AppDef = {
       buttons[to].focus();
     }, app.signal);
 
+    /** The people the list shows now (the filter button and the search box), in its order. */
+    const listed = () => people.filter(p => shownBy(p, show) && matches(p, find.value.trim())).sort(sorter(sortBy));
     function drawList(): void {
       const q = find.value.trim();
-      const inShow = people.filter(p => shownBy(p, show));
-      const shown = inShow.filter(p => matches(p, q)).sort(sorter(sortBy));
+      const shown = listed();
       const focusUid = shown.some(p => p.uid === chosen) ? chosen : shown[0]?.uid ?? null;
       list.replaceChildren(...shown.map(p => {
         const sub = p.description || [p.title, p.org].filter(Boolean).join(', ');
@@ -619,6 +645,165 @@ export const contactsApp: AppDef = {
         const ok = await shell.dialogs.confirm({ title: 'Delete this contact?', text: `“${c.name}” will be removed from your contacts.`, ok: 'Delete', danger: true, cancel: 'Keep' });
         if (ok && (await save(list => list.filter(x => x.uid !== c.uid), [saveBtn, del]))) afterDelete();
       }, { signal });
+    }
+
+    // ---- Import and export ----
+    /** The contacts of one .vcf, or null when there are none to add (said why). */
+    async function readCards(path: string): Promise<{ path: string; name: string; cards: Contact[] } | null> {
+      if (nameKey(path) === nameKey(book.path)) {
+        await shell.dialogs.alert('That is your own contacts file', `“${baseName(path)}” is where your contacts are kept, so they are in it already. Choose another .vcf file.`);
+        return null;
+      }
+      try {
+        const cards = await recordFile(shell.fs, path, parseVcf, writeVcf).load();
+        if (!cards.length) {
+          await shell.dialogs.alert('No contacts in that file', `No contacts could be read from “${baseName(path)}”. It may be another kind of file. It is left as it is.`);
+          return null;
+        }
+        return { path, name: baseName(path), cards };
+      } catch (error) {
+        await shell.report('Could not read the contacts', error);
+        return null;
+      }
+    }
+    /**
+     * Asks before adding these cards to the address book: how many from each file, and, when some are already in it
+     * exactly (or twice among them), whether to skip those (ticked to). 'more': the person wants to choose another
+     * file too (offered when `more` is true). Adds them, says how many, and returns 'done'; null when not added.
+     */
+    async function addCards(sources: Array<{ name: string; cards: Contact[] }>, more: boolean): Promise<'done' | 'more' | null> {
+      const all = sources.flatMap(s => s.cards);
+      let same = 0;
+      try {
+        same = cardsToAdd(await book.load(), all, true).same;
+      } catch (error) {
+        await shell.report('Could not open your contacts', error);
+        return null;
+      }
+      const skip = h('input', { type: 'checkbox', checked: true });
+      const body = h('div', { class: 'contacts-import' },
+        h('ul', { class: 'contacts-import-files' }, ...sources.map(s => h('li', {}, `${s.name}: ${plural(s.cards.length, 'contact')}`))),
+        same ? h('label', { class: 'form-check' }, skip, ` Skip the ${same === 1 ? 'one' : same} already in your contacts exactly as ${same === 1 ? 'it is' : 'they are'}`) : null);
+      const answer = await shell.dialogs.ask<'add' | 'more' | null>({
+        title: 'Import contacts',
+        text: `Add ${plural(all.length, 'contact')} to your contacts?`,
+        body,
+        buttons: [{ label: 'Add them', value: 'add', primary: true }, ...(more ? [{ label: 'Choose another file too...', value: 'more' as const }] : []), { label: 'Cancel', value: null }],
+        cancel: null,
+      });
+      if (answer !== 'add') return answer;
+      const skipping = !!same && skip.checked;
+      let added = 0;
+      let skipped = 0;
+      saving = true;
+      bar.refresh();
+      try {
+        // Worked out again on the address book as it is at the moment of saving.
+        const after = await book.change(now => {
+          const r = cardsToAdd(now, all, skipping);
+          added = r.add.length;
+          skipped = skipping ? r.same : 0;
+          return [...now, ...r.add].sort(byName);
+        });
+        if (isBook) {
+          people = after;
+          unreadable = false;
+        }
+      } catch (error) {
+        await shell.report('Could not add the contacts', error);
+        return null;
+      } finally {
+        saving = false;
+        bar.refresh();
+      }
+      if (isBook) {
+        drawFilters();
+        drawList();
+        drawCard();
+      }
+      const words = !added ? `Nothing was added: ${skipped === 1 ? 'that contact is' : `all ${skipped} are`} in your contacts already.`
+        : `Added ${plural(added, 'contact')} to your contacts${skipped ? `; ${skipped} already there ${skipped === 1 ? 'was' : 'were'} skipped` : ''}.`;
+      if (isBook) shell.toast(words);
+      else shell.toast(words, { label: 'Open my contacts', run: () => void shell.openApp('contacts') });
+      return 'done';
+    }
+    /** File > Import contacts: one .vcf file, then another if asked for, then added together. */
+    async function importContacts(): Promise<void> {
+      if (importing || saving || !(await leaveForm())) return;
+      importing = true;
+      bar.refresh();
+      try {
+        const sources: Array<{ path: string; name: string; cards: Contact[] }> = [];
+        let folder = parentPath(file.path);
+        for (;;) {
+          const path = await pickFile(shell, { title: sources.length ? 'Import contacts: another file' : 'Import contacts', folder, ok: 'Import', types: VCF_TYPES });
+          if (app.signal.aborted) return;
+          if (path) {
+            folder = parentPath(path);
+            const got = await readCards(path);
+            // The same file chosen twice is counted once.
+            if (got && !sources.some(s => nameKey(s.path) === nameKey(got.path))) sources.push(got);
+          }
+          if (!sources.length || app.signal.aborted) return;
+          if ((await addCards(sources, true)) !== 'more') return;
+        }
+      } finally {
+        importing = false;
+        bar.refresh();
+        (rowOf(chosen) ?? find).focus();
+      }
+    }
+    /** Another .vcf is open here: its cards added to the person's own contacts. */
+    async function addThese(): Promise<void> {
+      if (importing || saving || !people.length) return;
+      importing = true;
+      bar.refresh();
+      try {
+        await addCards([{ name: baseName(file.path), cards: people }], false);
+      } finally {
+        importing = false;
+        bar.refresh();
+      }
+    }
+    /** File > Export contacts: everyone, those shown now, or the one chosen, to a .vcf the person names. */
+    async function exportContacts(): Promise<void> {
+      if (!people.length || saving) return;
+      const shownNow = listed();
+      const one = current();
+      const choices: Array<{ value: 'all' | 'shown' | 'one'; label: string }> = [{ value: 'all', label: `Everyone (${plural(people.length, 'contact')})` }];
+      if (shownNow.length && shownNow.length < people.length) choices.push({ value: 'shown', label: `Only those shown now (${shownNow.length})` });
+      if (one) choices.push({ value: 'one', label: `Only ${one.name}` });
+      let which: 'all' | 'shown' | 'one' = 'all';
+      if (choices.length > 1) {
+        const group = `export-${crypto.randomUUID()}`;
+        const radios = choices.map((c, i) => h('input', { type: 'radio', name: group, value: c.value, checked: i === 0 }));
+        const body = h('div', { class: 'contacts-export', role: 'radiogroup', 'aria-label': 'Which contacts' },
+          ...choices.map((c, i) => h('label', { class: 'form-check' }, radios[i], ` ${c.label}`)));
+        const go = await shell.dialogs.ask<boolean>({
+          title: 'Export contacts', text: 'Which contacts go in the file?', body,
+          buttons: [{ label: 'Next...', value: true, primary: true }, { label: 'Cancel', value: false }],
+          cancel: false, focus: () => radios[0],
+        });
+        if (!go) return;
+        which = (radios.find(r => r.checked)?.value as 'all' | 'shown' | 'one' | undefined) ?? 'all';
+      }
+      const chosenCards = which === 'all' ? people : which === 'shown' ? shownNow : one ? [one] : [];
+      if (!chosenCards.length) return;
+      const target = await pickSave(shell, {
+        title: 'Export contacts', folder: parentPath(file.path), ok: 'Export', types: VCF_TYPES, unique: true,
+        name: which === 'one' && one ? cardFileName(one.name) : 'Contacts export.vcf',
+      });
+      if (!target || app.signal.aborted) return;
+      if (nameKey(target.path) === nameKey(file.path) || nameKey(target.path) === nameKey(book.path)) {
+        await shell.dialogs.alert('Choose another name', `“${baseName(target.path)}” is where these contacts are kept, so it was not replaced. Export again and choose another name.`);
+        return;
+      }
+      try {
+        const entry = await writeChosen(shell, target, new TextEncoder().encode(exportVcf(chosenCards)));
+        if (entry) shell.toast(`Exported ${plural(chosenCards.length, 'contact')} to “${entry.name}”.`);
+      } catch (error) {
+        await shell.report('Could not export the contacts', error);
+      }
     }
 
     on(list, 'click', (event: MouseEvent) => {
