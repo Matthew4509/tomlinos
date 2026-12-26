@@ -314,8 +314,8 @@ test('DXF in (R12, as older CAM programs and AutoCAD write it): layers, items, m
   close(areaOf(poly)!, 10000 + (Math.PI * 2500) / 2, 'polyline with a bulge');
   assert.ok(words.type === 'text' && words.text === 'Ø12 THRU' && words.align === 'centre', 'text: %%c is a diameter sign, centred');
   near((words as TextShape).p, P(50, 50), 'centred text sits on its second point');
-  assert.equal(leftOut, 1, 'the SOLID is left out');
-  assert.ok(report.some(l => /Left out.*SOLID/.test(l)), 'and listed');
+  assert.equal(leftOut, 0, 'the SOLID opens as a solid fill (gap 7)');
+  assert.ok(report.some(l => /SOLID\) was read as a solid fill/.test(l)), 'and that is said');
   assert.ok(report.some(l => /colour of its own/.test(l)), 'own colours said');
 });
 

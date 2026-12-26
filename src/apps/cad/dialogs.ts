@@ -11,7 +11,8 @@ import { MAX_PRESETS, MAX_WORKPIECE, fitWorkpiece, fmt, presetName, type Drawing
 import { textShapeStrokes } from './notes.ts';
 import { WARP_NAMES, WARP_PRESETS, presetWarp, type Warp, type WarpPreset } from './textbox.ts';
 import { POSITION_NAMES, TEXT_ON_NAMES, previewOf, type TextForm, type TextOn } from './textform.ts';
-import type { TextAnswer, TextAsk, TextFormAsk } from './tools.ts';
+import type { HatchAnswer, TextAnswer, TextAsk, TextFormAsk } from './tools.ts';
+import { HATCH_PATTERNS, baseSpace, lineAngle, type HatchPattern } from './hatch.ts';
 
 /** What the small windows need of their CAD Draft window. */
 export interface DialogWindow {
@@ -254,5 +255,33 @@ export function cadDialogs(win: DialogWindow) {
       return { wp: { w: z.w, h: z.h }, name: nameIn.value.trim() || presetName(z.w, z.h, win.drawing().units) };
     });
   }
-  return { numberRow, askForm, askText, askTextForm, askUnits, workpieceForm };
+  /** Geometry > Hatch: the pattern, and for lines their angle and scale (starting from the last ones used). */
+  async function askHatch(start: HatchAnswer): Promise<HatchAnswer | null> {
+    const pattern = h('select', { class: 'field', 'aria-label': 'Pattern' }, ...(Object.keys(HATCH_PATTERNS) as HatchPattern[]).map(k => h('option', { value: k }, HATCH_PATTERNS[k])));
+    pattern.value = start.pattern;
+    const angle = numberRow('Angle of the lines (degrees, anticlockwise)', Number(fmt((start.angle * 180) / Math.PI, 'mm')));
+    const scale = numberRow(`Scale (1: lines ${f(baseSpace(win.drawing().units))} ${unitWord()} apart)`, start.scale);
+    const sync = () => {
+      angle.row.hidden = pattern.value === 'solid';
+      scale.row.hidden = pattern.value === 'solid';
+    };
+    on(pattern, 'change', sync, signal);
+    sync();
+    const rows = [
+      h('label', { class: 'cad-row' }, h('span', {}, 'Pattern'), pattern),
+      angle.row,
+      scale.row,
+      h('p', { class: 'dialog-detail' }, 'After OK, click inside each closed shape or area to fill: a closed polyline, a circle, or an area closed all round by lines and arcs that meet end to end. Closed shapes inside it are left empty. Done ends.'),
+    ];
+    return askForm<HatchAnswer>('Hatch or solid fill', rows, () => {
+      const p = pattern.value as HatchPattern;
+      if (p === 'solid') return { ...start, pattern: p };
+      const a = parseNumber(angle.input.value);
+      if (a === null) return 'The angle must be a number of degrees.';
+      const k = parseNumber(scale.input.value);
+      if (k === null || !(k > 0) || k > 1e6) return 'The scale must be a number above 0.';
+      return { pattern: p, angle: lineAngle((a * Math.PI) / 180), scale: k };
+    });
+  }
+  return { numberRow, askForm, askText, askTextForm, askUnits, workpieceForm, askHatch };
 }

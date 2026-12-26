@@ -1,5 +1,5 @@
 // A CAD Draft drawing: its units, its layers and its items (lines, arcs, circles, ellipses, polylines, curves through
-// points, points and construction lines), kept as the true shapes in millimetres or inches, never as pixels. Also
+// points, points, construction lines and hatches; each in its layer's colour and line type, or its own), kept as the true shapes in millimetres or inches, never as pixels. Also
 // the pieces each item is made of, its snap points, and the .tcad file (JSON) it is saved as.
 import {
   P, TAU, add, angleOf, at, boxOf, bulgeArc, curveThrough, dist, domain, ellN, isFull, joinBoxes, mid, mul, normAngle, pieceBox, polar, sub, trimZeros,
@@ -8,6 +8,7 @@ import {
 import { arcGoesAsLines, arcInside, defaultStyle, dimLabel, notePieces, type DimShape, type NoteStyle, type TextShape } from './notes.ts';
 import { readPhoto, type Photo } from './photo.ts';
 import { WARP_NAMES, isFlat, readBox } from './textbox.ts';
+import { HATCH_PATTERNS, baseSpace, hatchArea, hatchPieces, type HatchPattern, type HatchShape, type Loop } from './hatch.ts';
 
 export type Units = 'mm' | 'inch';
 
@@ -39,13 +40,30 @@ export type Shape =
   /** An endless construction line through p along the unit direction d. */
   | { type: 'xline'; p: Pt; d: Pt }
   | TextShape
-  | DimShape;
+  | DimShape
+  /** A filled area (solid, or lines at an angle) inside closed boundaries. */
+  | HatchShape;
 
 /** Text and dimensions: notes on the drawing, which snaps, trim, extend and offset leave alone. */
 export type Note = TextShape | DimShape;
 export const isNote = (s: Shape): s is Note => s.type === 'text' || s.type === 'dim';
 
-export type Ent = Shape & { id: number; layer: string };
+/**
+ * An item: its shape, its id and its layer, and a colour and line type of its own when it has them (otherwise it is
+ * drawn in its layer's).
+ */
+export type Ent = Shape & { id: number; layer: string; colour?: string; lineType?: LineType };
+
+/** An item's own colour and line type (none: its layer's), as copied onto a changed or new item made from it. */
+export function ownLook(e: { colour?: string; lineType?: LineType }): { colour?: string; lineType?: LineType } {
+  const out: { colour?: string; lineType?: LineType } = {};
+  if (e.colour) out.colour = e.colour;
+  if (e.lineType) out.lineType = e.lineType;
+  return out;
+}
+
+/** The colour and line type an item is drawn in: its own, or its layer's. */
+export const lookIn = (e: { colour?: string; lineType?: LineType }, layer: Layer): { colour: string; lineType: LineType } => ({ colour: e.colour ?? layer.colour, lineType: e.lineType ?? layer.lineType });
 
 export interface Drawing {
   units: Units;
@@ -119,7 +137,7 @@ export const colourName = (c: string) => COLOUR_NAMES[c] ?? c;
 
 export const TYPE_NAMES: Record<Shape['type'], string> = {
   line: 'Line', arc: 'Arc', circle: 'Circle', ellipse: 'Ellipse', poly: 'Polyline', spline: 'Curve through points', point: 'Point', xline: 'Construction line',
-  text: 'Text', dim: 'Dimension',
+  text: 'Text', dim: 'Dimension', hatch: 'Hatch',
 };
 
 // ---- Pieces and snap points ----------------------------------------------------------------------------------------
@@ -158,6 +176,7 @@ export function piecesOf(s: Shape): Piece[] {
       return [{ k: 'xline', p: s.p, d: s.d }];
     case 'text':
     case 'dim':
+    case 'hatch':
       return [];
   }
 }
@@ -170,7 +189,7 @@ const boxes = new WeakMap<Shape, Box | null>();
 export function outlineOf(s: Shape): Piece[] {
   let out = outlines.get(s);
   if (!out) {
-    out = isNote(s) ? notePieces(s) : piecesOf(s);
+    out = isNote(s) ? notePieces(s) : s.type === 'hatch' ? hatchPieces(s) : piecesOf(s);
     outlines.set(s, out);
   }
   return out;
@@ -230,6 +249,7 @@ export function snapPoints(s: Shape): Array<{ p: Pt; kind: SnapKind }> {
       out.push({ p: s.p, kind: 'point' });
       break;
     case 'dim':
+    case 'hatch':
       break;
   }
   return out;
@@ -238,7 +258,7 @@ export function snapPoints(s: Shape): Array<{ p: Pt; kind: SnapKind }> {
 const snaps = new WeakMap<Shape, Array<{ p: Pt; kind: SnapKind }>>();
 
 /** An item's pieces and fixed snap points, worked out once per item for snapping on every pointer move (read only). */
-export const cachedPieces = (s: Shape): Piece[] => (isNote(s) ? [] : outlineOf(s));
+export const cachedPieces = (s: Shape): Piece[] => (isNote(s) || s.type === 'hatch' ? [] : outlineOf(s));
 export function cachedSnapPoints(s: Shape): ReadonlyArray<{ p: Pt; kind: SnapKind }> {
   let out = snaps.get(s);
   if (!out) {
@@ -505,7 +525,16 @@ export function describe(e: Ent, u: Units, withLayer = true): string[] {
     case 'dim':
       lines.push(`${DIM_NAMES[e.kind]}: ${dimLabel(e)}`, `Words ${fmt(e.h, u)} ${unitName} high, arrows ${fmt(e.arrow, u)} ${unitName}${e.kind === 'leader' ? '' : `, ${e.dp} decimal place${e.dp === 1 ? '' : 's'}`}`);
       break;
+    case 'hatch': {
+      const islands = e.loops.length - 1;
+      lines.push(
+        `${HATCH_PATTERNS[e.pattern]}${e.pattern === 'solid' ? '' : `, angle ${deg(normAngle(e.angle))}, scale ${fmt(e.space / baseSpace(u), 'mm')} (lines ${fmt(e.space, u)} ${unitName} apart)`}`,
+        `${e.loops.length} boundar${e.loops.length === 1 ? 'y' : 'ies'}${islands > 0 ? ` (${islands} inside the first, left empty)` : ''}, area ${fmt(hatchArea(e), u)} square ${unitName}`,
+      );
+      break;
+    }
   }
+  if (e.colour || e.lineType) lines.push([e.colour ? `Its own colour: ${colourName(e.colour)}` : '', e.lineType ? `its own line type: ${LINE_TYPES[e.lineType]}` : ''].filter(Boolean).join(', ').replace(/^i/, 'I'));
   return lines;
 }
 
@@ -531,7 +560,7 @@ export const MAX_LAYERS = 1000;
 export function tooBigToSave(d: Drawing): string | null {
   if (d.ents.length > MAX_ITEMS) return `This drawing has ${d.ents.length.toLocaleString('en-GB')} items; a CAD Draft drawing opens again with up to ${MAX_ITEMS.toLocaleString('en-GB')}. Delete some, or split it into two drawings, then save.`;
   let points = 0;
-  for (const e of d.ents) points += e.type === 'poly' ? e.pts.length : e.type === 'spline' ? e.fit.length : 0;
+  for (const e of d.ents) points += e.type === 'poly' ? e.pts.length : e.type === 'spline' ? e.fit.length : e.type === 'hatch' ? e.loops.reduce((t, l) => t + l.pts.length, 0) : 0;
   if (points > MAX_POINTS) return `This drawing's polylines and curves have ${points.toLocaleString('en-GB')} points; a CAD Draft drawing opens again with up to ${MAX_POINTS.toLocaleString('en-GB')}. Delete some, or split it into two drawings, then save.`;
   if (d.layers.length > MAX_LAYERS) return `This drawing has ${d.layers.length.toLocaleString('en-GB')} layers; a CAD Draft drawing opens again with up to ${MAX_LAYERS.toLocaleString('en-GB')}. Delete the ones not needed (Edit > Delete empty layers clears every empty one at once), then save.`;
   const long = d.ents.filter(e => (e.type === 'text' || e.type === 'dim') && e.text.length > MAX_TEXT).length;
@@ -711,10 +740,36 @@ export function readTcad(text: string): { drawing: Drawing; skipped: number; dam
             s = { type: 'dim', kind, pts: p, dir: num(r.dir), h: num(r.h), arrow: num(r.arrow), dp: Math.max(0, Math.min(8, Math.round(num(r.dp)))), text: r.text };
             break;
           }
+          case 'hatch': {
+            const pattern = r.pattern === 'solid' || r.pattern === 'lines' || r.pattern === 'cross' ? (r.pattern as HatchPattern) : null;
+            if (!pattern) {
+              skipped++;
+              break;
+            }
+            if (!Array.isArray(r.loops) || !r.loops.length || r.loops.length > 10_000) throw new CadProblem('a hatch in it has no boundary');
+            const loops: Loop[] = r.loops.map((l: unknown) => {
+              const lo = (l ?? {}) as Record<string, unknown>;
+              const p = pts(lo.pts, 2);
+              const b = Array.isArray(lo.bulges) ? lo.bulges.map(num) : [];
+              if (b.some(x => Math.abs(x) > MAX_BULGE)) throw new CadProblem('a hatch in it has an arc of impossible size');
+              if (p.length === 2 && !b.some(x => Math.abs(x) > STRAIGHT_BULGE)) throw new CadProblem('a hatch in it has a boundary with no inside');
+              return { pts: p, bulges: p.map((_, i) => b[i] ?? 0) };
+            });
+            const space = num(r.space);
+            if (!(space > 0)) throw new CadProblem('a hatch in it has no spacing for its lines');
+            s = { type: 'hatch', loops, pattern, angle: num(r.angle), space };
+            break;
+          }
           default:
             skipped++;
         }
-        if (s) ents.push({ ...s, id: id++, layer });
+        if (s) {
+          const ent = { ...s, id: id++, layer } as Ent;
+          // A colour or line type of the item's own (set in Properties); anything odd is its layer's.
+          if (typeof r.colour === 'string' && /^#[0-9a-f]{6}$/i.test(r.colour)) ent.colour = r.colour.toLowerCase();
+          if (typeof r.lineType === 'string' && Object.hasOwn(LINE_TYPES, r.lineType)) ent.lineType = r.lineType as LineType;
+          ents.push(ent);
+        }
       } catch (error) {
         // One damaged item is left out and counted; the rest of the drawing still opens.
         if (!(error instanceof CadProblem) || tooMany) throw error;

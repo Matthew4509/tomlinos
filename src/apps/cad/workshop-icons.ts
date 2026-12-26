@@ -79,6 +79,7 @@ const DRAW: Record<CadIcon, readonly WorkshopPart[]> = {
   slot: [['M5,5 H11 A3,3 0 0,1 11,11 H5 A3,3 0 0,1 5,5 Z', INK, null, 1.5], pt(5, 8), pt(11, 8)],
   spline: [['M1.5,12 C4,2 7,2 8,8 C9,14 12,14 14.5,4', INK, null, 1.5]],
   point: [['M4,4 L12,12 M12,4 L4,12', BLUE, null, 1.6]],
+  hatch: [['M2.5,3.5 H13.5 V12.5 H2.5 Z', INK, PAPER, 1.3], ['M3,9 L8.5,3.5 M3,12.5 L12,3.5 M6.5,12.5 L13.5,5.5 M10,12.5 L13.5,9', TEAL, null, 0.9]],
 
   // Construction lines and tangents.
   xlineH: [['M0.5,8 H15.5', TEAL, null, 1.4], pt(8, 8)],
@@ -100,6 +101,11 @@ const DRAW: Record<CadIcon, readonly WorkshopPart[]> = {
   // Modify.
   move: [['M8,1.5 V14.5 M1.5,8 H14.5 M6,3.5 L8,1.5 L10,3.5 M6,12.5 L8,14.5 L10,12.5 M3.5,6 L1.5,8 L3.5,10 M12.5,6 L14.5,8 L12.5,10', INK, null, 1.3]],
   copy: [['M2,2 H10 V10 H2 Z', INK, PAPER, 1], ['M6,6 H14 V14 H6 Z', BLUE, PAPER, 1]],
+  stretch: [['M2,4 H8 L13,7.5 V12 H2 Z', INK, MIST, 1.2], ['M9,2 H15 V14 H9 Z', GREY, null, 0.6], ['M10,10 H14 M12.5,8.5 L14,10 L12.5,11.5', AMBER, null, 1.3]],
+  clipCut: [[ring(4.5, 12, 2.2), INK, null, 1.2], [ring(11.5, 12, 2.2), INK, null, 1.2], ['M6,10.3 L12,1.5 M10,10.3 L4,1.5', INK, null, 1.2]],
+  clipCopy: [['M5.5,1.5 H13.5 V10.5 H5.5 Z', INK, PAPER, 1], ['M2.5,5.5 H10.5 V14.5 H2.5 Z', INK, PAPER, 1], ['M4.5,8.5 H8.5 M4.5,10.5 H8.5 M4.5,12.5 H7.5', BLUE, null, 0.8]],
+  clipPaste: [['M2.5,2.5 H11.5 V14.5 H2.5 Z', BROWN, FOLDER, 1], ['M5,1 H9 V4 H5 Z', INK, STEEL, 0.8], ['M7.5,6.5 H14.5 V14.5 H7.5 Z', INK, PAPER, 1], ['M9.5,9.5 H12.5 M9.5,11.5 H12.5', BLUE, null, 0.8]],
+  props: [['M2.5,1.5 H13.5 V14.5 H2.5 Z', INK, PAPER, 1], ['M4.5,4 H6.5 V6 H4.5 Z M4.5,8 H6.5 V10 H4.5 Z', BLUE, BLUE, 0.6], ['M8,5 H11.5 M8,9 H11.5 M4.5,12.5 H11.5', INK, null, 1]],
   rotate: [['M13,8 A5,5 0 1,1 8,3', INK, null, 1.5], ['M6,1 L8.5,3 L6,5.5', INK, null, 1.3], centre(8, 8)],
   mirror: [['M8,1 V15', GREY, null, 1], ['M6,3 L2,13 H6 Z', INK, null, 1.2], ['M10,3 L14,13 H10 Z', BLUE, null, 1.2]],
   scale: [['M2,8 H8 V14 H2 Z', INK, null, 1.2], ['M2,2 H14 V14', BLUE, null, 1.2], ['M8,8 L13,3', BLUE, null, 1.2]],
@@ -161,6 +167,7 @@ const DRAW: Record<CadIcon, readonly WorkshopPart[]> = {
 /** The desktop's own pictures that CAD Draft's toolbars use in the Standard set, and the Workshop drawing for each. */
 export const WORKSHOP_FOR_DESKTOP = {
   new: 'new', open: 'open', save: 'save', print: 'print', undo: 'undo', redo: 'redo', delete: 'delete',
+  cut: 'clipCut', copy: 'clipCopy', paste: 'clipPaste', properties: 'props',
   'zoom-fit': 'zoomFit', 'zoom-in': 'zoomIn', 'zoom-out': 'zoomOut',
 } as const satisfies Partial<Record<ToolIconId, CadIcon>>;
 export type DesktopIcon = keyof typeof WORKSHOP_FOR_DESKTOP;

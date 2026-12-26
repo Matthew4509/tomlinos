@@ -2,7 +2,7 @@
 // finding them: the item under the pointer, the items inside a window or touching a crossing box, and a chain of
 // items joined end to end.
 import {
-  P, add, angleOf, boxOf, dist, distTo, intersect, mirrorDir, mirrorPt, mul, normAngle, polar, rotatePt, sample, stepsFor, sub,
+  P, add, angleOf, boxOf, bulgeArc, dist, distTo, intersect, mirrorDir, mirrorPt, mul, normAngle, polar, rotatePt, sample, stepsFor, sub,
   type Box, type Piece, type Pt,
 } from './geom.ts';
 import { endsOf, outlineOf, shapeBox, type Ent, type Shape } from './model.ts';
@@ -30,6 +30,8 @@ function mapPoints(s: Shape, f: (p: Pt) => Pt): Shape {
       return { ...s, p: f(s.p), ...(s.arc ? { arc: { ...s.arc, c: f(s.arc.c) } } : {}) };
     case 'dim':
       return { ...s, pts: s.pts.map(f) };
+    case 'hatch':
+      return { ...s, loops: s.loops.map(l => ({ ...l, pts: l.pts.map(f) })) };
   }
 }
 
@@ -51,6 +53,8 @@ export function rotateShape<S extends Shape>(s: S, c: Pt, angle: number): S {
       return { ...moved, angle: normAngle(moved.angle + angle) } as S;
     case 'dim':
       return { ...moved, dir: normAngle(moved.dir + angle) } as S;
+    case 'hatch':
+      return { ...moved, angle: normAngle(moved.angle + angle) } as S;
     default:
       return moved as S;
   }
@@ -73,6 +77,8 @@ export function mirrorShape<S extends Shape>(s: S, a: Pt, b: Pt): S {
     }
     case 'poly':
       return { ...moved, bulges: moved.bulges.map(v => -v) } as S;
+    case 'hatch':
+      return { ...moved, loops: moved.loops.map(l => ({ ...l, bulges: l.bulges.map(v => -v) })), angle: normAngle(2 * axis - moved.angle) } as S;
     case 'xline':
       return { ...moved, d: mirrorDir(moved.d, axis) } as S;
     case 'text': {
@@ -141,8 +147,54 @@ export function scaleShape<S extends Shape>(s: S, c: Pt, k: number): S {
     }
     case 'dim':
       return { ...moved, h: moved.h * Math.abs(k), arrow: moved.arrow * Math.abs(k) } as S;
+    case 'hatch':
+      return { ...moved, space: moved.space * Math.abs(k) } as S;
     default:
       return moved as S;
+  }
+}
+
+/**
+ * Stretch: the ends and corners of an item that lie inside the box move by `by`, the rest stay. A line or polyline
+ * pulls out (its spans keep their bulges, so an arc in it keeps how far round it turns), an arc keeps how far round it
+ * turns between its ends as they move, and a dimension's own points move as a polyline's do. A circle, ellipse,
+ * point, text or construction line moves whole when its centre (or its point) is inside, and stays otherwise. Null
+ * when nothing of it is inside the box.
+ */
+export function stretchShape<S extends Shape>(s: S, box: Box, by: Pt): S | null {
+  const inBox = (q: Pt) => q.x >= box.x0 && q.x <= box.x1 && q.y >= box.y0 && q.y <= box.y1;
+  const move = (q: Pt) => (inBox(q) ? add(q, by) : q);
+  switch (s.type) {
+    case 'line':
+      return inBox(s.a) || inBox(s.b) ? ({ ...s, a: move(s.a), b: move(s.b) } as S) : null;
+    case 'arc': {
+      const p0 = polar(s.c, s.r, s.a0);
+      const p1 = polar(s.c, s.r, s.a1);
+      const in0 = inBox(p0);
+      const in1 = inBox(p1);
+      if (in0 && in1) return moveShape(s, by);
+      if (!in0 && !in1) return null;
+      const q0 = move(p0);
+      const q1 = move(p1);
+      if (dist(q0, q1) < 1e-9) return null;
+      const arc = bulgeArc(q0, q1, Math.tan((s.a1 - s.a0) / 4));
+      return { ...s, c: arc.c, r: arc.r, a0: arc.a0, a1: arc.a1 } as S;
+    }
+    case 'poly':
+      return s.pts.some(inBox) ? ({ ...s, pts: s.pts.map(move) } as S) : null;
+    case 'spline':
+      return s.fit.some(inBox) ? ({ ...s, fit: s.fit.map(move) } as S) : null;
+    case 'dim':
+      return s.pts.some(inBox) ? ({ ...s, pts: s.pts.map(move) } as S) : null;
+    case 'hatch':
+      return s.loops.some(l => l.pts.some(inBox)) ? ({ ...s, loops: s.loops.map(l => ({ ...l, pts: l.pts.map(move) })) } as S) : null;
+    case 'circle':
+    case 'ellipse':
+      return inBox(s.c) ? moveShape(s, by) : null;
+    case 'point':
+    case 'xline':
+    case 'text':
+      return inBox(s.p) ? moveShape(s, by) : null;
   }
 }
 

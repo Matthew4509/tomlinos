@@ -5,9 +5,10 @@
 // curves become polylines of arcs within a few thousandths of a millimetre; 2000 and later write true ellipses, each
 // curve as the exact cubic spline it is, light polylines, construction lines as XLINEs and text of several lines as
 // MTEXT, with handles, owners, classes, the tables and objects AutoCAD looks for, UTF-8 from 2007 and \U+ codes
-// before. Read: lines, arcs, circles, polylines (old and light), ellipses, splines (our own back as curves through
-// points, others as arcs), points, text and paragraph text, construction lines, and blocks and dimensions taken apart
-// into their pieces; anything else is counted in a "left out" list, never dropped silently.
+// before. Hatches go out as HATCH items (2000 and later) or as their fill and lines (R12). Read: lines, arcs, circles,
+// polylines (old and light), ellipses, splines (our own back as curves through points, others as arcs), points, text
+// and paragraph text, construction lines, hatches (solid, lines, cross-hatch) and SOLIDs as solid fills, and blocks
+// and dimensions taken apart into their pieces; anything else is counted in a "left out" list, never dropped silently.
 import { moveShape, mirrorShape, rotateShape, scaleShape } from './edit.ts';
 import { LINE_SPACING, textRows, textStrokes, type Align } from './font.ts';
 import {
@@ -15,11 +16,12 @@ import {
   type Box, type Piece, type Pt,
 } from './geom.ts';
 import {
-  COLOUR_NAMES, CONSTRUCTION, CadProblem, DIMENSIONS, GEOMETRY, MAX_BULGE, MAX_LAYERS, MAX_TEXT_LENGTH, TEXT, TYPE_NAMES, newDrawing, outlineOf, piecesOf, shapeBox,
+  COLOUR_NAMES, CONSTRUCTION, CadProblem, DIMENSIONS, GEOMETRY, MAX_BULGE, MAX_LAYERS, MAX_TEXT_LENGTH, TEXT, TYPE_NAMES, newDrawing, outlineOf, ownLook, piecesOf, shapeBox,
   type Drawing, type Ent, type Layer, type LineType, type Shape, type Units,
 } from './model.ts';
 import { arcGoesAsLines, arcLetters, dimParts, defaultStyle, textShapeStrokes, type NoteText, type TextShape } from './notes.ts';
 import { boxAsText, boxGoesAsLines } from './textbox.ts';
+import { MAX_HATCH_LINES, baseSpace, fillStrips, hatchLines, lineAngle, lineAngles, loopPolygon, type HatchPattern, type HatchShape, type Loop } from './hatch.ts';
 
 // ---- Arcs for curves -----------------------------------------------------------------------------------------------
 
@@ -615,6 +617,16 @@ function buildDxf(d: Drawing, o: DxfOptions, version: DxfVersion, ascii: boolean
   inItems = true;
   let count = 0;
   let curves = 0;
+  /** Hatches R12 has no item for: written as their fill (SOLID pieces) or their lines. */
+  let r12Hatches = 0;
+  /** Hatches whose lines are too close to write one by one (R12): written as their boundaries. */
+  let tooFine = 0;
+  /** The item being written's own colour and line type (none: its layer's), put on every item it is written as. */
+  let look: { colour?: string; lineType?: LineType } = {};
+  const ownTags = () => {
+    if (look.lineType) tag(6, ltName(look.lineType));
+    if (look.colour) tag(62, aciOf(look.colour));
+  };
   /** An item's head: its type and layer; 2000 and later also its handle, owner (model space) and classes. */
   const head = (type: string, layer: string, ...classes: string[]) => {
     tag(0, type);
@@ -624,6 +636,7 @@ function buildDxf(d: Drawing, o: DxfOptions, version: DxfVersion, ascii: boolean
       tag(100, 'AcDbEntity');
     }
     tag(8, layer);
+    ownTags();
     if (H) for (const c of classes) tag(100, c);
   };
   const line = (layer: string, a: Pt, b: Pt) => {
@@ -653,6 +666,7 @@ function buildDxf(d: Drawing, o: DxfOptions, version: DxfVersion, ascii: boolean
     }
     tag(0, 'POLYLINE');
     tag(8, layer);
+    ownTags();
     tag(66, 1);
     tag(10, 0);
     tag(20, 0);
@@ -750,11 +764,90 @@ function buildDxf(d: Drawing, o: DxfOptions, version: DxfVersion, ascii: boolean
     for (const l of arcLetters(t)) if (l.ch.trim()) text(layer, { text: l.ch, p: l.at, h: t.h, angle: l.angle, align: 'left' as Align });
   };
 
+  /** A hatch: a HATCH item (2000 and later) with its boundaries as polylines; in R12, its fill as SOLID pieces or its lines. */
+  const hatch = (layer: string, s: HatchShape) => {
+    if (!H) {
+      r12Hatches++;
+      if (s.pattern === 'solid') {
+        for (const q of fillStrips(s)) {
+          // A SOLID's corners go 1, 2, 4, 3 round it.
+          head('SOLID', layer);
+          for (const [code, p] of [[10, q[0]], [11, q[1]], [12, q[3]], [13, q[2]]] as const) {
+            tag(code, p.x);
+            tag(code + 10, p.y);
+            tag(code + 20, 0);
+          }
+          count++;
+        }
+        return;
+      }
+      const segs = hatchLines(s);
+      if (!segs) {
+        tooFine++;
+        for (const l of s.loops) poly(layer, l.pts, l.bulges, true);
+        return;
+      }
+      for (const [a, b] of segs) line(layer, a, b);
+      return;
+    }
+    head('HATCH', layer, 'AcDbHatch');
+    tag(10, 0);
+    tag(20, 0);
+    tag(30, 0);
+    tag(210, 0);
+    tag(220, 0);
+    tag(230, 1);
+    const solid = s.pattern === 'solid';
+    tag(2, solid ? 'SOLID' : s.pattern === 'cross' ? 'ANSI37' : 'ANSI31');
+    tag(70, solid ? 1 : 0);
+    tag(71, 0);
+    tag(91, s.loops.length);
+    s.loops.forEach((l, j) => {
+      // A polyline boundary; the first is the outside one.
+      tag(92, j === 0 ? 3 : 2);
+      const bulgy = l.bulges.some(b => Math.abs(b) > 1e-12);
+      tag(72, bulgy ? 1 : 0);
+      tag(73, 1);
+      tag(93, l.pts.length);
+      l.pts.forEach((p, q) => {
+        tag(10, p.x);
+        tag(20, p.y);
+        if (bulgy) tag(42, Math.abs(l.bulges[q] ?? 0) > 1e-12 ? l.bulges[q] : 0);
+      });
+      tag(97, 0);
+    });
+    tag(75, 0);
+    tag(76, 1);
+    if (!solid) {
+      // Written as AutoCAD's ANSI31 (lines) or ANSI37 (cross-hatch): their lines lean 45 degrees at an angle of 0, an
+      // eighth of an inch (3.175 mm) apart at a scale of 1. The lines themselves follow, as every reader draws them.
+      tag(52, (normAngle(s.angle - Math.PI / 4) * 180) / Math.PI);
+      tag(41, s.space / baseSpace(d.units));
+      tag(77, 0);
+      const angles = lineAngles(s);
+      tag(78, angles.length);
+      for (const a of angles) {
+        tag(53, (normAngle(a) * 180) / Math.PI);
+        tag(43, 0);
+        tag(44, 0);
+        tag(45, -Math.sin(a) * s.space);
+        tag(46, Math.cos(a) * s.space);
+        tag(79, 0);
+      }
+    }
+    tag(98, 0);
+    count++;
+  };
+
   for (const e of ents) {
     const layer = layerName(names.get(e.layer) ?? '0');
+    look = ownLook(e);
     switch (e.type) {
       case 'line':
         line(layer, e.a, e.b);
+        break;
+      case 'hatch':
+        hatch(layer, e);
         break;
       case 'arc':
       case 'circle': {
@@ -856,6 +949,7 @@ function buildDxf(d: Drawing, o: DxfOptions, version: DxfVersion, ascii: boolean
       }
     }
   }
+  look = {};
   inItems = false;
   tag(0, 'ENDSEC');
 
@@ -1040,6 +1134,9 @@ function buildDxf(d: Drawing, o: DxfOptions, version: DxfVersion, ascii: boolean
   if (d.ents.some(e => e.type === 'text') && !o.textAsLines) notes.push('Text is written as text: the other program draws it in its own letters, so its width may differ a little.');
   const bent = ents.filter(e => e.type === 'text' && (boxGoesAsLines(e) || arcGoesAsLines(e))).length;
   if (bent && !o.textAsLines) notes.push(`${bent} stretched or bent text box${bent === 1 ? ' is' : 'es are'} written as polylines in CAD Draft's own letters (the other program's letters could not follow a stretch or a bend).`);
+  if (r12Hatches) notes.push(`R12 has no hatches: ${r12Hatches} hatch${r12Hatches === 1 ? ' was' : 'es were'} written as ${r12Hatches === 1 ? 'its' : 'their'} fill (solid fills as filled four-sided pieces, SOLID; lines as lines). Choose 2000 or later to keep them as hatches.`);
+  if (tooFine) notes.push(`${tooFine} hatch${tooFine === 1 ? ' has' : 'es have'} lines too close together to write one by one (more than ${MAX_HATCH_LINES.toLocaleString('en-GB')}): written as ${tooFine === 1 ? 'its boundary' : 'their boundaries'} only.`);
+  if (modern && ents.some(e => e.type === 'hatch')) notes.push('Hatches are written as hatches (HATCH): solid fills as SOLID, lines as ANSI31 and cross-hatches as ANSI37, with their lines.');
   if (zeroed) notes.push(`${zeroed} value${zeroed === 1 ? '' : 's'} smaller than ${dxfNum(DXF_ZERO_BELOW)} ${zeroed === 1 ? 'was' : 'were'} written as 0.`);
   if (leftHidden) notes.push(`${leftHidden} item${leftHidden === 1 ? '' : 's'} on hidden layers left out.`);
   if (leftXlines) notes.push(`${leftXlines} construction line${leftXlines === 1 ? '' : 's'} left out.`);
@@ -1155,7 +1252,7 @@ export function decodeMtext(s: string): string {
 }
 
 const LEFT_OUT_NAMES: Record<string, string> = {
-  HATCH: 'hatch fill', SOLID: 'filled triangle or square (SOLID)', TRACE: 'thick line (TRACE)', '3DFACE': '3D face', IMAGE: 'picture', WIPEOUT: 'wipeout',
+  HATCH: 'hatch fill', 'UNREAD HATCH': 'hatch fill CAD Draft could not read', SOLID: 'filled triangle or square (SOLID)', TRACE: 'thick line (TRACE)', '3DFACE': '3D face', IMAGE: 'picture', WIPEOUT: 'wipeout',
   VIEWPORT: 'viewport', REGION: 'region', '3DSOLID': '3D solid', BODY: '3D body', MLINE: 'multiline', TOLERANCE: 'tolerance frame', OLE2FRAME: 'embedded object',
   ACAD_TABLE: 'table', ATTDEF: 'attribute definition', MESH: 'mesh', SURFACE: 'surface', HELIX: 'helix', MULTILEADER: 'multileader', MLEADER: 'multileader',
   SHAPE: 'shape symbol', ARCALIGNEDTEXT: 'text on an arc (AutoCAD Express)', UNDERLAY: 'underlay', PDFUNDERLAY: 'PDF underlay', DWFUNDERLAY: 'DWF underlay', DGNUNDERLAY: 'DGN underlay',
@@ -1423,6 +1520,8 @@ export function readDxf(bytes: Uint8Array): DxfRead {
   let curves = 0;
   let fitCurves = 0;
   let exploded = 0;
+  /** SOLID items read as solid fills. */
+  let solids = 0;
   let ownColours = 0;
   // Kept nowhere in a CAD Draft drawing, so said: a height off 0, a thickness, a line type of the item's own.
   let raised = 0;
@@ -1475,7 +1574,7 @@ export function readDxf(bytes: Uint8Array): DxfRead {
         continue;
       }
       const f = facing(r);
-      if (!f && ['ARC', 'CIRCLE', 'LWPOLYLINE', 'POLYLINE', 'TEXT', 'MTEXT', 'INSERT', 'ELLIPSE'].includes(r.type)) {
+      if (!f && ['ARC', 'CIRCLE', 'LWPOLYLINE', 'POLYLINE', 'TEXT', 'MTEXT', 'INSERT', 'ELLIPSE', 'HATCH', 'SOLID'].includes(r.type)) {
         counted(leftOut, 'item tilted out of the flat drawing plane');
         if (r.type === 'POLYLINE') {
           while (n < recs.length && recs[n].type === 'VERTEX') n++;
@@ -1745,6 +1844,29 @@ export function readDxf(bytes: Uint8Array): DxfRead {
           exploded++;
           break;
         }
+        case 'HATCH': {
+          const got = hatchOf(r, tol, curveLimit(), units, k);
+          if (typeof got === 'string') {
+            counted(leftOut, got);
+            break;
+          }
+          spend(got.loops.reduce((t, l) => t + l.pts.length, 0));
+          put(f < 0 ? flipHatch(got) : got);
+          break;
+        }
+        case 'SOLID': {
+          // Its corners are drawn 1, 2, 4, 3 (the third and fourth swapped); a missing fourth is the third (a triangle).
+          const c3 = ptOf(r, 12);
+          const corners = [ptOf(r, 10), ptOf(r, 11), ptOf(r, 13, c3), c3].map(p => flipX(p, f));
+          const pts = corners.filter((p, j) => dist(p, corners[(j + 1) % corners.length]) > 1e-12);
+          if (pts.length < 3 || Math.abs(cross(sub(pts[1], pts[0]), sub(pts[2], pts[0]))) < 1e-18) {
+            counted(leftOut, 'filled triangle or square of no size (SOLID)');
+            break;
+          }
+          put({ type: 'hatch', loops: [{ pts, bulges: pts.map(() => 0) }], pattern: 'solid', angle: 0, space: baseSpace(units) / k });
+          solids++;
+          break;
+        }
         case 'VERTEX':
         case 'SEQEND':
         case '':
@@ -1859,12 +1981,13 @@ export function readDxf(bytes: Uint8Array): DxfRead {
   }
   report.push(`Read ${d.ents.length} item${d.ents.length === 1 ? '' : 's'}${byName.size ? `: ${[...byName].map(([kName, c]) => countOf(c, kName)).join(', ')}` : ''}, on ${d.layers.length} layer${d.layers.length === 1 ? '' : 's'}.`);
   report.push(unitsNote);
+  if (solids) report.push(`${solids} filled triangle${solids === 1 ? ' or square (SOLID) was read as a solid fill (a hatch)' : 's or squares (SOLID) were read as solid fills (hatches)'}.`);
   if (exploded) report.push(`${exploded} block${exploded === 1 ? '' : 's'} and dimension${exploded === 1 ? '' : 's'} taken apart into their lines, arcs and text.`);
   if (curves) report.push(`${curves} curve${curves === 1 ? '' : 's'} (splines) drawn as polylines of arcs, each within ${tol} ${units === 'mm' ? 'mm' : 'in'} of the true shape.`);
   if (simplifiedCurves) report.push(`${simplifiedCurves} curve${simplifiedCurves === 1 ? '' : 's'} would need more arcs than CAD Draft makes (${MAX_CURVE_PARTS.toLocaleString('en-GB')} a curve, ${MAX_FILE_CURVE_PARTS.toLocaleString('en-GB')} a file) to keep within ${tol} ${units === 'mm' ? 'mm' : 'in'}: simplified, so ${simplifiedCurves === 1 ? 'it strays' : 'they stray'} further from the true shape.`);
   for (const note of notes) report.push(note);
-  if (ownColours) report.push(`${ownColours} item${ownColours === 1 ? ' has' : 's have'} a colour of its own in the file: CAD Draft draws every item in its layer's colour.`);
-  if (ownLineTypes) report.push(`${ownLineTypes} item${ownLineTypes === 1 ? ' has' : 's have'} a line type of its own in the file (dashed, centre...): CAD Draft draws every item in its layer's line type.`);
+  if (ownColours) report.push(`${ownColours} item${ownColours === 1 ? ' has a colour of its own' : 's have colours of their own'} in the file: opened, ${ownColours === 1 ? 'it is' : 'they are'} drawn in ${ownColours === 1 ? 'its' : 'their'} layer's colour (Edit > Properties can give an item a colour of its own).`);
+  if (ownLineTypes) report.push(`${ownLineTypes} item${ownLineTypes === 1 ? ' has a line type of its own' : 's have line types of their own'} in the file (dashed, centre...): opened, ${ownLineTypes === 1 ? 'it is' : 'they are'} drawn in ${ownLineTypes === 1 ? 'its' : 'their'} layer's line type (Edit > Properties can give an item a line type of its own).`);
   if (raised) report.push(`${raised} item${raised === 1 ? ' sits' : 's sit'} at a height (Z) other than 0: drawn flat, and a DXF output from here puts ${raised === 1 ? 'it' : 'them'} at 0. If the CAM program reads depth from Z, set it again there.`);
   if (thick) report.push(`${thick} item${thick === 1 ? ' has' : 's have'} a thickness (raised walls in 3D): drawn flat, and not kept.`);
   if (cutShort) {
@@ -1941,6 +2064,210 @@ function ownCurveOf(r: Rec): Shape | null {
     if (closed) return closed;
   }
   return tryFit(ends, false);
+}
+
+/** A hatch seen from below: x turned over, so its arcs run the other way and its lines lean the other way. */
+function flipHatch(s: HatchShape): HatchShape {
+  return { ...s, loops: s.loops.map(l => ({ pts: l.pts.map(p => P(-p.x, p.y)), bulges: l.bulges.map(b => -b) })), angle: lineAngle(Math.PI - s.angle) };
+}
+
+/** The standard patterns read by name when a file gives no pattern lines: the first lines' angle, two sets or one, and the spacing at scale 1 (inches). */
+const NAMED_PATTERNS: Record<string, { angle: number; cross: boolean; inch: number }> = {
+  ANSI31: { angle: 45, cross: false, inch: 0.125 }, ANSI37: { angle: 45, cross: true, inch: 0.125 }, LINE: { angle: 0, cross: false, inch: 0.125 }, NET: { angle: 0, cross: true, inch: 0.125 },
+};
+
+/**
+ * A HATCH as one of CAD Draft's hatches: its boundary paths (polylines, and edges of lines, arcs, elliptical arcs and
+ * splines, joined in order), and its fill: solid, one set of unbroken parallel lines, or two at right angles (read from
+ * the pattern lines it holds, or from a standard name: ANSI31, ANSI37, LINE, NET, or a user-defined pattern). Anything
+ * else (dashed or other patterns, gradients, a damaged boundary) gives the words it is left out under.
+ */
+function hatchOf(r: Rec, tol: number, parts: number, units: Units, k: number): HatchShape | string {
+  const T = r.tags;
+  const name = (get(r, 2) ?? '').trim().toUpperCase();
+  const solid = num(r, 70) === 1 || name === 'SOLID';
+  const gradient = num(r, 450) === 1;
+  let i = T.findIndex(t => t[0] === 91);
+  if (i < 0) return 'hatch with no boundary';
+  const paths = Math.round(dxfNumber(T[i][1]));
+  if (!(paths >= 1 && paths <= 10_000)) return 'hatch with no boundary';
+  i++;
+  const at = (code: number): number | null => (T[i]?.[0] === code ? dxfNumber(T[i++][1]) : null);
+  const need = (code: number): number => {
+    const v = at(code);
+    if (v === null || !Number.isFinite(v)) throw new CadProblem('hatch with a damaged boundary');
+    return v;
+  };
+  const pt = (code: number): Pt => P(need(code), need(code + 10));
+  const loops: Loop[] = [];
+  try {
+    for (let p = 0; p < paths; p++) {
+      while (T[i] && T[i][0] !== 92) i++;
+      const flags = need(92);
+      const pts: Pt[] = [];
+      const bulges: number[] = [];
+      /** An arc from angle a0 to a1 (radians), anticlockwise or not, as spans of at most half a turn. */
+      const arc = (c: Pt, rr: number, a0: number, a1: number, ccw: boolean) => {
+        let sweep = ccw ? normAngle(a1 - a0) : normAngle(a0 - a1);
+        if (sweep < 1e-12) sweep = TAU;
+        const halves = sweep > Math.PI + 1e-9 ? 2 : 1;
+        for (let h = 0; h < halves; h++) {
+          const from = a0 + ((ccw ? 1 : -1) * sweep * h) / halves;
+          pts.push(P(c.x + rr * Math.cos(from), c.y + rr * Math.sin(from)));
+          bulges.push((ccw ? 1 : -1) * Math.tan(sweep / halves / 4));
+        }
+      };
+      const along = (q: Pt[]) => {
+        for (const v of q.slice(0, -1)) {
+          pts.push(v);
+          bulges.push(0);
+        }
+      };
+      if (flags & 2) {
+        const hasBulge = need(72);
+        need(73);
+        const n = Math.round(need(93));
+        if (!(n >= 0 && n <= 1_000_000)) return 'hatch with a damaged boundary';
+        for (let v = 0; v < n; v++) {
+          pts.push(pt(10));
+          const b = hasBulge ? at(42) ?? 0 : 0;
+          if (Math.abs(b) > MAX_BULGE) return 'hatch with an arc of impossible size';
+          bulges.push(b);
+        }
+      } else {
+        const n = Math.round(need(93));
+        if (!(n >= 0 && n <= 1_000_000)) return 'hatch with a damaged boundary';
+        for (let ed = 0; ed < n; ed++) {
+          const kind = need(72);
+          if (kind === 1) {
+            const a = pt(10);
+            pt(11);
+            pts.push(a);
+            bulges.push(0);
+          } else if (kind === 2) {
+            const c = pt(10);
+            const rr = need(40);
+            const s0 = (need(50) * Math.PI) / 180;
+            const s1 = (need(51) * Math.PI) / 180;
+            const ccw = (at(73) ?? 1) !== 0;
+            // A clockwise arc's angles are written as if seen in a mirror (360 less each), as AutoCAD writes them.
+            if (ccw) arc(c, rr, s0, s1, true);
+            else arc(c, rr, -s0, -s1, false);
+          } else if (kind === 3) {
+            const c = pt(10);
+            const m = pt(11);
+            const ratio = need(40);
+            let s0 = (need(50) * Math.PI) / 180;
+            let s1 = (need(51) * Math.PI) / 180;
+            const ccw = (at(73) ?? 1) !== 0;
+            if (!ccw) [s0, s1] = [-s0, -s1];
+            // Its angles are true directions from the centre: each made the ellipse's own parameter.
+            const param = (a: number) => Math.atan2(Math.sin(a) / (ratio || 1), Math.cos(a));
+            const t0 = param(s0);
+            let sweep = ccw ? normAngle(param(s1) - t0) : normAngle(t0 - param(s1));
+            if (sweep < 1e-12) sweep = TAU;
+            const nrm = P(-m.y * ratio, m.x * ratio);
+            const steps = Math.max(8, Math.min(512, Math.ceil(sweep / (2 * Math.acos(Math.max(-1, 1 - tol / Math.max(Math.hypot(m.x, m.y), tol)))))));
+            const q: Pt[] = [];
+            for (let s2 = 0; s2 <= steps; s2++) {
+              const t = t0 + ((ccw ? 1 : -1) * sweep * s2) / steps;
+              q.push(P(c.x + m.x * Math.cos(t) + nrm.x * Math.sin(t), c.y + m.y * Math.cos(t) + nrm.y * Math.sin(t)));
+            }
+            along(q);
+          } else if (kind === 4) {
+            const degree = need(94);
+            const rational = need(73);
+            need(74);
+            const nk = Math.round(need(95));
+            const nc = Math.round(need(96));
+            if (!(nk >= 0 && nk <= 100_000 && nc >= 0 && nc <= 100_000)) return 'hatch with a damaged boundary';
+            const tags: Tags = [[71, String(degree)]];
+            for (let j = 0; j < nk; j++) tags.push([40, String(need(40))]);
+            for (let j = 0; j < nc; j++) {
+              const c = pt(10);
+              tags.push([10, String(c.x)], [20, String(c.y)]);
+              if (rational) tags.push([41, String(at(42) ?? 1)]);
+            }
+            // Fit points (2010 and later), then the tangents at its ends: passed over (the control points are the curve).
+            if (T[i]?.[0] === 97 && T[i + 1]?.[0] === 11) {
+              const nf = Math.round(need(97));
+              for (let j = 0; j < nf; j++) pt(11);
+            }
+            if (T[i]?.[0] === 12) pt(12);
+            if (T[i]?.[0] === 13) pt(13);
+            const shape = splineOf({ type: 'SPLINE', tags }, tol, { simplified: false, parts });
+            if (!shape || shape === 'fit' || shape.type !== 'poly') return 'hatch with a curved (spline) edge it could not read';
+            for (let j = 0; j + 1 < shape.pts.length; j++) {
+              pts.push(shape.pts[j]);
+              bulges.push(shape.bulges[j] ?? 0);
+            }
+          } else return 'hatch with a damaged boundary';
+        }
+      }
+      // The objects the boundary came from: passed over.
+      const sources = at(97) ?? 0;
+      for (let j = 0; j < sources && T[i]?.[0] === 330; j++) i++;
+      // A boundary that comes back to its start says that point twice: once is enough.
+      if (pts.length > 2 && dist(pts[0], pts[pts.length - 1]) < 1e-9) {
+        pts.pop();
+        bulges.pop();
+      }
+      if (pts.length >= 3 || (pts.length === 2 && bulges.some(b => Math.abs(b) > 1e-9))) loops.push({ pts, bulges });
+    }
+  } catch (error) {
+    if (error instanceof CadProblem) return error.message;
+    throw error;
+  }
+  if (!loops.length) return 'hatch with no boundary';
+  if (gradient) return 'gradient fill';
+  const space0 = baseSpace(units) / k;
+  if (solid) return { type: 'hatch', loops, pattern: 'solid', angle: 0, space: space0 };
+  // The pattern lines, after the boundary: angle, base point, offset to the next line, and the dashes.
+  const rest = T.slice(i);
+  const lines: Array<{ angle: number; space: number; dashed: boolean }> = [];
+  for (let j = 0; j < rest.length; j++) {
+    if (rest[j][0] !== 53) continue;
+    const angle = (dxfNumber(rest[j][1]) * Math.PI) / 180;
+    const val = (code: number) => {
+      for (let q = j + 1; q < rest.length && rest[q][0] !== 53; q++) if (rest[q][0] === code) return dxfNumber(rest[q][1]);
+      return 0;
+    };
+    const dashes: number[] = [];
+    for (let q = j + 1; q < rest.length && rest[q][0] !== 53; q++) if (rest[q][0] === 49) dashes.push(dxfNumber(rest[q][1]));
+    // The gap between lines: the offset's part across them.
+    const space = Math.abs(-Math.sin(angle) * val(45) + Math.cos(angle) * val(46));
+    lines.push({ angle, space, dashed: dashes.some(v => v < 0) });
+  }
+  const scale = Math.abs(dxfNumber(rest.find(t => t[0] === 41)?.[1] ?? '1')) || 1;
+  const turn = (dxfNumber(rest.find(t => t[0] === 52)?.[1] ?? '0') * Math.PI) / 180;
+  let pattern: HatchPattern | null = null;
+  let angle = 0;
+  let space = 0;
+  if (lines.length && !lines.some(l => l.dashed) && lines.every(l => l.space > 0)) {
+    if (lines.length === 1) {
+      pattern = 'lines';
+      angle = lines[0].angle;
+      space = lines[0].space;
+    } else if (lines.length === 2 && Math.abs(Math.abs(Math.sin(lines[1].angle - lines[0].angle)) - 1) < 1e-6 && Math.abs(lines[0].space - lines[1].space) <= 1e-6 * lines[0].space) {
+      pattern = 'cross';
+      angle = lines[0].angle;
+      space = lines[0].space;
+    }
+  } else if (!lines.length) {
+    const named = NAMED_PATTERNS[name];
+    const user = num(r, 76) === 0 || name === '_USER';
+    if (named) {
+      pattern = named.cross ? 'cross' : 'lines';
+      angle = (named.angle * Math.PI) / 180 + turn;
+      space = (baseSpace(units) / k) * (named.inch / 0.125) * scale;
+    } else if (user) {
+      pattern = num(r, 77) ? 'cross' : 'lines';
+      angle = turn;
+      space = scale;
+    }
+  }
+  if (!pattern || !(space > 0)) return `hatch in a pattern CAD Draft does not draw (${name || 'unnamed'}; it draws solid fills, lines and cross-hatches)`;
+  return { type: 'hatch', loops, pattern, angle: lineAngle(angle), space };
 }
 
 /**
@@ -2039,6 +2366,17 @@ export function placeShape(s: Shape, base: Pt, sx: number, sy: number, rot: numb
     case 'poly':
       if (s.bulges.every(b => Math.abs(b) < 1e-12)) return { shapes: [{ ...s, pts: s.pts.map(toPlace) }], approximated: false };
       break;
+    case 'hatch': {
+      // Stretched more one way: a boundary with arcs is redrawn as straight steps within tol, and the lines take the
+      // turned direction and the mean stretch.
+      const curved = s.loops.some(l => l.bulges.some(b => Math.abs(b) > 1e-12));
+      const loops = s.loops.map(l => {
+        const pts = curved ? loopPolygon(l, tol / Math.max(Math.abs(sx), Math.abs(sy), 1e-12)).map(toPlace) : l.pts.map(toPlace);
+        return { pts, bulges: curved ? pts.map(() => 0) : sx * sy < 0 ? l.bulges.map(b => -b) : l.bulges };
+      });
+      const dir = sub(toPlace(add(base, dirOf(s.angle))), toPlace(base));
+      return { shapes: [{ ...s, loops, angle: lineAngle(angleOf(dir)), space: s.space * Math.sqrt(Math.abs(sx * sy)) }], approximated: curved };
+    }
   }
   const pieces = outlineOf(s);
   const mapped: Piece[] = [];

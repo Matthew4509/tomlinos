@@ -3,7 +3,8 @@
 // application id, the active viewport, the model and paper space blocks), the named object dictionary and the two
 // layouts; then the drawing's items as LINE, ARC, CIRCLE, ELLIPSE, LWPOLYLINE (arcs as bulges), SPLINE (exact: CAD
 // Draft's curves are chains of cubic Beziers, which a spline holds without change), POINT, XLINE and TEXT; dimensions
-// as plain lines and text, as the DXF output does. The sections are packed with the format's own LZ77 compression.
+// as plain lines and text, as the DXF output does; hatches as their fill (SOLID pieces) and lines. The sections are
+// packed with the format's own LZ77 compression.
 import { BitWriter, DwgProblem, V, cp1252Bytes, crc16, crc32, magicBytes, pageChecksum } from './bits.ts';
 import { compress18 } from './lz77.ts';
 import { writeHeader, type HeaderValue } from './header.ts';
@@ -14,6 +15,7 @@ import { TAU, curveThrough, isFull, normAngle, type Box, type Pt } from '../geom
 import { shapeBox, type Drawing, type LineType } from '../model.ts';
 import { arcGoesAsLines, arcLetters, dimParts, textShapeStrokes, type NoteText } from '../notes.ts';
 import { boxAsText, boxGoesAsLines } from '../textbox.ts';
+import { MAX_HATCH_LINES, fillStrips, hatchLines } from '../hatch.ts';
 
 /** AutoCAD's colour numbers for CAD Draft's named layer colours (as the DXF output uses). */
 const ACI: Record<string, number> = {
@@ -50,7 +52,7 @@ const dwgText = (s: string) => s.replace(/\\(?=U\+[0-9a-fA-F]{4})/g, '\\U+005C')
 // ---- Objects -------------------------------------------------------------------------------------------------------
 
 const T = {
-  TEXT: 0x01, BLOCK: 0x04, ENDBLK: 0x05, ARC: 0x11, CIRCLE: 0x12, LINE: 0x13, POINT: 0x1b, ELLIPSE: 0x23, SPLINE: 0x24, XLINE: 0x29, DICTIONARY: 0x2a,
+  TEXT: 0x01, BLOCK: 0x04, ENDBLK: 0x05, SOLID: 0x1f, ARC: 0x11, CIRCLE: 0x12, LINE: 0x13, POINT: 0x1b, ELLIPSE: 0x23, SPLINE: 0x24, XLINE: 0x29, DICTIONARY: 0x2a,
   BLOCK_CONTROL: 0x30, BLOCK_HEADER: 0x31, LAYER_CONTROL: 0x32, LAYER: 0x33, STYLE_CONTROL: 0x34, STYLE: 0x35, LTYPE_CONTROL: 0x38, LTYPE: 0x39,
   VIEW_CONTROL: 0x3c, UCS_CONTROL: 0x3e, VPORT_CONTROL: 0x40, VPORT: 0x41, APPID_CONTROL: 0x42, APPID: 0x43, DIMSTYLE_CONTROL: 0x44, DIMSTYLE: 0x45,
   MLINESTYLE: 0x49, LWPOLYLINE: 0x4d, LAYOUT: 500,
@@ -98,20 +100,24 @@ const entry = (d: BitWriter, name: string) => {
   d.B(0);
 };
 
-/** The common part of an entity: by-layer colour, line type and line weight. */
-const graphic = (layer: number, mode: number, owner: number, rest: Build): Build => (d, h) => {
+/**
+ * The common part of an entity: its colour and line type (by layer, unless it has its own: a colour number, a line
+ * type's handle) and line weight.
+ */
+const graphic = (layer: number, mode: number, owner: number, rest: Build, own: { colour?: number; ltype?: number } = {}): Build => (d, h) => {
   d.B(0);
   d.BB(mode);
   d.BL(0);
   d.B(1);
-  d.BS(256);
+  d.BS(own.colour ?? 256);
   d.BD(1);
-  d.BB(0);
+  d.BB(own.ltype ? 3 : 0);
   d.BB(0);
   d.BS(0);
   d.RC(29);
   if (mode === 0) h.H(4, owner);
   h.H(5, layer);
+  if (own.ltype) h.H(5, own.ltype);
   rest(d, h);
 };
 
@@ -297,10 +303,15 @@ export function writeDwg(d: Drawing, o: DwgWriteOptions): DwgWritten {
   let curves = 0;
   /** Texts of more than one line, written a TEXT a line. */
   let splitTexts = 0;
+  /** Hatches, written as their fill (SOLID pieces) or their lines. */
+  let hatches = 0;
+  let tooFine = 0;
+  /** The item being written's own colour and line type (none: its layer's), put on every item it is written as. */
+  let look: { colour?: number; ltype?: number } = {};
   const put = (type: number, layer: string, rest: Build) => {
     const h = handle();
     owned.push(h);
-    add(type, h, graphic(layerHandle.get(layer) ?? zero, 2, 0, rest));
+    add(type, h, graphic(layerHandle.get(layer) ?? zero, 2, 0, rest, look));
     count++;
   };
   const line = (layer: string, a: Pt, b: Pt) =>
@@ -384,10 +395,33 @@ export function writeDwg(d: Drawing, o: DwgWriteOptions): DwgWritten {
 
   for (const e of ents) {
     const layer = e.layer;
+    look = { ...(e.colour ? { colour: aciOf(e.colour) } : {}), ...(e.lineType ? { ltype: ltOf.get(e.lineType) } : {}) };
     switch (e.type) {
       case 'line':
         line(layer, e.a, e.b);
         break;
+      case 'hatch': {
+        // A DWG from CAD Draft has no hatches yet: a solid fill goes as filled four-sided pieces (SOLID, corners 1, 2,
+        // 4, 3 round it), lines as lines.
+        hatches++;
+        if (e.pattern === 'solid') {
+          for (const q of fillStrips(e)) {
+            put(T.SOLID, layer, d2 => {
+              d2.BT(0);
+              d2.BD(0);
+              for (const c of [q[0], q[1], q[3], q[2]]) d2.RD2(c.x, c.y);
+              d2.BEup();
+            });
+          }
+          break;
+        }
+        const segs = hatchLines(e);
+        if (!segs) {
+          tooFine++;
+          for (const l of e.loops) poly(layer, l.pts, l.bulges, true);
+        } else for (const [a, b] of segs) line(layer, a, b);
+        break;
+      }
       case 'arc':
         arc(layer, e.c, e.r, e.a0, e.a1);
         break;
@@ -812,6 +846,8 @@ export function writeDwg(d: Drawing, o: DwgWriteOptions): DwgWritten {
   if (splitTexts) notes.push(`${splitTexts} text${splitTexts === 1 ? '' : 's'} of more than one line ${splitTexts === 1 ? 'is' : 'are'} written as one text a line (a DWG from CAD Draft has no paragraph text yet), so ${splitTexts === 1 ? 'it opens' : 'they open'} again as separate texts. A DXF 2000 or later keeps ${splitTexts === 1 ? 'it' : 'them'} whole.`);
   const bent = ents.filter(e => e.type === 'text' && (boxGoesAsLines(e) || arcGoesAsLines(e))).length;
   if (bent && !o.textAsLines) notes.push(`${bent} stretched or bent text box${bent === 1 ? ' is' : 'es are'} written as polylines in CAD Draft's own letters (the other program's letters could not follow a stretch or a bend).`);
+  if (hatches) notes.push(`${hatches} hatch${hatches === 1 ? ' is' : 'es are'} written as ${hatches === 1 ? 'its' : 'their'} fill: solid fills as filled four-sided pieces (SOLID), lines as lines (a DWG from CAD Draft holds no hatches yet; a DXF 2000 or later keeps them as hatches).`);
+  if (tooFine) notes.push(`${tooFine} hatch${tooFine === 1 ? ' has' : 'es have'} lines too close together to write one by one (more than ${MAX_HATCH_LINES.toLocaleString('en-GB')}): written as ${tooFine === 1 ? 'its boundary' : 'their boundaries'} only.`);
   if (leftHidden) notes.push(`${leftHidden} item${leftHidden === 1 ? '' : 's'} on hidden layers left out.`);
   if (leftXlines) notes.push(`${leftXlines} construction line${leftXlines === 1 ? '' : 's'} left out.`);
   else if (o.construction && ents.some(e => e.type === 'xline')) notes.push('Construction lines are written as endless construction lines (XLINE).');

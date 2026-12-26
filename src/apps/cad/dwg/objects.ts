@@ -308,7 +308,145 @@ export type DwgShape =
   | { k: 'MTEXT'; p: P3; ext: P3; xdir: P3; h: number; attach: number; text: string }
   | { k: 'INSERT'; p: P3; scale: P3; rot: number; ext: P3; block: number; cols: number; rows: number; colGap: number; rowGap: number; attribs: number[] }
   | { k: 'DIMENSION'; block: number }
-  | { k: 'XLINE'; ray: boolean; p: P3; d: P3 };
+  | { k: 'XLINE'; ray: boolean; p: P3; d: P3 }
+  | { k: 'SOLID'; thick: number; elevation: number; corners: Array<[number, number]>; ext: P3 }
+  | ({ k: 'HATCH' } & DwgHatch);
+
+/** One edge of a hatch boundary that is not a polyline. */
+export type HatchEdge =
+  | { t: 1; a: [number, number]; b: [number, number] }
+  | { t: 2; c: [number, number]; r: number; a0: number; a1: number; ccw: boolean }
+  | { t: 3; c: [number, number]; m: [number, number]; ratio: number; a0: number; a1: number; ccw: boolean }
+  | { t: 4; degree: number; rational: boolean; periodic: boolean; knots: number[]; ctrl: Array<[number, number, number]>; fit: Array<[number, number]> };
+
+/** A HATCH as the file holds it (angles in radians). */
+export interface DwgHatch {
+  elevation: number;
+  ext: P3;
+  name: string;
+  solid: boolean;
+  gradient: boolean;
+  paths: Array<{ flag: number; poly: { bulges: boolean; closed: boolean; pts: Array<[number, number, number]> } | null; edges: HatchEdge[] }>;
+  style: number;
+  patternType: number;
+  angle: number;
+  scale: number;
+  double: boolean;
+  lines: Array<{ angle: number; base: [number, number]; offset: [number, number]; dashes: number[] }>;
+}
+
+/**
+ * A HATCH's own fields, in the order the published DWG description gives them (2004 and later: the gradient first).
+ * Checked as it goes: a count beyond the bits left, or a number that is not one, throws, and the hatch is then listed
+ * as left out rather than drawn wrong.
+ */
+function readHatch(r: BitReader): DwgHatch {
+  const ver = r.ver;
+  let gradient = false;
+  if (ver >= V.R2004) {
+    gradient = r.BL() !== 0;
+    r.BL();
+    r.BD();
+    r.BD();
+    r.BL();
+    r.BD();
+    const colours = countOf(r, r.BL(), 8, 1000);
+    for (let i = 0; i < colours; i++) {
+      r.BD();
+      r.CMC();
+    }
+    r.TV();
+  }
+  const elevation = r.BD();
+  const ext = r.BD3();
+  const name = r.TV();
+  const solid = r.B() === 1;
+  r.B();
+  const nPaths = countOf(r, r.BL(), 4, 100_000);
+  const paths: DwgHatch['paths'] = [];
+  let derived = false;
+  const pt2 = (): [number, number] => {
+    const p = r.RD2();
+    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) throw tooMany();
+    return p;
+  };
+  for (let i = 0; i < nPaths; i++) {
+    const flag = r.BL();
+    if (flag & 4) derived = true;
+    if (!(flag & 2)) {
+      const n = countOf(r, r.BL(), 8, 1_000_000);
+      const edges: HatchEdge[] = [];
+      for (let j = 0; j < n; j++) {
+        const t = r.RC();
+        if (t === 1) edges.push({ t: 1, a: pt2(), b: pt2() });
+        else if (t === 2) edges.push({ t: 2, c: pt2(), r: r.BD(), a0: r.BD(), a1: r.BD(), ccw: r.B() === 1 });
+        else if (t === 3) edges.push({ t: 3, c: pt2(), m: pt2(), ratio: r.BD(), a0: r.BD(), a1: r.BD(), ccw: r.B() === 1 });
+        else if (t === 4) {
+          const degree = r.BL();
+          const rational = r.B() === 1;
+          const periodic = r.B() === 1;
+          const nk = countOf(r, r.BL(), 2, 1_000_000);
+          const nc = countOf(r, r.BL(), 4, 1_000_000);
+          const knots: number[] = [];
+          for (let k = 0; k < nk; k++) knots.push(r.BD());
+          const ctrl: Array<[number, number, number]> = [];
+          for (let k = 0; k < nc; k++) {
+            const p = pt2();
+            ctrl.push([p[0], p[1], rational ? r.BD() : 1]);
+          }
+          const fit: Array<[number, number]> = [];
+          if (ver >= V.R2010) {
+            const nf = countOf(r, r.BL(), 4, 1_000_000);
+            for (let k = 0; k < nf; k++) fit.push(pt2());
+            if (nf > 0) {
+              pt2();
+              pt2();
+            }
+          }
+          edges.push({ t: 4, degree, rational, periodic, knots, ctrl, fit });
+        } else throw tooMany();
+      }
+      paths.push({ flag, poly: null, edges });
+    } else {
+      const bulges = r.B() === 1;
+      const closed = r.B() === 1;
+      const n = countOf(r, r.BL(), 4, 1_000_000);
+      const pts: Array<[number, number, number]> = [];
+      for (let j = 0; j < n; j++) {
+        const p = pt2();
+        pts.push([p[0], p[1], bulges ? r.BD() : 0]);
+      }
+      paths.push({ flag, poly: { bulges, closed, pts }, edges: [] });
+    }
+    countOf(r, r.BL(), 0, 1_000_000);
+  }
+  const style = r.BS();
+  const patternType = r.BS();
+  let angle = 0;
+  let scale = 1;
+  let double = false;
+  const lines: DwgHatch['lines'] = [];
+  if (!solid) {
+    angle = r.BD();
+    scale = r.BD();
+    double = r.B() === 1;
+    const nl = countOf(r, r.BS(), 8, 10_000);
+    for (let i = 0; i < nl; i++) {
+      const a = r.BD();
+      const base = r.BD2();
+      const offset = r.BD2();
+      const nd = countOf(r, r.BS(), 2, 10_000);
+      const dashes: number[] = [];
+      for (let k = 0; k < nd; k++) dashes.push(r.BD());
+      lines.push({ angle: a, base, offset, dashes });
+    }
+  }
+  if (derived) r.BD();
+  const seeds = countOf(r, r.BL(), 8, 1_000_000);
+  for (let i = 0; i < seeds; i++) pt2();
+  for (const v of [elevation, angle, scale, ...lines.flatMap(l => [l.angle, ...l.base, ...l.offset])]) if (!Number.isFinite(v)) throw tooMany();
+  return { elevation, ext, name, solid, gradient, paths, style, patternType, angle, scale, double, lines };
+}
 
 /** Reads the shape of an entity CAD Draft draws, or null for a kind it does not. */
 export function readShape(o: DwgObject): DwgShape | null {
@@ -528,6 +666,19 @@ export function readShape(o: DwgObject): DwgShape | null {
       // Its picture is an anonymous block: only the handles are needed (dimension style, then the block).
       h();
       return { k: 'DIMENSION', block: h() };
+    case 'SOLID': {
+      const thick = r.BT();
+      const elevation = r.BD();
+      const corners = [r.RD2(), r.RD2(), r.RD2(), r.RD2()];
+      return { k: 'SOLID', thick, elevation, corners, ext: r.BE() };
+    }
+    case 'HATCH':
+      // Read from its published description only: a hatch that does not read as described is listed as left out.
+      try {
+        return { k: 'HATCH', ...readHatch(r) };
+      } catch {
+        return null;
+      }
     default:
       return null;
   }

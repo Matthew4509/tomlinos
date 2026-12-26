@@ -15,6 +15,8 @@ import { CadProblem, MAX_ITEMS, MAX_POINTS } from '../model.ts';
 const LEFT_OUT: Record<string, string> = {
   POLYLINE_3D: '3D POLYLINE', POLYLINE_PFACE: 'POLYFACE MESH', POLYLINE_MESH: 'MESH', ACAD_PROXY_ENTITY: 'PROXY ITEM', LEADER: 'LEADER LINE', ARC_DIMENSION: 'ARC DIMENSION',
   LARGE_RADIAL_DIMENSION: 'JOGGED DIMENSION', SHAPE: 'SHAPE', OLEFRAME: 'OLE2FRAME', ATTDEF: 'ATTDEF',
+  // A hatch whose fields did not read as the published description gives them.
+  HATCH: 'UNREAD HATCH',
 };
 
 interface Item {
@@ -113,6 +115,7 @@ function readFrom(parts: DwgParts, label: string): DwgRead {
         if (shape?.k === 'LWPOLYLINE') points += shape.pts.length;
         else if (shape?.k === 'SPLINE') points += shape.ctrl.length + shape.fit.length;
         else if (shape?.k === 'VERTEX') points++;
+        else if (shape?.k === 'HATCH') for (const p of shape.paths) points += (p.poly?.pts.length ?? 0) + p.edges.length;
         if (points > MAX_POINTS) throw new CadProblem(`This ${label}'s polylines and curves hold more than ${MAX_POINTS.toLocaleString('en-GB')} points, more than CAD Draft opens.`);
         items.set(o.handle, { o, shape });
         order.push(o.handle);
@@ -258,6 +261,86 @@ function readFrom(parts: DwgParts, label: string): DwgRead {
         pt(10, s.p);
         pt(11, s.d);
         break;
+      case 'SOLID':
+        tag(0, 'SOLID');
+        common();
+        s.corners.forEach((c, i) => pt(10 + i, [c[0], c[1], s.elevation]));
+        thick(s.thick);
+        ext(s.ext);
+        break;
+      case 'HATCH': {
+        // As a DXF writes it, so the DXF reader decides what it draws (angles in degrees there).
+        const deg = (a: number) => (a * 180) / Math.PI;
+        tag(0, 'HATCH');
+        common();
+        pt(10, [0, 0, s.elevation]);
+        ext(s.ext);
+        tag(2, clean(s.name));
+        tag(70, s.solid ? '1' : '0');
+        tag(71, '0');
+        tag(91, String(s.paths.length));
+        for (const p of s.paths) {
+          tag(92, String(p.flag));
+          if (p.poly) {
+            tag(72, p.poly.bulges ? '1' : '0');
+            tag(73, p.poly.closed ? '1' : '0');
+            tag(93, String(p.poly.pts.length));
+            for (const v of p.poly.pts) {
+              tag(10, v[0]);
+              tag(20, v[1]);
+              if (p.poly.bulges) tag(42, v[2]);
+            }
+          } else {
+            tag(93, String(p.edges.length));
+            for (const e of p.edges) {
+              tag(72, String(e.t));
+              if (e.t === 1) {
+                pt(10, e.a);
+                pt(11, e.b);
+              } else if (e.t === 2 || e.t === 3) {
+                pt(10, e.c);
+                if (e.t === 3) pt(11, e.m);
+                tag(40, e.t === 2 ? e.r : e.ratio);
+                tag(50, deg(e.a0));
+                tag(51, deg(e.a1));
+                tag(73, e.ccw ? '1' : '0');
+              } else {
+                tag(94, String(e.degree));
+                tag(73, e.rational ? '1' : '0');
+                tag(74, e.periodic ? '1' : '0');
+                tag(95, String(e.knots.length));
+                tag(96, String(e.ctrl.length));
+                for (const k of e.knots) tag(40, k);
+                for (const c of e.ctrl) {
+                  pt(10, [c[0], c[1]]);
+                  if (e.rational) tag(42, c[2]);
+                }
+              }
+            }
+          }
+          tag(97, '0');
+        }
+        tag(75, String(s.style));
+        tag(76, String(s.patternType));
+        if (!s.solid) {
+          tag(52, deg(s.angle));
+          tag(41, s.scale);
+          tag(77, s.double ? '1' : '0');
+          tag(78, String(s.lines.length));
+          for (const l of s.lines) {
+            tag(53, deg(l.angle));
+            tag(43, l.base[0]);
+            tag(44, l.base[1]);
+            tag(45, l.offset[0]);
+            tag(46, l.offset[1]);
+            tag(79, String(l.dashes.length));
+            for (const v of l.dashes) tag(49, v);
+          }
+        }
+        tag(98, '0');
+        if (s.gradient) tag(450, '1');
+        break;
+      }
       case 'LWPOLYLINE':
         tag(0, 'LWPOLYLINE');
         common();

@@ -1343,7 +1343,7 @@ await step('a DWG (AutoCAD 2018, made by ACadSharp for the tests) opens: its ite
   await shot('cad-dwg-opened');
   await D().getByRole('button', { name: 'OK' }).click();
   await page.locator('.win .win-bar', { hasText: 'acadsharp-full-AC1032.dwg' }).waitFor();
-  eq([await count('Walls'), await count('Holes'), await count('Hidden stuff')], [8, 6, 1], 'items on Walls, Holes (two blocks taken apart) and the hidden layer');
+  eq([await count('Walls'), await count('Holes'), await count('Hidden stuff')], [10, 6, 1], 'items on Walls (its two SOLIDs as solid fills), Holes (two blocks taken apart) and the hidden layer');
   ok((await said(8)).includes('(a DWG; Save makes a CAD Draft drawing beside it)'), 'the notes: ' + (await said(8)));
 });
 
@@ -1359,13 +1359,13 @@ await step('File > Output > CAD > DWG 2004 writes a DWG that opens again with ev
   await D().locator('input[aria-label="File name"]').fill('walls.dwg');
   await D().getByRole('button', { name: 'Save' }).click();
   await page.locator('.toast', { hasText: 'walls.dwg' }).first().waitFor();
-  ok((await said(6)).includes('16 items written (AutoCAD 2004 DWG'), 'the notes: ' + (await said(6)));
+  ok((await said(6)).includes('18 items written (AutoCAD 2004 DWG'), 'the notes: ' + (await said(6)));
   await W().getByRole('menuitem', { name: 'File' }).click();
   await page.locator('.menu').getByText('Open...', { exact: true }).click();
   await D().locator('.pick-row', { hasText: 'walls.dwg' }).first().dblclick();
   await page.locator('.win .win-bar', { hasText: 'walls.dwg' }).waitFor();
   // The paragraph text of two lines was written as two texts.
-  eq([await count('Walls'), await count('Holes'), await count('Hidden stuff')], [9, 6, 1], 'every item came back');
+  eq([await count('Walls'), await count('Holes'), await count('Hidden stuff')], [11, 6, 1], 'every item came back (the solid fills as SOLIDs)');
   ok((await said(4)).includes('Read from an AutoCAD 2004 DWG (AC1018).'), 'the report: ' + (await said(4)));
   ok(!(await page.locator('.dialog').count()), 'nothing left out or changed, so no report box');
   await shot('cad-dwg-written-and-opened');
