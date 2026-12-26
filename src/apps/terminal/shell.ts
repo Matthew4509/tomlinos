@@ -921,7 +921,8 @@ export class TerminalShell {
           out.push({ text: `${x.kind === 'folder' ? 'drwxr-xr-x' : '-rw-r--r--'} ${this.machine.user} ${size.padStart(9)} ${when.padEnd(13)} ${x.name}`, kind: x.kind === 'folder' ? 'dir' : undefined });
         }
       } else {
-        for (const x of entries) out.push({ text: x.name + (x.kind === 'folder' ? '/' : ''), kind: x.kind === 'folder' ? 'dir' : undefined });
+        // The / after a folder's name is for the screen: into a pipe or a file the names go as they are, as ls gives them.
+        for (const x of entries) out.push({ text: x.name + (x.kind === 'folder' && this.toScreen ? '/' : ''), kind: x.kind === 'folder' ? 'dir' : undefined });
       }
     }
     return out;

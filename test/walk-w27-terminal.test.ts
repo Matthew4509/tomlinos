@@ -315,3 +315,12 @@ test('W27-P2 (ls -l): "total" is the KB the files take, not how many there are; 
     Date.now = real;
   }
 });
+
+test('W27-P2 (ls into a pipe): ls passes folder names on without the / it shows on screen', async () => {
+  const { fs, run } = await desktop();
+  assert.ok((await run('ls')).includes('Documents/'), 'on screen the / stays');
+  assert.deepEqual(await run('ls | grep Doc'), ['Documents']);
+  assert.deepEqual(await run('ls | grep /'), []);
+  await run('ls > Documents/list.txt');
+  assert.equal(await fs.readText('/Documents/list.txt'), 'Desktop\nDocuments\nMusic\nPictures\nVideos\n');
+});
