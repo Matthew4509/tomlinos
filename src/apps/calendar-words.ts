@@ -32,5 +32,18 @@ export function repeatLabel(e: Pick<CalEvent, 'repeat' | 'count' | 'until'>): st
   return every;
 }
 
+/**
+ * What a repeat leaves out, said under the repeat choice: a monthly event on the 29th, 30th or 31st does not show in
+ * months without that day, and a yearly one on 29 February shows only in leap years (as the calendar standard has it,
+ * and as other calendar programs read the file). Empty when nothing is left out.
+ */
+export function repeatSkipHint(repeat: Repeat, date: string): string {
+  if (!isDate(date)) return '';
+  const [, m, d] = date.split('-').map(Number);
+  if (repeat === 'monthly' && d >= 29) return `Months with no ${d}${d === 31 ? 'st' : 'th'} are skipped.`;
+  if (repeat === 'yearly' && m === 2 && d === 29) return 'Years with no 29 February are skipped.';
+  return '';
+}
+
 /** The reminder choices offered wherever an event is made (minutes before the start; -1 none). */
 export const REMIND_CHOICES: Array<[number, string]> = [[-1, 'No reminder'], [0, 'At the start'], [5, '5 minutes before'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [1440, '1 day before']];
