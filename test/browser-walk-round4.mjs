@@ -137,6 +137,8 @@ await step('set up the owner and put the test archives in Documents', async () =
   await fsWriteBytes('/Documents/w24/twins.zip', makeZip([['a.txt', 'lower'], ['A.txt', 'UPPER'], ['other.txt', 'o']]));
   await fsWriteBytes('/Documents/w24/same.zip', makeZip([['a.txt', 'first copy'], ['a.txt', 'second copy!!']]));
   await fsWriteBytes('/Documents/w24/fails.zip', makeZip([['one.txt', '1'], ['two.txt', '2']]));
+  await fsWriteBytes('/Documents/w24/rows.zip', makeZip(Array.from({ length: 40 }, (_, i) => [`row${String(i).padStart(2, '0')}.txt`, String(i)])));
+  await fsWriteBytes('/Documents/w24/keys.zip', makeZip([['k1.txt', '1'], ['k2.txt', '2']]));
 });
 
 await step('W24-P1-1: ticking one of two files whose names differ only in case extracts that one only', async () => {
@@ -168,6 +170,39 @@ await step('W24-P1-7: an extract that fails part way says where the folder made 
   const all = r.status + ' ' + r.said.join(' / ');
   ok(/“fails”/.test(r.status), 'the status line does not name the folder: ' + r.status);
   ok(r.said.some(s => s.includes('“fails”')), 'the box does not name the folder: ' + all);
+});
+
+await step('W24-P2-9: one Tab from a list of 40 rows leaves the list; the rows\' tick boxes are not each a Tab stop', async () => {
+  await openZip('/Documents/w24', 'rows.zip');
+  await aw().locator('.archive-row').first().focus();
+  await page.keyboard.press('Tab');
+  const inList = await page.evaluate(() => !!document.activeElement?.closest('.archive-list'));
+  ok(!inList, 'after one Tab the keyboard is still in the list, on a tick box');
+  // Space on a row still ticks it.
+  await aw().locator('.archive-row').nth(2).focus();
+  await page.keyboard.press(' ');
+  ok((await aw().locator('.archive-row input:checked').count()) === 1, 'Space on a row did not tick it');
+});
+
+await step('W24-P2-10: after an Extract by keyboard, the keyboard is back on the list, not dropped to the page', async () => {
+  await openZip('/Documents/w24', 'keys.zip');
+  await aw().getByRole('button', { name: /Extract all/ }).focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.locator('.dialog', { has: page.locator('.dialog-title', { hasText: 'Extract to' }) });
+  await dialog.waitFor();
+  await dialog.getByRole('button', { name: 'Extract here' }).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => /Extracted/.test(document.querySelector('.archive')?.closest('.win')?.querySelector('.statusbar')?.textContent ?? ''), null, { timeout: 30000 });
+  await page.waitForTimeout(400);
+  const where = await page.evaluate(() => {
+    const a = document.activeElement;
+    return a === document.body ? 'the page itself' : a?.closest('.archive-list') ? 'the list' : (a?.className || a?.tagName || 'nothing');
+  });
+  ok(where === 'the list', 'the keyboard is on ' + where);
+  // So the arrow keys move along the rows at once.
+  await page.keyboard.press('ArrowDown');
+  const on = await page.evaluate(() => document.activeElement?.querySelector('.archive-name')?.textContent);
+  ok(on === 'k2.txt', 'ArrowDown went to ' + on);
 });
 
 if (problems.length) console.log('  page errors: ' + problems.join(' | '));

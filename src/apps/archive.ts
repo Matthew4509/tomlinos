@@ -1,7 +1,7 @@
 // Archive opener: looks inside .zip, .gz, .tar and .tar.gz/.tgz files and extracts them into a new folder made in the
 // folder the person picks. Reading and the safety rules (names, size caps) are in core/unzip.ts. Nothing inside is ever run.
 import { h, on } from '../core/dom.ts';
-import { formatSize, plural } from '../core/format.ts';
+import { formatSize } from '../core/format.ts';
 import { baseName, joinPath, nameKey, parentPath, splitExtension, uniqueName } from '../fs/names.ts';
 import { fileTypeOf } from '../shell/filetypes.ts';
 import { icon } from '../shell/icons.ts';
@@ -25,10 +25,15 @@ interface Row {
 /** At most this many skipped or renamed items are named in the end message; the rest are counted. */
 const MAX_LISTED = 15;
 
+/** A count as the desktop writes it, grouped in thousands: "20,000". */
+const num = (n: number) => n.toLocaleString('en-GB');
+/** "1 file", "20,000 files". */
+export const counted = (n: number, one: string) => `${num(n)} ${n === 1 ? one : one + 's'}`;
+
 /** The end message's list: a few lines, then "and 3 more". */
 function listed(lines: string[]): string {
   const shown = lines.slice(0, MAX_LISTED).map(l => '• ' + l);
-  if (lines.length > MAX_LISTED) shown.push(`and ${lines.length - MAX_LISTED} more`);
+  if (lines.length > MAX_LISTED) shown.push(`and ${num(lines.length - MAX_LISTED)} more`);
   return shown.join('\n');
 }
 
@@ -120,7 +125,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
   const where = h('span', { class: 'archive-where' });
   const list = h('div', { class: 'archive-list', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Inside the archive', tabindex: '0' });
   const files = entries.filter(e => !e.folder);
-  const status = h('div', { class: 'statusbar', role: 'status' }, `${plural(files.length, 'file')}, ${formatSize(files.reduce((n, e) => n + e.size, 0))} unpacked`);
+  const status = h('div', { class: 'statusbar', role: 'status' }, `${counted(files.length, 'file')}, ${formatSize(files.reduce((n, e) => n + e.size, 0))} unpacked`);
   app.root.replaceChildren(h('div', { class: 'toolbar' }, allBtn, someBtn, upBtn, stopBtn, where), list, status);
 
   const keyOf = (parts: string[]) => parts.map(nameKey).join('/');
@@ -158,9 +163,10 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
     someBtn.disabled = chosen.size === 0;
     shown = rows().map(row => {
       const key = rowKey(row);
-      const tick = h('input', { type: 'checkbox', 'aria-label': `Choose ${row.name}`, checked: chosen.has(key) });
+      // The tick box is no Tab stop of its own (Space on the row ticks it), so one Tab leaves a list of any length.
+      const tick = h('input', { type: 'checkbox', tabindex: '-1', 'aria-label': `Choose ${row.name}`, checked: chosen.has(key) });
       const locked = !row.folder && row.entry?.locked;
-      // A link, device or the like in a .tar: listed with why it is not made.
+      // A link, device or the like in a .tar or a .zip: listed with why it is not made.
       const leftOut = row.folder ? undefined : row.entry?.leftOut;
       const el = h('div', {
         class: 'archive-row', role: 'option', tabindex: '-1', 'aria-selected': String(chosen.has(key)),
@@ -290,42 +296,51 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
         aborted: () => app.signal.aborted,
         signal: halt.signal,
         reaching: (n, shownAs) => {
-          status.textContent = `Extracting ${n} of ${fileCount}: ${shownAs}`;
-          job.update(`${n} of ${fileCount}: ${shownAs}`, fileCount ? (n - 1) / fileCount : null);
+          status.textContent = `Extracting ${num(n)} of ${num(fileCount)}: ${shownAs}`;
+          job.update(`${num(n)} of ${num(fileCount)}: ${shownAs}`, fileCount ? (n - 1) / fileCount : null);
         },
       });
       if (how === 'aborted') return;
       const { done, deep, skipped, renamed, target, root } = run;
       if (how === 'stopped') {
-        status.textContent = `Stopped after ${plural(done, 'file')}, put in “${target}”.`;
-        shell.toast(`Stopped: ${plural(done, 'file')} of ${fileCount} were extracted into “${target}”.`, { label: 'Open folder', run: () => void shell.openPath(root) });
+        status.textContent = `Stopped after ${counted(done, 'file')}, put in “${target}”.`;
+        shell.toast(`Stopped: ${counted(done, 'file')} of ${num(fileCount)} were extracted into “${target}”.`, { label: 'Open folder', run: () => void shell.openPath(root) });
         return;
       }
-      const left = deep ? ` ${plural(deep, 'item')} nested more than ${MAX_DEPTH} folders deep ${deep === 1 ? 'was' : 'were'} left out.` : '';
-      const notSkipped = skipped.length ? ` ${plural(skipped.length, 'file')} could not be extracted.` : '';
-      status.textContent = `Extracted ${plural(done, 'file')} into “${target}”.${notSkipped}${left}`;
-      shell.toast(`Extracted ${plural(done, 'file')} into “${target}”.${notSkipped}${left}`, { label: 'Open folder', run: () => void shell.openPath(root) });
+      const left = deep ? ` ${counted(deep, 'item')} nested more than ${MAX_DEPTH} folders deep ${deep === 1 ? 'was' : 'were'} left out.` : '';
+      const notSkipped = skipped.length ? ` ${counted(skipped.length, 'file')} could not be extracted.` : '';
+      status.textContent = `Extracted ${counted(done, 'file')} into “${target}”.${notSkipped}${left}`;
+      shell.toast(`Extracted ${counted(done, 'file')} into “${target}”.${notSkipped}${left}`, { label: 'Open folder', run: () => void shell.openPath(root) });
       if (skipped.length || renamed.length) {
         const parts: string[] = [];
-        if (skipped.length) parts.push(`Left out (${skipped.length}):\n${listed(skipped)}`);
-        if (renamed.length) parts.push(`Given a new name, as the name was already used in that folder (${renamed.length}):\n${listed(renamed)}`);
+        if (skipped.length) parts.push(`Left out (${num(skipped.length)}):\n${listed(skipped)}`);
+        if (renamed.length) parts.push(`Given a new name, as the name was already used in that folder (${num(renamed.length)}):\n${listed(renamed)}`);
         allBtn.disabled = false;
         someBtn.disabled = chosen.size === 0;
-        await shell.dialogs.alert(`Extracted ${plural(done, 'file')} into “${target}”`, parts.join('\n\n'));
+        await shell.dialogs.alert(`Extracted ${counted(done, 'file')} into “${target}”`, parts.join('\n\n'));
       }
     } catch (error) {
       // Where the folder made for them is, as the end and Stop messages say: it stays, empty or part-filled.
       const { done, target, root } = run;
-      const kept = target ? `${plural(done, 'file')} before it ${done === 1 ? 'was' : 'were'} extracted into “${target}”, in ${folder}; that folder stays as it is.` : 'Nothing was extracted.';
-      status.textContent = `Stopped after ${plural(done, 'file')}${target ? `, put in “${target}”` : ''}.`;
-      if (target) shell.toast(`Stopped: ${plural(done, 'file')} of ${fileCount} were extracted into “${target}”.`, { label: 'Open folder', run: () => void shell.openPath(root) });
+      const kept = target ? `${counted(done, 'file')} before it ${done === 1 ? 'was' : 'were'} extracted into “${target}”, in ${folder}; that folder stays as it is.` : 'Nothing was extracted.';
+      status.textContent = `Stopped after ${counted(done, 'file')}${target ? `, put in “${target}”` : ''}.`;
+      if (target) shell.toast(`Stopped: ${counted(done, 'file')} of ${num(fileCount)} were extracted into “${target}”.`, { label: 'Open folder', run: () => void shell.openPath(root) });
       if (error instanceof ArchiveError) await shell.dialogs.alert('Could not extract everything', `${error.message} ${kept}`);
-      else await shell.report(target ? `Could not extract everything into “${target}” (${plural(done, 'file')} before it ${done === 1 ? 'is' : 'are'} there)` : 'Could not extract', error);
+      else await shell.report(target ? `Could not extract everything into “${target}” (${counted(done, 'file')} before it ${done === 1 ? 'is' : 'are'} there)` : 'Could not extract', error);
     } finally {
       job.end();
       allBtn.disabled = false;
       someBtn.disabled = chosen.size === 0;
       stopBtn.hidden = true;
+      // The keyboard comes back to the list: the Extract button was greyed out while it ran, which drops the focus to
+      // the page, and the end box gives it back there. Only when it is nowhere else (another window, a dialog, a
+      // control in this one). Stop, just hidden, is no place for it either.
+      const frame = app.root.closest('.win');
+      const now = document.activeElement;
+      if (!app.signal.aborted && frame?.classList.contains('active') && (!now || now === document.body || now === frame || now === app.root || now === stopBtn)) {
+        if (shown.length) moveTo(0);
+        else list.focus({ preventScroll: true });
+      }
     }
   }
 

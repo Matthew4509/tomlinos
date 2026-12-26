@@ -70,7 +70,8 @@ export class ArchiveStopped extends ArchiveError {
   }
 }
 
-async function unpack(data: Uint8Array, format: 'gzip' | 'deflate-raw', limit: number, signal?: AbortSignal): Promise<Uint8Array> {
+/** Unpacks `data`; past `limit` bytes out it stops with `over` (the "zip bomb" words, unless the caller has truer ones). */
+async function unpack(data: Uint8Array, format: 'gzip' | 'deflate-raw', limit: number, signal?: AbortSignal, over = BOMB): Promise<Uint8Array> {
   const reader = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream(format)).getReader();
   const parts: Uint8Array[] = [];
   let total = 0;
@@ -80,7 +81,7 @@ async function unpack(data: Uint8Array, format: 'gzip' | 'deflate-raw', limit: n
       const { done, value } = await reader.read();
       if (done) break;
       total += value.length;
-      if (total > limit) throw new ArchiveError(BOMB);
+      if (total > limit) throw new ArchiveError(over);
       parts.push(value);
     }
   } catch (error) {
@@ -310,10 +311,15 @@ function zipEnd(b: Uint8Array): number {
 
 /** A DOS date and time as a zip stores them, in local time, as ms; undefined when it is not a real date. */
 function dosDate(time: number, date: number): number | undefined {
+  const year = 1980 + (date >> 9);
   const month = (date >> 5) & 15;
   const day = date & 31;
-  if (!month || month > 12 || !day) return undefined;
-  return new Date(1980 + (date >> 9), month - 1, day, time >> 11, (time >> 5) & 63, (time & 31) * 2).getTime();
+  const hour = time >> 11;
+  const minute = (time >> 5) & 63;
+  const second = (time & 31) * 2;
+  // 31 February or hour 31 is no date at all: Date would roll it on into March or the next day, a date the file never had.
+  if (!month || month > 12 || !day || day > new Date(year, month, 0).getDate() || hour > 23 || minute > 59 || second > 59) return undefined;
+  return new Date(year, month - 1, day, hour, minute, second).getTime();
 }
 export function isGzip(b: Uint8Array): boolean {
   return b.length >= 18 && b[0] === 0x1f && b[1] === 0x8b;
@@ -324,7 +330,34 @@ export function isTar(b: Uint8Array): boolean {
 
 // ---- zip -----------------------------------------------------------------------------------------------------------
 
-export function readZip(b: Uint8Array): ArchiveEntry[] {
+/**
+ * The refusals of a whole zip, in the words of what it is opened as: an archive in the Archive Opener (and the apps
+ * that read their own files as zips), or a book in the Reader, which lists nothing and is no opener.
+ */
+const ZIP_WORDS = {
+  archive: {
+    opener: 'this opener',
+    locked: 'This opener does not unlock zip passwords.',
+    zip64: 'This .zip uses the "ZIP64" format for very large archives, which this opener does not read.',
+    many: `This archive holds more than ${MAX_ENTRIES.toLocaleString('en-GB')} items, which is more than this opener will list.`,
+    big: `This archive says it unpacks to more than ${formatSize(MAX_TOTAL)}, which is more than this opener will unpack.`,
+  },
+  book: {
+    opener: 'the Reader',
+    locked: 'The Reader does not unlock zip passwords.',
+    zip64: 'This book is packed in the "ZIP64" format for very large archives, which the Reader does not read.',
+    many: `This book is made of more than ${MAX_ENTRIES.toLocaleString('en-GB')} files, more than the Reader opens in one book.`,
+    big: `This book says it unpacks to more than ${formatSize(MAX_TOTAL)}, more than the Reader opens in one book.`,
+  },
+};
+
+/** Unix file kinds, in the top half of a zip entry's external attributes when the zip was made on unix. */
+const UNIX_KIND = 0o170000;
+const UNIX_FOLDER = 0o040000;
+const UNIX_LINK = 0o120000;
+
+export function readZip(b: Uint8Array, as: keyof typeof ZIP_WORDS = 'archive'): ArchiveEntry[] {
+  const words = ZIP_WORDS[as];
   const end = zipEnd(b);
   if (end < 0) throw new ArchiveError('This does not look like a complete .zip file (its table of contents is missing). It may be cut short.');
   const count = u16(b, end + 10);
@@ -337,13 +370,17 @@ export function readZip(b: Uint8Array): ArchiveEntry[] {
     shift = end - cdSize - at;
     at += shift;
   }
-  if (count === 0xffff || at === 0xffffffff) throw new ArchiveError('This .zip uses the "ZIP64" format for very large archives, which this opener does not read.');
-  if (count > MAX_ENTRIES) throw new ArchiveError(`This archive holds more than ${MAX_ENTRIES} items, which is more than this opener will list.`);
+  // A count of 65,535 is a "ZIP64" zip only when its ZIP64 end locator sits just before the end record: a plain zip
+  // may hold exactly that many, which is simply more than the cap below.
+  const zip64 = end >= 20 && u32(b, end - 20) === 0x07064b50;
+  if ((count === 0xffff && zip64) || at === 0xffffffff) throw new ArchiveError(words.zip64);
+  if (count > MAX_ENTRIES) throw new ArchiveError(words.many);
   const entries: ArchiveEntry[] = [];
   let claimed = 0;
   let unnamed = 0;
   for (let i = 0; i < count; i++) {
     if (at + 46 > b.length || u32(b, at) !== 0x02014b50) throw new ArchiveError('The table of contents of this .zip is damaged.');
+    const madeOn = b[at + 5];
     const flags = u16(b, at + 8);
     const method = u16(b, at + 10);
     const crc = u32(b, at + 16);
@@ -353,12 +390,29 @@ export function readZip(b: Uint8Array): ArchiveEntry[] {
     const extraLen = u16(b, at + 30);
     const commentLen = u16(b, at + 32);
     let local = u32(b, at + 42);
+    const external = u32(b, at + 38);
     const modified = dosDate(u16(b, at + 12), u16(b, at + 14));
-    const rawName = zipName(b.subarray(at + 46, at + 46 + nameLen), (flags & 0x800) !== 0);
+    const nameBytes = b.subarray(at + 46, at + 46 + nameLen);
+    let rawName = zipName(nameBytes, (flags & 0x800) !== 0);
+    const extra = b.subarray(at + 46 + nameLen, at + 46 + nameLen + extraLen);
+    // Info-ZIP's Unicode Path field (id 0x7075): the name in UTF-8, beside a main name in an old code page (where
+    // "日本.txt" is "??.txt"). It is taken only when the sum it carries is that of the main name, so a field left
+    // behind by a tool that renamed the entry afterwards is not used.
+    for (let x = 0; x + 4 <= extra.length; x += 4 + u16(extra, x + 2)) {
+      const len = u16(extra, x + 2);
+      if (u16(extra, x) !== 0x7075 || len < 5 || x + 4 + len > extra.length || extra[x + 4] !== 1) continue;
+      if (u32(extra, x + 5) === crc32(nameBytes)) {
+        try {
+          rawName = new TextDecoder('utf-8', { fatal: true }).decode(extra.subarray(x + 9, x + 4 + len));
+        } catch {
+          // Not UTF-8 after all: the main name stands.
+        }
+      }
+      break;
+    }
     // A size or place of 0xFFFFFFFF means the real one is in the "ZIP64" extra field (id 1), in the order unpacked
     // size, packed size, place. Streaming zippers write it even for tiny files.
     if (size === 0xffffffff || packed === 0xffffffff || local === 0xffffffff) {
-      const extra = b.subarray(at + 46 + nameLen, at + 46 + nameLen + extraLen);
       for (let x = 0; x + 4 <= extra.length; x += 4 + u16(extra, x + 2)) {
         if (u16(extra, x) !== 1) continue;
         let y = x + 4;
@@ -378,7 +432,12 @@ export function readZip(b: Uint8Array): ArchiveEntry[] {
     local += shift;
     at += 46 + nameLen + extraLen + commentLen;
     let parts = safeParts(rawName);
-    const folder = /[\/\\]$/.test(rawName);
+    // What the entry is, by the file kind a zip made on unix (or a Mac) keeps in the top half of its attributes, or
+    // else by the DOS folder flag. A folder is most often written with a "/" at the end; some tools give only the
+    // flag, and an entry so marked that holds nothing is a folder too, not an empty file.
+    const unixKind = madeOn === 3 || madeOn === 19 ? (external >>> 16) & UNIX_KIND : 0;
+    const flaggedFolder = unixKind ? unixKind === UNIX_FOLDER : (external & 0x10) !== 0;
+    const folder = /[\/\\]$/.test(rawName) || (flaggedFolder && size === 0);
     if (parts.length === 0) {
       // A folder named only "/" or ".." is the archive's own top: nothing to make. A file with no usable name is
       // still listed, under a made-up one, rather than vanishing without a word.
@@ -389,9 +448,18 @@ export function readZip(b: Uint8Array): ArchiveEntry[] {
       entries.push({ parts, folder, size: 0, modified, read: async () => new Uint8Array() });
       continue;
     }
+    // A symbolic link (its bytes are the place it points to), a device or a pipe is not made, as in a .tar: it is
+    // listed with why, so an extract names it under "Left out" rather than writing a small file of its target.
+    if (unixKind && unixKind !== 0o100000 && unixKind !== UNIX_FOLDER) {
+      const leftOut = unixKind === UNIX_LINK
+        ? `“${parts.join('/')}” is a link to another place. Links are not made, so nothing outside the folder can be reached.`
+        : `“${parts.join('/')}” is a device or a pipe, not a file.`;
+      entries.push({ parts, folder: false, size: 0, modified, leftOut, read: async () => { throw new ArchiveError(leftOut); } });
+      continue;
+    }
     claimed += size;
     const read = async (signal?: AbortSignal): Promise<Uint8Array> => {
-      if (flags & 1) throw new ArchiveError(`“${parts.join('/')}” is locked with a password. This opener does not unlock zip passwords.`);
+      if (flags & 1) throw new ArchiveError(`“${parts.join('/')}” is locked with a password. ${words.locked}`);
       if (local + 30 > b.length || u32(b, local) !== 0x04034b50) throw new ArchiveError(`“${parts.join('/')}” is damaged in this .zip.`);
       const start = local + 30 + u16(b, local + 26) + u16(b, local + 28);
       const data = b.subarray(start, start + packed);
@@ -410,15 +478,20 @@ export function readZip(b: Uint8Array): ArchiveEntry[] {
         // Too big to unpack in a browser tab is said as itself, by name: the file is not a zip bomb for being big. The
         // claimed size stays the unpack limit, so a file that unpacks to more than it says is still the bomb.
         if (size > MAX_ENTRY) throw new ArchiveError(`“${parts.join('/')}” unpacks to ${formatSize(size)}, more than the ${formatSize(MAX_ENTRY)} the desktop unpacks for one file. It was not opened.`);
-        const out = await unpack(data, 'deflate-raw', size, signal);
+        // Past the size listed it is refused, in words that fit: a file listed as empty that holds data is damaged,
+        // not "far more than it says".
+        const over = size === 0
+          ? `“${parts.join('/')}” is listed in this .zip as empty, but it holds data. It may be damaged, so it was not opened.`
+          : `“${parts.join('/')}” unpacks to more than the ${formatSize(size)} this .zip lists for it. It was not opened: it may be damaged, or made to fill a disk, as "zip bombs" are.`;
+        const out = await unpack(data, 'deflate-raw', size, signal, over);
         if (out.length !== size) throw new ArchiveError(`“${parts.join('/')}” did not unpack to the size the .zip says. It may be damaged.`);
         return checked(out);
       }
-      throw new ArchiveError(`“${parts.join('/')}” is packed a way this opener does not read (method ${method}). Only the usual "deflate" and "stored" are read.`);
+      throw new ArchiveError(`“${parts.join('/')}” is packed a way ${words.opener} does not read (method ${method}). Only the usual "deflate" and "stored" are read.`);
     };
     entries.push({ parts, folder, size, modified, locked: (flags & 1) !== 0, read });
   }
-  if (claimed > MAX_TOTAL) throw new ArchiveError('This archive says it unpacks to more than 500 MB, which is more than this opener will unpack.');
+  if (claimed > MAX_TOTAL) throw new ArchiveError(words.big);
   return entries;
 }
 
@@ -433,6 +506,36 @@ function tarChecksumOk(head: Uint8Array): boolean {
 }
 
 const text = (b: Uint8Array) => new TextDecoder('utf-8').decode(b).replace(/\0.*$/s, '');
+
+/**
+ * A pax header's records, "<length> <key>=<value>\n" one after another, where the length counts the whole record in
+ * bytes. Each is read from where the last one ended, by its length, so a value that itself holds " path=" (a comment)
+ * is that value, not a name. From a record whose length is wrong (a careless writer) on, the rest is read a line at
+ * a time, each line's key taken only at its start.
+ */
+function paxRecords(data: Uint8Array): Map<string, string> {
+  const out = new Map<string, string>();
+  const put = (record: string) => {
+    const equals = record.indexOf('=');
+    if (equals > 0) out.set(record.slice(0, equals), record.slice(equals + 1));
+  };
+  let at = 0;
+  while (at < data.length) {
+    let space = at;
+    while (space < data.length && space - at < 20 && data[space] >= 0x30 && data[space] <= 0x39) space++;
+    const end = at + Number(String.fromCharCode(...data.subarray(at, space)));
+    if (space === at || data[space] !== 0x20 || end > data.length || end <= space + 1 || data[end - 1] !== 0x0a) {
+      for (const line of new TextDecoder('utf-8').decode(data.subarray(at)).split('\n')) {
+        const m = /^\d+ (.*)$/s.exec(line);
+        if (m) put(m[1]);
+      }
+      break;
+    }
+    put(new TextDecoder('utf-8').decode(data.subarray(space + 1, end - 1)));
+    at = end;
+  }
+  return out;
+}
 
 export function readTar(b: Uint8Array): ArchiveEntry[] {
   const entries: ArchiveEntry[] = [];
@@ -464,13 +567,11 @@ export function readTar(b: Uint8Array): ArchiveEntry[] {
       continue;
     }
     if (type === 'x') {
-      const pax = new TextDecoder().decode(data);
-      const m = /\d+ path=([^\n]*)\n/.exec(pax);
-      if (m) longName = m[1];
-      const l = /\d+ linkpath=([^\n]*)\n/.exec(pax);
-      if (l) longLink = l[1];
-      const t = /\d+ mtime=(\d+(?:\.\d+)?)\n/.exec(pax);
-      if (t) paxTime = Math.round(Number(t[1]) * 1000);
+      const pax = paxRecords(data);
+      if (pax.has('path')) longName = pax.get('path')!;
+      if (pax.has('linkpath')) longLink = pax.get('linkpath')!;
+      const t = /^\d+(?:\.\d+)?$/.exec(pax.get('mtime') ?? '');
+      if (t) paxTime = Math.round(Number(t[0]) * 1000);
       continue;
     }
     if (type === 'g') continue;
@@ -518,7 +619,7 @@ export function readTar(b: Uint8Array): ArchiveEntry[] {
         : `${name} is a kind of item this opener does not unpack (tar type “${type}”).`;
       entries.push({ parts, folder: false, size: 0, modified, leftOut, read: async () => { throw new ArchiveError(leftOut); } });
     }
-    if (entries.length > MAX_ENTRIES) throw new ArchiveError(`This archive holds more than ${MAX_ENTRIES} items, which is more than this opener will list.`);
+    if (entries.length > MAX_ENTRIES) throw new ArchiveError(ZIP_WORDS.archive.many);
   }
   return entries;
 }
