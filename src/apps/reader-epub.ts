@@ -2,7 +2,7 @@
 // pages, and each page's words are taken out paragraph by paragraph. Nothing in the book is run or shown as a page:
 // only its text is kept. Every page is parsed through the page's one Trusted Types policy (src/core/inert.ts) into a
 // document that is never shown, so nothing in it runs or loads.
-import { ArchiveError, readZip } from '../core/unzip.ts';
+import { ArchiveError, readZip, type ArchiveEntry } from '../core/unzip.ts';
 import { MAX_NESTING, nestsDeeper, parseInert } from '../core/inert.ts';
 
 export interface PlainBook { title: string; author: string; text: string }
@@ -114,7 +114,13 @@ export async function epubToText(bytes: Uint8Array, fallbackTitle: string, signa
 }
 
 async function readBook(bytes: Uint8Array, fallbackTitle: string, signal?: AbortSignal): Promise<PlainBook> {
-  const entries = new Map(readZip(bytes).filter(e => !e.folder).map(e => [e.parts.join('/'), e]));
+  // Read as a book, so a refusal of the whole zip speaks of a book and the Reader. Of two files of one name, the first
+  // is read, as other EPUB readers do.
+  const entries = new Map<string, ArchiveEntry>();
+  for (const e of readZip(bytes, 'book')) {
+    const path = e.parts.join('/');
+    if (!e.folder && !entries.has(path)) entries.set(path, e);
+  }
   const decode = async (path: string): Promise<string | null> => {
     const entry = entries.get(path);
     if (!entry || entry.locked) return null;
