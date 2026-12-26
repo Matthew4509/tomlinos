@@ -3,7 +3,7 @@
 // (what, why, what to do) and never leaves the screen silent.
 import { h } from '../core/dom.ts';
 import { formatDate, formatSize, plural } from '../core/format.ts';
-import type { Entry } from '../fs/fs.ts';
+import { versionsOf, type Entry, type Version } from '../fs/fs.ts';
 import { baseName, cleanName, joinPath, nameKey, nameProblem, parentPath, splitPath, uniqueName } from '../fs/names.ts';
 import { webAddress } from '../core/urls.ts';
 import { describeError } from './dialogs.ts';
@@ -433,11 +433,87 @@ export class FileActions {
       ['Size', size],
       ['Modified', formatDate(entry.modified)],
     ];
-    await this.shell.dialogs.ask<true>({
+    const kept = versionsOf(entry);
+    if (entry.kind === 'file') rows.push(['Earlier versions', kept.length ? `${kept.length} (${formatSize(kept.reduce((n, v) => n + v.size, 0))})` : 'none']);
+    const choice = await this.shell.dialogs.ask<'ok' | 'versions'>({
       title: entry.name,
       body: h('dl', { class: 'props' }, ...rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
-      buttons: [{ label: 'OK', value: true, primary: true }],
-      cancel: true,
+      buttons: [
+        ...(entry.kind === 'file' ? [{ label: 'Earlier versions...', value: 'versions' as const }] : []),
+        { label: 'OK', value: 'ok', primary: true },
+      ],
+      cancel: 'ok',
     });
+    if (choice === 'versions') await this.earlierVersions(path);
   }
+
+  // ---- Earlier versions ----------------------------------------------------------------------------------------
+
+  /**
+   * The Earlier versions window of a file: each version kept (when it was saved, its size), with Open (a copy of it,
+   * downloaded), Restore (the contents there now become a version first, so a restore can be undone) and Delete version.
+   */
+  async earlierVersions(path: string): Promise<void> {
+    const fs = this.shell.fs;
+    let picked = '';
+    for (;;) {
+      let found: { entry: Entry; versions: Version[] };
+      try {
+        found = await fs.versions(path);
+      } catch (error) {
+        await this.shell.dialogs.alert('Earlier versions', describeError(error, { oneFileCall: true }));
+        return;
+      }
+      const { entry, versions } = found;
+      if (!versions.some(v => v.id === picked)) picked = versions[0]?.id ?? '';
+      const list = h('select', { class: 'versions-list', size: String(Math.min(10, Math.max(3, versions.length))), 'aria-label': 'Earlier versions' },
+        ...versions.map(v => h('option', { value: v.id, ...(v.id === picked ? { selected: '' } : {}) }, `${formatDate(v.modified)}, ${formatSize(v.size)}`))) as HTMLSelectElement;
+      const text = versions.length
+        ? `Saved now: ${formatDate(entry.modified)}, ${formatSize(entry.size)}. Choose an earlier version.`
+        : 'There are no earlier versions of this file yet. Saving over it keeps the copy from before (at most one every 10 minutes, up to 10, for 30 days).';
+      const choice = await this.shell.dialogs.ask<'open' | 'restore' | 'delete' | 'close'>({
+        title: `Earlier versions of “${entry.name}”`,
+        text,
+        body: versions.length ? list : undefined,
+        buttons: versions.length
+          ? [
+              { label: 'Open', value: 'open' },
+              { label: 'Restore', value: 'restore' },
+              { label: 'Delete version', value: 'delete', danger: true },
+              { label: 'Close', value: 'close', primary: true },
+            ]
+          : [{ label: 'Close', value: 'close', primary: true }],
+        cancel: 'close',
+        focus: () => (versions.length ? list : null),
+      });
+      if (choice === 'close') return;
+      picked = list.value || picked;
+      const v = versions.find(x => x.id === picked);
+      if (!v) continue;
+      try {
+        if (choice === 'open') {
+          const bytes = await fs.readVersion(path, v.id);
+          this.shell.transfers.save(versionName(entry.name, v.modified), bytes);
+        } else if (choice === 'restore') {
+          await fs.restoreVersion(path, v.id);
+          this.shell.toast(`“${entry.name}” is back as it was on ${formatDate(v.modified)}. What it held before is kept as an earlier version.`);
+          picked = '';
+        } else if (await this.shell.dialogs.confirm({ title: 'Delete version', text: `Delete the version of “${entry.name}” from ${formatDate(v.modified)} for good? This cannot be undone.`, ok: 'Delete version', danger: true })) {
+          await fs.deleteVersion(path, v.id);
+          picked = '';
+        }
+      } catch (error) {
+        await this.shell.dialogs.alert('Earlier versions', describeError(error, { oneFileCall: true }));
+      }
+    }
+  }
+}
+
+/** The name an earlier version is downloaded as: "Report (2026-12-26 14.05).txt". */
+export function versionName(name: string, modified: number): string {
+  const d = new Date(modified);
+  const two = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}`;
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? `${name.slice(0, dot)} (${stamp})${name.slice(dot)}` : `${name} (${stamp})`;
 }

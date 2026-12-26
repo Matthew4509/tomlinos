@@ -852,6 +852,7 @@ export function createFolderView(o: ViewOptions): FolderView {
         { label: 'Copy', hint: 'Ctrl+C', action: () => shell.actions.setClipboard('copy', paths) },
         ...(one?.kind === 'folder' && shell.clipboard ? [{ label: 'Paste into folder', action: () => void shell.actions.paste(one.path) }] : []),
         { label: 'Download', disabled: !paths.length, action: () => void shell.transfers.download(paths) },
+        { label: 'Earlier versions...', disabled: one?.kind !== 'file', action: () => one && void shell.actions.earlierVersions(one.path) },
         { separator: true },
         { label: 'Delete', hint: 'Del', danger: true, action: () => void shell.actions.deleteToBin(paths) },
         { label: 'Rename', hint: 'F2', disabled: !one, action: () => one && startRename(one.key) },

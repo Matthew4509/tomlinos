@@ -24,9 +24,13 @@ test('write, read, overwrite and list a file', async () => {
   const before = store.size;
   await fs.writeText('/Documents/a.txt', 'two, longer');
   assert.equal(await fs.readText('/Documents/a.txt'), 'two, longer');
-  assert.equal(store.size, before, 'overwriting must not leave the old bytes behind');
+  // The old bytes are kept once, as the file's earlier version (gap 4); a save again at once leaves nothing behind.
+  assert.equal(store.size, before + 1, 'overwriting keeps the old bytes as one earlier version');
+  await fs.writeText('/Documents/a.txt', 'two, longer');
+  assert.equal(store.size, before + 1, 'saving again within 10 minutes must not leave the old bytes behind');
   const [entry] = await fs.list('/Documents');
   assert.equal(entry.size, 11);
+  assert.equal(entry.versions?.length, 1);
 });
 
 test('names differing only in letter case clash', async () => {

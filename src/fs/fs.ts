@@ -29,6 +29,73 @@ export interface Entry {
   modified: number;
   /** Kept out of File Explorer and the desktop (the desktop's own settings). */
   hidden?: boolean;
+  /** A file's earlier versions (see Version); none for a folder. */
+  versions?: Version[];
+}
+
+/**
+ * An earlier version of a file: the record its contents were in before it was saved over, kept instead of deleted, in
+ * the same save. So a version costs no bytes to make, is sealed like every record when the files are encrypted, counts
+ * toward the storage limit as any record does, and goes wherever the file's entry goes (rename, move, the Recycle Bin
+ * and back). Only deleting the file for good, or the rules below, take it away.
+ */
+export interface Version {
+  /** The store key of the record holding those contents. */
+  id: string;
+  size: number;
+  /** When those contents were saved (the file's "modified" then). */
+  modified: number;
+  /** When they became an earlier version (the save over them). */
+  kept: number;
+}
+
+/** At most this many earlier versions per file: the oldest goes when another is kept. */
+export const VERSIONS_KEPT = 10;
+/** None older than this (by when it was kept): taken away when the file is next saved, or its versions are listed. */
+export const VERSION_MAX_AGE = 30 * 86_400_000;
+/** At most one version is kept per file in this time: saves within it of the newest kept version do not make another. */
+export const VERSION_GAP = 10 * 60 * 1000;
+
+const isVersion = (v: any, fileId: string): v is Version =>
+  !!v && typeof v.id === 'string' && v.id !== ROOT_KEY && v.id !== fileId && isStoreKey(v.id)
+  && [v.size, v.modified, v.kept].every(n => typeof n === 'number' && Number.isFinite(n));
+
+/** A file's earlier versions as kept in its entry: only well-formed ones, each record once, newest kept first. */
+export function versionsOf(entry: Entry): Version[] {
+  if (entry.kind !== 'file' || !Array.isArray(entry.versions)) return [];
+  const ids = new Set<string>();
+  const out: Version[] = [];
+  for (const v of entry.versions) {
+    if (!isVersion(v, entry.id) || ids.has(v.id)) continue;
+    ids.add(v.id);
+    out.push({ id: v.id, size: v.size, modified: v.modified, kept: v.kept });
+  }
+  return out.sort((a, b) => b.kept - a.kept);
+}
+
+/** The versions the rules keep (VERSIONS_KEPT, VERSION_MAX_AGE) and the ones they take away, at `now`. */
+function pruneVersions(list: Version[], now: number): { keep: Version[]; gone: Version[] } {
+  const keep: Version[] = [];
+  const gone: Version[] = [];
+  for (const v of [...list].sort((a, b) => b.kept - a.kept)) {
+    if (keep.length < VERSIONS_KEPT && v.kept >= now - VERSION_MAX_AGE) keep.push(v);
+    else gone.push(v);
+  }
+  return { keep, gone };
+}
+
+/** The entry with this list of versions (the field left out when there are none). */
+function withVersions(entry: Entry, list: Version[]): Entry {
+  const { versions: _versions, ...rest } = entry;
+  return list.length ? { ...rest, versions: list } : rest;
+}
+
+/**
+ * Whether saving over the file at `path` keeps an earlier version: files the person sees, not the desktop's own (the
+ * System folder, where apps keep their settings, recovery copies and the Recycle Bin, and any hidden file).
+ */
+function makesVersions(path: string, old: Entry): boolean {
+  return !old.hidden && nameKey(splitPath(path)[0] ?? '') !== nameKey(SYSTEM_FOLDER);
 }
 
 interface FolderRecord {
@@ -251,7 +318,12 @@ export function mendFolderText(text: string): Entry[] {
     for (let end = text.indexOf('}', at), tries = 0; end >= 0 && tries < 20; end = text.indexOf('}', end + 1), tries++) {
       try {
         const e: unknown = JSON.parse(text.slice(at, end + 1));
-        if (isEntry(e)) whole = { name: e.name, id: e.id, kind: e.kind, size: e.size, modified: e.modified, ...(e.hidden === true ? { hidden: true } : {}) };
+        if (isEntry(e)) {
+          whole = { name: e.name, id: e.id, kind: e.kind, size: e.size, modified: e.modified, ...(e.hidden === true ? { hidden: true } : {}) };
+          // A mended folder keeps a file's earlier versions too.
+          const kept = versionsOf({ ...whole, versions: (e as Entry).versions });
+          if (kept.length) whole.versions = kept;
+        }
         break;
       } catch {
         // Not the end of this entry yet.
@@ -521,6 +593,8 @@ class Change {
       for (const child of folder.entries) await this.collect(child, into);
     }
     into.push({ key: entry.id, kind: entry.kind });
+    // A file's earlier versions go with it (deleting for good).
+    for (const v of versionsOf(entry)) into.push({ key: v.id, kind: 'file' });
   }
 
   async bytesOf(entry: Entry): Promise<Uint8Array> {
@@ -840,6 +914,76 @@ export class FileSystem {
     return fromUtf8.decode(await this.readFile(path));
   }
 
+  // ---- Earlier versions (see Version) --------------------------------------------------------------------------
+
+  /**
+   * The file at `path` and its earlier versions, newest first. Versions past VERSION_MAX_AGE (or past VERSIONS_KEPT) are
+   * taken away first, in a change of their own.
+   */
+  async versions(path: string): Promise<{ entry: Entry; versions: Version[] }> {
+    const entry = await this.stat(path);
+    if (!entry) throw new FsError(`"${baseName(path)}" is not there. It may have been moved or deleted.`);
+    if (entry.kind !== 'file') throw new FsError(`"${entry.name}" is a folder; only files have earlier versions.`);
+    const list = versionsOf(entry);
+    if (!pruneVersions(list, Date.now()).gone.length) return { entry, versions: list };
+    const now = await this.changeVersions(path, (e, l) => ({ entry: e, list: pruneVersions(l, Date.now()).keep }));
+    return { entry: now, versions: versionsOf(now) };
+  }
+
+  /** The contents of one earlier version of the file at `path`. */
+  async readVersion(path: string, versionId: string, watch?: ReadWatch): Promise<Uint8Array> {
+    const entry = await this.stat(path);
+    const v = entry ? versionsOf(entry).find(x => x.id === versionId) : undefined;
+    if (!entry || !v) throw new FsError('That earlier version is not there any more. It may have been restored or deleted in another window.');
+    return this.readRecord(v.id, entry.name, watch);
+  }
+
+  /**
+   * Puts an earlier version back as the file's contents. The contents there now become an earlier version first, so a
+   * restore can itself be undone; nothing is copied, the two records only change places, in one change. Asked again
+   * after an answer that never came (the version is the file now), it is done already.
+   */
+  async restoreVersion(path: string, versionId: string): Promise<Entry> {
+    return this.changeVersions(path, (entry, list) => {
+      const v = list.find(x => x.id === versionId);
+      if (!v) {
+        if (entry.id === versionId) return null;
+        throw new FsError('That earlier version is not there any more. It may have been restored or deleted in another window.');
+      }
+      const now = Date.now();
+      const rest = [{ id: entry.id, size: entry.size, modified: entry.modified, kept: now }, ...list.filter(x => x !== v)];
+      return { entry: { ...entry, id: v.id, size: v.size, modified: now }, list: rest };
+    });
+  }
+
+  /** Deletes one earlier version for good. One already gone is no error. */
+  async deleteVersion(path: string, versionId: string): Promise<Entry> {
+    return this.changeVersions(path, (entry, list) => (list.some(v => v.id === versionId) ? { entry, list: list.filter(v => v.id !== versionId) } : null));
+  }
+
+  /**
+   * One change to a file's earlier versions: `edit` gives the entry and list as they are to be (null: nothing to do).
+   * Every version the new list leaves out, and the rules take away, is deleted in the same change, unless it is the
+   * file's own contents now.
+   */
+  private changeVersions(path: string, edit: (entry: Entry, list: Version[]) => { entry: Entry; list: Version[] } | null): Promise<Entry> {
+    return this.change(async c => {
+      const { parent, entry } = await c.entry(path);
+      if (entry.kind !== 'file') throw new FsError(`"${entry.name}" is a folder; only files have earlier versions.`);
+      const before = versionsOf(entry);
+      const next = edit(entry, before);
+      if (!next) return { result: { ...entry }, changed: [] };
+      const { keep } = pruneVersions(next.list, Date.now());
+      const updated = withVersions(next.entry, keep);
+      const still = new Set([updated.id, ...keep.map(v => v.id)]);
+      for (const v of [entry.id, ...before.map(x => x.id)]) if (!still.has(v)) c.drop(v, 'file');
+      const folder = await c.folder(parent);
+      folder.entries = folder.entries.map(e => (e.id === entry.id ? updated : e));
+      c.saveFolder(parent, folder);
+      return { result: { ...updated }, changed: [parentPath(path)] };
+    });
+  }
+
   // ---- Changing ------------------------------------------------------------------------------------------------
 
   /**
@@ -919,6 +1063,20 @@ export class FileSystem {
     // `id`, the new copy's id, may be chosen by the caller: saveOver keeps it, so a save the server took but whose answer
     // was lost is known as the window's own on its next Save.
     if (options.id !== undefined && !/^[0-9a-f-]{36}$/.test(options.id)) throw new FsError('That is not an id a file can have.');
+    // Saving over a file keeps the copy from before as an earlier version (see Version). If storage is full, the save
+    // is tried once more without keeping one: a save never fails for the sake of a version.
+    let keepVersion = true;
+    let keptOne = false;
+    try {
+      return await this.writeOnce(path, name, data, options, () => keepVersion, kept => (keptOne = kept));
+    } catch (error) {
+      if (!(keptOne && error instanceof StoreError && error.status === 507)) throw error;
+      keepVersion = false;
+      return this.writeOnce(path, name, data, options, () => keepVersion, kept => (keptOne = kept));
+    }
+  }
+
+  private writeOnce(path: string, name: string, data: Uint8Array, options: { hidden?: boolean; mustBeNew?: boolean; replacing?: string; id?: string }, mayKeep: () => boolean, keeping: (kept: boolean) => void): Promise<Entry> {
     return this.change(async c => {
       const parentKey = await c.folderKey(parentPath(path));
       const folder = await c.folder(parentKey);
@@ -932,10 +1090,26 @@ export class FileSystem {
       if (!old && options.replacing) throw new FileGone(name);
       const id = options.id ?? newKey();
       c.putBytes(id, data);
-      const entry: Entry = { name: old?.name ?? name, id, kind: 'file', size: data.length, modified: Date.now() };
+      const now = Date.now();
+      let entry: Entry = { name: old?.name ?? name, id, kind: 'file', size: data.length, modified: now };
       if (options.hidden ?? old?.hidden) entry.hidden = true;
+      keeping(false);
       if (old) {
-        c.drop(old.id, 'file');
+        // The copy from before becomes an earlier version, unless one was kept less than VERSION_GAP ago (autosave
+        // cannot flood the list) or this is one of the desktop's own files. A clock far ahead of the newest one's does not
+        // stop versions for good.
+        let list = versionsOf(old);
+        const since = list.length ? now - list[0].kept : Infinity;
+        const keep = mayKeep() && makesVersions(path, old) && old.id !== id && !(since >= -VERSION_GAP && since < VERSION_GAP);
+        if (keep) {
+          list = [{ id: old.id, size: old.size, modified: old.modified, kept: now }, ...list];
+          keeping(true);
+        } else {
+          c.drop(old.id, 'file');
+        }
+        const { keep: kept, gone } = pruneVersions(list, now);
+        for (const v of gone) c.drop(v.id, 'file');
+        entry = withVersions(entry, kept);
         folder.entries[folder.entries.indexOf(old)] = entry;
       } else {
         folder.entries.push(entry);
@@ -1152,12 +1326,12 @@ export class FileSystem {
       if (entry.kind === 'file') {
         look.files.push({ from: entry.id, to: id, name: entry.name, size: entry.size });
         look.bytes += entry.size;
-        return { entry: { ...entry, id, name }, from: entry.id };
+        return { entry: withVersions({ ...entry, id, name }, []), from: entry.id };
       }
       const children: CopyNode[] = [];
       for (const child of (await c.folder(entry.id)).entries) children.push(await walk(child, child.name));
       look.folderRecords += Math.max(1, Math.ceil(children.length / PART_ENTRIES));
-      return { entry: { ...entry, id, name }, from: entry.id, children };
+      return { entry: withVersions({ ...entry, id, name }, []), from: entry.id, children };
     };
     for (const entry of await entriesAt(c, outermost(paths))) {
       if (entry.kind === 'folder' && ancestors.includes(entry.id)) throw new FsError(`"${entry.name}" cannot be copied into itself.`);
@@ -1276,8 +1450,9 @@ export class FileSystem {
       for (const child of (await c.folder(entry.id)).entries) children.push(await this.copyEntry(c, child, child.name));
       c.saveFolder(id, { v: 1, entries: children }, true);
     }
-    // A copy keeps the time its original was last changed, as other desktops do.
-    return { ...entry, id, name };
+    // A copy keeps the time its original was last changed, as other desktops do. It starts with no earlier versions:
+    // they are the original's records, and two entries naming one record would lose it when either is deleted.
+    return withVersions({ ...entry, id, name }, []);
   }
 
   /**
