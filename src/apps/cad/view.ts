@@ -4,6 +4,7 @@
 import { P, angleOf, at, type Box, type Piece, type Pt } from './geom.ts';
 import { directionMarks } from './modify.ts';
 import { outlineOf, shapeBox, type Ent, type Layer, type LineType, type Shape, type Units, type Workpiece } from './model.ts';
+import { hatchBox, lineAngles, loopPolygon, type HatchShape } from './hatch.ts';
 import { photoOnPage, pixelMatrix, type Photo } from './photo.ts';
 import { SNAP_NAMES, type Snap } from './snap.ts';
 
@@ -195,15 +196,25 @@ export function render(c: CanvasRenderingContext2D, w: number, h: number, v: Vie
     c.restore();
   }
 
-  // Items, layer by layer colour; chosen ones dashed and brighter.
+  // Hatches first, under the lines: a solid fill or its lines in the item's colour (or its layer's).
+  for (const e of s.ents) {
+    if (e.type !== 'hatch') continue;
+    const layer = s.layers.get(e.layer);
+    if (!layer || !layer.on || offArea(e)) continue;
+    const chosen = s.selected.has(e.id);
+    fillHatch(c, e, v, w, h, chosen ? (s.white ? '#d06000' : '#ffd040') : inkFor(e.colour ?? layer.colour, s.white), chosen, tl, br);
+  }
+  // Items, in their own colour or their layer's; chosen ones dashed and brighter.
   for (const e of s.ents) {
     const layer = s.layers.get(e.layer);
     if (!layer || !layer.on || offArea(e)) continue;
     const chosen = s.selected.has(e.id);
     const hovered = s.hover === e.id;
-    c.strokeStyle = chosen ? (s.white ? '#d06000' : '#ffd040') : inkFor(layer.colour, s.white);
+    // A hatch's edge shows only while it is chosen or under the pointer.
+    if (e.type === 'hatch' && !chosen && !hovered) continue;
+    c.strokeStyle = chosen ? (s.white ? '#d06000' : '#ffd040') : inkFor(e.colour ?? layer.colour, s.white);
     c.lineWidth = hovered ? 3 : chosen ? 2 : 1.2;
-    c.setLineDash(chosen ? [7, 4] : DASHES[layer.lineType] ?? []);
+    c.setLineDash(chosen || (e.type === 'hatch' && hovered) ? [7, 4] : DASHES[e.lineType ?? layer.lineType] ?? []);
     stroke(c, e, v, w, h);
   }
   c.setLineDash([]);
@@ -308,6 +319,68 @@ function stroke(c: CanvasRenderingContext2D, s: Shape, v: View, w: number, h: nu
   c.beginPath();
   for (const p of outlineOf(s)) tracePiece(c, p, v, w, h);
   c.stroke();
+}
+
+/**
+ * A hatch on the screen: a solid fill, or its lines (clipped to its boundaries, islands left empty) a step apart on
+ * the screen as they are in the drawing. Lines closer than 3 pixels show as a faint fill instead.
+ */
+function fillHatch(c: CanvasRenderingContext2D, s: HatchShape, v: View, w: number, h: number, ink: string, chosen: boolean, tl: Pt, br: Pt): void {
+  const path = new Path2D();
+  for (const l of s.loops) {
+    const poly = loopPolygon(l, 0.4 / v.scale);
+    poly.forEach((q, i) => {
+      const p = toScreen(v, w, h, q);
+      if (i) path.lineTo(p.x, p.y);
+      else path.moveTo(p.x, p.y);
+    });
+    path.closePath();
+  }
+  c.save();
+  c.fillStyle = ink;
+  c.strokeStyle = ink;
+  const gap = s.space * v.scale;
+  if (s.pattern === 'solid' || gap < 3) {
+    c.globalAlpha = s.pattern === 'solid' ? (chosen ? 0.55 : 1) : 0.3;
+    c.fill(path, 'evenodd');
+    c.restore();
+    return;
+  }
+  c.clip(path, 'evenodd');
+  c.lineWidth = 1;
+  c.setLineDash([]);
+  const b = hatchBox(s);
+  if (!b) {
+    c.restore();
+    return;
+  }
+  // Only what shows: the hatch's box cut to the drawing area.
+  const x0 = Math.max(b.x0, tl.x);
+  const x1 = Math.min(b.x1, br.x);
+  const y0 = Math.max(b.y0, br.y);
+  const y1 = Math.min(b.y1, tl.y);
+  if (x1 > x0 && y1 > y0) {
+    c.beginPath();
+    let drawn = 0;
+    for (const a of lineAngles(s)) {
+      const d = P(Math.cos(a), Math.sin(a));
+      const n = P(-d.y, d.x);
+      const corners = [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)];
+      const across = corners.map(q => q.x * n.x + q.y * n.y);
+      const along = corners.map(q => q.x * d.x + q.y * d.y);
+      const lo = Math.min(...along);
+      const hi = Math.max(...along);
+      for (let k = Math.ceil(Math.min(...across) / s.space); k * s.space <= Math.max(...across) && drawn < 5000; k++, drawn++) {
+        const base = P(n.x * k * s.space, n.y * k * s.space);
+        const p = toScreen(v, w, h, P(base.x + d.x * lo, base.y + d.y * lo));
+        const q = toScreen(v, w, h, P(base.x + d.x * hi, base.y + d.y * hi));
+        c.moveTo(p.x, p.y);
+        c.lineTo(q.x, q.y);
+      }
+    }
+    c.stroke();
+  }
+  c.restore();
 }
 
 function tracePiece(c: CanvasRenderingContext2D, p: Piece, v: View, w: number, h: number): void {

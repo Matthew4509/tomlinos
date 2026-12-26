@@ -13,6 +13,7 @@ import { arcGoesAsLines, arcLetters, dimParts, textShapeStrokes, type NoteText, 
 import { boxAsText, boxGoesAsLines } from './textbox.ts';
 import { paperInk } from './print.ts';
 import { DXF_LINE_TYPES } from './dxf.ts';
+import { MAX_HATCH_LINES, hatchLines, type HatchShape } from './hatch.ts';
 
 export interface SvgOptions {
   /** A white sheet behind the drawing (off: see-through). */
@@ -115,6 +116,8 @@ export function writeSvg(d: Drawing, o: SvgOptions): SvgWritten {
   if (o.white) out.push(`<rect id="sheet" x="${n(x0)}" y="${n(-y1)}" width="${n(w)}" height="${n(h)}" fill="#ffffff" stroke="none"/>`);
 
   let count = 0;
+  /** Hatches whose lines are too close together to write: written as their boundaries. */
+  let tooFine = 0;
   const ids = new Set<string>(['sheet']);
   for (const layer of layers) {
     const mine = ents.filter(e => e.layer === layer.name);
@@ -127,7 +130,18 @@ export function writeSvg(d: Drawing, o: SvgOptions): SvgWritten {
     ];
     if (dashes.length) attrs.push(`stroke-dasharray="${dashes.map(n).join(' ')}"`);
     out.push(`<g ${attrs.join(' ')}>`);
-    for (const e of mine) count += shape(e, ink);
+    for (const e of mine) {
+      if (!e.colour && !e.lineType) {
+        count += shape(e, ink);
+        continue;
+      }
+      // An item with a colour or line type of its own: in a group of its own that says so.
+      const own = e.colour ? paperInk(e.colour) : ink;
+      const ownDashes = e.lineType ? DXF_LINE_TYPES[e.lineType].mm.map(v => Math.abs(v) * k) : dashes;
+      out.push(`<g stroke="${own}" stroke-dasharray="${ownDashes.length ? ownDashes.map(n).join(' ') : 'none'}">`);
+      count += shape(e, own);
+      out.push('</g>');
+    }
     out.push('</g>');
   }
   out.push('</svg>');
@@ -193,6 +207,8 @@ export function writeSvg(d: Drawing, o: SvgOptions): SvgWritten {
       }
       case 'text':
         return textShape(e, ink);
+      case 'hatch':
+        return hatch(e, ink);
       case 'dim': {
         const parts = dimParts(e);
         let c = 0;
@@ -225,6 +241,28 @@ export function writeSvg(d: Drawing, o: SvgOptions): SvgWritten {
     const turn = 4 * Math.atan(Math.abs(bulge));
     const r = dist(a, b) / (2 * Math.sin(turn / 2));
     return `A ${n(r)} ${n(r)} 0 ${turn > Math.PI ? 1 : 0} ${bulge > 0 ? 0 : 1} ${xy(b)}`;
+  }
+
+  /** A hatch: a solid fill as a filled path (islands left empty), lines as one path of their pieces. */
+  function hatch(s: HatchShape, ink: string): number {
+    const outline = s.loops.map(l => {
+      const parts = [`M ${xy(l.pts[0])}`];
+      for (let i = 0; i < l.pts.length; i++) parts.push(spanPath(l.pts[i], l.pts[(i + 1) % l.pts.length], l.bulges[i] ?? 0));
+      return parts.join(' ') + ' Z';
+    }).join(' ');
+    if (s.pattern === 'solid') {
+      out.push(`<path d="${outline}" fill="${ink}" fill-rule="evenodd" stroke="none"/>`);
+      return 1;
+    }
+    const segs = hatchLines(s);
+    if (!segs) {
+      tooFine++;
+      out.push(`<path d="${outline}"/>`);
+      return 1;
+    }
+    if (!segs.length) return 0;
+    out.push(`<path d="${segs.map(([a, b]) => `M ${xy(a)} L ${xy(b)}`).join(' ')}" stroke-dasharray="none"/>`);
+    return 1;
   }
 
   function text(t: NoteText, ink: string): number {
@@ -274,6 +312,9 @@ export function writeSvg(d: Drawing, o: SvgOptions): SvgWritten {
   if (d.ents.some(e => e.type === 'dim')) notes.push('Dimensions are written as plain lines and text.');
   const bent = ents.filter(e => e.type === 'text' && (boxGoesAsLines(e) || arcGoesAsLines(e))).length;
   if (bent && !o.textAsLines) notes.push(`${bent} stretched or bent text box${bent === 1 ? ' is' : 'es are'} written as polylines in CAD Draft's own letters (a viewer's letters could not follow a stretch or a bend).`);
+  if (tooFine) notes.push(`${tooFine} hatch${tooFine === 1 ? ' has' : 'es have'} lines too close together to write one by one (more than ${MAX_HATCH_LINES.toLocaleString('en-GB')}): written as ${tooFine === 1 ? 'its boundary' : 'their boundaries'} only.`);
+  if (ents.some(e => e.type === 'hatch')) notes.push('Solid fills are written as filled shapes, and hatch lines as plain lines.');
+  if (ents.some(e => e.colour || e.lineType)) notes.push('Items with a colour or line type of their own are written in it.');
   if (leftHidden) notes.push(`${leftHidden} item${leftHidden === 1 ? '' : 's'} on hidden layers left out.`);
   if (leftXlines) notes.push(`${leftXlines} construction line${leftXlines === 1 ? '' : 's'} left out.`);
   const textOut = out.join('\n') + '\n';

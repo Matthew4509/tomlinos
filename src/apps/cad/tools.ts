@@ -3,12 +3,14 @@
 // the command line; a lone number where a point is asked means that far from the last point towards the pointer.
 import {
   P, add, angleOf, arcThrough, ccwArc, circleTTR, circleTTT, circumcircle, dist, dot, lineLine, mid, mul, normAngle, polar, rotatePt, sub,
-  tangentLines, tangentPoints, unit, type Piece, type Pt,
+  tangentLines, tangentPoints, unit, type Box, type Piece, type Pt,
 } from './geom.ts';
 import { angleArms, dimLabel, type DimShape, type NoteStyle, type TextShape } from './notes.ts';
 import { arcAnchor, formOf, textAtPoint, textInBox, textOnCircle, textOnLine, withForm, type TextForm } from './textform.ts';
-import { boxOfShapes, chainFrom, mirrorShape, moveShape, pieceNear, rotateShape, scaleShape } from './edit.ts';
-import { CONSTRUCTION, ellipse, isNote, pieceLength, piecesOf, polygon, rectangle, slot, type Ent, type Shape, type Units } from './model.ts';
+import { boxOfShapes, chainFrom, mirrorShape, moveShape, pieceNear, rotateShape, scaleShape, stretchShape, touchesBox } from './edit.ts';
+import { CONSTRUCTION, ellipse, isNote, outlineOf, ownLook, pieceLength, piecesOf, polygon, rectangle, slot, type Ent, type Shape, type Units } from './model.ts';
+import { baseSpace, HATCH_PATTERNS, type HatchPattern } from './hatch.ts';
+import { areaAt } from './fill.ts';
 import { placePart, type Part } from './parts.ts';
 import { movePhoto, planStraighten, scaleFromTwo, straightenTurn, turnPhoto, type Photo } from './photo.ts';
 import { areaOf, whyNoArea, breakAt, breakBetween, chamfer, closeShape, cornerBetween, extend, fillet, offset, polyCorners, reverse, setStart, trim } from './modify.ts';
@@ -21,6 +23,17 @@ export interface Want {
   size?: boolean;
   /** Clicks and boxes choose items; Enter goes on. */
   select?: boolean;
+  /** A box dragged across the drawing is handed to the tool (Stretch), not used to choose items. */
+  box?: boolean;
+  /** A click inside an area: the pointer's own place, with no snap, ortho or grid (Hatch). */
+  inside?: boolean;
+}
+
+/** What the Hatch box answers: the pattern, the angle of its lines (radians) and their scale (1: 3.175 mm apart). */
+export interface HatchAnswer {
+  pattern: HatchPattern;
+  angle: number;
+  scale: number;
 }
 
 export interface PolarAnswer {
@@ -94,6 +107,8 @@ export interface ToolCtx {
   placePart(part: Part, at: Pt, angle: number): void;
   /** Saves the chosen items as a part, with this base point (asks its name). */
   savePart(base: Pt): void;
+  /** The Hatch box: pattern, angle and scale (it starts from the last ones used); without it, the last ones are used. */
+  askHatch?(): Promise<HatchAnswer | null>;
 }
 
 export interface Tool {
@@ -107,6 +122,8 @@ export interface Tool {
   number?(v: number, cursor: Pt): void;
   size?(w: number, h: number): void;
   pick?(e: Ent, at: Pt): void;
+  /** A box dragged across the drawing (when the tool wants one): its two corners. */
+  box?(a: Pt, b: Pt): void;
   /** A word typed on the command line (C to close, U to take back); false when the tool has no such word. */
   word?(w: string): boolean;
   /** Enter (or a right-click): true when the tool carries on. */
@@ -854,12 +871,15 @@ const strip = (e: Ent): Shape => {
   return s as Shape;
 };
 
+/** The Copy tool's name: copies placed by a base point, not the clipboard's Edit > Copy. */
+export const COPY_TOOL = 'Copy to a new place';
+
 function moveTool(ctx: ToolCtx, copy: boolean): Tool {
-  return needsSelection(ctx, copy ? 'Copy' : 'Move', () => {
+  return needsSelection(ctx, copy ? COPY_TOOL : 'Move', () => {
     let base: Pt | null = null;
     let made = 0;
     const t: Tool = {
-      title: copy ? 'Copy' : 'Move',
+      title: copy ? COPY_TOOL : 'Move',
       done: false,
       prompt: () => (!base ? 'Base point (the point you move by)' : copy ? `Where the base point goes (or @dx,dy); each click makes another copy${made ? `, ${made} so far` : ''}; Done ends` : 'Where the base point goes (or @dx,dy)'),
       want: () => ({ point: true }),
@@ -1023,9 +1043,9 @@ const picked = (g: Given) => g as { kind: 'pick'; e: Ent; at: Pt };
 /** Replaces one item by what an edit made of it (nothing: it goes), as one step of undo. */
 function replaceWith(ctx: ToolCtx, e: Ent, shapes: Shape[]): void {
   if (!shapes.length) ctx.change([], [], [e.id]);
-  else ctx.change([{ id: e.id, shape: shapes[0] }], shapes.slice(1).map(shape => ({ shape, layer: e.layer })));
+  else ctx.change([{ id: e.id, shape: shapes[0] }], shapes.slice(1).map(shape => ({ shape: { ...ownLook(e), ...shape }, layer: e.layer })));
 }
-const notPoint = (e: Ent) => e.type !== 'point' && !isNote(e);
+const notPoint = (e: Ent) => e.type !== 'point' && e.type !== 'hatch' && !isNote(e);
 const lineArcPoly = (e: Ent) => e.type === 'line' || e.type === 'arc' || e.type === 'poly';
 
 function trimTool(ctx: ToolCtx): Tool {
@@ -1181,7 +1201,7 @@ function offsetTool(ctx: ToolCtx): Tool {
       const { e } = picked(g[1]);
       const r = offset(e, SIZES.off, ptOf(g[2])!);
       if (typeof r === 'string') return fail(ctx, r);
-      ctx.change([], [{ shape: r, layer: e.layer }]);
+      ctx.change([], [{ shape: { ...ownLook(e), ...r }, layer: e.layer }]);
       return true;
     },
     keep: 1,
@@ -1239,7 +1259,8 @@ function areaTool(ctx: ToolCtx): Tool {
       const a = areaOf(e);
       if (a === null && whyNoArea(e) === 'crosses') return fail(ctx, 'That shape crosses itself, so it has no single inside to measure. Break it where it crosses into separate closed shapes and measure each.');
       if (a === null) return fail(ctx, 'That shape is not closed, so it has no area. Join its parts into one closed geometry first (CAD > Join).');
-      const perimeter = piecesOf(e).reduce((t, p) => t + pieceLength(p), 0);
+      // A hatch's perimeter is its boundaries' length, islands included.
+      const perimeter = (e.type === 'hatch' ? outlineOf(e) : piecesOf(e)).reduce((t, p) => t + pieceLength(p), 0);
       ctx.say(`Area ${ctx.fmt(a)}   perimeter ${ctx.fmt(perimeter)}`);
       return true;
     },
@@ -1784,6 +1805,113 @@ function partSaveTool(ctx: ToolCtx): Tool {
   });
 }
 
+// ---- Stretch, hatch, paste ----------------------------------------------------------------------------------------
+
+/**
+ * Stretch: a box across the ends to move (dragged either way, or two corners clicked or typed), a base point and
+ * where it goes. The ends, corners and points inside the box move, the rest stays (edit.ts stretchShape).
+ */
+function stretchTool(ctx: ToolCtx): Tool {
+  let corner: Pt | null = null;
+  let box: Box | null = null;
+  let base: Pt | null = null;
+  let items: Ent[] = [];
+  const setBox = (a: Pt, b: Pt) => {
+    const bx = { x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) };
+    corner = null;
+    if (bx.x1 - bx.x0 < 1e-12 || bx.y1 - bx.y0 < 1e-12) return ctx.problem('The box has no size: drag it across the ends to move.');
+    items = ctx.ents().filter(e => touchesBox(e, bx) && stretchShape(e, bx, P(1, 0)) !== null);
+    if (!items.length) return ctx.problem('Nothing has an end, corner or centre inside that box. Drag the box across the ends to move.');
+    box = bx;
+    ctx.select(items.map(e => e.id));
+    ctx.say(`Stretch: ${items.length} item${items.length === 1 ? '' : 's'} with ends inside the box (they are chosen).`);
+  };
+  const stretched = (by: Pt) => items.map(e => ({ id: e.id, shape: stretchShape(strip(e), box!, by) })).filter((c): c is { id: number; shape: Shape } => !!c.shape);
+  const t: Tool = {
+    title: 'Stretch',
+    done: false,
+    prompt: () => (!box ? (corner ? 'Other corner of the box' : 'Drag a box across the ends to move, or click its first corner') : !base ? 'Base point (the point you stretch by)' : 'Where the base point goes (or @dx,dy)'),
+    want: () => (!box ? { point: true, box: true } : { point: true }),
+    base: () => (box ? base : corner),
+    box: (a, b) => setBox(a, b),
+    point(p) {
+      if (!box) {
+        if (!corner) corner = p;
+        else setBox(corner, p);
+        return;
+      }
+      if (!base) {
+        base = p;
+        return;
+      }
+      const changed = stretched(sub(p, base));
+      ctx.change(changed, []);
+      ctx.say(`Stretched ${changed.length} item${changed.length === 1 ? '' : 's'}.`);
+      t.done = true;
+    },
+    enter: () => false,
+    preview: c => {
+      if (!box) return corner ? [rectangle(corner, c)].filter((s): s is Shape => !!s) : [];
+      return base ? stretched(sub(c, base)).map(x => x.shape) : [];
+    },
+  };
+  return t;
+}
+
+/** The pattern, angle (radians) and scale the Hatch box offers next, kept while the program is open. */
+export const HATCH_LAST: HatchAnswer = { pattern: 'lines', angle: Math.PI / 4, scale: 1 };
+
+/** Hatch: the box first (pattern, angle, scale), then a click inside each area to fill; Done ends. */
+function hatchTool(ctx: ToolCtx): Tool {
+  let answer: HatchAnswer | null = null;
+  let made = 0;
+  const t: Tool = {
+    title: 'Hatch',
+    done: false,
+    prompt: () => (!answer ? 'Fill in the box' : `Click inside a closed shape or area to fill it with ${HATCH_PATTERNS[answer.pattern].toLowerCase()}${made ? ` (${made} so far)` : ''}; Done ends`),
+    want: () => (answer ? { point: true, inside: true } : {}),
+    base: () => null,
+    point(p) {
+      if (!answer) return;
+      const area = areaAt(ctx.visible(), p);
+      if (typeof area === 'string') return ctx.problem(area);
+      const space = answer.scale * baseSpace(ctx.units());
+      const ids = ctx.add([{ type: 'hatch', loops: area.loops, pattern: answer.pattern, angle: answer.angle, space }]);
+      if (!ids || !ids.length) return;
+      made++;
+      const islands = area.loops.length - 1;
+      ctx.say(`Filled with ${HATCH_PATTERNS[answer.pattern].toLowerCase()}${islands ? `, ${islands} island${islands === 1 ? '' : 's'} inside left empty` : ''}. Click inside another area, or Done.`);
+    },
+    enter: () => false,
+    preview: () => [],
+  };
+  if (!ctx.askHatch) answer = { ...HATCH_LAST };
+  else void ctx.askHatch().then(a => {
+    if (!a) t.done = true;
+    else {
+      answer = a;
+      Object.assign(HATCH_LAST, a);
+    }
+    ctx.finished();
+  });
+  return t;
+}
+
+/** Paste: what Edit > Copy kept goes where its bottom-left corner is clicked (or @dx,dy from where it was). */
+export function pasteTool(ctx: ToolCtx, base: Pt, shapes: Shape[], place: (by: Pt) => void): Tool {
+  return stepTool(ctx, {
+    title: 'Paste',
+    steps: [{ prompt: 'Where it goes: click the place for the bottom-left corner of what was copied (or @dx,dy from where it was)', want: { point: true } }],
+    base: () => base,
+    previewFrom: 0,
+    preview: (_g, c) => shapes.map(s => moveShape(s, sub(c, base))),
+    make(g) {
+      place(sub(ptOf(g[0])!, base));
+      return true;
+    },
+  });
+}
+
 export const TOOLS = {
   line: { name: 'Line', make: lineTool },
   polyline: { name: 'Polyline', make: polylineTool },
@@ -1814,7 +1942,9 @@ export const TOOLS = {
   'tan-point': { name: 'Line from a point, touching a curve', make: tangentFromPointTool },
   'tan-two': { name: 'Line touching two arcs or circles', make: tangentTwoTool },
   move: { name: 'Move', make: (c: ToolCtx) => moveTool(c, false) },
-  copy: { name: 'Copy', make: (c: ToolCtx) => moveTool(c, true) },
+  copy: { name: COPY_TOOL, make: (c: ToolCtx) => moveTool(c, true) },
+  stretch: { name: 'Stretch', make: stretchTool },
+  hatch: { name: 'Hatch or solid fill', make: hatchTool },
   rotate: { name: 'Rotate', make: rotateTool },
   mirror: { name: 'Mirror', make: mirrorTool },
   scale: { name: 'Scale', make: scaleTool },
@@ -1863,6 +1993,7 @@ export const COMMAND_WORDS: Record<string, ToolId> = {
   line: 'line', l: 'line', pline: 'polyline', polyline: 'polyline', pl: 'polyline', rect: 'rect', rectangle: 'rect', rec: 'rect',
   circle: 'circle-cr', c: 'circle-cr', arc: 'arc-3p', a: 'arc-3p', ellipse: 'ellipse', el: 'ellipse', polygon: 'polygon-in', pol: 'polygon-in',
   slot: 'slot', spline: 'spline', spl: 'spline', curve: 'spline', point: 'point', po: 'point', xline: 'xline-2p', xl: 'xline-2p',
+  stretch: 'stretch', s: 'stretch', hatch: 'hatch', h: 'hatch', bh: 'hatch', fill: 'hatch',
   move: 'move', m: 'move', copy: 'copy', co: 'copy', cp: 'copy', rotate: 'rotate', ro: 'rotate', mirror: 'mirror', mi: 'mirror',
   scale: 'scale', sc: 'scale', measure: 'measure', dist: 'measure', di: 'measure', list: 'list', li: 'list', zoom: 'zoom-window', z: 'zoom-window',
   trim: 'trim', tr: 'trim', extend: 'extend', ex: 'extend', break: 'break-point', br: 'break-point', fillet: 'fillet', f: 'fillet',

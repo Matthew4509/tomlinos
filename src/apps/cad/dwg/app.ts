@@ -38,7 +38,7 @@ export async function outputDwgFile(o: DwgOutput): Promise<boolean> {
   const xlines = h('input', { type: 'checkbox', checked: settings.dxfConstruction });
   const hidden = h('input', { type: 'checkbox', checked: settings.dxfHidden });
   const body = h('div', { class: 'cad-dialog' },
-    h('p', {}, 'Writes an AutoCAD 2004 DWG, which AutoCAD 2004 and later, and other CAD programs, open. Ellipses and curves go as true ellipses and splines; dimensions as plain lines and text. Your drawing is not changed (Save keeps everything as .tcad).'),
+    h('p', {}, 'Writes an AutoCAD 2004 DWG, which AutoCAD 2004 and later, and other CAD programs, open. Ellipses and curves go as true ellipses and splines; dimensions as plain lines and text; hatches as their fill (filled four-sided pieces) and lines. Your drawing is not changed (Save keeps everything as .tcad).'),
     h('label', { class: 'cad-check' }, asLines, ' Text as lines in CAD Draft’s letters (exactly as on screen; for engraving). Off: as text the other program draws in its own letters.'),
     h('label', { class: 'cad-check' }, xlines, ' Construction lines (as endless construction lines)'),
     // The Basic layout does not speak of layers (and has none hidden).

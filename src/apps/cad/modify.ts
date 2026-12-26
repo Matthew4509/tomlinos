@@ -8,6 +8,7 @@ import {
   type Piece, type Pt,
 } from './geom.ts';
 import { STRAIGHT_BULGE, endsOf, piecesOf, type Ent, type Shape } from './model.ts';
+import { hatchArea } from './hatch.ts';
 
 const EPS = 1e-9;
 const NO_LENGTH = 'That line has no length (its two ends are the same point), so it has no direction: delete it, or draw it again.';
@@ -622,6 +623,8 @@ export function offset(s: Shape, d: number, side: Pt): Shape | string {
     case 'text':
     case 'dim':
       return 'Text and dimensions are not offset.';
+    case 'hatch':
+      return 'A hatch is not offset: offset its boundary, then hatch inside that.';
     case 'poly':
       return offsetPoly(s, d, side);
   }
@@ -885,9 +888,10 @@ export function whyNoArea(s: Shape): 'crosses' | 'open' {
   return 'open';
 }
 
-/** The area inside a closed shape (polyline, closed curve through points, circle, whole ellipse), or null for an open one. */
+/** The area inside a closed shape (polyline, closed curve through points, circle, whole ellipse, a hatch's fill), or null for an open one. */
 export function areaOf(s: Shape): number | null {
   if (s.type === 'circle') return Math.PI * s.r * s.r;
+  if (s.type === 'hatch') return hatchArea(s);
   if (s.type === 'ellipse') return isFull(s.t0, s.t1) ? Math.PI * len(s.m) * len(s.m) * s.ratio : null;
   if (s.type === 'spline') return s.closed ? splineArea(s) : null;
   if (s.type !== 'poly' || !s.closed) return null;

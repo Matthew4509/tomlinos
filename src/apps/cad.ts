@@ -25,14 +25,17 @@ import { cadIcon, type CadIcon } from './cad/icons.ts';
 import { ICON_STYLES, ICON_STYLE_NAMES, WORKSHOP_FOR_DESKTOP, readIconStyle, workshopIcon, type DesktopIcon, type IconStyle } from './cad/workshop-icons.ts';
 import { decimalComma, parseNumber, parsePoint, parseSize } from './cad/input.ts';
 import {
-  COLOUR_NAMES, CONSTRUCTION, DIMENSIONS, TEXT, isNote, CadProblem, LAYER_COLOURS, LINE_TYPES, TYPE_NAMES, addPreset, changePreset, colourName, describe, hasOwnLayers, outsideWorkpiece, readPresets, readWorkpiece, MAX_PRESETS, type WorkpiecePreset, type LineType, type Workpiece, fmt, newDrawing, readTcad, tooBigToSave, writeTcad, type Drawing, type Ent, type Layer, type Shape, type Units,
+  COLOUR_NAMES, CONSTRUCTION, DIMENSIONS, TEXT, isNote, CadProblem, LAYER_COLOURS, LINE_TYPES, TYPE_NAMES, addPreset, changePreset, colourName, describe, hasOwnLayers, outsideWorkpiece, readPresets, readWorkpiece, MAX_PRESETS, type WorkpiecePreset, type LineType, type Workpiece, fmt, newDrawing, ownLook, readTcad, shapeBox, tooBigToSave, writeTcad, type Drawing, type Ent, type Layer, type Shape, type Units,
 } from './cad/model.ts';
 import { SNAP_NAMES, SNAP_ORDER, findSnaps, type Snap, type SnapMode } from './cad/snap.ts';
 import { HELP, KEYS } from './cad/help.ts';
 import { PARTS_FOLDER, PART_EXT, layerFor, partList, partNameProblem, placePart, readPart, unitFactor, writePart, type Part } from './cad/parts.ts';
-import { COMMAND_WORDS, TOOLS, partPlaceTool, type PolarAnswer, type Tool, type ToolCtx, type ToolId } from './cad/tools.ts';
+import { COMMAND_WORDS, HATCH_LAST, TOOLS, partPlaceTool, pasteTool, type PolarAnswer, type Tool, type ToolCtx, type ToolId } from './cad/tools.ts';
+import { clipBase, clipItems, clipNow, copyToClip, missingLayers } from './cad/clip.ts';
+import { propertiesBox, propsChange, withProps } from './cad/props.ts';
+import { insideHatch } from './cad/hatch.ts';
 import { explode, join } from './cad/modify.ts';
-import { DEFAULT_DXF_VERSION, DXF_VERSIONS, DXF_VERSION_LIST, allFinite, decodeText, isDxfVersion, readDxfNamed, withExtension, writeDxf, type DxfVersion } from './cad/dxf.ts';
+import { DEFAULT_DXF_VERSION, DXF_VERSIONS, DXF_VERSION_LIST, allFinite, countOf, decodeText, isDxfVersion, readDxfNamed, withExtension, writeDxf, type DxfVersion } from './cad/dxf.ts';
 import { writeSvg } from './cad/svg.ts';
 import { defaultStyle, dimParts, textShapeStrokes, type DimShape, type TextShape } from './cad/notes.ts';
 import {
@@ -333,7 +336,7 @@ export const cadApp: AppDef = {
     const shown = keptUntilChanged(m => drawing.ents.filter(e => m.get(e.layer)?.on));
     const unitWord = () => (drawing.units === 'mm' ? 'mm' : 'in');
     const f = (v: number) => fmt(v, drawing.units);
-    const { numberRow, askForm, askText, askTextForm, askUnits, workpieceForm } = cadDialogs({ shell, signal, drawing: () => drawing, keyboardBack });
+    const { numberRow, askForm, askText, askTextForm, askUnits, workpieceForm, askHatch } = cadDialogs({ shell, signal, drawing: () => drawing, keyboardBack });
 
     // ---- Changes and undo ------------------------------------------------------------------------------------------
     const snap = (): Snapshot => ({ ents: drawing.ents, layers: drawing.layers.map(l => ({ ...l })), current: drawing.current, photo: drawing.photo, units: drawing.units, style: drawing.style, workpiece: drawing.workpiece, version, view: { ...view } });
@@ -489,7 +492,8 @@ export const cadApp: AppDef = {
           const byId = new Map(changed.map(c => [c.id, c.shape]));
           drawing.ents = drawing.ents.map(e => {
             const s = byId.get(e.id);
-            return s ? ({ ...s, id: e.id, layer: e.layer } as Ent) : e;
+            // An item changed by a tool keeps its own colour and line type.
+            return s ? ({ ...ownLook(e), ...s, id: e.id, layer: e.layer } as Ent) : e;
           });
           const made = added.map(a => ({ ...a.shape, id: nextId++, layer: a.layer }) as Ent);
           drawing.ents = [...drawing.ents, ...made];
@@ -546,6 +550,7 @@ export const cadApp: AppDef = {
       savePart(base) {
         void savePart(base);
       },
+      askHatch: () => askHatch(HATCH_LAST),
     };
 
     // ---- Tools -----------------------------------------------------------------------------------------------------
@@ -701,11 +706,21 @@ export const cadApp: AppDef = {
       const reach = (lastTouch ? 14 : 6) / view.scale;
       let best: Ent | null = null;
       let bestD = Infinity;
-      for (const e of itemsNear(filter ? live().filter(filter) : live(), q, reach)) {
+      const pickable = filter ? live().filter(filter) : live();
+      for (const e of itemsNear(pickable, q, reach)) {
         const d = distToShape(e, q);
         if (d <= reach && d < bestD) {
           bestD = d;
           best = e;
+        }
+      }
+      // Nothing on its edge: a click inside a hatch's fill picks the hatch (the last drawn, on top, first).
+      if (!best) {
+        for (let i = pickable.length - 1; i >= 0; i--) {
+          const e = pickable[i];
+          if (e.type !== 'hatch') continue;
+          const b = shapeBox(e);
+          if (b && q.x >= b.x0 && q.x <= b.x1 && q.y >= b.y0 && q.y <= b.y1 && insideHatch(e, q)) return e;
         }
       }
       return best;
@@ -736,6 +751,69 @@ export const cadApp: AppDef = {
       selected.clear();
       say(`${n} item${n === 1 ? '' : 's'} deleted.`);
       refreshStatus();
+    }
+    // ---- The clipboard (Edit > Cut, Copy, Paste): CAD Draft's own, shared by its windows ----------------------------
+    function copySelected(cut = false): void {
+      const items = drawing.ents.filter(e => selected.has(e.id));
+      if (!items.length) return problem(`Nothing is chosen to ${cut ? 'cut' : 'copy'}. Click items or drag a box round them first.`);
+      copyToClip(drawing, items, label);
+      if (cut) {
+        commit(() => {
+          drawing.ents = drawing.ents.filter(e => !selected.has(e.id));
+        });
+        selected.clear();
+        refreshStatus();
+      }
+      say(`${items.length} item${items.length === 1 ? '' : 's'} ${cut ? 'cut' : 'copied'}: Edit > Paste (Ctrl+V) places ${items.length === 1 ? 'it' : 'them'} here or in another CAD Draft window.`);
+    }
+    /** Edit > Paste asks where; Paste in the same place puts the items back where they were copied from. */
+    function pasteClip(samePlace: boolean): void {
+      const c = clipNow();
+      if (!c) return problem('There is nothing to paste: choose items and use Edit > Copy (Ctrl+C) or Cut (Ctrl+X) first.');
+      const base = clipBase(c, drawing.units);
+      const place = (by: Pt) => {
+        const made = clipItems(c, drawing.units, by);
+        if (!made.every(m => allFinite(m.shape))) return problem(TOO_BIG);
+        const newLayers = missingLayers(c, drawing);
+        const first = nextId;
+        commit(() => {
+          drawing.layers = [...drawing.layers, ...newLayers];
+          drawing.ents = [...drawing.ents, ...made.map(m => ({ ...m.shape, id: nextId++, layer: m.layer }) as Ent)];
+        });
+        // The pasted items are chosen (Move or Rotate takes them together); any on a hidden layer are not.
+        ctx.select(drawing.ents.filter(e => e.id >= first && layerOf(e.layer)?.on).map(e => e.id));
+        const resized = c.units !== drawing.units ? `, sized from ${c.units === 'mm' ? 'millimetres' : 'inches'} to this drawing's ${unitWord()}` : '';
+        const hidden = [...new Set(made.map(m => m.layer))].filter(n => !layerOf(n)?.on);
+        say(`Pasted ${made.length} item${made.length === 1 ? '' : 's'}${resized}${newLayers.length && layersShown() ? `, with the layer${newLayers.length === 1 ? '' : 's'} ${newLayers.map(l => l.name).join(', ')}` : ''} (they are chosen).${hidden.length ? ` On hidden layers, so not seen: ${hidden.join(', ')}.` : ''}`);
+      };
+      if (samePlace) {
+        if (tool) endTool();
+        return place(P(0, 0));
+      }
+      if (tool) {
+        tool.keep?.();
+        say(`${tool.title}: stopped.`);
+      }
+      panMode = false;
+      startOwnTool(pasteTool(ctx, base, clipItems(c, drawing.units, P(0, 0)).map(m => m.shape), place));
+    }
+    /** Edit > Properties: one item's numbers, or several items' layer, colour and line type. */
+    async function properties(): Promise<void> {
+      const items = drawing.ents.filter(e => selected.has(e.id));
+      if (!items.length) return problem('Choose an item first (click it), then Edit > Properties.');
+      const box = propertiesBox(items, drawing.layers, drawing.units, layersShown());
+      const answer = await askForm(box.title, box.rows, box.read);
+      if (!answer) return;
+      const ids = new Set(items.map(e => e.id));
+      const after = items.map(e => withProps(e, answer));
+      if (!items.some(e => propsChange(e, answer))) return say('Nothing was changed.');
+      if (!after.every(allFinite)) return problem(TOO_BIG);
+      if (answer.layer && layerOf(answer.layer)?.locked) return problem(`${answer.layer} is locked: unlock it first (Layer menu, the layer, Unlock).`);
+      const byId = new Map(after.map(e => [e.id, e]));
+      commit(() => {
+        drawing.ents = drawing.ents.map(e => (ids.has(e.id) ? byId.get(e.id)! : e));
+      });
+      say(items.length === 1 ? `${TYPE_NAMES[items[0].type]} changed.` : `${items.length} items changed.`);
     }
     function selectAll(): void {
       selected.clear();
@@ -812,7 +890,7 @@ export const cadApp: AppDef = {
       const { made, leftOut } = join(sel);
       if (!made.length) return problem(`Nothing joined: no two of the chosen lines or arcs meet end to end${leftOut ? ` (${leftOut} chosen item${leftOut === 1 ? ' is' : 's are'} of a kind that is not joined: ellipses, curves, circles, closed shapes)` : ''}.`);
       const removed = made.flatMap(m => m.from);
-      ctx.change([], made.map(m => ({ shape: m.shape, layer: m.layer })), removed);
+      ctx.change([], made.map(m => ({ shape: { ...ownLook(drawing.ents.find(e => e.id === m.from[0]) ?? {}), ...m.shape } as Shape, layer: m.layer })), removed);
       const closed = made.filter(m => m.shape.type === 'poly' && m.shape.closed).length;
       ctx.select(drawing.ents.slice(-made.length).map(e => e.id));
       say(`${removed.length} items joined into ${made.length} geometr${made.length === 1 ? 'y' : 'ies'} (${closed} closed)${leftOut ? `; ${leftOut} left as they were (ellipses, curves, circles or closed shapes are not joined)` : ''}.`);
@@ -830,6 +908,11 @@ export const cadApp: AppDef = {
       if (!picks.length) return problem('Choose the polylines, text or dimensions to break into lines and arcs first.');
       const added: Array<{ shape: Shape; layer: string }> = [];
       for (const e of picks) {
+        const first = added.length;
+        explodeOne(e);
+        for (let i = first; i < added.length; i++) added[i].shape = { ...ownLook(e), ...added[i].shape } as Shape;
+      }
+      function explodeOne(e: Ent): void {
         if (e.type === 'text') {
           // Text becomes the strokes of its letters: lines and open polylines a cutter can follow.
           for (const s of textShapeStrokes(e)) {
@@ -879,7 +962,7 @@ export const cadApp: AppDef = {
       const lines = [
         `File: ${path ?? 'not saved yet'}`,
         `Units: ${drawing.units === 'mm' ? 'millimetres' : 'inches'}`,
-        `Items: ${drawing.ents.length}${byType.size ? ` (${[...byType].map(([k, n]) => `${n} ${k.toLowerCase()}${n === 1 ? '' : 's'}`).join(', ')})` : ''}`,
+        `Items: ${drawing.ents.length}${byType.size ? ` (${[...byType].map(([k, n]) => countOf(n, k.toLowerCase())).join(', ')})` : ''}`,
         ...(layersShown() ? [`Layers: ${drawing.layers.length} (${drawing.layers.map(l => `${l.name}: ${colourName(l.colour).toLowerCase()}, ${l.on ? 'showing' : 'hidden'}${l.locked ? ', locked' : ''}`).join('; ')})`] : []),
         box ? `Extents: from ${f(box.x0)}, ${f(box.y0)} to ${f(box.x1)}, ${f(box.y1)} (${f(box.x1 - box.x0)} x ${f(box.y1 - box.y0)} ${unitWord()})` : 'Extents: nothing drawn yet (construction lines have no ends)',
         `Chosen now: ${selected.size}`,
@@ -1103,8 +1186,8 @@ export const cadApp: AppDef = {
         about.textContent = v === 'svg'
           ? 'Writes an SVG at full size (1 in the file is 1 mm or 1 inch), each layer a group in the colour it prints in. Arcs, circles, ellipses and curves stay exact; hidden layers are left out; text is in the viewer’s own letters unless written as lines. Your drawing is not changed (Save keeps everything as .tcad).'
           : v === 'R12'
-            ? 'Writes an AutoCAD R12 DXF: the plainest kind, which CAM programs old and new read. Ellipses and curves go as polylines of arcs; dimensions as plain lines and text. Your drawing is not changed (Save keeps everything as .tcad).'
-            : `Writes an AutoCAD ${v} DXF: true ellipses and curves, light polylines and paragraph text${Number(v) >= 2007 ? ', letters in UTF-8' : ''}; dimensions as plain lines and text. Your drawing is not changed (Save keeps everything as .tcad).`;
+            ? 'Writes an AutoCAD R12 DXF: the plainest kind, which CAM programs old and new read. Ellipses and curves go as polylines of arcs; dimensions as plain lines and text; hatches as their fill and lines. Your drawing is not changed (Save keeps everything as .tcad).'
+            : `Writes an AutoCAD ${v} DXF: true ellipses and curves, light polylines and paragraph text${Number(v) >= 2007 ? ', letters in UTF-8' : ''}, hatches as hatches; dimensions as plain lines and text. Your drawing is not changed (Save keeps everything as .tcad).`;
         hiddenRow.hidden = v === 'svg' || !layersShown();
         sheetRow.hidden = v !== 'svg';
       };
@@ -1346,7 +1429,11 @@ export const cadApp: AppDef = {
         say(`${tool.title}: stopped.`);
       }
       panMode = false;
-      tool = partPlaceTool(ctx, parts[chosen]);
+      startOwnTool(partPlaceTool(ctx, parts[chosen]));
+    }
+    /** Starts a tool made here (a part to place, a paste), not one of the toolbar's. */
+    function startOwnTool(t: Tool): void {
+      tool = t;
       toolId = null;
       say(`${tool.title}.`);
       syncToolButtons();
@@ -1796,7 +1883,7 @@ export const cadApp: AppDef = {
     /** Works out snaps and what is under the pointer, then shows the X and Y. */
     function updatePointer(): void {
       const want = tool?.want() ?? {};
-      if (tool && want.point && pointerIn && !snapsOff && !panning) {
+      if (tool && want.point && !want.inside && pointerIn && !snapsOff && !panning) {
         const modes = new Set(settings.snaps);
         // A fingertip covers far more than a mouse's tip: it catches from twice as far.
         const k = lastTouch ? 2 : 1;
@@ -1960,8 +2047,9 @@ export const cadApp: AppDef = {
         return;
       }
       // A finger wobbles more than a mouse before it counts as a drag.
-      if (down && (!tool || tool.want().select) && dist(down.screen, s) > (e.pointerType === 'touch' ? 10 : 4)) {
-        box = { a: down.world, b: cursor, crossing: s.x < down.screen.x };
+      if (down && (!tool || tool.want().select || tool.want().box) && dist(down.screen, s) > (e.pointerType === 'touch' ? 10 : 4)) {
+        // A box for the tool itself (Stretch) is a crossing box whichever way it is dragged.
+        box = { a: down.world, b: cursor, crossing: !!tool?.want().box || s.x < down.screen.x };
       }
       updatePointer();
     }, signal);
@@ -2002,6 +2090,10 @@ export const cadApp: AppDef = {
       if (box) {
         const b = box;
         box = null;
+        if (tool?.want().box && tool.box) {
+          tool.box(b.a, b.b);
+          return afterInput();
+        }
         boxSelect(b.a, b.b, b.crossing, d.shift);
         if (tool?.want().select) refreshPrompt();
         return;
@@ -2015,7 +2107,8 @@ export const cadApp: AppDef = {
         return afterInput();
       }
       if (want.point && tool.point) {
-        tool.point(effectivePoint());
+        // A click inside an area (Hatch) is where the pointer is, never a snap on an edge near it.
+        tool.point(want.inside ? toWorld(view, canvasW(), canvasH(), s) : effectivePoint());
         return afterInput();
       }
       if (want.select) {
@@ -2069,6 +2162,11 @@ export const cadApp: AppDef = {
           { separator: true },
           { label: 'Zoom fit', action: zoomFit },
           { label: 'Zoom previous', action: zoomPrevious },
+          { separator: true },
+          { label: 'Cut', hint: 'Ctrl+X', disabled: !selected.size, action: () => copySelected(true) },
+          { label: 'Copy', hint: 'Ctrl+C', disabled: !selected.size, action: () => copySelected() },
+          { label: 'Paste', hint: 'Ctrl+V', disabled: !clipNow(), action: () => pasteClip(false) },
+          { label: 'Properties...', disabled: !selected.size, action: () => void properties() },
           { separator: true },
           { label: 'Delete the chosen items', disabled: !selected.size, action: deleteSelected },
           { label: 'Clear the choice', disabled: !selected.size, action: () => ctx.select([]) },
@@ -2162,20 +2260,23 @@ export const cadApp: AppDef = {
         btn('dxfOut', 'Output a DXF for the CAM program (File > Output > CAD > DXF)', () => void outputDxf()),
         std('print', 'Print or save a PDF to scale', () => void printDialog(), 'Ctrl+P'),
         { id: 'photo', label: 'Photo to trace', picture: picture('photo'), action: photoMenuAtButton }, '|',
+        std('cut', 'Cut the chosen items', () => copySelected(true), 'Ctrl+X'), std('copy', 'Copy the chosen items (Edit > Paste places them)', () => copySelected(), 'Ctrl+C'),
+        std('paste', 'Paste: click where it goes', () => pasteClip(false), 'Ctrl+V'), '|',
         std('undo', 'Undo', undo, 'Ctrl+Z'), std('redo', 'Redo', redo, 'Ctrl+Y'),
       ] },
       { id: 'draw', name: 'Draw', tools: [
         toolBtn('line', 'line'), toolBtn('polyline', 'polyline'), toolBtn('rect', 'rect'), toolBtn('circle', 'circle-cr'), toolBtn('arc', 'arc-3p'), toolBtn('ellipse', 'ellipse'),
-        toolBtn('polygon', 'polygon-in'), toolBtn('slot', 'slot'), toolBtn('spline', 'spline'), toolBtn('point', 'point'),
+        toolBtn('polygon', 'polygon-in'), toolBtn('slot', 'slot'), toolBtn('spline', 'spline'), toolBtn('point', 'point'), toolBtn('hatch', 'hatch'),
       ] },
       { id: 'notes', name: 'Text and dimensions', tools: [
         toolBtn('text', 'text'), toolBtn('dimLinear', 'dim-linear'), toolBtn('dimAligned', 'dim-aligned'), toolBtn('dimRadius', 'dim-radius'),
         toolBtn('dimDiameter', 'dim-diameter'), toolBtn('dimAngle', 'dim-angle'), toolBtn('leader', 'leader'), toolBtn('textEdit', 'text-edit'),
       ] },
       { id: 'modify', name: 'Modify', tools: [
-        toolBtn('move', 'move'), toolBtn('copy', 'copy'), toolBtn('rotate', 'rotate'), toolBtn('mirror', 'mirror'), toolBtn('scale', 'scale'),
+        toolBtn('move', 'move'), toolBtn('copy', 'copy'), toolBtn('stretch', 'stretch'), toolBtn('rotate', 'rotate'), toolBtn('mirror', 'mirror'), toolBtn('scale', 'scale'),
         btn('arrayLine', 'Rectangular array: rows and columns of the chosen items', () => void arrayRect()), toolBtn('arrayPolar', 'array-polar'),
         std('delete', 'Delete the chosen items', deleteSelected, 'Delete'), toolBtn('chain', 'chain'),
+        std('properties', 'Properties of the chosen items: their numbers, layer, colour and line type', () => void properties()),
       ] },
       { id: 'trim', name: 'Trim and fillet', tools: [
         toolBtn('trim', 'trim'), toolBtn('extend', 'extend'), toolBtn('breakPoint', 'break-point'), toolBtn('breakTwo', 'break-two'), '|',
@@ -2421,6 +2522,13 @@ export const cadApp: AppDef = {
       { label: 'Undo', hint: 'Ctrl+Z', disabled: !undoStack.length, action: undo },
       { label: 'Redo', hint: 'Ctrl+Y', disabled: !redoStack.length, action: redo },
       { separator: true },
+      { label: 'Cut', hint: 'Ctrl+X', disabled: !selected.size, action: () => copySelected(true) },
+      { label: 'Copy', hint: 'Ctrl+C', disabled: !selected.size, action: () => copySelected() },
+      { label: 'Paste', hint: 'Ctrl+V', disabled: !clipNow(), action: () => pasteClip(false) },
+      { label: 'Paste in the same place', hint: 'Ctrl+Shift+V', disabled: !clipNow(), action: () => pasteClip(true) },
+      { separator: true },
+      { label: 'Properties...', disabled: !selected.size, action: () => void properties() },
+      { separator: true },
       { label: 'Select all', hint: 'Ctrl+A', action: selectAll },
       submenu('Select', [
         item('chain'),
@@ -2429,7 +2537,7 @@ export const cadApp: AppDef = {
         { label: 'Clear the choice', hint: 'Esc', disabled: !selected.size, action: () => ctx.select([]) },
       ]),
       { separator: true },
-      item('move'), item('copy'), item('rotate'), item('mirror'), item('scale'),
+      item('move'), item('copy'), item('stretch'), item('rotate'), item('mirror'), item('scale'),
       submenu('Arrays', [
         { label: 'Rectangular (rows and columns)...', action: () => void arrayRect() },
         item('array-polar'),
@@ -2488,6 +2596,8 @@ export const cadApp: AppDef = {
       item('ellipse'),
       submenu('Polygon', [item('polygon-in'), item('polygon-out')]),
       item('slot'), item('spline'), item('point'),
+      { separator: true },
+      item('hatch'),
       { separator: true },
       submenu('Text', [
         item('text'), item('text-edit'),
@@ -2671,6 +2781,11 @@ export const cadApp: AppDef = {
       if (ctrl && !inInput && k === 'a') {
         e.preventDefault();
         return selectAll();
+      }
+      // The clipboard keys: typing in a box keeps them for its own words.
+      if (ctrl && !inInput && !e.altKey && (k === 'x' || k === 'c' || k === 'v')) {
+        e.preventDefault();
+        return k === 'v' ? pasteClip(e.shiftKey) : copySelected(k === 'x');
       }
       if (e.key === 'F3') {
         e.preventDefault();

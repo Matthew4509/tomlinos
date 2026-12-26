@@ -9,6 +9,7 @@ import { boxOfShapes } from './edit.ts';
 import { P, at, domain, type Box, type Piece, type Pt } from './geom.ts';
 import { outlineOf, type Drawing, type Ent, type LineType } from './model.ts';
 import { photoBox, photoOnPage, type Photo } from './photo.ts';
+import { MAX_HATCH_LINES, fillStrips, hatchLines } from './hatch.ts';
 
 export type CadPaper = 'a4' | 'a3' | 'a2' | 'a1' | 'letter' | 'tabloid';
 /** Sizes in millimetres, short side first. */
@@ -238,8 +239,23 @@ export function drawCadPage(p: Painter, d: Drawing, plan: PrintPlan, index: numb
   for (const e of plan.ents) {
     const layer = layers.get(e.layer);
     if (!layer) continue;
-    const ink = plan.setup.colour ? paperInk(layer.colour) : '#000000';
-    const dash = PAPER_DASHES[layer.lineType]?.map(v => v * PT);
+    const ink = plan.setup.colour ? paperInk(e.colour ?? layer.colour) : '#000000';
+    const dash = PAPER_DASHES[e.lineType ?? layer.lineType]?.map(v => v * PT);
+    if (e.type === 'hatch') {
+      // A solid fill as filled strips (edged in the same ink, so no hairline shows between them); lines as lines.
+      const flat = (pts: Pt[]) => pts.flatMap(q => {
+        const s = toPage(q);
+        return [s.x, s.y];
+      });
+      if (e.pattern === 'solid') {
+        for (const quad of fillStrips(e, tol)) p.shape(flat(quad), ink, ink, 0.1);
+        continue;
+      }
+      const segs = hatchLines(e, MAX_HATCH_LINES, tol);
+      if (segs) for (const seg of segs) p.line(flat(seg), ink, width);
+      else for (const piece of outlineOf(e)) p.line(flat(samplePiece(piece, tol)), ink, width);
+      continue;
+    }
     if (e.type === 'point') {
       const c = toPage(e.p);
       const r = 0.8 * PT;
