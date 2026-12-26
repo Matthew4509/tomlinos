@@ -37,6 +37,7 @@ test('W17-P2-4: the date shows its year when it is not this year, ahead or behin
 
 test('W17-P2-4: the pad list counts a pad from a fast device as now', async () => {
   const fs = new FileSystem(new MemoryStore());
+  await fs.ensureFolder(PAD_FOLDER);
   await fs.writeText(`${PAD_FOLDER}/old.txt`, 'a');
   await fs.writeText(`${PAD_FOLDER}/ahead.txt`, 'b');
   await fs.writeText(`${PAD_FOLDER}/new.txt`, 'c');

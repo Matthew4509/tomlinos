@@ -60,7 +60,7 @@ test('T-shell-17: a list that cannot be read just now is not changed, and a dama
   assert.deepEqual(await readInstalled(fs), ['chess']);
   await fs.writeText(INSTALLED_PATH, '{not json', { hidden: true });
   assert.deepEqual(await changeInstalled(fs, ids => void ids.add('officeprinter')), ['officeprinter']);
-  const kept = (await fs.list('/System', true)).filter(e => /^apps\.damaged-\d+\.json$/.test(e.name));
+  const kept = (await fs.list('/System', true)).filter(e => /^apps\.damaged-\d{4}-\d\d-\d\d-\d{6}\.json$/.test(e.name));
   assert.equal(kept.length, 1, 'the damaged list was not kept beside it');
   assert.equal(await fs.readText(`/System/${kept[0].name}`), '{not json');
 });
