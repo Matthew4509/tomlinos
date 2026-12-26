@@ -10,11 +10,12 @@ import { h, on } from '../core/dom.ts';
 import { infoTip } from '../shell/infotip.ts';
 import { formatSize } from '../core/format.ts';
 import { ServiceApi } from '../net/service.ts';
+import { UNREADABLE } from '../net/fetchjson.ts';
 import { HIDDEN_APPS } from '../release.ts';
 import { icon, isIconName, type IconName } from '../shell/icons.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
-import { sayStoreAppsChanged, type StoreApp } from './storeapp.ts';
+import { sayStoreAppsChanged, STORE_APPS_CHANNEL, type StoreApp } from './storeapp.ts';
 
 type Kind = NonNullable<AppDef['shelf']>;
 
@@ -50,6 +51,25 @@ interface Store {
   error: string | null;
 }
 
+/** An update check's answer as the shelf needs it, or null for one it cannot use (an empty body, {} or null). */
+export function readableCheck(c: unknown): Check | null {
+  const x = c as Partial<Check> | null;
+  if (!x || typeof x !== 'object' || typeof x.current !== 'string' || !x.current) return null;
+  if (x.latest != null && (typeof x.latest !== 'object' || typeof x.latest.version !== 'string')) return null;
+  return x as Check;
+}
+
+/** The store's answer as the shelves need it, or null for one they cannot use (an empty body, no list of apps). */
+export function readableStore(s: unknown): Store | null {
+  const x = s as Partial<Store> | null;
+  return x && typeof x === 'object' && Array.isArray(x.here) && Array.isArray(x.apps) ? (x as Store) : null;
+}
+
+/** The date and size of a release, as "2026-12-28 · 30 MB", leaving out what it does not have. */
+export function releaseLine(date: string, bytes: number): string {
+  return [date, bytes ? formatSize(bytes) : ''].filter(Boolean).join(' · ');
+}
+
 /** True when version a (1.2 or 1.2.3) is newer than b. */
 const isNewer = (a: string, b: string): boolean => {
   const x = a.split('.').map(Number);
@@ -70,30 +90,58 @@ export const appManagerApp: AppDef = {
     app.root.append(nav, panel);
     let showing: Kind | 'updates' = arg === 'updates' ? 'updates' : 'games';
 
+    // The shelves are one Tab stop: the arrow keys (and Home, End) move along them, as in a classic strip.
     const buttons = KINDS.map(k => {
-      const b = h('button', { type: 'button', class: 'ast-kind' }, k.label);
+      const b = h('button', { type: 'button', class: 'ast-kind', tabindex: '-1' }, k.label);
       on(b, 'click', () => { showing = k.id; paint(); }, signal);
       return { k, b };
     });
     nav.append(...buttons.map(x => x.b));
+    on(nav, 'keydown', (event: KeyboardEvent) => {
+      const at = buttons.findIndex(x => x.b === document.activeElement);
+      if (at < 0) return;
+      const to = { ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: buttons.length - 1 }[event.key];
+      if (to === undefined) return;
+      event.preventDefault();
+      const next = buttons[(to + buttons.length) % buttons.length];
+      for (const x of buttons) x.b.tabIndex = x === next ? 0 : -1;
+      next.b.focus();
+    }, signal);
 
     // The store: asked when this opens, again by "Search for more apps", and its answer kept after every change.
     let store: Store | null = null;
     let storeNote = appsApi ? 'Looking in the app store...' : 'The app store needs this TOMLIN OS to run on its server.';
-    async function readStore(): Promise<void> {
+    async function readStore(quiet = false): Promise<void> {
       if (!appsApi) return;
-      storeNote = 'Looking in the app store...';
-      paint();
+      if (!quiet) {
+        storeNote = 'Looking in the app store...';
+        paint();
+      }
       try {
-        store = await appsApi.call<Store>('list', { signal });
-        shell.setStoreApps(store.here);
-        storeNote = store.error ?? '';
+        // An answer with no list of apps is said plainly, not taken as one (it would fail as a fault in the desktop).
+        const read = readableStore(await appsApi.call<Store>('list', { signal }));
+        if (read) {
+          store = read;
+          shell.setStoreApps(read.here);
+          storeNote = read.error ?? '';
+        } else storeNote = UNREADABLE;
       } catch (error) {
         if ((error as Error).name === 'AbortError') return;
         storeNote = errorWords(error, 'The app store could not be read.');
       }
       if (!signal.aborted) paint();
     }
+    // An app downloaded or deleted in another tab (or while this window was out of sight) is shown here too, rather
+    // than offering Install or Delete for an app that is no longer there.
+    if ('BroadcastChannel' in window) {
+      const channel = new BroadcastChannel(STORE_APPS_CHANNEL);
+      channel.onmessage = () => void readStore(true);
+      signal.addEventListener('abort', () => channel.close(), { once: true });
+    }
+    on(document, 'visibilitychange', () => { if (document.visibilityState === 'visible' && showing !== 'updates') void readStore(true); }, signal);
+
+    /** Where the keyboard goes when the shelf is drawn again: the tile it was on (or the one just changed), or the search button. */
+    let focusAfter: { app?: string; more?: boolean } | null = null;
 
     /**
      * The owner downloads, updates or deletes a store app on this server. The server asks for the owner's own password
@@ -111,10 +159,12 @@ export const appManagerApp: AppDef = {
       button.textContent = op === 'delete' ? 'Deleting...' : 'Downloading...';
       try {
         const r = await appsApi.call<{ apps: StoreApp[] }>(op, { body: { id: a.id, password: who.password, code: who.code } });
+        if (!Array.isArray(r?.apps)) throw new Error(UNREADABLE);
         shell.setStoreApps(r.apps);
         sayStoreAppsChanged();
         if (store) store.here = r.apps;
         shell.toast(op === 'delete' ? `${a.title} is deleted from this server.` : `${a.title} is on this server: press Install to add it to your desktop.`);
+        focusAfter = { app: a.id };
         paint();
       } catch (error) {
         button.disabled = false;
@@ -123,10 +173,15 @@ export const appManagerApp: AppDef = {
       }
     }
 
-    function builtInTile(a: { id: string; title: string; icon: string }): HTMLElement {
+    function builtInTile(a: { id: string; title: string; icon: string; preview?: string }): HTMLElement {
+      // Built but not ready (switched off on purpose): shown greyed with the reason, as the Start menu shows it.
+      if (shell.previewLocked(a as AppDef)) {
+        const b = h('button', { type: 'button', class: 'ast-app', 'aria-disabled': 'true', title: a.preview! }, icon(a.icon as IconName, 48), h('span', {}, a.title));
+        return h('div', { class: 'ast-tile ast-preview', role: 'listitem', 'data-app': a.id }, b, h('span', { class: 'hint ast-later' }, a.preview!));
+      }
       const b = h('button', { type: 'button', class: 'ast-app' }, icon(a.icon as IconName, 48), h('span', {}, a.title));
       on(b, 'click', () => void shell.openApp(a.id), signal);
-      return h('div', { class: 'ast-tile', role: 'listitem' }, b);
+      return h('div', { class: 'ast-tile', role: 'listitem', 'data-app': a.id }, b);
     }
 
     function storeTile(listed: Listed | undefined, here: StoreApp | undefined): HTMLElement {
@@ -145,6 +200,7 @@ export const appManagerApp: AppDef = {
           shell.setInstalled(a.id, !mine).then(
             () => {
               shell.toast(mine ? `${a.title} is removed from your desktop.` : `${a.title} is installed: open it here or from the Start menu.`);
+              focusAfter = { app: a.id };
               paint();
             },
             error => {
@@ -169,18 +225,44 @@ export const appManagerApp: AppDef = {
       } else if (!here) {
         parts.push(h('span', { class: 'hint ast-later' }, 'Not on this server yet: the owner can download it.'));
       }
-      return h('div', { class: 'ast-tile', role: 'listitem' }, ...parts);
+      return h('div', { class: 'ast-tile', role: 'listitem', 'data-app': a.id }, ...parts);
     }
 
+    /** What the keyboard is on in the panel now, to be found again once it is drawn afresh. */
+    function focusNow(): { app?: string; more?: boolean } | null {
+      const el = document.activeElement;
+      if (!(el instanceof HTMLElement) || !panel.contains(el)) return null;
+      if (el.classList.contains('ast-more')) return { more: true };
+      const app = el.closest<HTMLElement>('[data-app]')?.dataset.app;
+      return app ? { app } : null;
+    }
+    /** Puts the keyboard back on that tile (its first button that can be pressed) or on the search button. */
+    function focusAgain(where: { app?: string; more?: boolean } | null): void {
+      if (!where) return;
+      const tile = where.app ? [...panel.querySelectorAll<HTMLElement>('[data-app]')].find(t => t.dataset.app === where.app) : null;
+      const target = tile ? [...tile.querySelectorAll<HTMLButtonElement>('button')].find(b => !b.disabled && b.classList.contains('ast-install')) ?? tile.querySelector<HTMLButtonElement>('button:not([disabled])')
+        : panel.querySelector<HTMLButtonElement>('.ast-more');
+      target?.focus({ preventScroll: false });
+    }
+
+    /** Counts the times the panel is drawn: an update check that answers after it was drawn again (another shelf, or this one afresh) is dropped. */
+    let painted = 0;
+
     function paint(): void {
-      for (const { k, b } of buttons) b.setAttribute('aria-current', String(k.id === showing));
-      if (showing === 'updates') { void paintUpdates(); return; }
+      const mine = ++painted;
+      const where = focusAfter ?? focusNow();
+      focusAfter = null;
+      for (const { k, b } of buttons) {
+        b.setAttribute('aria-current', String(k.id === showing));
+        if (!nav.contains(document.activeElement)) b.tabIndex = k.id === showing ? 0 : -1;
+      }
+      if (showing === 'updates') { void paintUpdates(mine, where); return; }
       const builtIn = Object.values(APPS).filter(a => 'start' in a && a.start && !HIDDEN_APPS.includes(a.id) && a.shelf === showing);
       const listed = new Map((store?.apps ?? []).map(a => [a.id, a]));
       const here = new Map((store?.here ?? [...shell.storeApps.values()]).map(a => [a.id, a]));
       const ids = [...new Set([...listed.keys(), ...here.keys()])].filter(id => !(id in APPS) && (here.get(id) ?? listed.get(id))!.kind === showing);
-      const more = h('button', { type: 'button', class: 'btn' }, 'Search for more apps');
-      on(more, 'click', () => void readStore(), signal);
+      const more = h('button', { type: 'button', class: 'btn ast-more' }, 'Search for more apps');
+      on(more, 'click', () => { focusAfter = { more: true }; void readStore(); }, signal);
       const tiles = [...builtIn.map(builtInTile), ...ids.map(id => storeTile(listed.get(id), here.get(id)))];
       panel.replaceChildren(
         h('div', { class: 'ast-grid', role: 'list' }, ...tiles),
@@ -189,22 +271,44 @@ export const appManagerApp: AppDef = {
         h('p', { class: 'hint' }, 'Games and other add-ons come from the TOMLIN OS app store. ', infoTip('the app store', 'Only apps signed by TOMLIN OS can be downloaded, and each runs shut off from your files.')),
         more,
       );
+      focusAgain(where);
     }
 
-    async function paintUpdates(): Promise<void> {
+    /**
+     * An Install or Go back under way: its note stays on the Updates shelf however often the shelf is drawn again, the
+     * refusal is written there, and Install and Go back stay off until it ends.
+     */
+    let acting: HTMLElement | null = null;
+    let actButtons: HTMLButtonElement[] = [];
+
+    async function paintUpdates(mine: number, where: { app?: string; more?: boolean } | null): Promise<void> {
       const status = h('p', { class: 'hint', role: 'status' }, 'Checking for updates...');
-      const again = h('button', { type: 'button', class: 'btn' }, 'Search for more apps and updates');
-      on(again, 'click', () => void paintUpdates(), signal);
-      panel.replaceChildren(h('h2', { class: 'set-h' }, 'Updates'), status);
+      const again = h('button', { type: 'button', class: 'btn ast-more ast-again' }, 'Search for more apps and updates');
+      on(again, 'click', () => { focusAfter = { more: true }; paint(); }, signal);
+      panel.replaceChildren(h('h2', { class: 'set-h' }, 'Updates'), status, ...(acting ? [acting] : []));
+      // The keyboard waits on the shelf strip meanwhile, not on the page.
+      if (where && !panel.contains(document.activeElement)) buttons.find(x => x.k.id === 'updates')?.b.focus();
       if (!api) { status.textContent = 'Updates need this TOMLIN OS to run on its server.'; return; }
-      let c: Check;
+      let answer: Check | null;
       try {
-        c = await api.call<Check>('check', { signal });
+        answer = readableCheck(await api.call<Check>('check', { signal }));
       } catch (error) {
+        if (mine !== painted) return;
         status.textContent = errorWords(error, 'The update check failed.');
         panel.append(again);
+        focusAgain(where);
         return;
       }
+      // Drawn again meanwhile (another shelf, or this one afresh): this answer is not added to it.
+      if (mine !== painted) return;
+      if (!answer) {
+        status.textContent = UNREADABLE;
+        panel.append(again);
+        focusAgain(where);
+        return;
+      }
+      const c = answer;
+      actButtons = [];
       const rows: Array<HTMLElement | null> = [h('p', {}, `This TOMLIN OS is version ${c.current}.`)];
       if (c.error) status.textContent = c.error;
       else if (!c.newer) status.textContent = `Up to date. The newest is ${c.latest?.version ?? c.current}.`;
@@ -214,25 +318,29 @@ export const appManagerApp: AppDef = {
         rows.push(
           h('div', { class: 'ast-update' },
             h('strong', {}, `TOMLIN OS ${l.version} is available`),
-            h('span', { class: 'hint' }, `${l.date}${l.bytes ? ` · ${formatSize(l.bytes)}` : ''}`),
+            h('span', { class: 'hint' }, releaseLine(l.date, l.bytes)),
             h('h3', {}, "What's new"),
             h('p', { class: 'ast-notes' }, l.notes)),
         );
         if (c.owner) {
           if (c.missing?.length) rows.push(h('p', { class: 'hint' }, `${c.missing.join(' ')} Until then, update by unzipping the new version in cPanel.`));
-          const install = h('button', { type: 'button', class: 'btn primary' }, `Install ${l.version}`);
+          const install = h('button', { type: 'button', class: 'btn primary ast-act' }, `Install ${l.version}`);
           on(install, 'click', () => void act('install', install, `Installing ${l.version}... keep this window open.`, l.version), signal);
+          actButtons.push(install);
           rows.push(install);
         } else {
           rows.push(h('p', { class: 'hint' }, 'The owner of this TOMLIN OS installs updates.'));
         }
       }
       if (c.owner && c.back) {
-        const back = h('button', { type: 'button', class: 'btn' }, `Go back to ${c.back}`);
+        const back = h('button', { type: 'button', class: 'btn ast-act' }, `Go back to ${c.back}`);
         on(back, 'click', () => void act('rollback', back, `Putting ${c.back} back...`), signal);
+        actButtons.push(back);
         rows.push(h('p', { class: 'hint' }, 'The version from before the last update is kept, in case the new one misbehaves.'), back);
       }
-      panel.append(...rows.filter((r): r is HTMLElement => !!r), again);
+      for (const b of actButtons) b.disabled = !!acting;
+      panel.append(...rows.filter((r): r is HTMLElement => !!r), ...(acting ? [acting] : []), again);
+      focusAgain(where);
     }
 
     /** Install or Go back: the owner's own password first (the server asks for it), as for the store apps above. */
@@ -241,18 +349,23 @@ export const appManagerApp: AppDef = {
       const who = await askIdentity(shell, op === 'install'
         ? { title: 'Install this update?', text: 'The new version replaces this TOMLIN OS\'s own files; everyone\'s files and settings are kept, and the version from before is kept to go back to.', ok: 'Install', signal }
         : { title: 'Go back to the earlier version?', text: 'The files from before the last update are put back. Everyone\'s files and settings are kept.', ok: 'Go back', signal });
-      if (!who) return;
-      button.disabled = true;
+      if (!who || acting) return;
       const note = h('p', { class: 'hint', role: 'status' }, words);
+      acting = note;
+      for (const b of actButtons) b.disabled = true;
       button.after(note);
       try {
         // The version shown goes along: the server installs that one only, never a newer one published meanwhile.
         const r = await api.call<{ version: string }>(op, { body: { password: who.password, code: who.code, ...(version ? { version } : {}) } });
-        note.textContent = `TOMLIN OS ${r.version} is installed. Restarting the desktop to use it...`;
+        note.textContent = op === 'rollback'
+          ? `The earlier version, TOMLIN OS ${r.version}, is back. Restarting the desktop to use it...`
+          : `TOMLIN OS ${r.version} is installed. Restarting the desktop to use it...`;
         setTimeout(() => location.reload(), 1500);
       } catch (error) {
+        // Written into the note wherever the shelf shows it now (it may have been drawn again meanwhile).
         note.textContent = errorWords(error, 'It did not work. Nothing was changed.');
-        button.disabled = false;
+        acting = null;
+        for (const b of actButtons) b.disabled = false;
       }
     }
 

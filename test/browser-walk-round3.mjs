@@ -274,6 +274,156 @@ await step('W25-P1-6: at its smallest the Player keeps its play control within r
   ok(reach, 'the play control is cut off');
 });
 
+// ---- Application manager and the Store (W22, W23) ----
+// The store list (op=list) and the update check (op=check) are answered here by stand-ins, so the server never asks the
+// internet; the install, rollback, download and delete answers are stand-ins too, so nothing on the server changes.
+
+const amWin = () => page.locator('.win', { has: page.locator('.ast-nav') }).last();
+const shelf = name => amWin().locator('.ast-kind', { hasText: name }).click();
+const json = body => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+const later = ms => new Promise(z => setTimeout(z, ms));
+const check = (over = {}) => ({ current: '0.3.0', owner: true, back: null, latest: { version: '0.4.0', date: '2026-12-20', notes: 'Better things.', bytes: 30 * 1024 * 1024 }, newer: true, error: null, missing: [], ...over });
+const alpha = { id: 'alpha', title: 'Alpha Game', icon: 'app', kind: 'games', version: '1.0', size: [640, 480] };
+/** Stands in for the store list and the update check (each after `ms` if given). */
+async function standIns({ list = { owner: true, here: [], apps: [], error: null }, listMs = 0, checked = check(), checkMs = 0 } = {}) {
+  await page.route('**/api/apps.php?op=list*', async r => { await later(listMs); await r.fulfill(typeof list === 'string' ? { status: 200, contentType: 'application/json', body: list } : json(list)).catch(() => {}); });
+  await page.route('**/api/update.php?op=check*', async r => { await later(checkMs); await r.fulfill(typeof checked === 'string' ? { status: 200, contentType: 'application/json', body: checked } : json(checked)).catch(() => {}); });
+}
+async function openManager() {
+  await openApp('application manager');
+  await amWin().locator('.ast-nav').waitFor({ timeout: 15000 });
+}
+const panelText = () => amWin().locator('.ast-panel').innerText();
+const versionRows = async () => ((await panelText()).match(/This TOMLIN OS is version/g) ?? []).length;
+
+await step('W23-P1-1: the Updates shelf shows its rows once when the store list lands while the check is on its way, and after two quick presses', async () => {
+  await standIns({ listMs: 1500, checkMs: 3000 });
+  await openManager();
+  await shelf('Updates');
+  await page.waitForTimeout(5000);
+  eq(await versionRows(), 1, 'times the version line shows');
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await standIns({ checkMs: 800 });
+  await shelf('Games');
+  await shelf('Updates');
+  await shelf('Updates');
+  await page.waitForTimeout(2500);
+  eq(await versionRows(), 1, 'times the version line shows after two presses');
+});
+
+await step('W23-P1-2: an update check that answers after the person moved to Games is not added to Games', async () => {
+  await standIns({ checkMs: 2000 });
+  await openManager();
+  await page.waitForTimeout(500);
+  await shelf('Updates');
+  await page.waitForTimeout(200);
+  await shelf('Games');
+  await page.waitForTimeout(3000);
+  ok(!/This TOMLIN OS is version|Install 0\.4\.0/.test(await panelText()), 'Games shows: ' + (await panelText()));
+});
+
+await step('W23-P1-3: drawing the Updates shelf again while an install runs keeps its note and Install off, and its refusal shows', async () => {
+  await standIns();
+  await page.route('**/api/update.php?op=install*', async r => { await later(2500); await r.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'The release could not be fetched. Nothing was changed.' }) }).catch(() => {}); });
+  await openManager();
+  await shelf('Updates');
+  await amWin().getByRole('button', { name: 'Install 0.4.0' }).click();
+  await D().last().locator('input[autocomplete=current-password]').fill(PASS);
+  await D().last().getByRole('button', { name: 'Install', exact: true }).click();
+  await page.waitForTimeout(300);
+  await amWin().getByRole('button', { name: 'Search for more apps and updates' }).click();
+  await page.waitForTimeout(600);
+  ok(/Installing 0\.4\.0\.\.\. keep this window open\./.test(await panelText()), 'the install note was lost: ' + (await panelText()));
+  ok(await amWin().getByRole('button', { name: 'Install 0.4.0' }).isDisabled(), 'Install can be pressed again while the first install runs');
+  await amWin().locator('.ast-panel', { hasText: 'The release could not be fetched' }).waitFor({ timeout: 6000 });
+  ok(await amWin().getByRole('button', { name: 'Install 0.4.0' }).isEnabled(), 'Install stays off after the refusal');
+});
+
+await step('W23-P1-7, W22-P2-5: an update check or store list answered with nothing in it says it could not be read', async () => {
+  await standIns({ list: '', checked: '{}' });
+  await openManager();
+  await amWin().locator('.ast-panel', { hasText: "The server's answer could not be read" }).waitFor({ timeout: 8000 });
+  await shelf('Updates');
+  await page.waitForTimeout(800);
+  const said = await panelText();
+  ok(/The server's answer could not be read/.test(said) && !/Up to date|undefined/.test(said), 'Updates says: ' + said);
+});
+
+await step('W22-P1-4: after Install from the keyboard, the keyboard stays on the app\'s tile', async () => {
+  await standIns({ list: { owner: false, here: [alpha], apps: [], error: null } });
+  await openManager();
+  const install = amWin().getByRole('button', { name: 'Install', exact: true });
+  await install.waitFor({ timeout: 8000 });
+  await install.focus();
+  await page.keyboard.press('Enter');
+  await amWin().getByRole('button', { name: 'Remove', exact: true }).waitFor({ timeout: 8000 });
+  await page.waitForTimeout(300);
+  const on = await page.evaluate(() => document.activeElement?.closest('[data-app]')?.getAttribute('data-app') ?? document.activeElement?.tagName);
+  eq(on, 'alpha', 'where the keyboard is');
+  await page.keyboard.press('Enter');
+  await amWin().getByRole('button', { name: 'Install', exact: true }).waitFor({ timeout: 8000 });
+});
+
+await step('W22-P2-6: an App manager left open hears that the store changed in another tab', async () => {
+  let here = [alpha];
+  await page.route('**/api/apps.php?op=list*', r => r.fulfill(json({ owner: true, here, apps: [], error: null })));
+  await page.route('**/api/update.php?op=check*', r => r.fulfill(json(check())));
+  await openManager();
+  await amWin().getByRole('button', { name: 'Delete from server' }).waitFor({ timeout: 8000 });
+  here = [];
+  await page.evaluate(() => { const c = new BroadcastChannel('tomlinos-store-apps'); c.postMessage('changed'); c.close(); });
+  await page.waitForTimeout(1500);
+  ok(!(await amWin().getByRole('button', { name: 'Delete from server' }).count()), 'it still offers Delete for an app no longer there');
+});
+
+await step('W23-P2-6: a preview app that is switched off shows greyed on its shelf, with the reason', async () => {
+  await standIns();
+  await openManager();
+  await shelf('Office');
+  const tile = amWin().locator('.ast-tile', { hasText: 'Tomlin' });
+  await tile.waitFor({ timeout: 8000 });
+  ok(/Switched off on purpose/.test(await tile.innerText()), 'the tile says: ' + (await tile.innerText()));
+  eq(await tile.locator('.ast-app').getAttribute('aria-disabled'), 'true', 'its button is greyed');
+});
+
+await step('W23-P2-11: the shelves are one Tab stop, and the arrow keys move along them', async () => {
+  await standIns();
+  await openManager();
+  const stops = await amWin().locator('.ast-kind').evaluateAll(bs => bs.filter(b => b.tabIndex >= 0).length);
+  eq(stops, 1, 'shelf buttons that are Tab stops');
+  await amWin().locator('.ast-kind[tabindex="0"]').focus();
+  await page.keyboard.press('ArrowDown');
+  eq(await page.evaluate(() => document.activeElement?.textContent), 'Office', 'after ArrowDown from Games');
+});
+
+await step('W23-P2-2, W23-P2-12, W23-P2-5: Install keeps a gap above the search button, a long version stays inside, and no date gives no stray separator', async () => {
+  await standIns({ checked: check({ latest: { version: '9'.repeat(400) + '.0.0', date: '', notes: 'x'.repeat(5000), bytes: 30 * 1024 * 1024 } }) });
+  await openManager();
+  await shelf('Updates');
+  const install = amWin().locator('.ast-act').first();
+  await install.waitFor({ timeout: 8000 });
+  const [i, again, panel] = await Promise.all([install.boundingBox(), amWin().locator('.ast-again').boundingBox(), amWin().locator('.ast-panel').boundingBox()]);
+  ok(again.y - (i.y + i.height) >= 8, `gap above the search button: ${again.y - (i.y + i.height)} px`);
+  ok(i.x + i.width <= panel.x + panel.width + 1, `Install ends at ${i.x + i.width}, past the panel at ${panel.x + panel.width}`);
+  const notes = await amWin().locator('.ast-notes').boundingBox();
+  ok(notes.x + notes.width <= panel.x + panel.width + 1, 'the notes run off as one line');
+  eq((await amWin().locator('.ast-update .hint').first().innerText()).trim(), '30 MB', 'the date and size line');
+});
+
+// Last of the manager's steps: a Go back that worked reloads the desktop.
+await step('W23-P2-4: a Go back that worked says the earlier version is back', async () => {
+  await standIns({ checked: check({ back: '0.2.0', newer: false, latest: null }) });
+  await page.route('**/api/update.php?op=rollback*', r => r.fulfill(json({ version: '0.2.0' })));
+  await openManager();
+  await shelf('Updates');
+  await amWin().getByRole('button', { name: 'Go back to 0.2.0' }).click();
+  await D().last().locator('input[autocomplete=current-password]').fill(PASS);
+  await D().last().getByRole('button', { name: 'Go back', exact: true }).click();
+  await amWin().locator('.ast-panel', { hasText: 'The earlier version, TOMLIN OS 0.2.0, is back.' }).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(2500);
+  await page.locator('#desktop .item').first().waitFor({ timeout: 30000 });
+});
+
 // ---- Reader (W26) ----
 
 /** A zip of [name, text or bytes] files, each deflated. */

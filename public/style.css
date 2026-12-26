@@ -2366,7 +2366,10 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .ast-later { font-size: 12px; text-align: center; }
 .ast-update { display: flex; flex-direction: column; gap: 4px; padding: 12px; margin: 8px 0; border: 1px solid var(--line, #ccc); border-radius: 8px; }
 .ast-update h3 { font-size: 13px; margin: 8px 0 0; }
-.ast-notes { white-space: pre-wrap; margin: 0; }
+.ast-notes { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.ast-update strong, .ast-act { overflow-wrap: anywhere; max-width: 100%; }
+.ast-again { display: block; margin-top: 12px; }
+.ast-preview .ast-app { opacity: .55; cursor: default; }
 @media (max-width: 520px) { .ast { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .ast-nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line, #ccc); } }
 
 /* Phones and touch screens, after every theme so no theme can shrink these again. A finger needs about 44px: the

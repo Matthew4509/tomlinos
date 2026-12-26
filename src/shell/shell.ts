@@ -533,7 +533,8 @@ export async function startDesktop(root: HTMLElement, store: Store, account: Acc
   // The store apps on this server that this person has added (asked in the background: the desktop does not wait).
   shell.installedApps = new Set(await readInstalled(shell.fs));
   if (account) {
-    new ServiceApi(account.api.base, 'apps').call<{ apps: StoreApp[] }>('here').then(r => shell.setStoreApps(r.apps), () => undefined);
+    // An answer with no list of apps changes nothing (it is not "no apps here").
+    new ServiceApi(account.api.base, 'apps').call<{ apps: StoreApp[] }>('here').then(r => { if (Array.isArray(r?.apps)) shell.setStoreApps(r.apps); }, () => undefined);
   }
 
   // Our own changes, and other tabs' changes, reach every open view.
