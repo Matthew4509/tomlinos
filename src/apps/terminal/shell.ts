@@ -1169,7 +1169,9 @@ export class TerminalShell {
     } catch {
       return { line, choices: [] };
     }
-    const quote = (s: string) => s.replace(/([\s'"\\])/g, '\\$1');
+    // Every character the shell reads as more than a letter of a name is escaped: spaces, quote marks, backslashes, and
+    // the & ; ( ) a name may hold (| < > * ? it may not), so the line Tab gives names that one item.
+    const quote = (s: string) => s.replace(/([\s'"\\&;()])/g, '\\$1');
     if (entries.length === 1) {
       const e = entries[0];
       return { line: line.slice(0, at) + (slash >= 0 ? quote(word.slice(0, slash + 1)) : '') + quote(e.name) + (e.kind === 'folder' ? '/' : ' '), choices: [] };

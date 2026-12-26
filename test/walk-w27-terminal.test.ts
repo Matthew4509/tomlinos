@@ -94,3 +94,20 @@ test('W27-P1-3: a grep that matches nothing fails the && and || test, as in bash
   // grep -c prints its count, 0 included, and is not counted as failing.
   assert.deepEqual(await run('grep -c nomatch Documents/a.txt && echo COUNTED'), ['0', 'COUNTED']);
 });
+
+test('W27-P1-4: Tab completes a name holding & ; ( ) or a quote mark into a line the shell reads as that one name', async () => {
+  const { fs, sh, run } = await desktop();
+  const names = ['Tom & Jerry.txt', 'a;b.txt', 'paren (1).txt', "it's.txt", 'x&&y.txt'];
+  for (const name of names) await fs.writeText(`/Documents/${name}`, `inside ${name}\n`);
+  await run('cd Documents');
+  for (const name of names) {
+    const typed = 'cat ' + name.slice(0, name.length - 5).replace(/ /g, '\\ ');
+    const { line } = await sh.complete(typed);
+    assert.deepEqual(await run(line), [`inside ${name}`], `Tab on ${JSON.stringify(typed)} gave ${JSON.stringify(line)}`);
+  }
+  // The shared start of several names is escaped the same way.
+  await fs.writeText('/Documents/z&y one.txt', '1\n');
+  await fs.writeText('/Documents/z&y two.txt', '2\n');
+  const shared = await sh.complete('cat z');
+  assert.equal(shared.line, 'cat z\\&y\\ ');
+});
