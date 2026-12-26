@@ -142,3 +142,36 @@ test('W27-P1-5: >> and cat on a file another window saved just as it was read do
   await race();
   assert.deepEqual(await mine.run('cat Documents/log.txt'), ['one', 'two']);
 });
+
+test('W27-P1-9: one damaged folder below makes find, du, tree and grep -r name it and go on with the rest', async () => {
+  const { fs, lines, store } = await desktop();
+  await fs.mkdir('/Documents/keep');
+  await fs.writeText('/Documents/keep/a.txt', 'needle a\n');
+  await fs.mkdir('/Documents/broken');
+  await fs.writeText('/Documents/broken/b.txt', 'needle b\n');
+  await fs.mkdir('/Documents/zlast');
+  await fs.writeText('/Documents/zlast/c.txt', 'needle c\n');
+  // The folder's record cut in half on disk.
+  const broken = (await fs.stat('/Documents/broken'))!.id;
+  (store as unknown as { records: Map<string, { data: Uint8Array }> }).records.get(broken)!.data = new TextEncoder().encode('{"v":1,"entr');
+  fs.forgetAll();
+  const names = (out: { text: string; kind?: string }[]) => out.map(l => l.text);
+  const damaged = (out: { text: string; kind?: string }[]) => out.find(l => l.kind === 'err' && l.text.includes('Documents/broken') && /damaged/.test(l.text));
+
+  const found = await lines('find Documents -name "*.txt"');
+  assert.ok(names(found).includes('Documents/keep/a.txt') && names(found).includes('Documents/zlast/c.txt'), JSON.stringify(found));
+  assert.ok(damaged(found), JSON.stringify(found));
+  assert.ok(!found.some(l => /\(\w{8,}\)/.test(l.text)), 'the store key is not shown');
+
+  const grepped = await lines('grep -r needle Documents');
+  assert.ok(names(grepped).includes('Documents/keep/a.txt:needle a') && names(grepped).includes('Documents/zlast/c.txt:needle c'), JSON.stringify(grepped));
+  assert.ok(damaged(grepped), JSON.stringify(grepped));
+
+  const tree = await lines('tree Documents');
+  assert.ok(names(tree).some(t => t.endsWith('a.txt')) && names(tree).some(t => t.endsWith('c.txt')), JSON.stringify(tree));
+  assert.ok(tree.some(l => l.kind === 'err' && /damaged/.test(l.text)), JSON.stringify(tree));
+
+  const du = await lines('du Documents');
+  assert.ok(damaged(du), JSON.stringify(du));
+  assert.ok(du.some(l => /at least/.test(l.text)), `du gives a lower bound, not a total: ${JSON.stringify(du)}`);
+});

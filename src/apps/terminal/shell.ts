@@ -4,7 +4,7 @@
 // pretend Debian machine that lives in this page's memory, for learning; it is labelled as pretend everywhere.
 // Pure of the page: output comes back as lines, so the unit tests can drive a whole session.
 import type { FileSystem, Entry } from '../../fs/fs.ts';
-import { FileChanged, RecordMissing } from '../../fs/errors.ts';
+import { FileChanged, FolderDamaged, RecordMissing } from '../../fs/errors.ts';
 import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath } from '../../fs/names.ts';
 import { formatSize } from '../../core/format.ts';
 import { copyReason, destinationReason } from '../../shell/actions.ts';
@@ -837,30 +837,46 @@ export class TerminalShell {
 
   /**
    * Every item under `root` (breadth first, paths absolute), up to MAX_WALK. `cut` says there was more: whatever
-   * counts or searches the items must then say its answer is incomplete, never pass it off as the whole.
+   * counts or searches the items must then say its answer is incomplete, never pass it off as the whole. `damaged`
+   * holds the folders whose record could not be read: the walk goes on past them, and they must be named.
    */
-  private async walk(root: string): Promise<{ items: Array<{ path: string; entry: Entry }>; cut: boolean }> {
+  private async walk(root: string): Promise<{ items: Array<{ path: string; entry: Entry }>; cut: boolean; damaged: string[] }> {
     const items: Array<{ path: string; entry: Entry }> = [];
+    const damaged: string[] = [];
     const queue = [root];
     for (let q = 0; q < queue.length; q++) {
       const folder = queue[q];
-      // Hidden files are included, as find, du and grep -r include dot files on Debian.
-      for (const entry of await this.machine.fs.list(folder, true)) {
-        if (items.length >= MAX_WALK) return { items, cut: true };
+      let entries: Entry[];
+      try {
+        // Hidden files are included, as find, du and grep -r include dot files on Debian.
+        entries = await this.machine.fs.list(folder, true);
+      } catch (error) {
+        if (!(error instanceof FolderDamaged)) throw error;
+        damaged.push(folder);
+        continue;
+      }
+      for (const entry of entries) {
+        if (items.length >= MAX_WALK) return { items, cut: true, damaged };
         const path = joinPath(folder, entry.name);
         items.push({ path, entry });
         if (entry.kind === 'folder') queue.push(path);
       }
       await this.breathe();
     }
-    return { items, cut: false };
+    return { items, cut: false, damaged };
   }
 
   private stoppedNote(cmd: string): Line {
     return { text: `${cmd}: stopped after ${MAX_WALK} items; results are incomplete`, kind: 'err' };
   }
 
+  /** What find, du, tree and grep -r say of a folder whose record cannot be read: its name, not its store key. */
+  private damagedNote(cmd: string, shown: string, what: string): Line {
+    return { text: `${cmd}: '${shown}': this folder's record is damaged, so what is in it was ${what}. Its files may still be safe; the store needs repairing.`, kind: 'err' };
+  }
+
   private shown(path: string, arg: string, root: string): string {
+    if (path === root) return arg;
     const rel = path.slice(root === '/' ? 1 : root.length + 1);
     return arg === '.' ? `./${rel}` : `${arg.replace(/\/$/, '')}/${rel}`;
   }
@@ -884,11 +900,12 @@ export class TerminalShell {
     }
     const root = this.resolve(start);
     await this.mustStat(root, `find: '${start}'`);
-    const { items, cut } = await this.walk(root);
+    const { items, cut, damaged } = await this.walk(root);
     const out: Line[] = [];
     for (const { path, entry } of items) {
       if (names.every(re => re.test(entry.name)) && types.every(t => (t === 'd') === (entry.kind === 'folder'))) out.push({ text: this.shown(path, start, root), kind: entry.kind === 'folder' ? 'dir' : undefined });
     }
+    for (const d of damaged) out.push(this.damagedNote('find', this.shown(d, start, root), 'not listed'));
     if (cut) out.push(this.stoppedNote('find'));
     return out;
   }
@@ -915,6 +932,7 @@ export class TerminalShell {
       else if (recursive) {
         const walked = await this.walk(path);
         cut ||= walked.cut;
+        for (const d of walked.damaged) out.push(this.damagedNote('grep', this.shown(d, t, path), 'not searched'));
         for (const w of walked.items) {
           if (w.entry.kind !== 'file') continue;
           if (w.entry.size <= MAX_READ) files.push({ path: w.path, label: this.shown(w.path, t, path) });
@@ -980,8 +998,10 @@ export class TerminalShell {
     const walked = e.kind === 'file' ? null : await this.walk(root);
     const total = walked ? walked.items.reduce((n, w) => n + w.entry.size, 0) : e.size;
     const size = human ? formatSize(total) : String(Math.ceil(total / 1024));
-    // A partial sum is never shown as the total: it is said to be a lower bound.
-    if (walked?.cut) return [this.stoppedNote('du'), { text: `at least ${size}${human ? '' : ' KB'} in ${arg} (not the total)`, kind: 'dim' }];
+    // A partial sum is never shown as the total: it is said to be a lower bound (stopped, or a damaged folder not counted).
+    const notes = walked ? walked.damaged.map(d => this.damagedNote('du', this.shown(d, arg, root), 'not counted')) : [];
+    if (walked?.cut) notes.push(this.stoppedNote('du'));
+    if (notes.length) return [...notes, { text: `at least ${size}${human ? '' : ' KB'} in ${arg} (not the total)`, kind: 'dim' }];
     return [{ text: `${size}\t${arg}` }];
   }
 
@@ -991,9 +1011,19 @@ export class TerminalShell {
     let dirs = 0;
     let files = 0;
     let cut = false;
+    let damaged = 0;
     const draw = async (path: string, indent: string) => {
       await this.breathe();
-      const entries = (await this.machine.fs.list(path)).sort((a, b) => a.name.localeCompare(b.name));
+      let entries: Entry[];
+      try {
+        entries = (await this.machine.fs.list(path)).sort((a, b) => a.name.localeCompare(b.name));
+      } catch (error) {
+        // A damaged folder is marked where it stands, and the rest of the tree is still drawn.
+        if (!(error instanceof FolderDamaged)) throw error;
+        damaged++;
+        out.push({ text: `${indent}(this folder's record is damaged, so what is in it is not shown)`, kind: 'err' });
+        return;
+      }
       for (const [i, e] of entries.entries()) {
         if (cut) return;
         if (dirs + files >= MAX_WALK) {
@@ -1011,7 +1041,8 @@ export class TerminalShell {
     if ((await this.mustStat(root, arg)).kind !== 'folder') throw new Fail(`tree: ${arg}: Not a directory`);
     await draw(root, '');
     if (cut) out.push(this.stoppedNote('tree'));
-    out.push({ text: `\n${dirs} director${dirs === 1 ? 'y' : 'ies'}, ${files} file${files === 1 ? '' : 's'}${cut ? ' shown' : ''}`, kind: 'dim' });
+    if (damaged) out.push({ text: `tree: ${damaged === 1 ? 'a folder' : `${damaged} folders`} could not be read (damaged); ${damaged === 1 ? 'its' : 'their'} files may still be safe, but the store needs repairing.`, kind: 'err' });
+    out.push({ text: `\n${dirs} director${dirs === 1 ? 'y' : 'ies'}, ${files} file${files === 1 ? '' : 's'}${cut || damaged ? ' shown' : ''}`, kind: 'dim' });
     return out;
   }
 
