@@ -158,7 +158,9 @@ async function readBook(bytes: Uint8Array, fallbackTitle: string, signal?: Abort
     const path = manifest.get(ref.getAttribute('idref') ?? '');
     if (!path || read.has(path)) continue;
     read.add(path);
-    if (markup + (entries.get(path)?.size ?? 0) > MAX_BOOK_MARKUP) {
+    // A page too big to read at all is refused by decode (in words naming the page), not taken as where the book ends.
+    const pageSize = entries.get(path)?.size ?? 0;
+    if (pageSize <= MAX_PAGE_BYTES && markup + pageSize > MAX_BOOK_MARKUP) {
       pages.push(`[The rest of this book is not shown: its pages are bigger than the Reader reads (${megabytes(MAX_BOOK_MARKUP)} in all).]`);
       break;
     }
