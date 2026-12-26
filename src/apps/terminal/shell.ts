@@ -34,6 +34,10 @@ export interface Machine {
 }
 
 const MAX_READ = 512 * 1024;
+/** Commands that read a file but show none of it (`>>` adds to it, wc counts it) read files up to this size. */
+const MAX_QUIET = 5 * 1024 * 1024;
+/** What a quiet reader of a file over MAX_QUIET says: what it would have done, and the limit. */
+const QUIET_WORDS = { add: ['add to', 'adds to', ', so nothing was added'], count: ['count', 'counts', ''] } as const;
 const MAX_WALK = 5000;
 /** grep stops after this many lines in one run, and says so. */
 const MAX_MATCHES = 2000;
@@ -530,9 +534,10 @@ export class TerminalShell {
   /**
    * A text file's contents. head and tail of a file over MAX_READ get only its first or last MAX_READ bytes, cut at
    * whole lines, so the start or end of a big log can still be seen. When those bytes hold no whole line (one line
-   * longer than MAX_READ), the part read is given and `cutLine` is called, for the command to say so.
+   * longer than MAX_READ), the part read is given and `cutLine` is called, for the command to say so. A command that
+   * shows nothing of the file (`quiet`: `>>` adds to it, wc counts it) reads one up to MAX_QUIET instead.
    */
-  private async readText(path: string, arg: string, end?: 'head' | 'tail', cutLine?: () => void): Promise<string> {
+  private async readText(path: string, arg: string, end?: 'head' | 'tail', cutLine?: () => void, quiet?: keyof typeof QUIET_WORDS): Promise<string> {
     if (this.machine.virtual?.[path] !== undefined) return this.machine.virtual[path];
     this.refuseOutOf(path, arg);
     const e = await this.mustStat(path, arg);
@@ -558,7 +563,11 @@ export class TerminalShell {
         throw error;
       }
     }
-    if (e.size > MAX_READ) throw new Fail(`${arg}: too big to show here (${formatSize(e.size)}; the terminal shows up to 512 KB). Try head or open.`);
+    if (quiet && e.size > MAX_QUIET) {
+      const [doing, does, after] = QUIET_WORDS[quiet];
+      throw new Fail(`${arg}: too big to ${doing} here (${formatSize(e.size)}; the terminal ${does} files of up to 5 MB)${after}.`);
+    }
+    if (e.size > MAX_READ && !quiet) throw new Fail(`${arg}: too big to show here (${formatSize(e.size)}; the terminal shows up to 512 KB). Try head or open.`);
     try {
       return utf8.decode(await this.readBytes(path, arg));
     } catch (error) {
@@ -816,7 +825,7 @@ export class TerminalShell {
     const e = await this.stat(path);
     if (e?.kind === 'folder') throw new Fail(`${redirect.path}: Is a directory`);
     if (!e) await this.mustBeFolder(parentPath(path), `bash: ${redirect.path}`);
-    const before = redirect.append && e ? await this.readText(path, redirect.path) : '';
+    const before = redirect.append && e ? await this.readText(path, redirect.path, undefined, undefined, 'add') : '';
     // >> writes the file it read plus the new lines: only over that same copy, so a save made in between is not lost.
     try {
       await this.machine.fs.writeText(path, before + text, redirect.append ? (e ? { replacing: 'id' in e ? e.id : '' } : { mustBeNew: true }) : {});
@@ -913,7 +922,7 @@ export class TerminalShell {
         const row = (n: typeof totals, label: string): Line => ({ text: `${pick.map(c => String(n[c]).padStart(7)).join(' ')} ${label}`.trimEnd() });
         const out: Line[] = [];
         for (const a of piped ? [''] : plain) {
-          const t = piped ? (this.stdin ?? '') : await this.readText(this.resolve(a), a);
+          const t = piped ? (this.stdin ?? '') : await this.readText(this.resolve(a), a, undefined, undefined, 'count');
           // Lines are counted by their line ends, as every wc does: "one\ntwo" is 1, and an empty file is 0.
           const n = { l: t.split('\n').length - 1, w: t.split(/\s+/).filter(Boolean).length, c: new TextEncoder().encode(t).length };
           for (const c of pick) totals[c] += n[c];
