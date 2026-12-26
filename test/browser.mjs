@@ -2,10 +2,10 @@
 // header) on a THROW-AWAY data folder, and `npm run build` done.
 //   node test/browser.mjs [http://localhost:3042]
 import { chromium } from 'playwright-core';
-import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from './tmp.ts';
+import { checkZip } from './zip-check.ts';
 
 const BASE = process.argv[2] ?? 'http://localhost:3042';
 const CHROME = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -666,10 +666,11 @@ await step('Explorer: Download gives a file as it is, and a folder as a valid zi
   eq(download.suggestedFilename(), 'Holiday ' + stamp + ' (2).zip', 'zip name');
   const zipPath = join(tempDir('tomlinos-dl-'), 'x.zip');
   await download.saveAs(zipPath);
-  const run = spawnSync('python', ['-c', 'import zipfile,sys,json;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print(json.dumps(sorted(z.namelist())))', zipPath], { encoding: 'utf8' });
-  eq(run.status, 0, 'python read the zip: ' + run.stderr);
+  // Read by test/zip-check.ts, which checks every entry against its CRC-32 as Python's zipfile.testzip did (and throws,
+  // failing the step, at the first fault).
+  const names = [...checkZip(readFileSync(zipPath)).names].sort();
   const base = 'Holiday ' + stamp + ' (2)';
-  eq(JSON.parse(run.stdout), [`${base}/`, `${base}/a.txt`, `${base}/day1/`, `${base}/day1/b.txt`], 'zip contents');
+  eq(names, [`${base}/`, `${base}/a.txt`, `${base}/day1/`, `${base}/day1/b.txt`], 'zip contents');
   await folder.dblclick();
   const file = w.locator('.item', { hasText: 'a.txt' }).first();
   await file.click();
