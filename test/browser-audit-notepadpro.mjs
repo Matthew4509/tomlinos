@@ -108,6 +108,9 @@ await step('find in files: clicking a hit in a Windows (CRLF) file selects that 
   await w.locator('input[aria-label="Find in files"]').fill('target');
   await w.getByRole('button', { name: 'Find all' }).click();
   await w.locator('.npp-found-hit').first().click();
+  // The click finds the match again in the tab's own text (in a worker) before choosing it, so the choice comes a
+  // moment after the click: the status is read once it has moved off the start of the file (or after 5 s).
+  await page.waitForFunction(() => !/^Ln 1, Col 1\b/.test([...document.querySelectorAll('.npp-status')].pop()?.textContent ?? ''), null, { timeout: 5000 }).catch(() => {});
   // "target" is line 3, columns 7 to 12: the caret ends after it with six letters chosen.
   const s = await status();
   ok(s.startsWith('Ln 3, Col 13, 6 chosen'), 'status after clicking the hit: ' + s);
