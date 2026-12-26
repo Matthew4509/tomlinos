@@ -171,6 +171,177 @@ await step('W14-P2-7: an event on 31 January set to Every month says shorter mon
   await hint.waitFor({ state: 'hidden', timeout: 3000 });
 });
 
+// ---- Gap 6: the week and day views, and Find events; gap 8: one showing of a repeat, and custom repeats ----
+const dialog = () => page.locator('.dialog');
+const sideTitles = w => w.locator('.cal-side .cal-event').allInnerTexts();
+async function onDay(w, day) {
+  for (let i = 0; i < 3 && !(await w.locator(`.cal-cell[data-day="${day}"]:not(.other)`).count()); i++) await w.getByRole('button', { name: 'Next month' }).click();
+  await w.locator(`.cal-cell[data-day="${day}"]`).first().click();
+  await w.locator('.cal-side h3').waitFor();
+  return sideTitles(w);
+}
+
+await step('GAP6: the Week view shows the chosen week by the hour, today marked; Previous and Next move a week; Today comes back', async () => {
+  const w = await openCalendar();
+  await w.getByRole('button', { name: 'Week', exact: true }).click();
+  await w.locator('.cal-time-grid').waitFor();
+  ok(await w.locator('.cal-month-grid').isHidden(), 'the month is hidden');
+  eq(await w.locator('.cal-time-dow').evaluateAll(els => els.map(e => e.dataset.day)), ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29'], 'the days of the week');
+  eq(await w.locator('.cal-time-dow.today').getAttribute('data-day'), '2026-11-26', 'today marked');
+  eq(await w.locator('.cal-time-body .cal-slot[data-day="2026-11-26"]').count(), 24, 'an hour row for each hour');
+  await w.getByRole('button', { name: 'Previous week' }).click();
+  eq(await w.locator('.cal-time-dow').first().getAttribute('data-day'), '2026-11-16', 'a week back');
+  await w.getByRole('button', { name: 'Next week' }).click();
+  await w.getByRole('button', { name: 'Next week' }).click();
+  eq(await w.locator('.cal-time-dow').first().getAttribute('data-day'), '2026-11-30', 'a week on');
+  await w.getByRole('button', { name: 'Today', exact: true }).click();
+  eq(await w.locator('.cal-time-dow').first().getAttribute('data-day'), '2026-11-23', 'back to this week');
+  await shot('gap6-week');
+});
+
+await step('GAP6: a click on a time in the week makes an event then; it is drawn at that time, and a click on it opens it', async () => {
+  const w = calWin();
+  await w.locator('.cal-slot[data-day="2026-11-27"][data-time="14:00"]').click({ position: { x: 6, y: 4 } });
+  eq(await w.getByLabel('Date', { exact: true }).inputValue(), '2026-11-27', 'the day clicked');
+  eq(await w.getByLabel('Starts').inputValue(), '14:00', 'the time clicked');
+  eq(await w.getByLabel('Ends', { exact: true }).inputValue(), '15:00', 'an hour long');
+  await w.getByLabel('What').fill('Week block test');
+  await w.getByRole('button', { name: 'Save', exact: true }).click();
+  const block = w.locator('.cal-tevent', { hasText: 'Week block test' });
+  await block.waitFor({ timeout: 10000 });
+  const top = await block.evaluate(el => parseFloat(el.style.top));
+  ok(Math.abs(top - (14 / 24) * 100) < 0.5, `drawn at 14:00 (top ${top}%)`);
+  await block.click();
+  eq(await w.getByLabel('What').inputValue(), 'Week block test', 'the event opened');
+  await w.getByRole('button', { name: 'Cancel' }).click();
+});
+
+await step('GAP6: the week by keyboard: the arrow keys move the hour and the day, Enter makes an event then', async () => {
+  const w = calWin();
+  const stop = w.locator('.cal-time-grid [tabindex="0"]');
+  await stop.focus();
+  const [day0, time0] = [await stop.getAttribute('data-day'), await stop.getAttribute('data-time')];
+  await page.keyboard.press('ArrowDown');
+  const hour = Number(time0.slice(0, 2)) + 1;
+  eq(await w.locator('.cal-time-grid [tabindex="0"]').getAttribute('data-time'), `${String(hour).padStart(2, '0')}:00`, 'an hour on');
+  await page.keyboard.press('ArrowRight');
+  const day1 = await w.locator('.cal-time-grid [tabindex="0"]').getAttribute('data-day');
+  ok(day1 > day0, `a day on (${day0} to ${day1})`);
+  eq(await page.evaluate(() => document.activeElement?.classList.contains('cal-slot')), true, 'the keyboard stays in the week');
+  await page.keyboard.press('Enter');
+  eq(await w.getByLabel('Starts').inputValue(), `${String(hour).padStart(2, '0')}:00`, 'the event starts at the hour chosen');
+  eq(await w.getByLabel('Date', { exact: true }).inputValue(), day1, 'on the day chosen');
+  await w.getByRole('button', { name: 'Cancel' }).click();
+});
+
+await step('GAP6: the Day view shows one day; Previous and Next move a day; an all-day event goes at the top', async () => {
+  const w = calWin();
+  await w.getByRole('button', { name: 'Day', exact: true }).click();
+  eq(await w.locator('.cal-time-dow').count(), 1, 'one day');
+  const day = await w.locator('.cal-time-dow').getAttribute('data-day');
+  await w.getByRole('button', { name: 'Next day' }).click();
+  const next = await w.locator('.cal-time-dow').getAttribute('data-day');
+  ok(next > day, `a day on (${day} to ${next})`);
+  await w.getByRole('button', { name: 'Previous day' }).click();
+  eq(await w.locator('.cal-time-dow').getAttribute('data-day'), day, 'a day back');
+  await w.locator('.cal-allday').click();
+  ok(await w.locator('.cal-side input[type=checkbox]').isChecked(), 'All day is ticked');
+  await w.getByLabel('What').fill('All day thing');
+  await w.getByRole('button', { name: 'Save', exact: true }).click();
+  await w.locator('.cal-allday .cal-tchip', { hasText: 'All day thing' }).waitFor({ timeout: 10000 });
+  await shot('gap6-day');
+  await w.getByRole('button', { name: 'Month', exact: true }).click();
+  await w.locator('.cal-month-grid').waitFor();
+  eq(await w.getByRole('button', { name: 'Next month' }).count(), 1, 'Next month again in the month');
+});
+
+await step('GAP8: change only one showing of a weekly event, then delete only another: the rest stay as they were', async () => {
+  const w = await openCalendar();
+  await w.getByRole('button', { name: 'New event' }).click();
+  await w.getByLabel('What').fill('Piano');
+  await w.getByLabel('Date', { exact: true }).fill('2026-11-30');
+  await w.locator('.cal-side input[type=checkbox]').uncheck();
+  await w.getByLabel('Starts').fill('16:00');
+  await w.getByLabel('Ends', { exact: true }).fill('17:00');
+  await w.getByLabel('Repeats').selectOption('weekly');
+  await w.getByRole('button', { name: 'Save', exact: true }).click();
+  await w.locator('.cal-side .cal-event', { hasText: 'Piano' }).waitFor();
+  await onDay(w, '2026-12-07');
+  await w.locator('.cal-side .cal-event', { hasText: 'Piano' }).click();
+  eq(await w.getByLabel('Date', { exact: true }).inputValue(), '2026-12-07', 'the showing opened');
+  await w.getByLabel('What').fill('Piano (moved)');
+  await w.getByLabel('Starts').fill('17:00');
+  await w.getByLabel('Ends', { exact: true }).fill('18:00');
+  await w.getByRole('button', { name: 'Save', exact: true }).click();
+  ok((await dialog().innerText()).includes('Which showings should change?'), 'asks which');
+  await dialog().getByRole('button', { name: 'Only this one' }).click();
+  await w.locator('.cal-side .cal-event', { hasText: 'Piano (moved)' }).waitFor({ timeout: 10000 });
+  ok((await sideTitles(w)).some(t => t.includes('17:00')), 'at its new time');
+  ok((await onDay(w, '2026-12-14')).some(t => t.includes('Piano') && !t.includes('moved') && t.includes('16:00')), 'the next one is as it was');
+  // Delete only the one on 14 December.
+  await w.locator('.cal-side .cal-event', { hasText: 'Piano' }).click();
+  await w.getByRole('button', { name: 'Delete' }).click();
+  ok((await dialog().innerText()).includes('Which showings should be deleted?'), 'asks which');
+  await dialog().getByRole('button', { name: 'Only this one' }).click();
+  await w.locator('.cal-side p.hint', { hasText: 'Nothing on this day.' }).waitFor({ timeout: 10000 });
+  ok((await onDay(w, '2026-12-21')).some(t => t.includes('Piano')), 'the one after is still there');
+  ok((await onDay(w, '2026-12-07')).some(t => t.includes('Piano (moved)')), 'the changed one is still there');
+});
+
+await step('GAP8: changing this and later ones: from that showing on, the earlier ones as they were', async () => {
+  const w = calWin();
+  await onDay(w, '2026-12-21');
+  await w.locator('.cal-side .cal-event', { hasText: 'Piano' }).click();
+  await w.getByLabel('Where').fill('Hall B');
+  await w.getByRole('button', { name: 'Save', exact: true }).click();
+  await dialog().getByRole('button', { name: 'This and later ones' }).click();
+  await w.locator('.cal-side .cal-event', { hasText: 'Hall B' }).waitFor({ timeout: 10000 });
+  ok((await onDay(w, '2026-12-28')).some(t => t.includes('Hall B')), 'the next one has it');
+  await w.getByRole('button', { name: 'Previous month' }).click();
+  ok((await onDay(w, '2026-11-30')).some(t => t.includes('Piano') && !t.includes('Hall B')), 'an earlier one does not');
+});
+
+await step('GAP8: a custom repeat in the Calendar\'s own form: every 2 weeks on Tuesday and Thursday, 4 times', async () => {
+  const w = await openCalendar();
+  await w.getByRole('button', { name: 'New event' }).click();
+  await w.getByLabel('What').fill('Swim');
+  await w.getByLabel('Date', { exact: true }).fill('2026-12-01');
+  await w.getByLabel('Repeats').selectOption('weekly');
+  await w.getByLabel('Every how many').fill('2');
+  eq(await w.getByRole('button', { name: 'Tuesday' }).getAttribute('aria-pressed'), 'true', 'its own weekday is pressed');
+  await w.getByRole('button', { name: 'Thursday' }).click();
+  await w.getByLabel('Repeat ends').selectOption('count');
+  await w.getByLabel('How many times').fill('4');
+  ok((await w.locator('.cal-ends').innerText()).includes('4 times'), `says how it repeats: ${await w.locator('.cal-ends').innerText()}`);
+  await w.getByRole('button', { name: 'Save', exact: true }).click();
+  await w.locator('.cal-side .cal-event', { hasText: 'Swim' }).waitFor({ timeout: 10000 });
+  for (let i = 0; i < 2 && !(await w.locator('.cal-cell[data-day="2026-12-17"]:not(.other)').count()); i++) await w.getByRole('button', { name: 'Next month' }).click();
+  const swim = async day => (await w.locator(`.cal-cell[data-day="${day}"] .cal-chip`, { hasText: 'Swim' }).count()) > 0;
+  const got = {};
+  for (const day of ['2026-12-01', '2026-12-03', '2026-12-08', '2026-12-10', '2026-12-15', '2026-12-17', '2026-12-29', '2026-12-31']) got[day] = await swim(day);
+  eq(got, { '2026-12-01': true, '2026-12-03': true, '2026-12-08': false, '2026-12-10': false, '2026-12-15': true, '2026-12-17': true, '2026-12-29': false, '2026-12-31': false }, 'days with Swim');
+});
+
+await step('GAP6: Find events finds by name and place in any month, and a result opens the event; Ctrl+F goes to the box', async () => {
+  const w = await openCalendar();
+  await w.locator('.cal-cell.chosen').focus();
+  await page.keyboard.press('Control+f');
+  eq(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Find events', 'Ctrl+F goes to the box');
+  await page.keyboard.type('hall b');
+  await w.locator('.cal-side h3', { hasText: 'found' }).waitFor({ timeout: 5000 });
+  const found = await w.locator('.cal-side .cal-found').allInnerTexts();
+  ok(found.length >= 1 && found.every(t => t.includes('Piano') && t.includes('Hall B')), `found: ${JSON.stringify(found)}`);
+  await w.locator('.cal-side .cal-found').first().click();
+  eq(await w.getByLabel('Where').inputValue(), 'Hall B', 'the event opened');
+  await w.getByRole('button', { name: 'Cancel' }).click();
+  await w.getByLabel('Find events').fill('swim');
+  await w.locator('.cal-side .cal-found', { hasText: 'Swim' }).waitFor({ timeout: 5000 });
+  await w.getByLabel('Find events').fill('nothing like this');
+  await w.locator('.cal-side h3', { hasText: 'Nothing found' }).waitFor({ timeout: 5000 });
+  await w.getByLabel('Find events').fill('');
+  await w.locator('.cal-side .btn', { hasText: 'Add an event on this day' }).waitFor({ timeout: 5000 });
+});
+
 await closeAll().catch(() => {});
 await browser.close();
 if (problems.length) console.log('page errors:\n  ' + problems.join('\n  '));

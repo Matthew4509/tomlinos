@@ -35,7 +35,7 @@ test('L6: the month\'s keys include Page Down and Page Up, which move by a month
 });
 
 test('L6: Escape in the event form leaves it the way a changed form is left (asking first)', () => {
-  const at = src.indexOf('function edit(existing: CalEvent | null): void {');
+  const at = src.indexOf('function edit(existing: CalEvent | null');
   const body = src.slice(at, src.indexOf('\n    function ', at + 10));
   const esc = body.indexOf("event.key !== 'Escape'");
   assert.ok(esc > 0, 'the form listens for Escape');
