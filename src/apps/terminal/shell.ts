@@ -165,6 +165,16 @@ export interface ShellChar {
  * kept as it is inside single quotes and at the very end of the line.
  */
 export function shellChars(line: string): ShellChar[] {
+  return readShell(line).chars;
+}
+
+/** The quote mark (" or ') left open at the end of the line, or null when every quote is closed. */
+export function openQuote(line: string): string | null {
+  return readShell(line).open;
+}
+
+/** shellChars, and the quote still open at the end of the line (Tab completes inside it; Enter refuses the line). */
+function readShell(line: string): { chars: ShellChar[]; open: string | null } {
   const out: ShellChar[] = [];
   let quote: string | null = null;
   for (let i = 0; i < line.length; i++) {
@@ -182,7 +192,7 @@ export function shellChars(line: string): ShellChar[] {
       out.push({ i, c, kind: 'mark' });
     } else out.push({ i, c, kind: 'bare' });
   }
-  return out;
+  return { chars: out, open: quote };
 }
 
 /**
@@ -494,6 +504,9 @@ export class TerminalShell {
     this.history.push(line);
     if (this.history.length > 500) this.history.shift();
     this.lastYield = Date.now();
+    // bash would wait for the rest of the line; here a quote left open is said, and nothing runs.
+    const open = openQuote(line);
+    if (open) return [{ text: `bash: the ${open} quote is never closed, so nothing was run. Add the closing ${open} and run the line again.`, kind: 'err' }];
     let list: Pipeline[] | null;
     try {
       list = splitPipelines(line);

@@ -193,3 +193,16 @@ test('W27-P1-10: head and tail of a file over 512 KB made of one long line show 
   assert.deepEqual(await run('head -n 2 Documents/big.log'), ['line', 'line']);
   assert.deepEqual(await run('tail -n 2 Documents/big.log'), ['line', 'line']);
 });
+
+test('W27-P2 (quotes): a line with a quote left open is refused in words, and nothing of it runs', async () => {
+  const { fs, lines } = await desktop();
+  for (const line of ['echo "hello > Documents/q.txt', "echo it's here > Documents/q.txt", 'touch "Documents/q.txt']) {
+    const out = await lines(line);
+    assert.equal(out.length, 1, JSON.stringify(out));
+    assert.equal(out[0].kind, 'err');
+    assert.match(out[0].text, /quote is never closed, so nothing was run/, line);
+  }
+  assert.equal(await fs.stat('/Documents/q.txt'), null, 'nothing was written');
+  // Closed quotes, an escaped quote mark and a quote inside the other kind are as before.
+  assert.deepEqual((await lines(`echo "it's" 'a "b"' it\\'s`)).map(l => l.text), [`it's a "b" it's`]);
+});
