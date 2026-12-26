@@ -241,7 +241,7 @@ test('Missing functions: ROMAN, ARABIC, CELL, INFO and whole rows (1:1) are work
   });
   assert.deepEqual(['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7'].map(a => wb.display(0, parseCellRef(a)!.col, parseCellRef(a)!.row)), ['CDXCIX', 'ID', 'MMXXVI', '#VALUE!', '2026', '-14', '#VALUE!']);
   assert.deepEqual(['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7'].map(a => val(wb, a)), ['$B$7', 2, 3, 'l', 'b', 'hi', 1]);
-  assert.deepEqual([val(wb, 'D1'), val(wb, 'D2'), val(wb, 'D4')], [8, 3, 256]);
+  assert.deepEqual([val(wb, 'D1'), val(wb, 'D2'), val(wb, 'D4')], [8, 3, 1024]);
   // Whole rows move when rows are put in above them, and when the formula is copied down, as cell references do.
   wb.shiftAxis(0, 'row', 0, 1);
   assert.equal(wb.sheets[0].cells.get(keyAt('D2'))?.f, 'SUM(9:10)');

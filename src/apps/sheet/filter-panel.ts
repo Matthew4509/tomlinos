@@ -3,7 +3,7 @@
 import { css, h, on } from '../../core/dom.ts';
 import type { SheetContext } from './charts-ui.ts';
 import { filterRuleMenu } from './data-ui.ts';
-import { colName } from './refs.ts';
+import { colName, MAX_ROWS } from './refs.ts';
 
 /** One window's filter: `isOpen` says a ▾ list is showing (Escape in the window closes it). */
 export function filterPanel(ctx: SheetContext): { toggleFilter: () => void; openFilter: (col: number, x: number, y: number) => void; closeFilter: () => void; isOpen: () => boolean } {
@@ -20,7 +20,7 @@ export function filterPanel(ctx: SheetContext): { toggleFilter: () => void; open
       } else {
         const s = grid.sel();
         const a = grid.active();
-        const range = s.r1 > s.r0 && s.r1 < 4999 ? s : wb.currentRegion(wb.active, a.col, a.row);
+        const range = s.r1 > s.r0 && s.r1 < MAX_ROWS - 1 ? s : wb.currentRegion(wb.active, a.col, a.row);
         if (wb.value(wb.active, a.col, a.row) === null && range.r0 === range.r1 && range.c0 === range.c1) {
           void shell.dialogs.alert('Nothing to filter here', 'Click a cell in a table (a header row with rows of data under it), then turn Filter on.');
           return;

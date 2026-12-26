@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { zipStore } from '../src/core/zip.ts';
 import { readZip } from '../src/core/unzip.ts';
-import { Workbook } from '../src/apps/sheet/workbook.ts';
+import { keyOf, Workbook } from '../src/apps/sheet/workbook.ts';
 import { parseCellRef } from '../src/apps/sheet/refs.ts';
 import { fromExcelFormula, openXlsx, saveXlsx, toExcelFormula } from '../src/apps/sheet/xlsx.ts';
 import { parseXml, XmlProblem } from '../src/core/xml.ts';
@@ -18,7 +18,7 @@ const at = (wb: Workbook, addr: string, s = 0): string => {
 };
 const cellOf = (wb: Workbook, addr: string, s = 0) => {
   const r = parseCellRef(addr)!;
-  return wb.sheets[s].cells.get(r.row * 256 + r.col);
+  return wb.sheets[s].cells.get(keyOf(r.col, r.row));
 };
 
 function zip(parts: Record<string, string>): Uint8Array {
@@ -74,7 +74,7 @@ Line two</t></si><si><t>a &lt; b &amp; c</t></si><si><t>Merged</t></si></sst>`,
 <row r="5"><c r="A5" t="inlineStr"><is><t>Dan</t></is></c><c r="B5" t="e"><v>#N/A</v></c><c r="C5" s="3"><v>300</v></c><c r="D5"><f t="shared" si="0"/><v>600</v></c></row>
 <row r="7"><c r="A7" s="4" t="s"><v>6</v></c><c r="B7" t="s"><v>7</v></c><c r="C7" s="5"><v>1234.5</v></c></row>
 <row r="10"><c r="A10" t="s"><v>8</v></c></row>
-<row r="6000"><c r="A6000"><v>1</v></c></row>
+<row r="100001"><c r="A100001"><v>1</v></c></row>
 </sheetData>
 <autoFilter ref="A1:C5"><filterColumn colId="0"><filters><filter val="Ann Lee"/><filter val="Bob"/><filter val="Dan"/></filters></filterColumn></autoFilter>
 <mergeCells count="1"><mergeCell ref="A10:B11"/></mergeCells>
@@ -153,7 +153,7 @@ test('xlsx: an Excel-made workbook opens with values, formulas, formats, layout 
   assert.equal(at(wb, 'B1', 1), '125');
   // The report names what was left out.
   const said = report.dropped.join(' | ');
-  for (const word of ['1 sheet that is not a sheet of cells', '1 hidden sheet', '1 cell past row 5,000']) {
+  for (const word of ['1 sheet that is not a sheet of cells', '1 hidden sheet', '1 cell past row 100,000']) {
     assert.ok(said.includes(word), `report says "${word}": ${said}`);
   }
   // Conditional formatting is kept now (session 6), so it is not in the report; the chart sheet still is.

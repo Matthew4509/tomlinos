@@ -3,8 +3,8 @@
 // No browser needed. Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findPattern, Workbook } from '../src/apps/sheet/workbook.ts';
-import { parseCellRef } from '../src/apps/sheet/refs.ts';
+import { findPattern, keyOf, Workbook } from '../src/apps/sheet/workbook.ts';
+import { MAX_COLS, MAX_ROWS, parseCellRef } from '../src/apps/sheet/refs.ts';
 
 function book(cells: Record<string, string>): Workbook {
   const wb = new Workbook();
@@ -136,7 +136,7 @@ test('hidden rows and columns: hide, show, undo, saved; never every one', () => 
   wb.undo();
   assert.deepEqual([...wb.sheets[0].hiddenCols], [1, 2]);
   assert.deepEqual([...reopen(wb).sheets[0].hiddenCols], [1, 2]);
-  assert.throws(() => wb.setHidden(0, 'col', 0, 255, true), /at least one has to stay/);
+  assert.throws(() => wb.setHidden(0, 'col', 0, MAX_COLS - 1, true), /at least one has to stay/);
   // A hidden cell still counts in formulas (as in Excel's SUM).
   wb.setInput(0, 4, 0, '=SUM(C2:C5)');
   assert.equal(at(wb, 'E1'), '545');
@@ -150,8 +150,8 @@ test('freeze: kept in the file, clamped to the sheet, not an undo step', () => {
   wb.setFreeze(0, 1, 2);
   assert.equal(wb.version, before, 'no change, no new version');
   assert.deepEqual(reopen(wb).sheets[0].freeze, { rows: 1, cols: 2 });
-  wb.setFreeze(0, 99999, -3);
-  assert.deepEqual(wb.sheets[0].freeze, { rows: 4999, cols: 0 });
+  wb.setFreeze(0, MAX_ROWS + 99, -3);
+  assert.deepEqual(wb.sheets[0].freeze, { rows: MAX_ROWS - 1, cols: 0 });
 });
 
 test('find: wildcards, case, whole cell, values or formulas, every sheet, spilled cells', () => {
@@ -183,7 +183,7 @@ test('replace: on what is typed, one undo step, broken formulas skipped, numbers
   assert.deepEqual(wb.replaceAll(0, { text: '120', wholeCell: true }, '150'), { changed: 1, skipped: 0 });
   assert.equal(at(wb, 'A5'), '300', 'the replaced number is a number');
   assert.deepEqual(wb.replaceAll(0, { text: 'SUM' }, 'SUM('), { changed: 0, skipped: 1 }, 'a replacement that breaks a formula is skipped');
-  assert.equal(wb.sheets[0].cells.get(3 * 256)?.f, 'SUM(A3,1)');
+  assert.equal(wb.sheets[0].cells.get(keyOf(0, 3))?.f, 'SUM(A3,1)');
   assert.equal(wb.replaceOne(0, 0, 0, { text: '*' }, 'x'), true);
   assert.equal(at(wb, 'A1'), 'x', 'a star that matches everything replaces it once');
 });

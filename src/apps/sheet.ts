@@ -17,7 +17,7 @@ import { createGrid } from './sheet/grid.ts';
 import { codeProblem, formatCode, isDateCode } from './sheet/numfmt.ts';
 import { addressOf, colName, SyntaxProblem } from './sheet/refs.ts';
 import { CellError, formatNumber, type CellStyle } from './sheet/values.ts';
-import { cutInWords, decodeText, keyOf, MAX_FILE_BYTES, sheetFileProblem, tooBigToSave, Workbook, type Range } from './sheet/workbook.ts';
+import { colOfKey, cutInWords, decodeText, keyOf, MAX_FILE_BYTES, rowOfKey, sheetFileProblem, tooBigToSave, Workbook, type Range } from './sheet/workbook.ts';
 import { openXlsx, saveOverLosses, saveXlsx, type XlsxReport } from './sheet/xlsx.ts';
 import { CHART_LABEL, CHART_TYPES } from './sheet/chart.ts';
 import { chartIcon, mountCharts } from './sheet/charts-ui.ts';
@@ -709,7 +709,6 @@ export const sheetApp: AppDef = {
       let s = grid.sel();
       const a = grid.active();
       let range: Range = s;
-      const filled = (c: number, r: number) => wb.value(wb.active, c, r) !== null;
       const inTable = wb.tableAt(wb.active, a.col, a.row);
       if (inTable && s.c0 === s.c1 && s.r0 === s.r1) {
         // In a table: its data rows (the header and total rows stay where they are).
@@ -740,19 +739,11 @@ export const sheetApp: AppDef = {
         return;
       }
       range = s = chosen;
-      if (s.c0 === s.c1 && s.r0 === s.r1) {
-        // One cell: sort the block of data around it.
-        let { c0, r0, c1, r1 } = s;
-        const rowFilled = (r: number) => { for (let c = c0; c <= c1; c++) if (filled(c, r)) return true; return false; };
-        const colFilled = (c: number) => { for (let r = r0; r <= r1; r++) if (filled(c, r)) return true; return false; };
-        for (let grew = true; grew; ) {
-          grew = false;
-          if (r0 > 0 && rowFilled(r0 - 1)) { r0--; grew = true; }
-          if (r1 < 4999 && rowFilled(r1 + 1)) { r1++; grew = true; }
-          if (c0 > 0 && colFilled(c0 - 1)) { c0--; grew = true; }
-          if (c1 < 255 && colFilled(c1 + 1)) { c1++; grew = true; }
-        }
-        range = { c0, r0, c1, r1 };
+      // One cell: sort the block of data around it. A whole column sorts as far as the sheet is used.
+      if (s.c0 === s.c1 && s.r0 === s.r1) range = wb.currentRegion(wb.active, s.c0, s.r0);
+      else {
+        const used = wb.usedBounds(wb.active);
+        range = { ...s, r1: Math.min(s.r1, Math.max(s.r0, used.rows - 1)), c1: Math.min(s.c1, Math.max(s.c0, used.cols - 1)) };
       }
       // A first row of words above numbers is a heading: it stays where it is.
       const rowValues = (r: number) => { const v = []; for (let c = range.c0; c <= range.c1; c++) v.push(wb.value(wb.active, c, r)); return v; };
@@ -879,8 +870,8 @@ export const sheetApp: AppDef = {
         return;
       }
       const a = grid.active();
-      const at = (n: { row: number; col: number }) => n.row * 1000 + n.col;
-      const here = a.row * 1000 + a.col;
+      const at = (n: { row: number; col: number }) => keyOf(n.col, n.row);
+      const here = keyOf(a.col, a.row);
       const next = step > 0 ? notes.find(n => at(n) > here) ?? notes[0] : [...notes].reverse().find(n => at(n) < here) ?? notes[notes.length - 1];
       grid.goTo(next.col, next.row);
     };
@@ -898,6 +889,8 @@ export const sheetApp: AppDef = {
     // Format Cells (Ctrl+1), and Home > Cells > Format: row height, column width, hiding, and Format Cells.
     const formatCells = (first?: Parameters<typeof formatCellsDialog>[2]) => void formatCellsDialog(ctx, { style: doStyle, edges: edgeStyle, palette: PALETTE }, first);
     grid.onFormatCells = () => formatCells();
+    /** The last row a row height reaches: the selection's, but for whole columns only as far as the sheet is used (and 5,000 rows at least). */
+    const lastRowToSize = (sel: Range) => Math.min(sel.r1, Math.max(sel.r0 + 4999, wb.usedBounds(wb.active).rows - 1));
     const sizeDialog = async (axis: 'row' | 'col') => {
       if (!grid.commit()) return;
       const sel = grid.sel();
@@ -915,7 +908,7 @@ export const sheetApp: AppDef = {
       });
       if (v === null) return;
       const n = Number(v);
-      const [from, to] = axis === 'row' ? [sel.r0, Math.min(sel.r1, sel.r0 + 4999)] : [sel.c0, sel.c1];
+      const [from, to] = axis === 'row' ? [sel.r0, lastRowToSize(sel)] : [sel.c0, sel.c1];
       wb.asOneStep(() => {
         for (let i = from; i <= to; i++) {
           if (n === 0) continue;
@@ -930,7 +923,7 @@ export const sheetApp: AppDef = {
     const fitRowHeight = () => {
       const sel = grid.sel();
       wb.asOneStep(() => {
-        for (let r = sel.r0; r <= Math.min(sel.r1, sel.r0 + 4999); r++) wb.setSize(wb.active, 'row', r, null);
+        for (let r = sel.r0; r <= lastRowToSize(sel); r++) wb.setSize(wb.active, 'row', r, null);
       });
       grid.fitRows();
       onChange();
@@ -1804,15 +1797,21 @@ export const sheetApp: AppDef = {
       let count = 0;
       let nonEmpty = 0;
       const used = wb.usedBounds(wb.active);
-      for (let r = s.r0; r <= Math.min(s.r1, used.rows - 1); r++) {
-        for (let c = s.c0; c <= Math.min(s.c1, used.cols - 1); c++) {
-          const v = wb.value(wb.active, c, r);
-          if (v !== null) nonEmpty++;
-          if (typeof v === 'number') {
-            sum += v;
-            count++;
-          }
+      const add = (c: number, r: number) => {
+        const v = wb.value(wb.active, c, r);
+        if (v !== null) nonEmpty++;
+        if (typeof v === 'number') {
+          sum += v;
+          count++;
         }
+      };
+      const r1 = Math.min(s.r1, used.rows - 1);
+      const c1 = Math.min(s.c1, used.cols - 1);
+      // A big, mostly empty block (Select All with one cell far out) is added up from the cells that show something.
+      if ((r1 - s.r0 + 1) * (c1 - s.c0 + 1) > 2 * wb.sheets[wb.active].cells.size + 10_000) {
+        for (const k of wb.shownKeys(wb.active, { ...s, r1, c1 })) add(colOfKey(k), rowOfKey(k));
+      } else {
+        for (let r = s.r0; r <= r1; r++) for (let c = s.c0; c <= c1; c++) add(c, r);
       }
       const shown = (n: number) => formatNumber(n, undefined);
       stats.textContent = count ? `Average: ${shown(sum / count)}    Count: ${nonEmpty}    Sum: ${shown(sum)}` : nonEmpty ? `Count: ${nonEmpty}` : '';

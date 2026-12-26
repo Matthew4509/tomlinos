@@ -87,7 +87,7 @@ test('a filled cell that is typed in stops the list (#SPILL!); clearing it, or U
   wb.setStyle(0, { c0: 4, r0: 3, c1: 4, r1: 3 }, s => ({ ...s, b: true }));
   assert.equal(at(wb, 'E4'), 'Dan');
   // Off the bottom of the sheet.
-  assert.equal(at(book({ A4999: '=SEQUENCE(5)' }), 'A4999'), '#SPILL!');
+  assert.equal(at(book({ A99999: '=SEQUENCE(5)' }), 'A99999'), '#SPILL!');
   // A list that would run into another list's cells: the lower one waits.
   const two = book({ A1: '=SEQUENCE(3)', A2: 'x' });
   assert.equal(at(two, 'A1'), '#SPILL!');

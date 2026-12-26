@@ -15,7 +15,7 @@ test('sheet: a file the size the spreadsheet opens can be saved; one byte more i
   assert.equal(tooBigToSave(MAX_FILE_BYTES), null);
   const why = tooBigToSave(MAX_FILE_BYTES + 1);
   assert.ok(why, 'a file over the open limit must be refused');
-  assert.match(why!, /20 MB/);
+  assert.match(why!, /64 MB/);
   assert.match(why!, /not saved/);
 });
 

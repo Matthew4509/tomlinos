@@ -182,8 +182,8 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
     editing: false,
     formulaMode: false,
     clip: null as Clip | null,
-    colPos: [0] as number[],
-    rowPos: [0] as number[],
+    colPos: new Float64Array(1),
+    rowPos: new Float64Array(1),
     geomVersion: -1,
     frame: 0,
     fillTo: null as Range | null,
@@ -252,9 +252,12 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
       if (!state.editing) changed();
     },
     fitColumns: (c0, c1) => {
+      // The cells are looked through once for all the columns (Select All is 1,024 of them).
+      const widths = widestText(c0, c1);
       grid.wb.asOneStep(() => {
-        for (let c = c0; c <= c1; c++) autoFit('col', c, true);
+        for (let c = c0; c <= c1; c++) grid.wb.setSize(grid.wb.active, 'col', c, Math.max(64, Math.min(widths.get(c) ?? 40, 600)));
       });
+      redraw();
     },
     showNotes: false,
     onNote: () => {},
@@ -285,18 +288,24 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
     if (state.geomVersion === grid.wb.version && state.colPos.length === MAX_COLS + 1) return;
     state.geomVersion = grid.wb.version;
     const sheet = grid.wb.sheets[grid.wb.active];
-    const cols = [0];
-    // A hidden row or column takes no room.
-    for (let c = 0; c < MAX_COLS; c++) cols.push(cols[c] + (sheet.hiddenCols.has(c) ? 0 : sheet.colW.get(c) ?? COL_W));
-    const rows = [0];
-    for (let r = 0; r < MAX_ROWS; r++) rows.push(rows[r] + (sheet.hiddenRows.has(r) ? 0 : sheet.rowH.get(r) ?? ROW_H));
+    // Where each column and row starts: the standard sizes, then the few set or hidden ones (a hidden one takes no room),
+    // added up. Only the sizes kept are looked at, so 100,000 rows take well under a millisecond.
+    const starts = (n: number, size: number, own: Map<number, number>, hidden: Set<number>): Float64Array<ArrayBuffer> => {
+      const pos = new Float64Array(n + 1).fill(size, 1);
+      for (const [i, w] of own) if (i < n) pos[i + 1] = w;
+      for (const i of hidden) if (i < n) pos[i + 1] = 0;
+      for (let i = 1; i <= n; i++) pos[i] += pos[i - 1];
+      return pos;
+    };
+    const cols = starts(MAX_COLS, COL_W, sheet.colW, sheet.hiddenCols);
+    const rows = starts(MAX_ROWS, ROW_H, sheet.rowH, sheet.hiddenRows);
     state.colPos = cols;
     state.rowPos = rows;
     const z = state.zoom;
     css(spacer, { width: HEAD_W * z + cols[MAX_COLS] * z, height: HEAD_H * z + rows[MAX_ROWS] * z });
   }
 
-  const search = (pos: number[], v: number): number => {
+  const search = (pos: Float64Array<ArrayBuffer>, v: number): number => {
     let lo = 0;
     let hi = pos.length - 2;
     while (lo < hi) {
@@ -1694,7 +1703,11 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
     const sheet = grid.wb.sheets[s];
     const need = new Map<number, number>();
     let measured = 0;
-    for (const [k, cell] of sheet.cells) {
+    // The looks that can make a row taller: with none of them, no cell needs to be looked at (a million cells, each edit).
+    const tall = new Set<number>();
+    grid.wb.styles.forEach((st, i) => { if (st.wrap || (st.fs ?? 11) > 11) tall.add(i); });
+    for (const [k, cell] of tall.size ? sheet.cells : []) {
+      if (!cell.s || !tall.has(cell.s)) continue;
       const style = grid.wb.styleOf(cell);
       // Wrapped text, and text bigger than the standard size, make their rows taller (as Excel fits a row).
       const big = (style?.fs ?? 11) > 11;
@@ -1716,20 +1729,28 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
     redraw();
   }
 
+  /** The width each column from c0 to c1 needs for its widest text (at least 40), in one look through the cells. */
+  function widestText(c0: number, c1: number): Map<number, number> {
+    const ctx = canvas.getContext('2d')!;
+    const out = new Map<number, number>();
+    for (const [k, cell] of grid.wb.sheets[grid.wb.active].cells) {
+      const c = colOfKey(k);
+      if (c < c0 || c > c1 || (cell.v === undefined && cell.f === undefined)) continue;
+      const style = grid.wb.styleOf(cell);
+      ctx.font = fontFor(style, 1);
+      const need = ctx.measureText(grid.wb.display(grid.wb.active, c, rowOfKey(k))).width + 12 + (style?.ind ? style.ind * 9 : 0);
+      out.set(c, Math.max(out.get(c) ?? 40, need));
+    }
+    return out;
+  }
+
   function autoFit(axis: 'col' | 'row', index: number, quiet = false): void {
     if (axis === 'row') {
       // Double-clicking a row's edge: back to fitting its text (or the standard height).
       grid.wb.setSize(grid.wb.active, 'row', index, null);
       fitRows();
     } else {
-      const ctx = canvas.getContext('2d')!;
-      let widest = 40;
-      for (const [k, cell] of grid.wb.sheets[grid.wb.active].cells) {
-        if (k % MAX_COLS !== index || (cell.v === undefined && cell.f === undefined)) continue;
-        const style = grid.wb.styleOf(cell);
-        ctx.font = fontFor(style, 1);
-        widest = Math.max(widest, ctx.measureText(grid.wb.display(grid.wb.active, index, Math.floor(k / MAX_COLS))).width + 12 + (style?.ind ? style.ind * 9 : 0));
-      }
+      const widest = widestText(index, index).get(index) ?? 40;
       grid.wb.setSize(grid.wb.active, 'col', index, Math.max(quiet ? 64 : 0, Math.min(widest, 600)));
     }
     redraw();
@@ -2002,7 +2023,15 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
   }
 
   function copy(cut: boolean): void {
-    const r = sel();
+    // Whole columns or rows (Select All) are copied as far as the sheet is used: past it every cell is empty, and a
+    // copy of 100,000 rows by 1,024 columns would not fit in memory.
+    const all = sel();
+    const reach = grid.wb.usedBounds(grid.wb.active);
+    const r = {
+      ...all,
+      r1: all.r1 === MAX_ROWS - 1 ? Math.max(all.r0, Math.min(all.r1, reach.rows - 1)) : all.r1,
+      c1: all.c1 === MAX_COLS - 1 ? Math.max(all.c0, Math.min(all.c1, reach.cols - 1)) : all.c1,
+    };
     // A copy over a filtered list takes only the rows in view, as in Excel (a cut moves every row).
     let rows: number[] | undefined;
     const skip = cut ? [] : grid.wb.filterHidden(grid.wb.active, r.r0, r.r1);
