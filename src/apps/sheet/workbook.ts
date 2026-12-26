@@ -337,6 +337,18 @@ export interface Entry {
 /** A typed number: 1,234.5, -7, .5, 5. (a point with nothing after it, as Excel reads it), 1e3 (CELL_NUMBER). */
 const isNumber = (text: string) => plainNumber(text, CELL_NUMBER) !== null;
 
+/**
+ * Text a CSV holds that reading it as a number would change: leading zeros (007, 0123), more digits than a number
+ * holds exactly (16 or more: card numbers), or a phone number's plus (+447700900123).
+ */
+export function changesAsNumber(field: string): boolean {
+  const t = field.trim();
+  return /^-?0\d+$/.test(t) || /^[+-]?\d{16,}$/.test(t) || /^\+\d{7,}$/.test(t);
+}
+
+/** Thrown inside an import to keep a field as the text it is. */
+class KeptAsText extends Error {}
+
 /** True when a number's shown text holds every digit of the number (so writing it as shown loses nothing). */
 function keepsDigits(shownText: string, v: number): boolean {
   const full = valueToText(v);
@@ -3069,9 +3081,10 @@ export class Workbook {
   /**
    * Puts CSV/TSV text into the sheet starting at (col, row). Returns how many cells were set. A paste passes '\t': split
    * at tabs only, as Excel does, so a comma in pasted text stays in its cell. Left out, the delimiter is guessed (a CSV file).
-   * What did not fit on the sheet is in `lastCut` afterwards (cutInWords says it).
+   * What did not fit on the sheet is in `lastCut` afterwards (cutInWords says it). `keepText`: a value that reading it
+   * as a number would change (007, a 16-digit card number, +447700900123) is kept as text, exactly as written.
    */
-  importText(s: number, col: number, row: number, textIn: string, delimiter?: '\t'): number {
+  importText(s: number, col: number, row: number, textIn: string, delimiter?: '\t', o: { keepText?: boolean } = {}): number {
     this.useDates();
     const split = splitDelimited(textIn, delimiter);
     const table = split.rows;
@@ -3088,6 +3101,7 @@ export class Workbook {
       let after: Cell | undefined;
       let wrap = false;
       try {
+        if (o.keepText && this.changedAsNumber(field, split.delimiter)) throw new KeptAsText();
         // A pasted "=..." from elsewhere is kept as a formula only if it is one we understand.
         // A CSV split at semicolons writes numbers with a decimal comma (1,5): read as 1.5.
         const entry = parseEntry(split.delimiter === ';' ? decimalComma(field) : field, this.dateOrder);
@@ -3108,6 +3122,31 @@ export class Workbook {
     this.assertRoom(created);
     if (changes.length) this.applyChanges(changes);
     return count;
+  }
+
+  /** Would reading this field as a number change it: leading zeros, more digits than a number holds, a phone number's plus? */
+  private changedAsNumber(field: string, delimiter: string): boolean {
+    if (!changesAsNumber(field)) return false;
+    try {
+      return typeof parseEntry(delimiter === ';' ? decimalComma(field) : field, this.dateOrder).cell?.v === 'number';
+    } catch {
+      return false;
+    }
+  }
+
+  /** How many values of this text reading them as numbers would change (007 as 7), and the first of them, to show. */
+  importChanges(textIn: string, delimiter?: '\t'): { count: number; example: string } {
+    const split = splitDelimited(textIn, delimiter);
+    let count = 0;
+    let example = '';
+    for (const line of split.rows) {
+      for (const field of line) {
+        if (!this.changedAsNumber(field, split.delimiter)) continue;
+        if (!count) example = field.trim();
+        count++;
+      }
+    }
+    return { count, example };
   }
 
   /** How many cells that hold something (a value or a formula) importing this text at (col, row) would write over. */

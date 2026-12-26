@@ -203,7 +203,7 @@ export const sheetApp: AppDef = {
         const excel = ext === '.xlsx' || ext === '.xlsm' || ext === '.xls';
         const text = excel ? '' : decodeText(bytes);
         if (ext === '.csv' || ext === '.tsv' || ext === '.txt') {
-          wb.importText(0, 0, 0, text);
+          wb.importText(0, 0, 0, text, undefined, { keepText: await keepAsText(name, text) });
           cut = cutInWords(wb.lastCut);
           label = name;
         } else if (excel) {
@@ -1303,6 +1303,21 @@ export const sheetApp: AppDef = {
       input.click();
     }
 
+    /**
+     * A CSV with values that reading as numbers would change (007 as 7, a card or phone number rounded or without its
+     * plus): asks whether to keep them as text. True to keep them; false when there are none, or to read them as numbers.
+     */
+    async function keepAsText(name: string, text: string): Promise<boolean> {
+      const { count, example } = wb.importChanges(text);
+      if (!count) return false;
+      return shell.dialogs.confirm({
+        title: 'Keep these values as text?',
+        text: `“${name}” has ${count.toLocaleString()} ${count === 1 ? 'value' : 'values'} such as “${example.slice(0, 40)}” that would change if read as numbers: leading zeros would be dropped (007 would become 7), and long numbers such as card or phone numbers would be rounded or lose their plus sign. Keep them as text, exactly as written?`,
+        ok: 'Keep as text',
+        cancel: 'Read as numbers',
+      });
+    }
+
     function importFromComputer(): void {
       const input = h('input', { type: 'file', accept: '.csv,.tsv,.txt,text/csv,text/plain', class: 'visually-hidden', tabindex: -1, 'aria-hidden': 'true' });
       const done = new AbortController();
@@ -1327,7 +1342,7 @@ export const sheetApp: AppDef = {
             cancel: 'Cancel',
             danger: true,
           }))) return;
-          const n = wb.importText(wb.active, a.col, a.row, text);
+          const n = wb.importText(wb.active, a.col, a.row, text, undefined, { keepText: await keepAsText(file.name, text) });
           const left = cutInWords(wb.lastCut);
           onChange();
           if (left) await shell.dialogs.alert(`Not all of “${file.name}” fitted`, `${n.toLocaleString()} cells were imported. ${left}`, `${a.col || a.row ? 'Starting the import at cell A1 fits more. ' : ''}A bigger file can be split into smaller parts, each imported on its own sheet.`);
