@@ -107,9 +107,15 @@ function update_read_release(array $signed, string $keyB64, ?string $priv = null
     $release = ['version' => (string) $r['version'], 'date' => (string) ($r['date'] ?? ''), 'notes' => (string) ($r['notes'] ?? ''),
         'zip' => (string) $r['zip'], 'sha256' => (string) $r['sha256'], 'bytes' => (int) ($r['bytes'] ?? 0)];
     $dated = static fn (string $d): bool => (bool) preg_match('/^\d{4}-\d{2}-\d{2}/', $d);
-    // A note dated with the day only ("2026-12-28") is compared by the day: as text it would sort before every time on
-    // that same day, so a newer note would be refused as older.
-    $order = static fn (string $a, string $b): int => strlen($a) === 10 || strlen($b) === 10 ? strcmp(substr($a, 0, 10), substr($b, 0, 10)) : strcmp($a, $b);
+    // A note dated with the day only ("2026-12-28", from an older signer) is compared by the day. On the same day a
+    // note with a time is the newer one: the day-only one came first, from the older signer. Kept equal, a timed note
+    // would never be remembered over it, and that day's morning note could be replayed after its evening one.
+    $order = static function (string $a, string $b): int {
+        if (strlen($a) !== 10 && strlen($b) !== 10) return strcmp($a, $b);
+        $day = strcmp(substr($a, 0, 10), substr($b, 0, 10));
+        if ($day !== 0) return $day;
+        return (strlen($a) === 10 ? 0 : 1) - (strlen($b) === 10 ? 0 : 1);
+    };
     $seen = update_release_seen($priv);
     if ($dated($release['date'])) {
         if ($seen !== null && $order($release['date'], $seen['date']) < 0) {
