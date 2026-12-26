@@ -26,3 +26,21 @@ export async function localStatus(path: string): Promise<number> {
 export async function readLocalJson<T>(path: string): Promise<T> {
   return JSON.parse(await readLocalText(path)) as T;
 }
+
+const versionOf = (v: { version?: unknown } | null) => (typeof v?.version === 'string' ? v.version : '');
+let ownVersion: Promise<string> | null = null;
+
+/**
+ * The version of TOMLIN OS this page runs, read once as the page starts (main.ts asks at once). A tab left open across
+ * an update keeps running the version it loaded, while version.json on the server already names the new one. '' when
+ * it is not known.
+ */
+export function pageVersion(): Promise<string> {
+  ownVersion ??= readLocalJson<{ version?: unknown }>('version.json').then(versionOf, () => '');
+  return ownVersion;
+}
+
+/** The version a reload would bring: version.json as the site serves it now ('' when it cannot be read). */
+export function servedVersion(): Promise<string> {
+  return readLocalJson<{ version?: unknown }>('version.json').then(versionOf, () => '');
+}

@@ -11,6 +11,7 @@ import { forgetKeys, markLockPending, pendingLock, markSignOutPending, retrySign
 import { h } from './core/dom.ts';
 import { OTHER_PERSON, answerUser, onOtherPerson, setPageUser } from './net/fetchjson.ts';
 import { fitAboveKeyboard } from './core/keyboard.ts';
+import { pageVersion } from './core/local.ts';
 import { startDesktop } from './shell/shell.ts';
 import type { Account, Shell } from './shell/types.ts';
 import { BrowserStore } from './store/browser-store.ts';
@@ -306,5 +307,7 @@ async function boot(root: HTMLElement): Promise<void> {
 }
 
 fitAboveKeyboard();
+// The version this page runs, read before anything else: an update made while it stays open does not change it.
+void pageVersion();
 const root = document.getElementById('root');
 if (root) boot(root).catch(error => fatal(root, error));
