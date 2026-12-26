@@ -8,6 +8,8 @@ import { FileChanged, FolderDamaged, FsError, RecordMissing } from '../../fs/err
 import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath } from '../../fs/names.ts';
 import { formatSize } from '../../core/format.ts';
 import { copyReason, destinationReason } from '../../shell/actions.ts';
+import { extensionOf, fileTypeOf } from '../../shell/filetypes.ts';
+import { APPS } from '../catalog.ts';
 
 export interface Line {
   text: string;
@@ -30,6 +32,8 @@ export interface Machine {
   virtual?: Record<string, string>;
   /** Opens a file in its desktop app; absent on the training machine. */
   open?(path: string): Promise<void>;
+  /** Opens a file in Light Notes, the text editor (nano, vi); absent on the training machine. */
+  edit?(path: string): Promise<void>;
   pretend: boolean;
 }
 
@@ -1047,17 +1051,30 @@ export class TerminalShell {
       case 'nano':
       case 'vi':
       case 'vim':
-        if (this.machine.open && plain[0]) {
-          const path = this.resolve(plain[0]);
-          this.refuseInto(parentPath(path), `${cmd}: cannot open '${plain[0]}'`);
+        // Light Notes where the desktop can name it; else the file's own app (a machine with only `open`).
+        const editor = this.machine.edit ?? this.machine.open;
+        if (editor && plain[0]) {
+          const a = plain[0];
+          const path = this.resolve(a);
+          this.refuseInto(parentPath(path), `${cmd}: cannot open '${a}'`);
           const there = await this.stat(path);
-          if (there && this.madeUp(path, there)) throw new Fail(`${cmd}: cannot open '${plain[0]}': ${this.readOnly(path)}`);
+          if (there && this.madeUp(path, there)) throw new Fail(`${cmd}: cannot open '${a}': ${this.readOnly(path)}`);
+          if (there?.kind === 'folder') throw new Fail(`${cmd}: ${a}: Is a directory`);
+          // Light Notes edits text. A picture, a video, a PDF and the like are said to be what they are, with the app
+          // that opens them; a file of no known kind is opened as text, as nano would. (An .svg picture is text inside.)
+          const type = fileTypeOf(baseName(path));
+          const opener = type.apps[0];
+          if (opener && !type.apps.includes('editor') && extensionOf(path) !== 'svg') {
+            const title = APPS[opener]?.title ?? opener;
+            if (!there) throw new Fail(`${cmd}: ${a}: not a text file name, so Light Notes does not make it (a .${extensionOf(path)} file opens in ${title})`);
+            throw new Fail(`${cmd}: ${a}: not a text file: it opens in ${title} (try: open ${a})`);
+          }
           if (!there) {
-            await this.mustBeFolder(parentPath(path), `${cmd}: cannot open '${plain[0]}'`);
+            await this.mustBeFolder(parentPath(path), `${cmd}: cannot open '${a}'`);
             await fs.writeFile(path, new Uint8Array(0), { mustBeNew: true });
           }
-          await this.machine.open(path);
-          return [{ text: `Opened ${plain[0]} in Light Notes.`, kind: 'dim' }];
+          await editor(path);
+          return [{ text: `Opened ${a} in Light Notes.`, kind: 'dim' }];
         }
         throw new Fail(`${cmd}: not on this machine. On the desktop, "${cmd} file" opens Light Notes.`);
       default: {
