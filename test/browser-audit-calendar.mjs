@@ -111,6 +111,9 @@ await step('FAULT CAL-P0-1: the Sydney Monday invite shows on Sundays here (1, 8
   await w.locator('.item', { hasText: 'invite' }).first().dblclick();
   const cal = calWin();
   await cal.locator('.cal-cell[data-day="2026-11-01"]').waitFor();
+  // The month is drawn before the opened file's events are read into it: wait until the invite shows on some day of
+  // November (whichever: the days are checked below), not a fixed time. Read at once, the month was sometimes empty.
+  await cal.locator('.cal-cell.busy[data-day^="2026-11-"]').first().waitFor({ timeout: 15000 });
   await shot('invite-month');
   const got = {};
   for (const day of ['2026-11-01', '2026-11-02', '2026-11-08', '2026-11-09', '2026-11-15']) got[day] = await busy(cal, day);

@@ -382,8 +382,12 @@ await step('Calendar: after Next month twice a day can still be reached with the
   eq(await C().locator('.cal-cell[tabindex="0"]').count(), 1, 'one day in the Tab order');
   eq(await C().locator('.cal-cell[tabindex="0"].other').count(), 0, 'it is in the month shown');
   const day = await C().locator('.cal-cell[tabindex="0"]').getAttribute('data-day');
-  const [y, m, d] = day.split('-').map(Number);
-  const label = new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  // The day written as the page writes it, in the browser's language: Node's own (en-AU here) puts no comma after the
+  // weekday and the day before the month, so a label made here never matched the page's on this PC.
+  const label = await page.evaluate(key => {
+    const [y, m, d] = key.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  }, day);
   eq(await C().locator('.cal-side h3').innerText(), label, 'the side list shows that day');
   await next.focus();
   // Next month, Today, then the month (New event is on the toolbar above, which is one Tab stop of its own).

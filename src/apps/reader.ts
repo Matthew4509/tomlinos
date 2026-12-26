@@ -10,7 +10,7 @@ import type { AppDef } from '../shell/types.ts';
 import type { FileSystem } from '../fs/fs.ts';
 import { jsonFile, UNCHANGED } from '../shell/jsonfile.ts';
 import { serialQueue } from '../core/serial.ts';
-import { decodeFile } from './notepad/text.ts';
+import { decodeFile } from '../core/textfile.ts';
 import { APPS } from './catalog.ts';
 
 export const BOOKS_FOLDER = '/Documents/Books';
