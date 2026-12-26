@@ -1575,6 +1575,7 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .term-user { color: #8ae234; font-weight: 700; }
 .term-line { display: flex; flex-wrap: wrap; align-items: baseline; }
 .term-prompt { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.term-screen.busy { cursor: progress; }
 .term-in { flex: 1 0 16ch; min-width: 16ch; border: 0; padding: 0; margin: 0; background: transparent; color: inherit; font: inherit; outline: none; caret-color: #e8e8e8; }
 .cal-row { display: contents; }
 .cal-cell:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

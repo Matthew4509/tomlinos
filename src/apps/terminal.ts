@@ -48,7 +48,6 @@ export const terminalApp: AppDef = {
       open: path => shell.openPath(path),
     };
     const term = new TerminalShell(desktop, makeTrainingMachine);
-    if (arg) term.cwd = arg;
 
     const output = h('div', { class: 'term-out', role: 'log', 'aria-live': 'polite', 'aria-label': 'Terminal output' });
     const userHost = h('span', { class: 'term-user' });
@@ -108,26 +107,52 @@ export const terminalApp: AppDef = {
     print([
       { text: 'TOMLIN OS terminal: a Debian-style shell over your own files.', kind: 'ok' },
       { text: 'Type help for the commands, or ssh training to practise on a pretend Debian server.', kind: 'dim' },
+      { text: 'Tab completes a name and stays in the command line. F10 or Alt goes to the menu bar; Escape comes back here.', kind: 'dim' },
     ]);
     drawPrompt();
 
     let recall = -1;
     let draft = '';
     let busy = false;
+    // While a command runs (a long grep -r) the line shows as busy but keeps the keyboard: what is typed meanwhile
+    // waits in it for the next prompt, as in a real terminal, instead of going to the page and being lost.
+    const setBusy = (on: boolean) => {
+      busy = on;
+      screen.classList.toggle('busy', on);
+      if (on) input.setAttribute('aria-busy', 'true');
+      else input.removeAttribute('aria-busy');
+    };
+    // The folder asked for (File > New Terminal window, Open Terminal here) may have been deleted or moved meanwhile:
+    // it is checked, and the window starts in the home folder, saying so, when it is not there.
+    const startIn = async (folder: string) => {
+      setBusy(true);
+      try {
+        const entry = await shell.fs.stat(folder).catch(() => undefined);
+        if (entry?.kind === 'folder') term.cwd = folder;
+        else {
+          const why = entry === undefined ? 'could not be checked just now' : entry ? 'is a file, not a folder' : 'is not there any more (deleted or moved)';
+          print([{ text: `${folder} ${why}, so this window starts in your home folder (~).`, kind: 'err' }]);
+        }
+      } finally {
+        setBusy(false);
+        drawPrompt();
+      }
+    };
+    const starting = arg ? startIn(arg) : Promise.resolve();
     /** Runs one line, as Enter does. */
     const submit = async (text: string) => {
-      echo(text);
-      input.value = '';
+      setBusy(true);
+      // The line run from the keyboard leaves it; a command run from the menu leaves what is typed in it.
+      if (input.value === text) input.value = '';
       recall = -1;
-      busy = true;
-      input.disabled = true; // a long grep -r shows as busy, and nothing typed meanwhile is lost
       try {
+        await starting;
+        echo(text);
         print(await term.run(text));
       } catch (error) {
         print([{ text: error instanceof Error ? error.message : String(error), kind: 'err' }]);
       } finally {
-        busy = false;
-        input.disabled = false;
+        setBusy(false);
         drawPrompt();
         input.focus();
       }
@@ -144,6 +169,7 @@ export const terminalApp: AppDef = {
       if (busy) return;
       const lines = (input.value.slice(0, input.selectionStart ?? input.value.length) + pasted + input.value.slice(input.selectionEnd ?? input.value.length)).split(/\r\n|\r|\n/);
       const rest = lines.pop() ?? '';
+      input.value = '';
       for (const line of lines) await submit(line);
       input.value = rest;
     };
@@ -167,7 +193,7 @@ export const terminalApp: AppDef = {
         input.value = recall === -1 ? draft : term.history[recall];
       } else if (event.key === 'Tab') {
         event.preventDefault();
-        if (term.waiting) return;
+        if (term.waiting || busy) return;
         const { line, choices } = await term.complete(input.value).catch(() => ({ line: input.value, choices: [] as string[] }));
         input.value = line;
         if (choices.length > 1) {
@@ -176,6 +202,8 @@ export const terminalApp: AppDef = {
         }
       } else if (event.ctrlKey && event.key.toLowerCase() === 'c' && input.selectionStart === input.selectionEnd) {
         event.preventDefault();
+        // While a command runs, the line typed ahead is left as it is (as when the line could not be typed in).
+        if (busy) return;
         echo(input.value + '^C');
         input.value = '';
         if (term.waiting) print(await term.run('\u0003'));
@@ -212,7 +240,7 @@ export const terminalApp: AppDef = {
           { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', enabled: () => !!selected(), action: () => void navigator.clipboard.writeText(selected()).catch(() => {}) },
           { label: 'Paste', icon: 'paste', shortcut: 'Ctrl+V', enabled: () => !busy, action: () => void paste() },
           { separator: true },
-          { label: 'Clear screen', icon: 'delete', shortcut: 'Ctrl+L', action: () => output.replaceChildren() },
+          { label: 'Clear screen', icon: 'eraser', shortcut: 'Ctrl+L', action: () => output.replaceChildren() },
         ] },
         helpMenu(shell, [
           { label: 'Terminal commands', icon: 'help', enabled: () => !busy, action: () => void submit('help') },
