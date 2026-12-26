@@ -82,11 +82,14 @@ export async function desktopFetch(url: string, options: FetchJsonOptions = {}):
   }
 }
 
-/** Reads an answer's body: `data` is the JSON object ({} for an empty body), `readable` false when it was not JSON. */
-async function readBody(res: Response): Promise<{ data: Record<string, unknown>; readable: boolean }> {
+/**
+ * Reads an answer's body: `data` is the JSON object ({} for an empty body), `readable` false when it was not JSON,
+ * `empty` true when nothing came at all.
+ */
+async function readBody(res: Response): Promise<{ data: Record<string, unknown>; readable: boolean; empty?: boolean }> {
   try {
     const text = await res.text();
-    if (!text.trim()) return { data: {}, readable: true };
+    if (!text.trim()) return { data: {}, readable: true, empty: true };
     const parsed: unknown = JSON.parse(text);
     return { data: parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}, readable: true };
   } catch {
@@ -102,13 +105,23 @@ export async function refusalOf(res: Response): Promise<AuthFailure> {
 
 /**
  * The server's JSON answer. Throws an `AuthFailure` for a refusal (with the server's words), and for a 200 that is not
- * the server's JSON (a web page from a proxy, a PHP notice before the answer): what was asked may or may not have happened.
+ * the server's JSON (a web page from a proxy, a PHP notice before the answer, or nothing at all, as the server always
+ * writes at least `[]`): what was asked may or may not have happened.
  */
 export async function answerOf<T>(res: Response): Promise<T> {
-  const { data, readable } = await readBody(res);
+  const { data, readable, empty } = await readBody(res);
   if (!res.ok) throw new AuthFailure(res.status, typeof data.error === 'string' ? data.error : errorWords(res.status), data);
-  if (!readable) throw new AuthFailure(res.status, UNREADABLE, {});
+  if (!readable || empty) throw new AuthFailure(res.status, UNREADABLE, {});
   return data as T;
+}
+
+/**
+ * The person in an answer that should carry one (the `user` of a change made in My account). An answer without one
+ * (a stand-in's `{"ok":true}`) is refused like an unreadable answer, so no change is taken as done on its word.
+ */
+export function answerUser<U extends { id: string }>(user: U | null | undefined): U {
+  if (!user || typeof user !== 'object' || typeof user.id !== 'string' || !user.id) throw new AuthFailure(200, UNREADABLE, {});
+  return user;
 }
 
 export async function fetchJson<T>(url: string, options: FetchJsonOptions = {}): Promise<T> {

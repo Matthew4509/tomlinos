@@ -115,7 +115,8 @@ export class LockScreen {
     on(document, 'visibilitychange', () => {
       if (document.hidden || !this.o.api || this.phase !== 'open') return;
       this.o.api.status().then(async status => {
-        if (!status.signedIn) this.o.signedOut('You were signed out in another tab or on another device.');
+        // Only a plain "not signed in" ends the page here: an answer that does not say (a stand-in's {}) is no sign-out.
+        if (status.signedIn === false) this.o.signedOut('You were signed out in another tab or on another device.');
         // Someone else signed in in another tab of this browser: this page stops before it saves anything as them.
         else if (this.otherPerson(status.user?.id)) this.o.signedOut(OTHER_PERSON);
         else if (status.locked || (status.user && (await lockPending(status.user.id)))) void this.show(true);
