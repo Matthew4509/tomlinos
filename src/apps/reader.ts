@@ -251,7 +251,7 @@ export const readerApp: AppDef = {
      * The file the window was opened with, as a book: its title, author and plain text, and `key`, the id its place is
      * kept under (one per file, so each file book keeps its own place).
      */
-    async function readBookFile(): Promise<{ title: string; author: string; text: string; key: string }> {
+    async function readBookFile(): Promise<{ title: string; author: string; text: string; key: string; epub?: boolean }> {
       // Taken once: a reopen with another file while this one is read must not swap the file part way through.
       const path = filePath;
       if (!path) throw new Error('no file was opened');
@@ -264,7 +264,8 @@ export const readerApp: AppDef = {
       if (extensionOf(name) === 'epub') {
         const { epubToText } = await import('./reader-epub.ts');
         // Closing the window stops the reading (a big book is read page by page on the desktop's own thread).
-        return { ...(await epubToText(await fs.readFile(path), title, signal)), key };
+        // Said so, so the Reader does not cut it as a Gutenberg text (an EPUB has no licence pages to cut).
+        return { ...(await epubToText(await fs.readFile(path), title, signal)), key, epub: true };
       }
       // A saved book is named "Title - Author.txt".
       const cut = title.lastIndexOf(' - ');
