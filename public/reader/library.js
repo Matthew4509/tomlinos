@@ -254,21 +254,31 @@ export function library(ctx) {
 export const shelf = (() => {
   let host = null;
   let rid = 0;
+  // This page's own request ids: an answer the desktop meant for an earlier page in the same frame (before a reload
+  // or a reopen) can never be taken for an answer to this page's request.
+  const page = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   const waiting = new Map();
+  let answered = () => {};
   window.addEventListener('message', e => {
     if (e.source !== window.parent || e.origin !== location.origin) return;
     const d = e.data ?? {};
-    if (d.type === 'reader-host') host = { name: String(d.name || 'TOMLIN OS') };
+    if (d.type === 'reader-host') {
+      host = { name: String(d.name || 'TOMLIN OS') };
+      answered();
+    }
     const w = waiting.get(d.rid);
     if (w) { waiting.delete(d.rid); d.error ? w.reject(new Error(d.error)) : w.resolve(d); }
   });
-  // Is there a host? Asked once; a page that does not answer (or no parent at all) means this browser.
+  // Is there a host? Asked once; a page that does not answer within 400 ms (or no parent at all) means this browser.
+  // An answer ends the wait at once. (The wait is not longer: the lock screen's Reader, which is never answered, would
+  // wait that long before every book.)
   const ready = window.parent === window ? Promise.resolve() : new Promise(resolve => {
+    answered = resolve;
     window.parent.postMessage({ type: 'reader-hello' }, location.origin);
     setTimeout(resolve, 400);
   });
   const ask = (type, extra = {}) => new Promise((resolve, reject) => {
-    const id = ++rid;
+    const id = `${page}:${++rid}`;
     waiting.set(id, { resolve, reject });
     window.parent.postMessage({ type, rid: id, ...extra }, location.origin);
     setTimeout(() => { if (waiting.delete(id)) reject(new Error(`${host.name} did not answer`)); }, 20000);

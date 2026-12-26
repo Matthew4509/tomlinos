@@ -212,7 +212,65 @@ if (cached) {
   });
 } else info('skip', 'long-book steps skipped: no data folder given');
 
-await step('at the smallest window size the page-turn buttons can be reached', async () => {
+await step('W26-P2-7 a late answer for the page a reopen replaced never reaches the new page', async () => {
+  // The shelf's store read is held back, so the answer to the old page's question comes after the new page is in.
+  const url = await readAddressOf(() => shelfIds());
+  await page.route(u => u.href === url, async r => { await new Promise(done => setTimeout(done, 2500)); await r.continue().catch(() => {}); });
+  await RF().evaluate(() => parent.postMessage({ type: 'reader-shelf', rid: 'late-1' }, location.origin));
+  await page.evaluate(() => { document.querySelector('.reader-app-frame').src = 'reader/index.html?author=gutenberg'; });
+  await page.waitForTimeout(300);
+  await F().locator('.r-home').waitFor({ timeout: 20000 });
+  const got = await RF().evaluate(() => new Promise(resolve => {
+    const seen = [];
+    addEventListener('message', e => { if (e.data?.rid === 'late-1') seen.push(e.data); });
+    setTimeout(() => resolve(seen), 4000);
+  }));
+  await page.unrouteAll();
+  ok(got.length === 0, `the new page was handed the old page's answer: ${JSON.stringify(got).slice(0, 200)}`);
+  // The page's own questions still get their answers.
+  ok(Array.isArray(await shelfIds()), 'the shelf still answers');
+});
+
+await step('W26-P2-5 at phone width (375 x 812) Next page stays on screen, with the chapters shown or not, and in a shorter screen', async () => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.waitForTimeout(600);
+  await page.evaluate(() => { document.querySelector('.reader-app-frame').src = 'reader/index.html'; });
+  const f = F();
+  await f.locator('.r-tile', { hasText: 'Sherlock' }).click({ timeout: 60000 });
+  await f.locator('.r-tile-book').first().click();
+  await f.locator('.r-count').filter({ hasText: /Page/ }).waitFor({ timeout: 60000 });
+  const where = () => RF().evaluate(() => {
+    const r = document.querySelector('.r-page-btn.is-next').getBoundingClientRect();
+    return { vh: innerHeight, top: Math.round(r.top), bottom: Math.round(r.bottom) };
+  });
+  const seen = {};
+  await page.waitForTimeout(400);
+  seen.folded = await where();
+  await f.locator('.r-fold').click();
+  await page.waitForTimeout(400);
+  seen.chapters = await where();
+  await f.getByRole('button', { name: 'Larger text' }).click();
+  await f.getByRole('button', { name: 'Larger text' }).click();
+  await page.setViewportSize({ width: 375, height: 600 });
+  await page.waitForTimeout(600);
+  seen.shorter = await where();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.waitForTimeout(300);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.waitForTimeout(600);
+  seen.back = await where();
+  await f.getByRole('button', { name: 'Smaller text' }).click();
+  await f.getByRole('button', { name: 'Smaller text' }).click();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.waitForTimeout(400);
+  // Another address, so the next step's reader/index.html loads afresh.
+  await page.evaluate(() => { document.querySelector('.reader-app-frame').src = 'reader/index.html?author=gutenberg'; });
+  await page.waitForTimeout(500);
+  const off = Object.entries(seen).filter(([, m]) => m.bottom > m.vh || m.top < 0);
+  ok(!off.length, `Next page off screen: ${JSON.stringify(off)}`);
+});
+
+await step('W26-P2-5 at the smallest window size the page-turn buttons can be reached', async () => {
   await page.evaluate(() => { document.querySelector('.reader-app-frame').src = 'reader/index.html'; });
   const f = F();
   await f.locator('.r-tile', { hasText: 'Sherlock' }).click({ timeout: 60000 });
@@ -225,7 +283,7 @@ await step('at the smallest window size the page-turn buttons can be reached', a
   await page.mouse.up();
   await page.waitForTimeout(800);
   const m = await RF().evaluate(() => ({ vh: innerHeight, next: document.querySelector('.r-page-btn.is-next').getBoundingClientRect().bottom }));
-  if (m.next > m.vh) info('RD-P1-7', `at the Reader's own smallest size (360 x 380) Next page sits at ${Math.round(m.next)} px in a ${m.vh} px frame: off screen, and the frame does not scroll, so mouse and touch users cannot turn pages (keys still work).`);
+  ok(m.next <= m.vh, `W26-P2-5 / RD-P1-7: at the Reader's own smallest size (360 x 380) Next page sits at ${Math.round(m.next)} px in a ${m.vh} px frame: off screen, and the frame does not scroll, so mouse and touch users cannot turn pages (keys still work).`);
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed${failures.length ? ':\n  ' + failures.join('\n  ') : ''}`);

@@ -193,7 +193,7 @@ const rows = async (n = 5) => (await term().locator('.term-row').allInnerTexts()
 async function type(cmd, timeout = 60000) {
   await inp().fill(cmd);
   await inp().press('Enter');
-  await page.waitForFunction(i => !i.disabled, await inp().elementHandle(), { timeout });
+  await page.waitForFunction(i => i.getAttribute('aria-busy') !== 'true', await inp().elementHandle(), { timeout });
 }
 
 await step('TOO3-P0-5: the Terminal cannot copy the desktop\'s own System files into Documents (File Explorer refuses)', async () => {

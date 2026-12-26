@@ -46,7 +46,7 @@ async function type(cmd, timeout = 60000) {
   await inp().fill(cmd);
   const t0 = Date.now();
   await inp().press('Enter');
-  await page.waitForFunction(i => !i.disabled, await inp().elementHandle(), { timeout });
+  await page.waitForFunction(i => i.getAttribute('aria-busy') !== 'true', await inp().elementHandle(), { timeout });
   return Date.now() - t0;
 }
 
@@ -104,13 +104,81 @@ await step('T-P1-14: pasting two lines runs the first and leaves the second in t
   await inp().focus();
   await page.evaluate(() => navigator.clipboard.writeText('cd Documents\nls'));
   await page.keyboard.press('Control+v');
-  await page.waitForFunction(i => !i.disabled && i.value === 'ls', await inp().elementHandle(), { timeout: 10000 }).catch(() => {});
+  await page.waitForFunction(i => i.getAttribute('aria-busy') !== 'true' && i.value === 'ls', await inp().elementHandle(), { timeout: 10000 }).catch(() => {});
   const pasted = await inp().inputValue();
   const where = await term().locator('.term-line .term-path').innerText();
   await inp().fill('');
   await type('cd /');
   ok(pasted === 'ls', `the line holds ${JSON.stringify(pasted)}`);
   ok(where.includes('Documents'), `the pasted "cd Documents" did not run (prompt ${where})`);
+});
+
+// ---- W27 (Terminal walk): keyboard and screen ----
+const menuItem = name => page.locator('.menu-root [role^="menuitem"]', { hasText: name }).first();
+const menu = async (t, title, item) => {
+  await t.locator('[role="menubar"] [role="menuitem"]', { hasText: title }).click();
+  await menuItem(item).click();
+};
+const busyDone = async t => page.waitForFunction(i => i.getAttribute('aria-busy') !== 'true', await t.locator('input.term-in').elementHandle(), { timeout: 30000 });
+
+await step('W27-P2 keys typed while a command runs stay in the command line and wait for the next prompt', async () => {
+  await type('cd /Documents');
+  // Each save is held back a moment, so the command is still running while the next one is typed.
+  await page.route(u => u.href.includes('store.php'), async r => {
+    if (r.request().method() === 'POST') await new Promise(done => setTimeout(done, 1500));
+    await r.continue().catch(() => {});
+  });
+  await inp().fill('echo typed-ahead > ahead.txt');
+  await inp().press('Enter');
+  await page.keyboard.type('pwd');
+  const during = await inp().evaluate(i => ({ busy: i.getAttribute('aria-busy'), focused: document.activeElement === i, value: i.value }));
+  await busyDone(term());
+  await page.unrouteAll();
+  const after = await inp().evaluate(i => ({ focused: document.activeElement === i, value: i.value }));
+  await inp().fill('');
+  ok(during.busy === 'true', `the command had finished before the keys were typed (${JSON.stringify(during)})`);
+  ok(during.focused && during.value === 'pwd', `while the command ran, the keys went elsewhere: ${JSON.stringify(during)}`);
+  ok(after.focused && after.value === 'pwd', `after it finished the line holds ${JSON.stringify(after)}`);
+  await type('cd /');
+});
+
+await step('W27-P2 File > New Terminal window from a folder deleted meanwhile starts in the home folder and says why; the window says how to reach the menu', async () => {
+  const terms = page.locator('.terminal');
+  const A = terms.first();
+  await type('mkdir /Documents/gone');
+  await type('cd /Documents/gone');
+  await menu(A, 'File', 'New Terminal window');
+  await page.waitForFunction(() => document.querySelectorAll('.terminal').length === 2, null, { timeout: 10000 });
+  const B = terms.last();
+  await busyDone(B);
+  ok((await B.locator('.term-line .term-path').innerText()).includes('gone'), `the second window is in ${await B.locator('.term-line .term-path').innerText()}`);
+  for (const cmd of ['cd /', 'rm -r /Documents/gone']) {
+    await B.locator('input.term-in').fill(cmd);
+    await B.locator('input.term-in').press('Enter');
+    await busyDone(B);
+  }
+  ok(/Recycle Bin/.test(await B.locator('.term-out').innerText()), `rm said: ${(await B.locator('.term-row').allInnerTexts()).slice(-2).join(' | ')}`);
+  await menu(B, 'File', 'Close');
+  await page.waitForFunction(() => document.querySelectorAll('.terminal').length === 1, null, { timeout: 10000 });
+  await menu(A, 'File', 'New Terminal window');
+  await page.waitForFunction(() => document.querySelectorAll('.terminal').length === 2, null, { timeout: 10000 });
+  const C = terms.last();
+  await busyDone(C);
+  const said = await C.locator('.term-out').innerText();
+  const where = await C.locator('.term-line .term-path').innerText();
+  await menu(C, 'File', 'Close');
+  await type('cd /');
+  ok(/\/Documents\/gone is not there any more/.test(said) && /home folder/.test(said), `the new window said: ${said.slice(-300)}`);
+  ok(where === '~', `the new window starts in ${where}`);
+  ok(/F10 or Alt/.test(said) && /Escape/.test(said), `the window does not say how to reach the menu bar: ${said.slice(0, 400)}`);
+});
+
+await step('W27-P2 Edit > Clear screen has the eraser picture, not the delete (bin) one', async () => {
+  await term().locator('[role="menubar"] [role="menuitem"]', { hasText: 'Edit' }).click();
+  const item = menuItem('Clear screen');
+  const pic = await item.evaluate(el => el.querySelector('svg.ti')?.getAttribute('class') ?? '');
+  await page.keyboard.press('Escape');
+  ok(/\bti-eraser\b/.test(pic) && !/\bti-delete\b/.test(pic), `Clear screen shows ${JSON.stringify(pic)}`);
 });
 
 await step('P1 checks (reported as info)', async () => {

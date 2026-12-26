@@ -286,19 +286,28 @@ function partStarts(p: ZonePart, y: number): number | null {
   return t > p.until ? null : t;
 }
 
-/** The moment a wall-clock time stands for in a zone the file describes itself: the offset of the part that started last. */
+/** The moment a wall-clock time stands for in a zone the file describes itself: the offset of the part that started
+ *  last. As RFC 5545 says, a time in the hour a clock change skips is read with the offset before the change (so 02:30
+ *  on the night clocks go forward is 03:30), and a time that happens twice is the first of the two. */
 function rulesToUtc(y: number, mo: number, d: number, h: number, mi: number, rules: ZoneRules): number {
   const wall = Date.UTC(y, mo - 1, d, h, mi);
-  let best = -Infinity;
-  let offset: number | null = null;
+  const starts: Array<[number, number]> = [];
   for (const p of rules) {
-    const starts = p.yearly ? [partStarts(p, y), partStarts(p, y - 1)] : [Date.UTC(p.at[0], p.at[1] - 1, p.at[2], p.at[3], p.at[4])];
-    for (const t of starts) {
-      if (t !== null && t <= wall && t > best) [best, offset] = [t, p.to];
-    }
+    const ts = p.yearly ? [partStarts(p, y), partStarts(p, y - 1), partStarts(p, y - 2)] : [Date.UTC(p.at[0], p.at[1] - 1, p.at[2], p.at[3], p.at[4])];
+    for (const t of ts) if (t !== null) starts.push([t, p.to]);
   }
+  starts.sort((a, b) => a[0] - b[0]);
   // Before any part starts: the earliest part's offset.
-  if (offset === null) offset = [...rules].sort((a, b) => Date.UTC(a.at[0], a.at[1] - 1, a.at[2]) - Date.UTC(b.at[0], b.at[1] - 1, b.at[2]))[0].to;
+  const first = [...rules].sort((a, b) => Date.UTC(a.at[0], a.at[1] - 1, a.at[2]) - Date.UTC(b.at[0], b.at[1] - 1, b.at[2]))[0].to;
+  let i = -1;
+  while (i + 1 < starts.length && starts[i + 1][0] <= wall) i++;
+  if (i < 0) return wall - first * 60000;
+  const [at, offset] = starts[i];
+  const before = i > 0 ? starts[i - 1][1] : first;
+  // A part starts at its wall time on the old clock. Clocks going forward skip the times from there to the end of the
+  // gap: those are read with the old offset, which moves them forward by the gap. Clocks going back repeat the times
+  // just before the start, and those already take the old offset: the first time round.
+  if (offset > before && wall < at + (offset - before) * 60000) return wall - before * 60000;
   return wall - offset * 60000;
 }
 
@@ -330,15 +339,21 @@ function zoneToUtc(y: number, mo: number, d: number, h: number, mi: number, zone
       f = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
       if (ZONE_CLOCKS.size < 100) ZONE_CLOCKS.set(timeZone, f);
     }
+    const clock = f;
+    /** The zone's offset from UTC at a moment, in ms. */
+    const offsetAt = (t: number) => {
+      const p = Object.fromEntries(clock.formatToParts(t).map(x => [x.type, x.value]));
+      return Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute)) - t;
+    };
+    // The time is read with the zone's offset a day before and a day after, and kept where the zone shows it so. As
+    // RFC 5545 says, a time shown twice (clocks going back) is the first, earlier one, and a time never shown (the
+    // hour clocks going forward skip) is read with the offset before the change, which moves it forward by the gap:
+    // 02:30 on that night is 03:30.
     const want = Date.UTC(y, mo - 1, d, h, mi);
-    let guess = want;
-    for (let i = 0; i < 3; i++) {
-      const p = Object.fromEntries(f.formatToParts(guess).map(x => [x.type, x.value]));
-      const shown = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute));
-      if (shown === want) break;
-      guess += want - shown;
-    }
-    return guess;
+    const before = offsetAt(want - 86400000);
+    const after = offsetAt(want + 86400000);
+    const fits = [want - before, want - after].filter(t => t + offsetAt(t) === want);
+    return fits.length ? Math.min(...fits) : want - before;
   } catch {
     return null;
   }
