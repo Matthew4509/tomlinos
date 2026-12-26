@@ -1,0 +1,63 @@
+// Walk W27 (December 2026) of the Terminal: the faults found in its command engine, each failing before its fix. The
+// shell runs over an in-memory desktop, the way a person types into it.
+// Run: node --test test/walk-w27-terminal.test.ts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { FileSystem } from '../src/fs/fs.ts';
+import { MemoryStore } from '../src/store/memory-store.ts';
+import { protectedReason } from '../src/shell/actions.ts';
+import { TerminalShell, type Machine } from '../src/apps/terminal/shell.ts';
+import { makeTrainingMachine } from '../src/apps/terminal/training.ts';
+
+async function desktop(store = new MemoryStore()) {
+  const fs = new FileSystem(store);
+  const machine: Machine = {
+    fs, user: 'wren', host: 'tomlinos', home: '/', pretend: false, protectedReason,
+    virtual: { '/etc/os-release': 'ID_LIKE=debian\n' },
+    async trash(paths) {
+      await fs.remove(paths);
+      return 'Moved to the Recycle Bin.';
+    },
+    async open() {},
+  };
+  const sh = new TerminalShell(machine, makeTrainingMachine);
+  const lines = (line: string) => sh.run(line);
+  const run = async (line: string) => (await sh.run(line)).map(l => l.text);
+  return { fs, sh, run, lines, store };
+}
+
+test('W27-P0-1: grep on a text file over 512 KB says it was not searched, instead of printing nothing as if nothing matched', async () => {
+  const { fs, lines } = await desktop();
+  await fs.writeText('/Documents/server.log', 'INFO quiet line of the log\n'.repeat(25000) + 'ERROR the disk is full\n');
+  await fs.writeText('/Documents/small.txt', 'ERROR in the small one\n');
+  for (const cmd of ['grep ERROR Documents/server.log', 'grep -c ERROR Documents/server.log']) {
+    const out = await lines(cmd);
+    assert.ok(out.some(l => l.kind === 'err' && /server\.log/.test(l.text) && /too big/.test(l.text)), `${cmd} printed ${JSON.stringify(out)}`);
+  }
+  // grep -r searches the rest and names the file it passed over.
+  const walked = await lines('grep -r ERROR Documents');
+  assert.ok(walked.some(l => l.text === 'Documents/small.txt:ERROR in the small one'), JSON.stringify(walked));
+  assert.ok(walked.some(l => l.kind === 'err' && /not searched/.test(l.text) && l.text.includes('Documents/server.log')), JSON.stringify(walked));
+  // A file of the System folder is refused in words, as cat refuses it, not passed over in silence.
+  await fs.writeText('/System/secret.txt', 'ERROR hidden\n');
+  const system = await lines('grep ERROR /System/secret.txt');
+  assert.ok(system.some(l => l.kind === 'err'), JSON.stringify(system));
+  // A picture is still passed over without a word, as grep -I does.
+  await fs.writeFile('/Documents/photo.bin', new Uint8Array([0xff, 0xfe, 0x00, 0x80, 0x81]));
+  assert.deepEqual(await lines('grep ERROR Documents/photo.bin'), []);
+});
+
+test('W27-P0-2: grep inside a pipe passes every matching line on, and its "stopped" note is never passed on as a line', async () => {
+  const { fs, run, lines } = await desktop();
+  await fs.writeText('/Documents/k.txt', 'z\n'.repeat(3000));
+  const count = async (line: string) => (await run(line)).join(' ').trim();
+  assert.equal(await count('cat Documents/k.txt | grep z | wc -l'), '3000');
+  assert.equal(await count('grep -v q Documents/k.txt | wc -l'), '3000');
+  // Into a file, every line too, and no note in the file.
+  await run('grep z Documents/k.txt > Documents/out.txt');
+  assert.equal(await fs.readText('/Documents/out.txt'), 'z\n'.repeat(3000));
+  // On screen the cap stays, and its note is said as an error line (never data for a next command).
+  const shown = await lines('grep z Documents/k.txt');
+  assert.equal(shown.filter(l => l.text === 'z').length, 2000);
+  assert.ok(shown.some(l => l.kind === 'err' && /stopped after 2000/.test(l.text)), 'the note says the screen stopped');
+});

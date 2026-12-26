@@ -279,6 +279,8 @@ export function splitWords(line: string): string[] {
 }
 
 class Fail extends Error {}
+/** A file that is not text (a picture, say): grep passes it over without a word, as grep -I does. */
+class NotText extends Fail {}
 
 const invalidOption = (cmd: string, letter: string) => new Fail(`${cmd}: invalid option -- '${letter}'\nType help for the options this shell knows.`);
 
@@ -382,7 +384,7 @@ export class TerminalShell {
         const t = utf8.decode(bytes.subarray(from));
         return t.slice(t.indexOf('\n') + 1);
       } catch (error) {
-        if (error instanceof TypeError) throw new Fail(`${arg}: not a text file (try: open ${arg})`);
+        if (error instanceof TypeError) throw new NotText(`${arg}: not a text file (try: open ${arg})`);
         throw error;
       }
     }
@@ -390,7 +392,7 @@ export class TerminalShell {
     try {
       return utf8.decode(await this.machine.fs.readFile(path));
     } catch (error) {
-      if (error instanceof TypeError) throw new Fail(`${arg}: not a text file (try: open ${arg})`);
+      if (error instanceof TypeError) throw new NotText(`${arg}: not a text file (try: open ${arg})`);
       throw error;
     }
   }
@@ -486,6 +488,8 @@ export class TerminalShell {
       for (const [i, stage] of p.stages.entries()) {
         let said: Line[];
         try {
+          // Only what the last command prints reaches the screen; the rest is the next command's input.
+          this.toScreen = i === p.stages.length - 1;
           said = await this.dispatch(stage);
           ok = !said.some(l => l.kind === 'err');
         } catch (error) {
@@ -516,6 +520,12 @@ export class TerminalShell {
   /** The text piped in from the command before (cmd | grep x), or null when there is none. */
   private stdin: string | null = null;
 
+  /**
+   * Whether what the command running now prints is shown on screen, where grep caps it (the screen keeps only its last
+   * rows anyway). Piped into another command or written to a file, every line is passed on.
+   */
+  private toScreen = true;
+
   /** Piped text as lines, the way a file's are read. */
   private stdinLines(): string[] {
     return (this.stdin ?? '').replace(/\n$/, '').split('\n');
@@ -542,6 +552,7 @@ export class TerminalShell {
     if (known !== undefined) for (const f of flags) if (!known.includes(f)) throw invalidOption(cmd, f);
     const path = redirect ? this.resolve(redirect.path) : '';
     if (redirect) this.refuseInto(parentPath(path), `bash: ${redirect.path}`);
+    if (redirect) this.toScreen = false;
     const out = await this.command(cmd, args, flags, plain);
     if (!redirect) return out;
     // echo -n leaves off the line end, in a file as on screen.
@@ -870,6 +881,8 @@ export class TerminalShell {
     const out: Line[] = [];
     const files: Array<{ path: string; label: string }> = piped ? [{ path: '', label: '(standard input)' }] : [];
     let cut = false;
+    // The files grep -r passes over for their size: named at the end, so a search that missed them never reads as "no match".
+    const tooBig: string[] = [];
     for (const t of await this.expand(targets)) {
       const path = this.resolve(t);
       const e = await this.mustStat(path, `grep: ${t}`);
@@ -877,7 +890,11 @@ export class TerminalShell {
       else if (recursive) {
         const walked = await this.walk(path);
         cut ||= walked.cut;
-        for (const w of walked.items) if (w.entry.kind === 'file' && w.entry.size <= MAX_READ) files.push({ path: w.path, label: this.shown(w.path, t, path) });
+        for (const w of walked.items) {
+          if (w.entry.kind !== 'file') continue;
+          if (w.entry.size <= MAX_READ) files.push({ path: w.path, label: this.shown(w.path, t, path) });
+          else tooBig.push(this.shown(w.path, t, path));
+        }
       } else out.push({ text: `grep: ${t}: Is a directory`, kind: 'err' });
     }
     const many = files.length > 1 || recursive;
@@ -887,8 +904,12 @@ export class TerminalShell {
       let text: string;
       try {
         text = piped ? (this.stdin ?? '') : await this.readText(f.path, f.label);
-      } catch {
-        continue; // Pictures and other non-text files are skipped, as grep -I does.
+      } catch (error) {
+        // Pictures and other non-text files are skipped, as grep -I does. Any other refusal (too big, a System file, a
+        // read that failed) is said: passed over in silence, it would look exactly like "no match".
+        if (error instanceof NotText) continue;
+        for (const l of this.said(error)) out.push(l.kind === 'err' ? { ...l, text: `grep: ${l.text}` } : l);
+        continue;
       }
       const lines = text.split('\n');
       if (text.endsWith('\n')) lines.pop();
@@ -901,7 +922,7 @@ export class TerminalShell {
         if (flags.has('l')) break;
         if (flags.has('c')) continue;
         // The cap is counted within a file too: one big log could print a quarter of a million lines.
-        if (printed >= MAX_MATCHES) {
+        if (this.toScreen && printed >= MAX_MATCHES) {
           full = true;
           break;
         }
@@ -914,7 +935,12 @@ export class TerminalShell {
       if (full) break;
       await this.breathe();
     }
-    if (full) out.push({ text: `grep: stopped after ${MAX_MATCHES} matching lines; there may be more`, kind: 'dim' });
+    // An error line, so that even where it shows it is never taken as a matching line.
+    if (full) out.push({ text: `grep: stopped after ${MAX_MATCHES} matching lines on screen; there may be more (pipe it on, or write it to a file, to get them all)`, kind: 'err' });
+    if (tooBig.length) {
+      const named = tooBig.slice(0, 5).join(', ') + (tooBig.length > 5 ? ` and ${tooBig.length - 5} more` : '');
+      out.push({ text: `grep: ${tooBig.length === 1 ? '1 file' : `${tooBig.length} files`} over 512 KB not searched (the terminal reads up to 512 KB): ${named}`, kind: 'err' });
+    }
     if (cut) out.push(this.stoppedNote('grep'));
     return out;
   }
