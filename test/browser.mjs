@@ -1082,9 +1082,9 @@ await step('Spreadsheet: a CSV file opens as a new workbook; a damaged .sheet fi
 });
 
 await step('Spreadsheet: a CSV longer than a sheet says how many rows did not fit; Excel’s Windows CSV keeps its £', async () => {
-  // 5,003 rows, saved the way Excel's "CSV (Comma delimited)" does on Windows: one byte for £ (Windows-1252).
+  // 100,003 rows (a sheet holds 100,000), saved the way Excel's "CSV (Comma delimited)" does on Windows: one byte for £ (Windows-1252).
   const rows = ['Item,Price £'];
-  for (let i = 1; i < 5003; i++) rows.push(`Part ${i},${i}`);
+  for (let i = 1; i < 100003; i++) rows.push(`Part ${i},${i}`);
   const csv = join(appDir, 'long.csv');
   writeFileSync(csv, Buffer.from(rows.join('\r\n'), 'latin1'));
   const w = explorerWin();
@@ -1094,7 +1094,7 @@ await step('Spreadsheet: a CSV longer than a sheet says how many rows did not fi
   await w.locator('.item', { hasText: 'long' }).first().waitFor({ timeout: 10000 });
   await w.locator('.item', { hasText: 'long' }).first().dblclick();
   const dlg = page.locator('.dialog', { hasText: 'Not all of “long.csv” fitted' });
-  await dlg.waitFor({ timeout: 15000 });
+  await dlg.waitFor({ timeout: 30000 });
   ok((await dlg.innerText()).includes('3 rows did not fit and were left out'), 'the cut is counted: ' + (await dlg.innerText()));
   await dlg.getByRole('button', { name: 'OK' }).click();
   eq(await cell('B1'), 'Price £', 'the £ reads right');
