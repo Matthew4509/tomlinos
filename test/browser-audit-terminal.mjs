@@ -181,6 +181,73 @@ await step('W27-P2 Edit > Clear screen has the eraser picture, not the delete (b
   ok(/\bti-eraser\b/.test(pic) && !/\bti-delete\b/.test(pic), `Clear screen shows ${JSON.stringify(pic)}`);
 });
 
+await step('W27-P1-1 Ctrl+C stops a running command (with text selected it copies instead), and closing the window stops it too', async () => {
+  await type('cd /Documents');
+  // Each save is held back a moment, so touch with 40 names runs for several seconds.
+  await page.route(u => u.href.includes('store.php'), async r => {
+    if (r.request().method() === 'POST') await new Promise(done => setTimeout(done, 250));
+    await r.continue().catch(() => {});
+  });
+  const names = Array.from({ length: 40 }, (_, i) => `cc${i}`).join(' ');
+  // How many of the 40 are in Documents: ls on a cleared screen, its rows counted.
+  const made = async () => {
+    await term().locator('.term-out').evaluate(o => o.replaceChildren());
+    await type('ls');
+    return (await term().locator('.term-row').allInnerTexts()).filter(t => /^cc\d+$/.test(t.trim())).length;
+  };
+  const isBusy = () => inp().evaluate(i => i.getAttribute('aria-busy') === 'true');
+  try {
+    // 1. Ctrl+C with nothing selected stops it: ^C is shown, and fewer than 40 were made.
+    await inp().fill(`touch ${names}`);
+    await inp().press('Enter');
+    await page.waitForTimeout(1200);
+    ok(await isBusy(), 'touch had finished before Ctrl+C');
+    await page.keyboard.press('Control+c');
+    await busyDone(term());
+    const said = await rows(3);
+    ok(said.some(t => t.trim() === '^C'), `no ^C after the stop: ${said.join(' | ')}`);
+    const first = await made();
+    ok(first > 0 && first < 40, `touch made ${first} of 40 after Ctrl+C`);
+    // 2. Ctrl+C with output selected copies it and leaves the command running.
+    await inp().fill('touch cx1 cx2 cx3 cx4 cx5 cx6');
+    await inp().press('Enter');
+    await page.waitForTimeout(200);
+    await term().locator('.term-row').first().evaluate(row => {
+      const range = document.createRange();
+      range.selectNodeContents(row);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    const picked = await page.evaluate(() => getSelection().toString());
+    await page.keyboard.press('Control+c');
+    await page.waitForTimeout(150);
+    ok(await isBusy(), 'Ctrl+C over selected text stopped the command instead of copying');
+    await busyDone(term());
+    const clip = await page.evaluate(() => navigator.clipboard.readText());
+    ok(picked && clip === picked, `Ctrl+C over selected text copied ${JSON.stringify(clip)}, not ${JSON.stringify(picked)}`);
+    await page.evaluate(() => getSelection().removeAllRanges());
+    ok(!(await rows(2)).some(t => t.trim() === '^C'), 'the copied-over command was stopped');
+    // 3. Closing the window while touch runs stops it: nothing more is made after the window has gone.
+    await type('rm cc* cx*');
+    await inp().fill(`touch ${names}`);
+    await inp().press('Enter');
+    await page.waitForTimeout(1200);
+    await menu(term(), 'File', 'Close');
+    await page.waitForFunction(() => !document.querySelector('.terminal'), null, { timeout: 10000 });
+    await page.waitForTimeout(3000);
+    await page.unrouteAll();
+    await page.keyboard.press('Control+Alt+t');
+    await inp().waitFor();
+    await type('cd /Documents');
+    const left = await made();
+    ok(left > 0 && left < 40, `closing the window mid-touch still made ${left} of 40`);
+  } finally {
+    await page.unrouteAll();
+    await type('rm -f cc* cx*').catch(() => {});
+    await type('cd /').catch(() => {});
+  }
+});
+
 await step('P1 checks (reported as info)', async () => {
   // A second terminal: Ctrl+Alt+T only brings the first one forward.
   await page.keyboard.press('Control+Alt+t');

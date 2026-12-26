@@ -354,6 +354,17 @@ export function splitWords(line: string): string[] {
 }
 
 class Fail extends Error {}
+/**
+ * A command stopped part-way by Ctrl+C or by closing the window (stop()). It carries what the command had printed so
+ * far, which is still shown. Not a Fail: a bad name is passed over, a stop never is.
+ */
+class Stopped extends Error {
+  readonly lines: Line[];
+  constructor(lines: Line[] = []) {
+    super('^C');
+    this.lines = lines;
+  }
+}
 /** A file that is not text (a picture, say): grep passes it over without a word, as grep -I does. */
 class NotText extends Fail {}
 
@@ -416,11 +427,51 @@ export class TerminalShell {
 
   private lastYield = Date.now();
 
-  /** Gives the page a turn when this command has held it for a while. */
-  private async breathe(): Promise<void> {
+  /** Set by stop() (Ctrl+C, or the window closing) while a line runs; every looping command looks at it. */
+  private stopping = false;
+
+  /**
+   * Stops the line running now, as Ctrl+C does in bash: the command stops before its next item (an item being written
+   * is finished, or not begun), "^C" is printed, and nothing more of the line runs. Does nothing when no line runs.
+   */
+  stop(): void {
+    if (this.running) this.stopping = true;
+  }
+
+  /** A line is running (stop() has something to stop). */
+  private running = false;
+
+  /** Throws Stopped, with what the command printed so far, when stop() was called. Looked at between items. */
+  private check(out?: Line[]): void {
+    if (this.stopping) throw new Stopped(out);
+  }
+
+  /** Gives the page a turn when this command has held it for a while (and a Ctrl+C its chance to be heard). */
+  private async breathe(out?: Line[]): Promise<void> {
+    this.check(out);
     if (Date.now() - this.lastYield < YIELD_EVERY) return;
     await new Promise(resolve => setTimeout(resolve, 0));
     this.lastYield = Date.now();
+    this.check(out);
+  }
+
+  /**
+   * Runs `fn` for each name, as bash's commands do: a bad name (not there, a folder where a file was wanted, refused)
+   * is said and passed over, and the good ones are still done. Any bad name makes the command fail for && and ||.
+   * A stop is never passed over.
+   */
+  private async eachName(cmd: string, names: string[], out: Line[], fn: (name: string) => Promise<void>): Promise<void> {
+    for (const name of names) {
+      this.check(out);
+      try {
+        await fn(name);
+      } catch (error) {
+        if (error instanceof Stopped || !(error instanceof Fail || error instanceof FsError)) throw error;
+        for (const l of error instanceof Fail ? this.said(error) : await this.saidOf(error, `${cmd} ${name}`)) out.push(l);
+        this.failed = true;
+      }
+      await this.breathe(out);
+    }
   }
 
   /** Refuses to put anything into the desktop's own System folder (nothing put there could be removed again). */
@@ -687,16 +738,39 @@ export class TerminalShell {
       return this.said(error);
     }
     if (!list) return [{ text: 'bash: syntax error: a command is missing next to ; && || or |', kind: 'err' }];
-    // ; runs the next pipeline anyway, && only when the last one went well, || only when it did not. Inside a pipeline,
-    // what each command prints is the text the next one reads when it is given no file (cat, head, tail, wc, grep).
+    this.stopping = false;
+    this.running = true;
+    try {
+      return await this.runList(list);
+    } finally {
+      this.running = false;
+      this.stopping = false;
+      this.stdin = null;
+    }
+  }
+
+  /**
+   * Runs the pipelines of one line. ; runs the next pipeline anyway, && only when the last one went well, || only when
+   * it did not. Inside a pipeline, what each command prints is the text the next one reads when it is given no file
+   * (cat, head, tail, wc, grep). A stop (Ctrl+C) ends the whole line where it is, with "^C".
+   */
+  private async runList(list: Pipeline[]): Promise<Line[]> {
     const out: Line[] = [];
     let ok = true;
     for (const p of list) {
+      if (this.stopping) {
+        out.push({ text: '^C' });
+        return out;
+      }
       if ((p.after === '&&' && !ok) || (p.after === '||' && ok)) continue;
       ok = true;
       this.stdin = null;
       for (const [i, stage] of p.stages.entries()) {
         let said: Line[];
+        if (this.stopping) {
+          out.push({ text: '^C' });
+          return out;
+        }
         try {
           // Only what the last command prints reaches the screen; the rest is the next command's input.
           this.toScreen = i === p.stages.length - 1;
@@ -704,6 +778,13 @@ export class TerminalShell {
           said = await this.dispatch(stage);
           ok = !this.failed && !said.some(l => l.kind === 'err');
         } catch (error) {
+          // Stopped: what the last command printed before the stop is shown, then ^C, and nothing more runs. (A store
+          // error met because of the stop, such as a copy that was called off, is a stop too.)
+          if (error instanceof Stopped || this.stopping) {
+            if (i === p.stages.length - 1 && error instanceof Stopped) for (const l of error.lines) out.push(l);
+            out.push({ text: '^C' });
+            return out;
+          }
           said = await this.saidOf(error, stage);
           ok = false;
         }
@@ -814,7 +895,14 @@ export class TerminalShell {
     const path = redirect ? this.resolve(redirect.path) : '';
     for (const t of targets) this.refuseInto(parentPath(this.resolve(t.path)), `bash: ${t.path}`);
     if (redirect) this.toScreen = false;
-    const out = first ? await this.command(cmd, args, flags, plain) : [];
+    let out: Line[];
+    try {
+      out = first ? await this.command(cmd, args, flags, plain) : [];
+    } catch (error) {
+      // What a command stopped part-way printed for a file is neither written there nor shown: only its error lines are.
+      if (redirect && error instanceof Stopped) throw new Stopped(error.lines.filter(l => l.kind === 'err'));
+      throw error;
+    }
     if (!redirect) return out;
     // The files before the last are made, as in bash: > leaves one empty, >> makes one that is not there.
     for (const t of targets.slice(0, -1)) {
@@ -869,12 +957,13 @@ export class TerminalShell {
         if (!plain.length && this.stdin !== null) return this.stdinLines().map(text => ({ text }));
         if (!plain.length) throw new Fail('cat: which file? (cat notes.txt)');
         const out: Line[] = [];
-        // One push per line: spreading a file of 250,000 short lines overflowed the call stack.
-        for (const a of plain) {
+        // One push per line: spreading a file of 250,000 short lines overflowed the call stack. A name that is not
+        // there (or a folder) is said and passed over, and the other files are still shown, as bash's cat does.
+        await this.eachName(cmd, plain, out, async a => {
           const t = await this.readText(this.resolve(a), a);
           // An empty file prints nothing, not one blank line.
           if (t) for (const text of t.replace(/\n$/, '').split('\n')) out.push({ text });
-        }
+        });
         return out;
       }
       case 'head':
@@ -904,16 +993,18 @@ export class TerminalShell {
         if (!files.length && this.stdin !== null) return pick(this.stdinLines()).map(text => ({ text }));
         if (!files.length) throw new Fail(`${cmd}: which file?`);
         const out: Line[] = [];
-        for (const [i, f] of files.entries()) {
-          if (files.length > 1) out.push({ text: `${i ? '\n' : ''}==> ${f} <==`, kind: 'dim' });
+        let shown = 0;
+        await this.eachName(cmd, files, out, async f => {
           // From line N on needs the whole file: one over 512 KB is refused rather than shown from part way.
           let longLine = false;
           const t = await this.readText(this.resolve(f), f, from ? undefined : cmd, () => (longLine = true));
+          // The heading comes once the file is read: a name that is not there gets its error line alone, as in bash.
+          if (files.length > 1) out.push({ text: `${shown++ ? '\n' : ''}==> ${f} <==`, kind: 'dim' });
           const lines = t ? t.replace(/\n$/, '').split('\n') : [];
           for (const text of pick(lines)) out.push({ text });
           // An error line, so it is never passed on as part of the file.
           if (longLine) out.push({ text: `${cmd}: ${f}: its ${cmd === 'head' ? 'first' : 'last'} line is longer than 512 KB, so only the ${cmd === 'head' ? 'first' : 'last'} 512 KB of it are shown`, kind: 'err' });
-        }
+        });
         return out;
       }
       case 'wc': {
@@ -925,13 +1016,14 @@ export class TerminalShell {
         const totals = { l: 0, w: 0, c: 0 };
         const row = (n: typeof totals, label: string): Line => ({ text: `${pick.map(c => String(n[c]).padStart(7)).join(' ')} ${label}`.trimEnd() });
         const out: Line[] = [];
-        for (const a of piped ? [''] : plain) {
+        // A name that is not there is said and left out of the total; the others are still counted, as bash's wc does.
+        await this.eachName(cmd, piped ? [''] : plain, out, async a => {
           const t = piped ? (this.stdin ?? '') : await this.readText(this.resolve(a), a, undefined, undefined, 'count');
           // Lines are counted by their line ends, as every wc does: "one\ntwo" is 1, and an empty file is 0.
           const n = { l: t.split('\n').length - 1, w: t.split(/\s+/).filter(Boolean).length, c: new TextEncoder().encode(t).length };
           for (const c of pick) totals[c] += n[c];
           out.push(row(n, a));
-        }
+        });
         if (plain.length > 1) out.push(row(totals, 'total'));
         return out;
       }
@@ -948,7 +1040,9 @@ export class TerminalShell {
       }
       case 'mkdir': {
         if (!plain.length) throw new Fail('mkdir: missing operand');
-        for (const a of plain) {
+        // Each name in turn: one that is there already, or refused, is said, and the rest are still made (as bash).
+        const out: Line[] = [];
+        await this.eachName(cmd, plain, out, async a => {
           const path = this.resolve(a);
           this.refuseInto(parentPath(path), `mkdir: cannot create directory '${a}'`);
           if (flags.has('p')) await fs.ensureFolder(path);
@@ -957,12 +1051,13 @@ export class TerminalShell {
             if ((await this.stat(parentPath(path)))?.kind !== 'folder') throw new Fail(`mkdir: cannot create directory '${a}': No such file or directory (use mkdir -p)`);
             await fs.mkdir(path);
           }
-        }
-        return [];
+        });
+        return out;
       }
       case 'touch': {
         if (!plain.length) throw new Fail('touch: missing file operand');
-        for (const a of plain) {
+        const out: Line[] = [];
+        await this.eachName(cmd, plain, out, async a => {
           const path = this.resolve(a);
           this.refuseInto(parentPath(path), `touch: cannot touch '${a}'`);
           const e = await this.stat(path);
@@ -979,8 +1074,8 @@ export class TerminalShell {
               throw error;
             }
           }
-        }
-        return [];
+        });
+        return out;
       }
       case 'cp':
       case 'mv':
@@ -989,10 +1084,14 @@ export class TerminalShell {
       case 'rmdir': {
         if (!plain.length) throw new Fail(`${cmd}: missing operand`);
         const paths: string[] = [];
-        for (const a of plain) {
+        // Each name is looked at in turn: one that cannot be removed (a folder without -r, a standard folder, not there)
+        // is said, and every other is still moved to the Recycle Bin, as bash's rm does (rm * with one folder among the
+        // files used to bin nothing).
+        const out: Line[] = [];
+        await this.eachName(cmd, plain, out, async a => {
           const path = this.resolve(a);
           // rm -f passes over a name that is not there, as on Debian.
-          if (cmd === 'rm' && flags.has('f') && !(await this.stat(path))) continue;
+          if (cmd === 'rm' && flags.has('f') && !(await this.stat(path))) return;
           const e = await this.mustStat(path, a);
           if (this.madeUp(path, e)) throw new Fail(`${cmd}: cannot remove '${a}': ${this.readOnly(path)}`);
           if (e.kind === 'folder' && cmd === 'rm' && !flags.has('r') && !flags.has('R')) throw new Fail(`rm: cannot remove '${a}': Is a directory (use rm -r)`);
@@ -1004,10 +1103,11 @@ export class TerminalShell {
           if (nameKey(this.cwd) === nameKey(path) || nameKey(this.cwd).startsWith(nameKey(path) + '/')) throw new Fail(`rm: cannot remove '${a}': you are standing in it (cd out first)`);
           // The same file named twice (rm a.txt *.txt) is binned once.
           if (!paths.some(p => nameKey(p) === nameKey(path))) paths.push(path);
-        }
-        if (!paths.length) return [];
+        });
+        if (!paths.length) return out;
         const said = await this.machine.trash(paths);
-        return said ? [{ text: said, kind: 'dim' }] : [];
+        if (said) out.push({ text: said, kind: 'dim' });
+        return out;
       }
       case 'echo':
         // -n (no line end) is understood rather than printed.
@@ -1087,7 +1187,8 @@ export class TerminalShell {
 
   private async ls(targets: string[], flags: Set<string>): Promise<Line[]> {
     const out: Line[] = [];
-    for (const t of targets) {
+    // A name that is not there is said, and every other is still listed, as bash's ls does.
+    await this.eachName('ls', targets, out, async t => {
       const path = this.resolve(t);
       const e = await this.mustStat(path, `ls: cannot access '${t}'`);
       let entries: Array<{ name: string; kind: 'file' | 'folder'; size: number; modified: number }>;
@@ -1108,7 +1209,7 @@ export class TerminalShell {
         // The / after a folder's name is for the screen: into a pipe or a file the names go as they are, as ls gives them.
         for (const x of entries) out.push({ text: x.name + (x.kind === 'folder' && this.toScreen ? '/' : ''), kind: x.kind === 'folder' ? 'dir' : undefined });
       }
-    }
+    });
     return out;
   }
 
@@ -1202,7 +1303,8 @@ export class TerminalShell {
     let cut = false;
     // The files grep -r passes over for their size: named at the end, so a search that missed them never reads as "no match".
     const tooBig: string[] = [];
-    for (const t of await this.expand(targets)) {
+    // A name that is not there is said, and the other files are still searched, as bash's grep does.
+    await this.eachName('grep', await this.expand(targets), out, async t => {
       const path = this.resolve(t);
       const e = await this.mustStat(path, `grep: ${t}`);
       if (e.kind === 'file') files.push({ path, label: t });
@@ -1216,7 +1318,7 @@ export class TerminalShell {
           else tooBig.push(this.shown(w.path, t, path));
         }
       } else out.push({ text: `grep: ${t}: Is a directory`, kind: 'err' });
-    }
+    });
     const many = files.length > 1 || recursive;
     let printed = 0;
     let full = false;
@@ -1237,7 +1339,7 @@ export class TerminalShell {
       if (text.endsWith('\n') || !text) lines.pop();
       let hits = 0;
       for (let i = 0; i < lines.length; i++) {
-        if (i % 5000 === 0) await this.breathe();
+        if (i % 5000 === 0) await this.breathe(out);
         const l = lines[i];
         if ((fold ? l.toLowerCase() : l).includes(needle) === invert) continue;
         hits++;
@@ -1256,7 +1358,7 @@ export class TerminalShell {
       } else if (flags.has('c')) out.push({ text: `${many ? f.label + ':' : ''}${hits}` });
       matched ||= hits > 0;
       if (full) break;
-      await this.breathe();
+      await this.breathe(out);
     }
     // An error line, so that even where it shows it is never taken as a matching line.
     if (full) out.push({ text: `grep: stopped after ${MAX_MATCHES} matching lines on screen; there may be more (pipe it on, or write it to a file, to get them all)`, kind: 'err' });
@@ -1291,7 +1393,7 @@ export class TerminalShell {
     let cut = false;
     let damaged = 0;
     const draw = async (path: string, indent: string) => {
-      await this.breathe();
+      await this.breathe(out);
       let entries: Entry[];
       try {
         entries = (await this.list(path)).sort((a, b) => a.name.localeCompare(b.name));
@@ -1368,7 +1470,7 @@ export class TerminalShell {
       const paths = sources.map(s => s.path).filter(p => !made(p));
       if (cmd === 'cp') {
         for (const s of sources) if (made(s.path)) await fs.writeText(joinPath(dest, baseName(s.path)), this.machine.virtual![s.path], { mustBeNew: true });
-        if (paths.length) await fs.copy(paths, dest);
+        if (paths.length) await fs.copy(paths, dest, { stopped: () => this.stopping });
       } else await fs.move(paths, dest);
       return [];
     }
@@ -1398,7 +1500,7 @@ export class TerminalShell {
       await fs.writeFile(dest, madeUp !== undefined ? new TextEncoder().encode(madeUp) : await this.readBytes(src, sources[0].a), { mustBeNew: true });
       return [];
     }
-    const [copied] = await fs.copy([src], parentPath(dest));
+    const [copied] = await fs.copy([src], parentPath(dest), { stopped: () => this.stopping });
     await fs.rename(joinPath(parentPath(dest), copied.name), baseName(dest));
     return [];
   }

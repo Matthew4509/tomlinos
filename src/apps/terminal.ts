@@ -1,6 +1,7 @@
 // Terminal: a Debian-style shell (bash colours: green user@host, blue folder) over the person's own files, plus the
 // pretend training machine behind `ssh training`. The engine is in terminal/shell.ts; this file only draws it.
-// Tab completes, Up/Down bring back earlier lines, Ctrl+C abandons a line, Ctrl+L clears. A classic menu bar (File,
+// Tab completes, Up/Down bring back earlier lines, Ctrl+C abandons a line or stops a running command (it copies when
+// text is selected), Ctrl+L clears. A classic menu bar (File,
 // Edit, Help) over the screen; F10 or Alt reaches it from the keyboard, and Escape gives the keyboard back to the line.
 import { h, on } from '../core/dom.ts';
 import { protectedReason } from '../shell/actions.ts';
@@ -109,6 +110,7 @@ export const terminalApp: AppDef = {
       { text: 'TOMLIN OS terminal: a Debian-style shell over your own files.', kind: 'ok' },
       { text: 'Type help for the commands, or ssh training to practise on a pretend Debian server.', kind: 'dim' },
       { text: 'Tab completes a name and stays in the command line. F10 or Alt goes to the menu bar; Escape comes back here.', kind: 'dim' },
+      { text: 'Ctrl+C stops a command that is still running (with text selected, it copies the text instead).', kind: 'dim' },
     ]);
     drawPrompt();
 
@@ -202,9 +204,10 @@ export const terminalApp: AppDef = {
           print([{ text: choices.join('  ') }]);
         }
       } else if (event.ctrlKey && event.key.toLowerCase() === 'c' && input.selectionStart === input.selectionEnd) {
+        // While a command runs, Ctrl+C stops it, and over selected output it copies (the window's own key handler,
+        // below); the line typed ahead is left as it is.
+        if (busy || selected()) return;
         event.preventDefault();
-        // While a command runs, the line typed ahead is left as it is (as when the line could not be typed in).
-        if (busy) return;
         echo(input.value + '^C');
         input.value = '';
         if (term.waiting) print(await term.run('\u0003'));
@@ -219,6 +222,30 @@ export const terminalApp: AppDef = {
       const sel = window.getSelection();
       return sel && !sel.isCollapsed && screen.contains(sel.anchorNode) ? sel.toString() : input.selectionStart !== input.selectionEnd ? input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0) : '';
     };
+    // Ctrl+C while a command runs, wherever the keyboard is in the window (the line, or the screen after selecting):
+    // with text selected it copies, as everywhere else; with nothing selected it stops the command, as in bash. The
+    // command stops before its next item and prints ^C.
+    const stopCommand = () => {
+      if (busy) term.stop();
+    };
+    on(app.root, 'keydown', (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.key.toLowerCase() !== 'c') return;
+      const text = selected();
+      if (text) {
+        // The browser copies a selection where the keyboard is; output selected while the keyboard is in the line (an
+        // empty caret there) would copy nothing, so it is copied here.
+        if (document.activeElement === input && input.selectionStart === input.selectionEnd) {
+          event.preventDefault();
+          void navigator.clipboard.writeText(text).catch(() => {});
+        }
+        return;
+      }
+      if (!busy) return;
+      event.preventDefault();
+      stopCommand();
+    }, app.signal);
+    // Closing the window stops what it was running, so a cp -r or a long grep does not go on unseen.
+    app.signal.addEventListener('abort', () => term.stop(), { once: true });
     const paste = async () => {
       let text = '';
       try {
@@ -241,6 +268,7 @@ export const terminalApp: AppDef = {
           { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', enabled: () => !!selected(), action: () => void navigator.clipboard.writeText(selected()).catch(() => {}) },
           { label: 'Paste', icon: 'paste', shortcut: 'Ctrl+V', enabled: () => !busy, action: () => void paste() },
           { separator: true },
+          { label: 'Stop the running command', icon: 'stop', shortcut: 'Ctrl+C', enabled: () => busy, action: stopCommand },
           { label: 'Clear screen', icon: 'eraser', shortcut: 'Ctrl+L', action: () => output.replaceChildren() },
         ] },
         helpMenu(shell, [

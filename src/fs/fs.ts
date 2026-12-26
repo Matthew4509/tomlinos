@@ -429,6 +429,9 @@ async function placedAt(c: Change, paths: string[]): Promise<Array<{ path: strin
   return out;
 }
 
+/** A copy called off part-way (the Terminal's Ctrl+C): nothing of it was added. */
+const copyStopped = () => new FsError('The copy was stopped before it was finished, so nothing was added.');
+
 /** A big copy's files in batches of at most COPY_FILES_AT_ONCE files and COPY_BYTES_AT_ONCE bytes (a bigger file alone). */
 function copyBatches<T extends { size: number }>(files: T[]): T[][] {
   const batches: T[][] = [];
@@ -1276,24 +1279,28 @@ export class FileSystem {
    * one last save, the copy's folders and its name in `toFolder`. So nothing of the copy can be seen, or opened half
    * made, before it is all there. If a batch fails, what was written is deleted again and the person is told nothing
    * was added.
+   *
+   * `stopped` (the Terminal's Ctrl+C) is asked between files: once it says true, the copy is called off with an FsError,
+   * and, as with a failed batch, nothing of it is added and the records already written are cleared away.
    */
-  async copy(paths: string[], toFolder: string): Promise<Entry[]> {
+  async copy(paths: string[], toFolder: string, options: { stopped?: () => boolean } = {}): Promise<Entry[]> {
+    const stopped = options.stopped ?? (() => false);
     let look: CopyLook;
     try {
-      look = await this.copyLook(paths, toFolder, false);
+      look = await this.copyLook(paths, toFolder, false, stopped);
     } catch (error) {
       if (!(error instanceof StaleRead)) throw error;
-      look = await this.copyLook(paths, toFolder, true);
+      look = await this.copyLook(paths, toFolder, true, stopped);
     }
     // Few files but very many folders is big too: every folder is a record of the same save.
     if (look.files.length <= COPY_FILES_AT_ONCE && look.bytes <= COPY_BYTES_AT_ONCE && look.files.length + look.folderRecords <= COPY_RECORDS_AT_ONCE) {
-      return this.copyAtOnce(paths, toFolder);
+      return this.copyAtOnce(paths, toFolder, stopped);
     }
     // Looked at again from fresh copies of every folder: the parts are written from this look, not checked again later.
-    return this.copyInParts(await this.copyLook(paths, toFolder, true), toFolder);
+    return this.copyInParts(await this.copyLook(paths, toFolder, true, stopped), toFolder, stopped);
   }
 
-  private async copyAtOnce(paths: string[], toFolder: string): Promise<Entry[]> {
+  private async copyAtOnce(paths: string[], toFolder: string, stopped: () => boolean): Promise<Entry[]> {
     return this.change(async c => {
       const destKey = await c.folderKey(toFolder);
       const ancestors = await this.ancestorKeys(c, toFolder);
@@ -1305,7 +1312,7 @@ export class FileSystem {
           throw new FsError(`"${entry.name}" cannot be copied into itself.`);
         }
         const dest = await c.folder(destKey);
-        const copy = await this.copyEntry(c, entry, uniqueNameAmong(entry.name, taken, entry.kind === 'folder'));
+        const copy = await this.copyEntry(c, entry, uniqueNameAmong(entry.name, taken, entry.kind === 'folder'), stopped);
         dest.entries.push(copy);
         taken.add(nameKey(copy.name));
         c.saveFolder(destKey, dest);
@@ -1316,12 +1323,13 @@ export class FileSystem {
   }
 
   /** What copying these paths would make, under new ids. Reads only; `fresh` forgets every remembered folder first. */
-  private async copyLook(paths: string[], toFolder: string, fresh: boolean): Promise<CopyLook> {
+  private async copyLook(paths: string[], toFolder: string, fresh: boolean, stopped: () => boolean): Promise<CopyLook> {
     if (fresh) this.cache.clear();
     const c = new Change(this, fresh);
     const ancestors = await this.ancestorKeys(c, toFolder);
     const look: CopyLook = { tops: [], files: [], bytes: 0, folderRecords: 0 };
     const walk = async (entry: Entry, name: string): Promise<CopyNode> => {
+      if (stopped()) throw copyStopped();
       const id = newKey();
       if (entry.kind === 'file') {
         look.files.push({ from: entry.id, to: id, name: entry.name, size: entry.size });
@@ -1341,7 +1349,7 @@ export class FileSystem {
   }
 
   /** The big copy (see copy). */
-  private async copyInParts(look: CopyLook, toFolder: string): Promise<Entry[]> {
+  private async copyInParts(look: CopyLook, toFolder: string, stopped: () => boolean): Promise<Entry[]> {
     const where = baseName(joinPath(toFolder)) || 'your files';
     // The last save holds every folder record of the copy: a tree of thousands of folders cannot be copied at once.
     if (look.folderRecords > COPY_RECORDS_AT_ONCE) {
@@ -1351,11 +1359,13 @@ export class FileSystem {
     let sending: string[] = [];
     try {
       for (const batch of copyBatches(look.files)) {
+        if (stopped()) throw copyStopped();
         sending = batch.map(f => f.to);
         const ops: StoreOp[] = new Array(batch.length);
         let next = 0;
         const reader = async (): Promise<void> => {
           while (next < batch.length) {
+            if (stopped()) throw copyStopped();
             const i = next++;
             const record = await this.store.get(batch[i].from);
             if (!record) throw new FsError(`"${batch[i].name}" is not there any more. It may have been deleted in another window.`);
@@ -1441,13 +1451,15 @@ export class FileSystem {
     }
   }
 
-  private async copyEntry(c: Change, entry: Entry, name: string): Promise<Entry> {
+  private async copyEntry(c: Change, entry: Entry, name: string, stopped: () => boolean): Promise<Entry> {
+    // Nothing is saved until every file is read, so a stop here adds nothing and leaves nothing behind.
+    if (stopped()) throw copyStopped();
     const id = newKey();
     if (entry.kind === 'file') {
       c.putBytes(id, await c.bytesOf(entry));
     } else {
       const children: Entry[] = [];
-      for (const child of (await c.folder(entry.id)).entries) children.push(await this.copyEntry(c, child, child.name));
+      for (const child of (await c.folder(entry.id)).entries) children.push(await this.copyEntry(c, child, child.name, stopped));
       c.saveFolder(id, { v: 1, entries: children }, true);
     }
     // A copy keeps the time its original was last changed, as other desktops do. It starts with no earlier versions:
