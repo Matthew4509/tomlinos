@@ -34,7 +34,8 @@ function outbound_get_json(string $url, int $timeout = 10): array
             $status = (int) $m[1];
         }
     }
-    $data = json_decode($body, true);
+    // A byte-order mark in front (a file saved by an editor that adds one) is not part of the JSON.
+    $data = json_decode(preg_replace('/^\xEF\xBB\xBF/', '', $body), true);
     if (!is_array($data) && $status >= 400) {
         return ['_status' => $status];
     }

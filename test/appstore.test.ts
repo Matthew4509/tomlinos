@@ -128,7 +128,8 @@ test('a damaged list of apps is set aside, not written over, and the next downlo
     assert.equal(store(s, download(appZip(s, 'tetris', { 'index.html': 'T' }))), 'tetris');
     const list = join(s.data, 'appstore.json');
     writeFileSync(list, '{"tetris": {"title": "Tet'); // cut short
-    assert.deepEqual(here(s), [], 'showing a damaged list gives no apps');
+    // The apps whose folders are there are still shown (W22-P1-1), from their folders: not "no apps here".
+    assert.deepEqual(here(s), ['tetris'], 'showing a damaged list gives the apps whose folders are there');
     assert.equal(readFileSync(list, 'utf8'), '{"tetris": {"title": "Tet', 'showing it changed nothing');
     assert.match(store(s, download(appZip(s, 'snake', { 'index.html': 'S' }))), /^snake/);
     const aside = readdirSync(s.data).filter(n => /^appstore\.damaged-\d+\.json$/.test(n));

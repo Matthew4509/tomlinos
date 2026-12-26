@@ -76,7 +76,8 @@ function appstore_clean_app(mixed $a): ?array
 
     return [
         'id' => (string) $a['id'],
-        'title' => appstore_cut(trim((string) ($a['title'] ?? $a['id'])), 60),
+        // A title of only spaces would give a tile with no name: the id is shown instead.
+        'title' => appstore_cut(trim((string) ($a['title'] ?? '')) ?: (string) $a['id'], 60),
         'icon' => preg_match('/^[a-z][a-z0-9-]{0,30}$/', (string) ($a['icon'] ?? '')) ? (string) $a['icon'] : 'app',
         'kind' => in_array($a['kind'] ?? '', APPSTORE_KINDS, true) ? (string) $a['kind'] : 'office',
         'version' => (string) $a['version'],
@@ -149,7 +150,12 @@ function appstore_catalogue(array $config): array
     // The tests serve the store from a folder (an environment variable only, never config).
     $local = (string) getenv('DESKTOP_APPSTORE_DIR');
     if ($local !== '') {
-        $signed = json_decode((string) @file_get_contents($local . '/catalogue.json'), true);
+        $raw = @file_get_contents($local . '/catalogue.json');
+        if ($raw === false) {
+            throw new RuntimeException('The app store\'s test folder has no catalogue.json, so there is no app list to read.');
+        }
+        // A byte-order mark in front (an editor added it) is not part of the signed list.
+        $signed = json_decode(preg_replace('/^\xEF\xBB\xBF/', '', $raw), true);
         $apps = appstore_read_signed(is_array($signed) ? $signed : [], $made);
         appstore_fresh_enough($config, $made);
 
@@ -188,19 +194,7 @@ function appstore_catalogue(array $config): array
 function appstore_here(string $dataDir, string $webRoot, bool $toChange = false): array
 {
     $path = $dataDir . '/appstore.json';
-    if ($toChange) {
-        try {
-            $list = json_read_strict($path, []);
-        } catch (JsonFileDamaged) {
-            json_set_aside($path);
-            $list = [];
-            foreach (glob("$webRoot/apps/*/index.html") ?: [] as $page) {
-                $list[basename(dirname($page))] = [];
-            }
-        } catch (JsonFileUnreadable) {
-            throw new RuntimeException('The list of apps on this server could not be read just now. Nothing was changed. Try again in a moment.');
-        }
-    } else {
+    if (!$toChange) {
         // An app left moved aside by an update that was stopped part-way is put back first (under the lock).
         foreach (glob("$webRoot/apps/*.old", GLOB_ONLYDIR) ?: [] as $old) {
             if (!is_dir(substr($old, 0, -4))) {
@@ -208,7 +202,29 @@ function appstore_here(string $dataDir, string $webRoot, bool $toChange = false)
                 break;
             }
         }
-        $list = json_read_loose($path, []);
+    }
+    try {
+        $list = json_read_strict($path, []);
+        // The wrong shape (a JSON list, entries that are not objects) is damaged too: written back as it is read, it
+        // would hold only the next change, and every other app would drop off the list.
+        if (!is_array($list) || (array_is_list($list) && $list !== []) || array_filter($list, fn ($a) => !is_array($a))) {
+            throw new JsonFileDamaged('a data file is damaged (appstore.json)');
+        }
+    } catch (JsonFileDamaged) {
+        // Made again from the app folders on the server; set aside (not written over) when the list is to be changed.
+        if ($toChange) {
+            json_set_aside($path);
+        }
+        $list = [];
+        foreach (glob("$webRoot/apps/*/index.html") ?: [] as $page) {
+            $list[basename(dirname($page))] = [];
+        }
+    } catch (JsonFileUnreadable $e) {
+        if ($toChange) {
+            throw new RuntimeException('The list of apps on this server could not be read just now. Nothing was changed. Try again in a moment.');
+        }
+        // Not "no apps here" (every open store app would close as deleted): the page is told to try again (503).
+        throw $e;
     }
     $out = [];
     foreach ($list as $id => $a) {
@@ -259,6 +275,10 @@ function appstore_mend(string $dataDir, string $webRoot): void
         $final = substr($old, 0, -4);
         if (appstore_valid_id(basename($final)) && !is_dir($final)) {
             @rename($old, $final);
+        } elseif (appstore_valid_id(basename($final))) {
+            // The new copy went in: this old one was left by a swap stopped before it was removed. Kept, it would come
+            // back (and be served) once the app is deleted.
+            folder_remove($old);
         }
     }
     foreach (glob("$webRoot/apps/*.new", GLOB_ONLYDIR) ?: [] as $fresh) {
@@ -415,6 +435,7 @@ function appstore_unpack(array $app, string $zipPath, string $to): void
     }
     try {
         $plan = [];
+        $cased = [];
         $total = 0;
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $stat = $zip->statIndex($i);
@@ -425,6 +446,12 @@ function appstore_unpack(array $app, string $zipPath, string $to): void
             if (!appstore_allowed_name($name)) {
                 throw new RuntimeException('"' . $app['title'] . '" holds a file that is not allowed in an app (' . appstore_cut($name, 80) . '). Nothing was changed.');
             }
+            // Names that differ only in capitals are one file on Windows (the second would quietly replace the first).
+            $folded = strtolower($name);
+            if (isset($cased[$folded])) {
+                throw new RuntimeException('"' . $app['title'] . '" holds two files whose names differ only in capital letters (' . appstore_cut($cased[$folded], 80) . ' and ' . appstore_cut($name, 80) . '). Nothing was changed.');
+            }
+            $cased[$folded] = $name;
             $total += (int) $stat['size'];
             $plan[$name] = ['index' => $i, 'size' => (int) $stat['size']];
             if (count($plan) > APPSTORE_MAX_FILES || $total > APPSTORE_MAX_UNPACKED) {
