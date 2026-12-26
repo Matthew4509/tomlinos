@@ -62,7 +62,7 @@ if ($method === 'GET' && $op === 'state') {
         }
         $keys = auth_read_json("$dir/keys.json", []);
         $general = auth_read_json("$dir/general.json", ['epoch' => 1, 'wraps' => []]);
-        $reads = auth_read_json("$dir/reads.json", [])[$uid] ?? [];
+        $reads = chat_reads($dir)[$uid] ?? [];
         $people = [];
         foreach ($users as $id => $u) {
             $id = (string) $id; // a key of digits only comes back from PHP as a number
@@ -220,7 +220,7 @@ if ($op === 'send') {
         $c = chat_read_conv($dir, $conv);
         $markRead = static function (int $id) use ($dir, $uid, $conv): void {
             // Sending is reading: your own message never counts as unread, and nor does anything above it.
-            $reads = auth_read_json("$dir/reads.json", []);
+            $reads = chat_reads($dir);
             $reads[$uid][$conv] = max($id, (int) ($reads[$uid][$conv] ?? 0));
             auth_write_json("$dir/reads.json", $reads);
         };
@@ -263,7 +263,7 @@ if ($op === 'read') {
     chat_locked($root, static function (string $dir) use ($uid, $conv, $id): void {
         // Never past the newest message there is: a mark beyond it would hide every later message from the unread count.
         $id = min($id, (int) (auth_read_json("$dir/conv-$conv.json", ['next' => 1])['next'] ?? 1) - 1);
-        $reads = auth_read_json("$dir/reads.json", []);
+        $reads = chat_reads($dir);
         if ($id > (int) ($reads[$uid][$conv] ?? 0)) {
             $reads[$uid][$conv] = $id;
             auth_write_json("$dir/reads.json", $reads);
