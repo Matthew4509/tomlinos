@@ -336,7 +336,7 @@ function appstore_fetch_zip(array $app, string $to): void
 }
 
 /** Downloads, checks and unpacks one app onto this server (new, or a newer version). Returns its record. */
-/** $commit, when given, runs once the download is checked and unpacked, just before it goes into place (the owner's
+/** $commit, when given, runs once the download is checked and unpacked and the old copy is moved aside (the owner's
  * two-step code is used up there); when it throws, what was unpacked is thrown away and nothing is changed. */
 function appstore_download(array $app, string $dataDir, string $webRoot, ?callable $commit = null): array
 {
@@ -384,19 +384,23 @@ function appstore_download_locked(array $app, string $dataDir, string $webRoot, 
         folder_remove($fresh);
         throw new RuntimeException('"' . $app['title'] . '" ' . $have . ' is on this server already, newer than ' . $app['version'] . '. Nothing was changed.');
     }
+    // Into place: the old copy is moved aside, not deleted, until the list of apps on this server is saved too. It is
+    // moved before the two-step or recovery code is used up, so an old copy held open (a refusal) keeps the code.
+    folder_remove($old);
+    if (is_dir($final) && !@rename($final, $old)) {
+        folder_remove($fresh);
+        throw new RuntimeException('The old copy of "' . $app['title'] . '" could not be moved aside (it is in use). Nothing was changed, and your code was not used. Try again.');
+    }
     if ($commit !== null) {
         try {
             $commit();
         } catch (Throwable $e) {
             folder_remove($fresh);
+            if (is_dir($old)) {
+                @rename($old, $final);
+            }
             throw $e;
         }
-    }
-    // Into place: the old copy is moved aside, not deleted, until the list of apps on this server is saved too.
-    folder_remove($old);
-    if (is_dir($final) && !@rename($final, $old)) {
-        folder_remove($fresh);
-        throw new RuntimeException('The old copy of "' . $app['title'] . '" could not be moved aside. Nothing was changed.');
     }
     if (!@rename($fresh, $final)) {
         folder_remove($fresh);
@@ -485,20 +489,32 @@ function appstore_unpack(array $app, string $zipPath, string $to): void
 }
 
 /** Deletes an app from this server. People who had added it simply no longer see it. */
-/** $commit, when given, runs just before the app's folder goes (see appstore_download). */
+/** $commit, when given, runs once the app's folder is moved aside, and the folder goes back if it throws (see appstore_download). */
 function appstore_delete(string $id, string $dataDir, string $webRoot, ?callable $commit = null): void
 {
     appstore_locked($dataDir, static function () use ($id, $dataDir, $webRoot, $commit): void {
         appstore_mend($dataDir, $webRoot);
         $here = appstore_here($dataDir, $webRoot, true);
+        // Only an app on the list of apps on this server: anything else is refused before a code is used, and a folder
+        // the store did not put there (or a built-in app's name) is left alone.
+        if (!isset($here[$id])) {
+            throw new RuntimeException('There is no app by that name on this server. Nothing was changed.', 404);
+        }
         $folder = "$webRoot/apps/$id";
         $going = "$folder.deleting";
         folder_remove($going);
-        if ($commit !== null) {
-            $commit();
-        }
+        // The folder is moved aside first and the two-step or recovery code used up after: a folder in use (a refusal)
+        // keeps the code. If using it fails, the folder goes back.
         if (is_dir($folder) && !@rename($folder, $going)) {
-            throw new RuntimeException('The app could not be deleted (its folder is in use). Nothing was changed. Try again.');
+            throw new RuntimeException('The app could not be deleted (its folder is in use). Nothing was changed, and your code was not used. Try again.');
+        }
+        if ($commit !== null) {
+            try {
+                $commit();
+            } catch (Throwable $e) {
+                @rename($going, $folder);
+                throw $e;
+            }
         }
         unset($here[$id]);
         try {

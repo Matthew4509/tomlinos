@@ -410,6 +410,59 @@ await step('W23-P2-2, W23-P2-12, W23-P2-5: Install keeps a gap above the search 
   eq((await amWin().locator('.ast-update .hint').first().innerText()).trim(), '30 MB', 'the date and size line');
 });
 
+const alphaListed = { ...alpha, version: '1.2', date: '2026-12-20', notes: 'Faster.', bytes: 2048 };
+
+await step('W23-P2-1: the Updates shelf lists a store app with a newer version, and its search button asks again for both', async () => {
+  let lists = 0;
+  let checks = 0;
+  await page.route('**/api/apps.php?op=list*', r => { lists++; return r.fulfill(json({ owner: true, here: [alpha], apps: [alphaListed], error: null })); });
+  await page.route('**/api/update.php?op=check*', r => { checks++; return r.fulfill(json(check({ newer: false, latest: null }))); });
+  await openManager();
+  await shelf('Updates');
+  const tile = amWin().locator('.ast-store-updates .ast-tile[data-app="alpha"]');
+  await tile.waitFor({ timeout: 8000 });
+  await tile.getByRole('button', { name: 'Update to 1.2' }).waitFor();
+  await page.waitForTimeout(500);
+  const [l, c] = [lists, checks];
+  await amWin().getByRole('button', { name: 'Search for more apps and updates' }).click();
+  await page.waitForTimeout(1200);
+  eq([lists - l, checks - c], [1, 1], 'store lists and update checks asked by one press');
+  eq(await amWin().locator('.ast-store-updates .ast-tile').count(), 1, 'store apps listed under Updates');
+});
+
+await step('W23-P2-10: a tab left open across an update says it runs the old version, with Reload, not "Up to date"', async () => {
+  await standIns({ checked: check({ newer: false, latest: null }) });
+  await openManager();
+  await shelf('Updates');
+  await amWin().locator('.ast-panel', { hasText: 'Up to date.' }).waitFor({ timeout: 8000 });
+  eq(await amWin().locator('.ast-stale').count(), 0, 'a tab on the version served is told it is behind');
+  // The server's files move ahead while this tab stays open.
+  await page.route('**/version.json', r => r.fulfill(json({ version: '9.9.9' })));
+  await amWin().getByRole('button', { name: 'Search for more apps and updates' }).click();
+  const stale = amWin().locator('.ast-stale');
+  await stale.waitFor({ timeout: 8000 });
+  ok(/^This tab is still running TOMLIN OS \d+\.\d+\.\d+\. Reload to use 9\.9\.9\.$/.test(await stale.innerText()), 'it says: ' + (await stale.innerText()));
+  ok(!/Up to date\./.test(await panelText()), 'it still says "Up to date": ' + (await panelText()));
+  await amWin().getByRole('button', { name: 'Reload', exact: true }).waitFor();
+});
+
+await step('W22-P2-4: a download whose answer is lost says it may have been done, and the list is read again', async () => {
+  let here = [];
+  await page.route('**/api/apps.php?op=list*', r => r.fulfill(json({ owner: true, here, apps: [alphaListed], error: null })));
+  await page.route('**/api/update.php?op=check*', r => r.fulfill(json(check())));
+  // The server did it, but its answer never came back.
+  await page.route('**/api/apps.php?op=download*', r => { here = [{ ...alpha, version: '1.2' }]; return r.abort('connectionreset'); });
+  await openManager();
+  await amWin().getByRole('button', { name: 'Download to this server' }).click();
+  await D().last().locator('input[autocomplete=current-password]').fill(PASS);
+  await D().last().getByRole('button', { name: 'Download', exact: true }).click();
+  const report = D().filter({ hasText: 'its answer was lost on the way, so this may have been done all the same' });
+  await report.waitFor({ timeout: 8000 });
+  ok(!/Check the connection, then try again\.$/.test(await report.innerText()), 'the old words: ' + (await report.innerText()));
+  await report.getByRole('button').last().click();
+  await amWin().locator('.ast-tile[data-app="alpha"]').getByRole('button', { name: 'Install', exact: true }).waitFor({ timeout: 8000 });
+});
+
 // Last of the manager's steps: a Go back that worked reloads the desktop.
 await step('W23-P2-4: a Go back that worked says the earlier version is back', async () => {
   await standIns({ checked: check({ back: '0.2.0', newer: false, latest: null }) });

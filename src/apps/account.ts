@@ -7,6 +7,7 @@ import { h, on, svg } from '../core/dom.ts';
 import { errorWords } from '../shell/dialogs.ts';
 import { qrMatrix, qrSvgPath } from '../core/qr.ts';
 import { AuthFailure, type PublicUser } from '../auth/api.ts';
+import { answerUser, UNREADABLE } from '../net/fetchjson.ts';
 import { passwordField } from '../auth/gate.ts';
 import { icon, type IconName } from '../shell/icons.ts';
 import { infoTip } from '../shell/infotip.ts';
@@ -84,7 +85,21 @@ class AccountView {
     this.page = page;
     // Once for the window's life, not once a drawing: the last drawing's listeners end with the window.
     app.signal.addEventListener('abort', () => this.drawn?.abort(), { once: true });
+    // A new recovery key still on screen (not yet "I have kept it"): closing the window asks first, as it cannot be shown
+    // again.
+    app.onClose(async () => !this.keyShown || this.app.shell.dialogs.confirm({
+      title: 'Close without keeping your recovery key?',
+      text: 'Your new recovery key is still on screen, and this is the only time it is shown. If you close now without writing it down or copying it, it cannot be shown again: you would have to make a new one.',
+      ok: 'Close', danger: true, cancel: 'Keep it open',
+    }));
   }
+
+  /**
+   * A recovery key made in this window and not yet confirmed kept, with the page that shows it ('signin': the Recovery
+   * key tile, 'files': the Encryption section). Every drawing shows it again until "I have kept it" is pressed, so a
+   * redraw (a PIN change in another tile, a page switch) never takes it off the screen.
+   */
+  private keyShown: { key: string; page: AccountPage } | null = null;
 
   /** Opens the form that turns encryption on, when the files are not encrypted and it is not open already. */
   startEncrypting(): void {
@@ -196,7 +211,7 @@ class AccountView {
    * form closes and the section is drawn again); a thrown refusal is shown on the problem line.
    */
   private inlineForm(host: HTMLElement, fields: Node[], ok: string, submit: () => Promise<boolean | void>, danger = false): void {
-    host.querySelector('.acct-form')?.remove();
+    formIn(host)?.remove();
     const problem = h('p', { class: 'dialog-problem', role: 'alert' });
     const go = h('button', { type: 'submit', class: `btn ${danger ? 'danger' : 'primary'}` }, ok);
     const cancel = h('button', { type: 'button', class: 'btn' }, 'Cancel');
@@ -276,6 +291,7 @@ class AccountView {
       const email = h('input', { type: 'email', class: 'field', autocomplete: 'email', maxlength: 254, spellcheck: 'false' });
       this.inlineForm(box, [h('label', { class: 'gate-row' }, h('span', { class: 'gate-label' }, 'Email address (leave empty to remove it)'), email), ...id.nodes], 'Save', async () => {
         const r = await account.api.setUnlockEmail(id.password(), id.code(), email.value.trim());
+        account.setUser(r.user);
         state.textContent = r.user.unlockEmail ? `Set: ${r.user.unlockEmail}.` : 'Not set.';
         this.app.shell.toast(r.user.unlockEmail ? 'Unlock email saved.' : 'Unlock email removed.');
       });
@@ -297,6 +313,8 @@ class AccountView {
         // With encryption on, the file key is wrapped again for the new password here, before the server is asked.
         const wrap = await account.files.wrapForNewPassword(id.password(), next.input.value);
         const r = await account.api.changePassword(id.password(), id.code(), next.input.value, wrap);
+        // The server always says how many other devices it signed out: an answer that does not is not taken as done.
+        if (typeof r?.endedOthers !== 'number') throw new AuthFailure(200, UNREADABLE, {});
         if (wrap && account.files.keys) account.files.apply({ ...account.files.keys, ...wrap, stale: false });
         this.app.shell.toast(r.endedOthers ? `Password changed. ${r.endedOthers} other device${r.endedOthers === 1 ? ' was' : 's were'} signed out.` : 'Password changed.');
       });
@@ -315,7 +333,7 @@ class AccountView {
       const id = this.identity(user);
       this.inlineForm(box, [...(user.recoveryKey ? [h('p', { class: 'hint' }, 'The old key stops working.')] : []), ...id.nodes], 'Make recovery key', async () => {
         const key = await account.files.makeRecoveryKey(id.password(), id.code());
-        this.showKeyOnce(box, show, key);
+        this.showKeyOnce(box, key, 'signin');
         return false;
       });
     });
@@ -327,19 +345,29 @@ class AccountView {
         h('p', {}, 'Make one now: without it, a forgotten password can only be reset by the owner of this desktop' + (user.admin ? ' (you: from the server itself).' : '.')),
         h('p', { class: 'hint' }, 'It is shown once: keep it away from this computer.')],
       [make]);
+    if (this.keyShown?.page === 'signin') show.append(this.keyPanel(this.keyShown.key));
     box.append(show);
     return box;
   }
 
-  /** A recovery key on screen once, with Copy and "I have kept it". */
-  private showKeyOnce(box: HTMLElement, host: HTMLElement, key: string): void {
-    box.querySelector('.acct-form')?.remove();
+  /** A new recovery key, kept on screen (through every redraw) until "I have kept it" is pressed. */
+  private showKeyOnce(box: HTMLElement, key: string, page: AccountPage): void {
+    formIn(box)?.remove();
+    this.keyShown = { key, page };
+    this.draw();
+  }
+
+  /** The recovery key on screen, with Copy and "I have kept it". */
+  private keyPanel(key: string): HTMLElement {
     const copy = this.button('Copy', () => void navigator.clipboard.writeText(key).then(() => this.app.shell.toast('Recovery key copied. Paste it somewhere safe.'), () => this.app.shell.toast('The browser did not allow copying: write it down.')));
-    const done = this.button('I have kept it somewhere safe', () => this.draw(), 'btn primary');
-    host.replaceChildren(h('div', { class: 'acct-form' },
+    const done = this.button('I have kept it somewhere safe', () => {
+      this.keyShown = null;
+      this.draw();
+    }, 'btn primary');
+    return h('div', { class: 'acct-form acct-keyonce' },
       h('p', {}, h('strong', {}, 'Your recovery key. '), 'This is the only time it is shown.'),
       h('p', { class: 'acct-secret' }, key),
-      h('div', { class: 'acct-buttons' }, copy, done)));
+      h('div', { class: 'acct-buttons' }, copy, done));
   }
 
   private encryptionSection(user: PublicUser): HTMLElement {
@@ -384,9 +412,7 @@ class AccountView {
         ], 'Encrypt my files', async () => {
           if (!agree.checked) throw new Error('Tick the box to say you understand, or press Cancel.');
           const key = await files.turnOn(id.password(), id.code());
-          const host = h('div', {});
-          box.append(host);
-          this.showKeyOnce(box, host, key);
+          this.showKeyOnce(box, key, 'files');
           void files.move().then(() => this.app.shell.toast('All your files are encrypted.'), error => void this.app.shell.report('Encrypting stopped', error));
           return false;
         });
@@ -415,6 +441,7 @@ class AccountView {
         }));
       }
     }
+    if (this.keyShown?.page === 'files') box.append(h('div', { class: 'acct-rkey' }, this.keyPanel(this.keyShown.key)));
     return box;
   }
 
@@ -625,6 +652,7 @@ class AccountView {
         ...id.nodes,
       ], 'Add person', async () => {
         const r = await api.userCreate(name.value.trim(), display.value.trim(), pass.input.value, id.password(), id.code());
+        answerUser(r?.user);
         this.app.shell.toast(`${r.user.display} can now sign in as "${r.user.name}".`);
       });
     }));

@@ -242,7 +242,10 @@ export class ChatSession {
       await this.syncGeneral();
       if (before) {
         for (const [conv, info] of Object.entries(state.convs)) {
-          if (info.unread > (before[conv]?.unread ?? 0)) this.arrived.emit({ conv, from: '' });
+          // Only a message newer than any seen before is news: a count that grew because the read marks were lost (a
+          // damaged file the server started again) raises no "New message" for messages already there.
+          const was = before[conv];
+          if (info.unread > (was?.unread ?? 0) && (!was || info.last > was.last)) this.arrived.emit({ conv, from: '' });
         }
       }
       // Deleted by someone, or vanished with age: gone from open threads too.

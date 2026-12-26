@@ -51,7 +51,7 @@ if (!$owner) {
 // Putting code on this server or taking an app away from everyone reaches beyond the owner's own account: the owner's
 // own password (and code) first, as adding a person does, so someone at the owner's unlocked, unattended desktop cannot.
 // The two-step code is checked here but used up only at the point of no return (after the download is checked and
-// unpacked, or just before the folder goes), so a change refused before then keeps the code.
+// unpacked, and once the folder there is moved aside), so a change refused before then keeps the code.
 $proof = confirm_identity($root, $user, $body, false);
 $spend = auth_proof_spender($root, $user, $proof);
 $id = (string) ($body['id'] ?? '');
@@ -76,5 +76,5 @@ try {
     appstore_download($app, $root, $webRoot, $spend);
     api_json(['apps' => array_values(appstore_here($root, $webRoot))]);
 } catch (RuntimeException $e) {
-    api_fail($e->getCode() === 403 ? 403 : 502, $e->getMessage());
+    api_fail(in_array($e->getCode(), [403, 404], true) ? $e->getCode() : 502, $e->getMessage());
 }

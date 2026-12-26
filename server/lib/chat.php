@@ -25,6 +25,30 @@ function chat_dir(string $root): string
     return $dir;
 }
 
+/**
+ * Everyone's "read up to here" marks (reads.json), person by person. A damaged file is set aside (kept, as
+ * reads.damaged-<time>.json) and Chat starts again with no marks, never a 500 on every look for everyone. Older
+ * messages then count as unread once, which opening the conversation clears: the safer way to be wrong, as no message
+ * is hidden. One held by another program for a moment still says "try again", and is not set aside.
+ */
+function chat_reads(string $dir): array
+{
+    $valid = static function (array $reads): bool {
+        foreach ($reads as $marks) {
+            if (!is_array($marks)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    try {
+        return json_read_mendable("$dir/reads.json", [], $valid);
+    } catch (JsonFileUnreadable) {
+        throw new AuthFileUnreadable('a chat file cannot be read just now (reads.json)');
+    }
+}
+
 /** Runs $fn holding the chat lock: two people sending at once must not write a conversation over each other. */
 function chat_locked(string $root, callable $fn): mixed
 {

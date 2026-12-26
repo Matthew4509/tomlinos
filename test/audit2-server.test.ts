@@ -102,6 +102,7 @@ require 'server/lib/http.php'; require 'server/lib/auth.php'; require 'server/li
 require 'server/lib/appstore.php'; require 'server/lib/updater.php';
 $web = '${dir}/web'; $data = '${dir}/data'; @mkdir("$web/apps/tetris", 0755, true); @mkdir($data, 0700, true);
 file_put_contents("$web/apps/tetris/index.html", 'x');
+file_put_contents("$data/appstore.json", '{"tetris":{"title":"Tetris"}}'); // on the list: an app not on it is refused (W22-P2-3)
 $calls = 0;
 $refuse = static function () use (&$calls): void { $calls++; throw new RuntimeException('used', 403); };
 try { appstore_delete('tetris', $data, $web, $refuse); } catch (RuntimeException $e) { echo 'code:', $e->getCode(), ' '; }

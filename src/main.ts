@@ -9,8 +9,9 @@ import { FilesVault } from './auth/files.ts';
 import { chooseEncryption, confirmDecryptScreen, encryptionOffScreen, openFilesScreen, showRecoveryKey, signIn, unlockFirst } from './auth/gate.ts';
 import { forgetKeys, markLockPending, pendingLock, markSignOutPending, retrySignOutWhenOnline, signOutPending } from './auth/vault.ts';
 import { h } from './core/dom.ts';
-import { OTHER_PERSON, onOtherPerson, setPageUser } from './net/fetchjson.ts';
+import { OTHER_PERSON, answerUser, onOtherPerson, setPageUser } from './net/fetchjson.ts';
 import { fitAboveKeyboard } from './core/keyboard.ts';
+import { pageVersion } from './core/local.ts';
 import { startDesktop } from './shell/shell.ts';
 import type { Account, Shell } from './shell/types.ts';
 import { BrowserStore } from './store/browser-store.ts';
@@ -102,7 +103,8 @@ async function boot(root: HTMLElement): Promise<void> {
   let user = status.user as PublicUser;
   // From here on every request names this person, and the server refuses any once the session is someone else's.
   setPageUser(user.id);
-  const files = new FilesVault(api, store, () => user, next => (user = next));
+  // Every change in My account hands its answer's person here: an answer without one is refused, not taken as done.
+  const files = new FilesVault(api, store, () => user, next => (user = answerUser(next)));
   // Every unlocked signed-in answer carries the wrapped file key; if one ever does not while the account says it is
   // encrypted, ask again rather than treat the files as plain. A locked answer carries no key (the server keeps it from
   // a locked screen), so the page keeps what it has until the unlock answers with the key.
@@ -204,7 +206,7 @@ async function boot(root: HTMLElement): Promise<void> {
     files,
     user: () => user,
     setUser: next => {
-      user = next;
+      user = answerUser(next);
     },
     // The desktop is hidden while the sign-in screen shows. The same person signing in again carries on where they
     // were (unsaved work included); anyone else gets a fresh page, so no one sees another person's windows.
@@ -305,5 +307,7 @@ async function boot(root: HTMLElement): Promise<void> {
 }
 
 fitAboveKeyboard();
+// The version this page runs, read before anything else: an update made while it stays open does not change it.
+void pageVersion();
 const root = document.getElementById('root');
 if (root) boot(root).catch(error => fatal(root, error));

@@ -222,6 +222,72 @@ await step('W20-P2-2: Escape in an open My account form closes it, and the focus
   eq(await change.evaluate(b => document.activeElement === b), true, 'after Cancel the focus is back on Change PIN...');
 });
 
+await step('W20-P0-1: a PIN change or a new recovery key answered {"ok":true} or with nothing is not taken as done', async () => {
+  await openApp('my account');
+  const w = page.locator('.win', { has: page.locator('.account') });
+  const toasts = () => page.locator('.toast').allInnerTexts();
+  // The PIN saved by an earlier step may still be said: that toast goes first.
+  await page.locator('.toast', { hasText: 'PIN saved.' }).waitFor({ state: 'detached', timeout: 20000 }).catch(() => {});
+  for (const body of ['{"ok":true}', '']) {
+    await page.route('**/api/auth.php?op=pin*', r => r.fulfill({ status: 200, contentType: 'application/json', body }));
+    await w.getByRole('button', { name: 'Change PIN...' }).click();
+    await w.locator('.acct-form input[autocomplete=current-password]').fill(PASS);
+    await w.locator('.acct-form input[maxlength="4"]').fill('1111');
+    await w.getByRole('button', { name: 'Save PIN' }).click();
+    await w.locator('.acct-form .dialog-problem', { hasText: "The server's answer could not be read" }).waitFor();
+    ok(!(await toasts()).some(t => /PIN saved/.test(t)), 'it said "PIN saved." for ' + JSON.stringify(body));
+    await w.locator('.acct-form').getByRole('button', { name: 'Cancel' }).click();
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.route('**/api/auth.php?op=recovery-key*', r => r.fulfill({ status: 200, contentType: 'application/json', body }));
+    await w.getByRole('button', { name: /recovery key\.\.\.$/ }).click();
+    await w.locator('.acct-form input[autocomplete=current-password]').fill(PASS);
+    await w.getByRole('button', { name: 'Make recovery key' }).click();
+    await w.locator('.acct-form .dialog-problem', { hasText: "The server's answer could not be read" }).waitFor();
+    eq(await w.locator('.acct-secret').count(), 0, 'recovery keys shown for ' + JSON.stringify(body));
+    await w.locator('.acct-form').getByRole('button', { name: 'Cancel' }).click();
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  }
+});
+
+await step('W20-P1-1: a new recovery key stays on screen through a redraw and a page switch, and closing the window asks first', async () => {
+  await openApp('my account');
+  const w = page.locator('.win', { has: page.locator('.account') });
+  await w.getByRole('button', { name: /recovery key\.\.\.$/ }).click();
+  await w.locator('.acct-form input[autocomplete=current-password]').fill(PASS);
+  await w.getByRole('button', { name: 'Make recovery key' }).click();
+  const secret = w.locator('.acct-secret');
+  await secret.waitFor();
+  const key = await secret.innerText();
+  try {
+    // A PIN change in another tile draws the page again.
+    await w.getByRole('button', { name: 'Change PIN...' }).click();
+    await w.locator('.acct-form input[autocomplete=current-password]').fill(PASS);
+    await w.locator('.acct-form input[maxlength="4"]').fill('4821');
+    await w.getByRole('button', { name: 'Save PIN' }).click();
+    await page.locator('.toast', { hasText: 'PIN saved.' }).waitFor();
+    await page.waitForTimeout(300);
+    eq(await secret.count(), 1, 'recovery keys on screen after the PIN tile redrew the page');
+    eq(await secret.innerText(), key, 'the key shown');
+    await w.getByRole('button', { name: 'Devices and history' }).click();
+    await w.getByRole('button', { name: 'Sign-in options' }).click();
+    eq(await secret.innerText(), key, 'the key shown after a page switch');
+    // Closing the window while it shows asks first; Keep it open keeps it.
+    await w.locator('.win-close').click();
+    const ask = D().filter({ hasText: 'Close without keeping your recovery key?' });
+    await ask.waitFor();
+    await ask.getByRole('button', { name: 'Keep it open' }).click();
+    await page.waitForTimeout(300);
+    eq(await secret.innerText(), key, 'the key after Keep it open');
+  } finally {
+    await w.getByRole('button', { name: 'I have kept it somewhere safe' }).click().catch(() => {});
+  }
+  eq(await secret.count(), 0, 'keys on screen after "I have kept it"');
+  await w.locator('.win-close').click();
+  await page.waitForTimeout(400);
+  eq(await D().count(), 0, 'dialogs after closing with no key shown');
+  eq(await w.count(), 0, 'My account windows');
+});
+
 // ---- Calendar (W14) ----
 
 await step('W14-P2-5: Escape on a read-only event (a public holiday) goes back to the day', async () => {

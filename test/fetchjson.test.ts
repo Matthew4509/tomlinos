@@ -3,7 +3,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { AuthApi, AuthFailure } from '../src/auth/api.ts';
 import { ServiceApi } from '../src/net/service.ts';
-import { UNREADABLE, UNREACHABLE } from '../src/net/fetchjson.ts';
+import { UNREADABLE, UNREACHABLE, answerOf, answerUser } from '../src/net/fetchjson.ts';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -70,12 +70,14 @@ test('AuthApi: an unreachable server is a status-0 refusal', async () => {
   await assert.rejects(new AuthApi('/api/auth.php').status(), (error: unknown) => error instanceof AuthFailure && error.status === 0 && error.message === UNREACHABLE);
 });
 
-test('ServiceApi: the same rules (a 200 web page refused, an empty answer is {}, a stop stays a stop)', async () => {
+test('ServiceApi: the same rules (a 200 web page refused, an empty answer refused, a stop stays a stop)', async () => {
   const api = new ServiceApi('/api/auth.php', 'mail');
   answer('<html>Hello</html>');
   await assert.rejects(api.call('list'), { message: UNREADABLE });
   answer('');
-  assert.deepEqual(await api.call('list'), {});
+  await assert.rejects(api.call('list'), { message: UNREADABLE });
+  answer('[]', 200, 'application/json');
+  assert.deepEqual(await api.call('list'), []);
   globalThis.fetch = (async () => {
     throw new DOMException('stopped', 'AbortError');
   }) as typeof fetch;
@@ -92,4 +94,35 @@ test("ServiceApi.stream: an answer that is not lines of JSON throws with the ser
   answer('{"a":1}\n{"b":2}\n', 200, 'application/x-ndjson');
   await api.stream('chat', {}, line => lines.push(line));
   assert.deepEqual(lines, [{ a: 1 }, { b: 2 }]);
+});
+
+// W20-P0-1, W22-P2-4: the server always writes at least [] (api_json), so a 200 with nothing in it is a proxy, a host
+// error page or a cut reply. It is refused for every caller, never read as {} and taken as a done change.
+test('W20-P0-1: a 200 with an empty body, or only spaces, is refused as unreadable', async () => {
+  await assert.rejects(answerOf(new Response('', { status: 200, headers: { 'Content-Type': 'application/json' } })), (error: unknown) => {
+    assert.ok(error instanceof AuthFailure);
+    assert.equal(error.message, UNREADABLE);
+    assert.equal(error.signedOut, false);
+    return true;
+  });
+  await assert.rejects(answerOf(new Response('  \n', { status: 200 })), { message: UNREADABLE });
+});
+
+test('W20-P0-1: an empty status answer is refused, never read as signed out', async () => {
+  answer('', 200, 'application/json');
+  await assert.rejects(new AuthApi('/api/auth.php').status(), { message: UNREADABLE });
+});
+
+test('W20-P0-1: each My account change answered with nothing is refused (recovery key, PIN, two-step, new codes)', async () => {
+  const api = new AuthApi('/api/auth.php');
+  for (const call of [() => api.recoveryKey('pw', '', 'auth', null), () => api.setPin('pw', '', '1234'), () => api.totpEnable('123456'), () => api.recoveryNew('pw', ''), () => api.changePassword('pw', '', 'next-password', null)]) {
+    answer('', 200, 'application/json');
+    await assert.rejects(call(), { message: UNREADABLE });
+  }
+});
+
+test('W20-P0-1: an answer without the person ({"ok":true}) is refused where the person is kept', () => {
+  for (const shape of [undefined, null, {}, { id: '' }, { id: 7 }]) assert.throws(() => answerUser(shape as never), { message: UNREADABLE });
+  const user = { id: 'u1', name: 'ann' };
+  assert.equal(answerUser(user), user);
 });

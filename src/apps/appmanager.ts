@@ -10,7 +10,8 @@ import { h, on } from '../core/dom.ts';
 import { infoTip } from '../shell/infotip.ts';
 import { formatSize } from '../core/format.ts';
 import { ServiceApi } from '../net/service.ts';
-import { UNREADABLE } from '../net/fetchjson.ts';
+import { AuthFailure, UNREADABLE } from '../net/fetchjson.ts';
+import { pageVersion, servedVersion } from '../core/local.ts';
 import { HIDDEN_APPS } from '../release.ts';
 import { icon, isIconName, type IconName } from '../shell/icons.ts';
 import type { AppDef } from '../shell/types.ts';
@@ -70,6 +71,16 @@ export function releaseLine(date: string, bytes: number): string {
   return [date, bytes ? formatSize(bytes) : ''].filter(Boolean).join(' · ');
 }
 
+/**
+ * A store change that got no answer, or one that could not be read: the server may have made it all the same (its
+ * answer lost on the way back), so the words do not say "nothing was changed", and the list is read again.
+ */
+export function unheardChange(error: unknown): boolean {
+  return error instanceof AuthFailure && (error.status === 0 || error.message === UNREADABLE);
+}
+
+export const CHANGE_UNHEARD = "The desktop's server could not be reached, or its answer was lost on the way, so this may have been done all the same. The list of apps was read again and shows what is on the server now.";
+
 /** True when version a (1.2 or 1.2.3) is newer than b. */
 const isNewer = (a: string, b: string): boolean => {
   const x = a.split('.').map(Number);
@@ -115,7 +126,7 @@ export const appManagerApp: AppDef = {
       if (!appsApi) return;
       if (!quiet) {
         storeNote = 'Looking in the app store...';
-        paint();
+        paintStore();
       }
       try {
         // An answer with no list of apps is said plainly, not taken as one (it would fail as a fault in the desktop).
@@ -129,7 +140,7 @@ export const appManagerApp: AppDef = {
         if ((error as Error).name === 'AbortError') return;
         storeNote = errorWords(error, 'The app store could not be read.');
       }
-      if (!signal.aborted) paint();
+      if (!signal.aborted) paintStore();
     }
     // An app downloaded or deleted in another tab (or while this window was out of sight) is shown here too, rather
     // than offering Install or Delete for an app that is no longer there.
@@ -159,17 +170,21 @@ export const appManagerApp: AppDef = {
       button.textContent = op === 'delete' ? 'Deleting...' : 'Downloading...';
       try {
         const r = await appsApi.call<{ apps: StoreApp[] }>(op, { body: { id: a.id, password: who.password, code: who.code } });
-        if (!Array.isArray(r?.apps)) throw new Error(UNREADABLE);
+        if (!Array.isArray(r?.apps)) throw new AuthFailure(200, UNREADABLE, {});
         shell.setStoreApps(r.apps);
         sayStoreAppsChanged();
         if (store) store.here = r.apps;
         shell.toast(op === 'delete' ? `${a.title} is deleted from this server.` : `${a.title} is on this server: press Install to add it to your desktop.`);
         focusAfter = { app: a.id };
-        paint();
+        paintStore();
       } catch (error) {
         button.disabled = false;
         button.textContent = was;
-        void shell.report(op === 'delete' ? `${a.title} could not be deleted` : `${a.title} could not be downloaded`, error);
+        if ((error as Error).name === 'AbortError') return;
+        // Read again whatever the refusal, so the tiles show what is on the server now, not what this window thought.
+        focusAfter = { app: a.id };
+        void readStore(true);
+        void shell.report(op === 'delete' ? `${a.title} could not be deleted` : `${a.title} could not be downloaded`, unheardChange(error) ? new AuthFailure(0, CHANGE_UNHEARD, {}) : error);
       }
     }
 
@@ -224,6 +239,8 @@ export const appManagerApp: AppDef = {
         }
       } else if (!here) {
         parts.push(h('span', { class: 'hint ast-later' }, 'Not on this server yet: the owner can download it.'));
+      } else if (listed && isNewer(listed.version, here.version)) {
+        parts.push(h('span', { class: 'hint ast-later' }, `Version ${listed.version} is out: the owner can update it.`));
       }
       return h('div', { class: 'ast-tile', role: 'listitem', 'data-app': a.id }, ...parts);
     }
@@ -243,6 +260,31 @@ export const appManagerApp: AppDef = {
       const target = tile ? [...tile.querySelectorAll<HTMLButtonElement>('button')].find(b => !b.disabled && b.classList.contains('ast-install')) ?? tile.querySelector<HTMLButtonElement>('button:not([disabled])')
         : panel.querySelector<HTMLButtonElement>('.ast-more');
       target?.focus({ preventScroll: false });
+    }
+
+    /** The Updates shelf's part for the store's apps, while that shelf shows: drawn again alone when the store answers. */
+    let storeBox: HTMLElement | null = null;
+
+    /** The store apps on this server that have a newer version in the store, as tiles (the owner's has "Update to x"). */
+    function drawStoreUpdates(box: HTMLElement): void {
+      const listed = new Map((store?.apps ?? []).map(a => [a.id, a]));
+      const behind = (store?.here ?? []).filter(a => !(a.id in APPS) && listed.has(a.id) && isNewer(listed.get(a.id)!.version, a.version));
+      box.replaceChildren(
+        ...(behind.length
+          ? [h('h3', {}, 'Apps from the app store'), h('div', { class: 'ast-grid', role: 'list' }, ...behind.map(a => storeTile(listed.get(a.id), a)))]
+          : store ? [h('p', { class: 'hint' }, 'The apps from the app store on this server are up to date.')] : []),
+        ...(storeNote ? [h('p', { class: 'hint', role: 'status' }, storeNote)] : []),
+      );
+    }
+
+    /** After the store answered or changed: its part of the Updates shelf, or the whole shelf of a kind. */
+    function paintStore(): void {
+      if (showing === 'updates' && storeBox?.isConnected) {
+        const where = focusAfter ?? focusNow();
+        focusAfter = null;
+        drawStoreUpdates(storeBox);
+        focusAgain(where);
+      } else paint();
     }
 
     /** Counts the times the panel is drawn: an update check that answers after it was drawn again (another shelf, or this one afresh) is dropped. */
@@ -284,14 +326,23 @@ export const appManagerApp: AppDef = {
     async function paintUpdates(mine: number, where: { app?: string; more?: boolean } | null): Promise<void> {
       const status = h('p', { class: 'hint', role: 'status' }, 'Checking for updates...');
       const again = h('button', { type: 'button', class: 'btn ast-more ast-again' }, 'Search for more apps and updates');
-      on(again, 'click', () => { focusAfter = { more: true }; paint(); }, signal);
-      panel.replaceChildren(h('h2', { class: 'set-h' }, 'Updates'), status, ...(acting ? [acting] : []));
+      // Both again: the System update, and the store's list (whose answer redraws only its own part of this shelf).
+      on(again, 'click', () => { focusAfter = { more: true }; paint(); void readStore(true); }, signal);
+      const box = h('div', { class: 'ast-store-updates' });
+      storeBox = box;
+      drawStoreUpdates(box);
+      panel.replaceChildren(h('h2', { class: 'set-h' }, 'Updates'), status, ...(acting ? [acting] : []), box);
       // The keyboard waits on the shelf strip meanwhile, not on the page.
       if (where && !panel.contains(document.activeElement)) buttons.find(x => x.k.id === 'updates')?.b.focus();
       if (!api) { status.textContent = 'Updates need this TOMLIN OS to run on its server.'; return; }
       let answer: Check | null;
+      let own = '';
+      let served = '';
       try {
-        answer = readableCheck(await api.call<Check>('check', { signal }));
+        // With the version this tab runs, and the one a reload would bring (version.json as served now).
+        let checked: unknown;
+        [checked, own, served] = await Promise.all([api.call<Check>('check', { signal }), pageVersion(), servedVersion()]);
+        answer = readableCheck(checked);
       } catch (error) {
         if (mine !== painted) return;
         status.textContent = errorWords(error, 'The update check failed.');
@@ -309,8 +360,17 @@ export const appManagerApp: AppDef = {
       }
       const c = answer;
       actButtons = [];
+      // This tab may still run the page from before an update made in another tab or on another device: it says so,
+      // with Reload (which asks first about unsaved work, as any reload does), and never "Up to date".
+      const stale = !!own && !!served && own !== served;
       const rows: Array<HTMLElement | null> = [h('p', {}, `This TOMLIN OS is version ${c.current}.`)];
+      if (stale) {
+        const reload = h('button', { type: 'button', class: 'btn primary ast-reload' }, 'Reload');
+        on(reload, 'click', () => location.reload(), signal);
+        rows.push(h('p', { class: 'ast-stale' }, `This tab is still running TOMLIN OS ${own}. Reload to use ${served}.`), reload);
+      }
       if (c.error) status.textContent = c.error;
+      else if (stale) status.textContent = c.newer ? '' : `The server is up to date (the newest is ${c.latest?.version ?? c.current}), but this tab is not.`;
       else if (!c.newer) status.textContent = `Up to date. The newest is ${c.latest?.version ?? c.current}.`;
       else status.textContent = '';
       if (c.newer && c.latest) {
@@ -339,7 +399,8 @@ export const appManagerApp: AppDef = {
         rows.push(h('p', { class: 'hint' }, 'The version from before the last update is kept, in case the new one misbehaves.'), back);
       }
       for (const b of actButtons) b.disabled = !!acting;
-      panel.append(...rows.filter((r): r is HTMLElement => !!r), ...(acting ? [acting] : []), again);
+      box.before(...rows.filter((r): r is HTMLElement => !!r), ...(acting ? [acting] : []));
+      panel.append(again);
       focusAgain(where);
     }
 
