@@ -346,6 +346,22 @@ async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promis
       (media as HTMLMediaElement).autoplay = true;
     }
     app.root.replaceChildren(isVideo ? media : h('div', { class: 'player-stage' }, icon('music', 96), h('div', { class: 'player-name' }, name), media), status);
+    // What the browser found in the file, known once its details are read (before it plays): nothing to play at all
+    // (a length of 0, or none: Chrome gives no length for a WAV of only its header), or a video with no picture (sound
+    // only), which is shown as music rather than as a black box. A length the browser does not know yet (Infinity, as
+    // for some recorded .webm files) is not "nothing".
+    const sayWhatIsThere = () => {
+      if (signal.aborted) return;
+      if (!(media.duration > 0)) status.textContent += isVideo ? '. This file has nothing in it to play.' : '. This file has no sound in it.';
+      else if (isVideo && (media as HTMLVideoElement).videoWidth === 0) {
+        media.className = 'player-audio player-sound-only';
+        app.root.replaceChildren(h('div', { class: 'player-stage' }, icon('music', 96), h('div', { class: 'player-name' }, name), media), status);
+        status.textContent += '. No picture in this file.';
+      }
+    };
+    // (1 = HAVE_METADATA: the details are already read.)
+    if (media.readyState >= 1) sayWhatIsThere();
+    else media.addEventListener('loadedmetadata', sayWhatIsThere, { once: true, signal });
   } catch (error) {
     // A late failure for a file the window has moved on from shows nothing over the one that followed it.
     if (signal.aborted) return;
