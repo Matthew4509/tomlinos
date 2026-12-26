@@ -207,7 +207,7 @@ function wholeColumns(): Uint8Array {
 <sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>Score</t></is></c><c r="C1" t="inlineStr"><is><t>Status</t></is></c></row><row r="2"><c r="B2"><v>5</v></c></row></sheetData>
 <autoFilter ref="A1:C1048576"/>
 <conditionalFormatting sqref="B2:B1048576"><cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>3</formula></cfRule></conditionalFormatting>
-<conditionalFormatting sqref="A6000:A6010"><cfRule type="cellIs" dxfId="0" priority="2" operator="lessThan"><formula>0</formula></cfRule></conditionalFormatting>
+<conditionalFormatting sqref="A100001:A100011"><cfRule type="cellIs" dxfId="0" priority="2" operator="lessThan"><formula>0</formula></cfRule></conditionalFormatting>
 <dataValidations count="2"><dataValidation type="list" allowBlank="1" sqref="C2:C1048576"><formula1>"Paid,Due"</formula1></dataValidation>
 <dataValidation type="whole" operator="greaterThan" sqref="XFD1:XFD9"><formula1>0</formula1></dataValidation></dataValidations>
 </worksheet>`,
@@ -219,12 +219,12 @@ test('rules, a filter and a print area on whole columns are kept, cut to the she
   const wb = new Workbook();
   const report = await openXlsx(wb, wholeColumns());
   const sh = wb.sheets[0];
-  assert.deepEqual(sh.cf.map(e => [e.rule.t, e.ranges]), [['cell', [R('B2:B5000')]]], 'the whole-column format is kept, cut at row 5,000');
-  assert.deepEqual(sh.dv.map(v => [v.type, v.f1, v.ranges]), [['list', '"Paid,Due"', [R('C2:C5000')]]], 'the whole-column drop-down list is kept');
-  assert.deepEqual(sh.filter?.range, R('A1:C5000'), 'the whole-column filter is kept');
-  assert.deepEqual(sh.page?.area, R('A1:D5000'), 'the whole-column print area is kept');
+  assert.deepEqual(sh.cf.map(e => [e.rule.t, e.ranges]), [['cell', [R('B2:B100000')]]], 'the whole-column format is kept, cut at row 100,000');
+  assert.deepEqual(sh.dv.map(v => [v.type, v.f1, v.ranges]), [['list', '"Paid,Due"', [R('C2:C100000')]]], 'the whole-column drop-down list is kept');
+  assert.deepEqual(sh.filter?.range, R('A1:C100000'), 'the whole-column filter is kept');
+  assert.deepEqual(sh.page?.area, R('A1:D100000'), 'the whole-column print area is kept');
   const said = report.dropped.join(' | ');
-  assert.ok(said.includes('1 conditional formatting rule on cells past row 5,000 or column IV'), said);
-  assert.ok(said.includes('1 data validation rule on cells past row 5,000 or column IV'), said);
+  assert.ok(said.includes('1 conditional formatting rule on cells past row 100,000 or column AMJ'), said);
+  assert.ok(said.includes('1 data validation rule on cells past row 100,000 or column AMJ'), said);
   assert.ok(!said.includes('filter on cells') && !said.includes('print area'), `nothing said for what was only cut: ${said}`);
 });

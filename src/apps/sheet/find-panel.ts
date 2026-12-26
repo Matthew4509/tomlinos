@@ -2,7 +2,8 @@
 // The searching and replacing is in workbook.ts (findAll, replaceOne, replaceAll).
 import { h, on } from '../../core/dom.ts';
 import type { SheetContext } from './charts-ui.ts';
-import type { FindOptions, Found } from './workbook.ts';
+import { MAX_COLS, MAX_ROWS } from './refs.ts';
+import { keyOf, type FindOptions, type Found } from './workbook.ts';
 
 /** One window's Find and Replace panel. `drawTabs` redraws the sheet tabs when a match is on another sheet. */
 export function findPanel(ctx: SheetContext, drawTabs: () => void): { openFind: (replace: boolean) => void } {
@@ -79,8 +80,8 @@ export function findPanel(ctx: SheetContext, drawTabs: () => void): { openFind: 
       }
       // The next match after the active cell (sheets in order from this one, then rows, then columns), round to the first.
       const a = grid.active();
-      const order = (m: Found) => ((m.s - wb.active + wb.sheets.length) % wb.sheets.length) * 1e9 + m.row * 1000 + m.col;
-      const here = a.row * 1000 + a.col;
+      const order = (m: Found) => ((m.s - wb.active + wb.sheets.length) % wb.sheets.length) * MAX_ROWS * MAX_COLS + keyOf(m.col, m.row);
+      const here = keyOf(a.col, a.row);
       const hit = list.find(m => order(m) > here) ?? list[0];
       goTo(hit);
       status.textContent = `${list.indexOf(hit) + 1} of ${list.length.toLocaleString()} ${list.length === 1 ? 'match' : 'matches'}.`;

@@ -1,7 +1,7 @@
 // Cell addresses ("B7", "$B$7", "B7:D9") and a formula tokenizer that is shared by the formula parser and by the code
 // that rewrites references when cells are copied, filled, inserted or deleted. Our own code.
-export const MAX_ROWS = 5000;
-export const MAX_COLS = 256;
+export const MAX_ROWS = 100_000;
+export const MAX_COLS = 1024;
 
 export function colName(c: number): string {
   let s = '';

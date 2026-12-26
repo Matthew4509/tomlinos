@@ -37,7 +37,7 @@ test('a CSV longer than a sheet: the rows past the edge are counted and said, no
   const wb = new Workbook();
   wb.importText(0, 0, 0, lines(MAX_ROWS + 37));
   assert.deepEqual(wb.lastCut, { rows: 37, cols: 0 });
-  assert.match(cutInWords(wb.lastCut), /^37 rows did not fit and were left out: a sheet here holds 5,000 rows/);
+  assert.match(cutInWords(wb.lastCut), /^37 rows did not fit and were left out: a sheet here holds 100,000 rows and 1,024 columns \(to column AMJ\)/);
   assert.equal(wb.display(0, 0, MAX_ROWS - 1), `${MAX_ROWS - 1}-0`);
 });
 

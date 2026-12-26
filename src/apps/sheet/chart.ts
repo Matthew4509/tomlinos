@@ -100,7 +100,7 @@ export function refText(sheetName: string, r: Range): string {
 }
 
 /**
- * Each cell of a plain reference, row by row, only as far as the cells in use (a whole column is 5,000 rows). With
+ * Each cell of a plain reference, row by row, only as far as the cells in use (a whole column is 100,000 rows). With
  * `shown`, cells in hidden rows and columns are left out, as Excel leaves them out of a chart (a filter's hidden rows
  * too). Null when the text is not a plain reference.
  */

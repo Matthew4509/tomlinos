@@ -569,16 +569,23 @@ export async function openXlsx(wb: Workbook, bytes: Uint8Array): Promise<XlsxRep
   // This spreadsheet's style list, built from the file's cell formats (equal ones shared).
   const styleList: CellStyle[] = [{}];
   const styleIds = new Map<string, number>([['{}', 0]]);
+  // Each of the file's formats is worked out once (a million cells share a handful of them).
+  const byXf = new Map<number, number>();
   const ourStyle = (xf: number): number => {
+    const known = byXf.get(xf);
+    if (known !== undefined) return known;
     const st = styles.xf[xf]?.style;
-    if (!st) return 0;
-    const json = JSON.stringify(st, Object.keys(st).sort());
-    let id = styleIds.get(json);
-    if (id === undefined) {
-      id = styleList.length;
-      styleList.push(st);
-      styleIds.set(json, id);
+    let id = 0;
+    if (st) {
+      const json = JSON.stringify(st, Object.keys(st).sort());
+      id = styleIds.get(json) ?? -1;
+      if (id < 0) {
+        id = styleList.length;
+        styleList.push(st);
+        styleIds.set(json, id);
+      }
     }
+    byXf.set(xf, id);
     return id;
   };
 

@@ -28,33 +28,49 @@ import { Calc, TooDeep } from './calc.ts';
 export const FILE_FORMAT = 'tomlinos-sheet';
 /** Spreadsheets saved before the desktop's rename carry this tag; they still open, and are saved with the new one. */
 const OLD_FILE_FORMAT = 'myiaos-sheet';
-export const MAX_CELLS = 400_000;
+/**
+ * How many cells (with a value, formula, look or note) a workbook holds: 100,000 rows of 10 columns. At this size sorting,
+ * inserting a row and saving take a second or two and opening an Excel file about four; at twice it, twice that and 400 MB.
+ */
+export const MAX_CELLS = 1_000_000;
 /** Functions whose answer is a date, a date and time, or a time: a new formula they lead takes on that format (autoFormat). */
 export const DATE_FUNCTIONS: readonly string[] = ['DATE', 'TODAY', 'EDATE', 'EOMONTH', 'DATEVALUE', 'WORKDAY', 'WORKDAY.INTL'];
 export const DATE_TIME_FUNCTIONS: readonly string[] = ['NOW'];
 export const TIME_FUNCTIONS: readonly string[] = ['TIME', 'TIMEVALUE'];
 /** Money functions: a new formula they lead shows in the currency format, as Excel's does. */
 export const MONEY_FUNCTIONS: readonly string[] = ['PMT', 'IPMT', 'PPMT', 'PV', 'FV', 'NPV'];
-export const MAX_FILE_BYTES = 20 * 1024 * 1024;
+export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 
 /** Why a file of this many bytes is not saved (it would be more than the spreadsheet opens), or null when it fits. */
 export function tooBigToSave(bytes: number): string | null {
   if (bytes <= MAX_FILE_BYTES) return null;
   return `This spreadsheet would make a file of ${formatSize(bytes)}, and the spreadsheet opens files up to ${formatSize(MAX_FILE_BYTES)}, so it was not saved. Everything is still here: delete some rows or sheets, or split it into two files, then save.`;
 }
-const MAX_CHANGES_PER_EDIT = 120_000;
+/** How many cells one step may change: enough to sort or fill every cell a workbook holds. */
+const MAX_CHANGES_PER_EDIT = MAX_CELLS;
+/** A selection of more cells than this is formatted only as far as the sheet is used (Select All, several whole columns). */
+const MAX_FORMAT_CELLS = 120_000;
+/**
+ * A whole column (or row) is formatted down to the last row in use, and at least this many rows (columns) from the
+ * selection's start: as far as a whole column went when a sheet had 5,000 rows, without making 100,000 cells for it.
+ */
+const FORMAT_REACH = { rows: 5000, cols: 256 };
+/** What one changed cell kept by Undo counts as, in characters of MAX_UNDO_CHARS (its before and after, and the step). */
+const UNDO_CHARS_PER_CHANGE = 100;
 /** How many different cell looks (styles) a workbook holds, in a file or being worked on. Excel's own limit is under this. */
 export const MAX_STYLES = 70_000;
 const MAX_UNDO = 100;
 /**
  * How much text Undo's whole-workbook copies may hold together, in characters. Inserting or deleting rows, sorting and
  * the other structural steps keep a copy from before and after (the only Undo that cannot miss a chart, name or rule).
- * A copy of the biggest spreadsheet that opens is about MAX_FILE_BYTES of text, so 100 such steps could hold 4 GB and
- * run the tab out of memory. This keeps two of those steps, about 25 of a 2 MB book, and all of them for books up to
- * about 0.5 MB; past it the oldest steps go first. Strings shared by back-to-back steps are counted twice, so the real
- * memory is at most this many characters: about 100 MB, twice that if the sheets hold text beyond Latin letters.
+ * A copy of the biggest spreadsheet that opens is about MAX_FILE_BYTES of text, so 100 such steps could hold 6 GB and
+ * run the tab out of memory. This keeps only the newest of those steps, about 25 of a 2 MB book, and all of them for
+ * books up to about 0.5 MB; past it the oldest steps go first. Strings shared by back-to-back steps are counted twice,
+ * so the real memory is at most this many characters: about 100 MB, twice that if the sheets hold text beyond Latin
+ * letters. Steps that change cells count UNDO_CHARS_PER_CHANGE for each cell, so a run of sorts of 100,000 rows cannot
+ * fill memory either.
  */
-const MAX_UNDO_CHARS = 5 * MAX_FILE_BYTES;
+const MAX_UNDO_CHARS = 100_000_000;
 const MAX_TEXT = 32_000;
 const MAX_SHEETS = 50;
 export interface Cell {
@@ -305,7 +321,8 @@ type UndoEntry =
   /** `run`: a name shared by steps that count as one (a chart nudged with the arrow keys). */
   | { kind: 'snap'; before: string; after: string; run?: string }
   /** How a sheet is shown (a width, freeze panes, gridlines): small enough to be two little actions, not two copies of the workbook. */
-  | { kind: 'view'; before: () => void; after: () => void }
+  /** `weight`: what it keeps, in characters of MAX_UNDO_CHARS (a filter's hidden rows); a width or a freeze counts as nothing. */
+  | { kind: 'view'; before: () => void; after: () => void; weight?: number }
   /** Steps of different kinds made as one (cells and a width in one asOneStep or batch): undone last first. */
   | { kind: 'group'; steps: UndoEntry[] };
 
@@ -715,19 +732,26 @@ export class Workbook {
     this.undoStack.push(entry);
     if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
     this.redoStack = [];
-    // Only a copy can take the stack past its limit (cell steps hold just the cells changed). Trimming then, and not
-    // on a cell step, also keeps sortFilter's count of the stack right while it folds its sort into one step.
-    if (entry.kind === 'snap' || entry.kind === 'group') this.trimUndo();
+    this.trimUndo();
   }
 
   /** Drops the oldest steps while the copies kept are over undoLimit. The newest step always stays, however big. */
   private trimUndo(): void {
-    const size = (e: UndoEntry): number => (e.kind === 'snap' ? e.before.length + e.after.length : e.kind === 'group' ? e.steps.reduce((n, x) => n + size(x), 0) : 0);
+    const size = (e: UndoEntry): number =>
+      e.kind === 'snap' ? e.before.length + e.after.length
+        : e.kind === 'cells' ? e.changes.length * UNDO_CHARS_PER_CHANGE
+          : e.kind === 'view' ? e.weight ?? 0
+          : e.kind === 'group' ? e.steps.reduce((n, x) => n + size(x), 0) : 0;
     let total = 0;
     for (const e of this.undoStack) total += size(e);
     let drop = 0;
     while (total > this.undoLimit && drop < this.undoStack.length - 1) total -= size(this.undoStack[drop++]);
     if (drop) this.undoStack.splice(0, drop);
+  }
+
+  /** Refuses, before any work is done, a step that would change more cells than one step may (Select All filled down...). */
+  private assertChangeable(cells: number): void {
+    if (cells > MAX_CHANGES_PER_EDIT) throw new SyntaxProblem('That is too many cells to change at once.');
   }
 
   private assertRoom(extra: number): void {
@@ -786,8 +810,12 @@ export class Workbook {
 
   /** What formatting a selection reaches: all of it, or if that is too many cells (Select All, several whole columns) as far as the sheet is used. */
   formatArea(s: number, r: Range): Range {
-    if ((r.c1 - r.c0 + 1) * (r.r1 - r.r0 + 1) <= MAX_CHANGES_PER_EDIT) return r;
     const used = this.usedBounds(s);
+    const out = { ...r };
+    // Whole columns or rows (the selection reaches the sheet's last row or column).
+    if (r.r1 === MAX_ROWS - 1) out.r1 = Math.min(r.r1, Math.max(r.r0 + FORMAT_REACH.rows - 1, used.rows - 1));
+    if (r.c1 === MAX_COLS - 1) out.c1 = Math.min(r.c1, Math.max(r.c0 + FORMAT_REACH.cols - 1, used.cols - 1));
+    if ((out.c1 - out.c0 + 1) * (out.r1 - out.r0 + 1) <= MAX_FORMAT_CELLS) return out;
     return { ...r, r1: Math.min(r.r1, Math.max(r.r0, used.rows - 1)), c1: Math.min(r.c1, Math.max(r.c0, used.cols - 1)) };
   }
 
@@ -798,11 +826,15 @@ export class Workbook {
     if (total > MAX_CHANGES_PER_EDIT) throw new SyntaxProblem('That is too many cells to format at once.');
     const changes: Change[] = [];
     let created = 0;
+    // The patch is given only the old look, so each old look is patched once (a million cells, a handful of looks).
+    const patched = new Map<number, number>();
     for (let row = r.r0; row <= r.r1; row++) {
       for (let col = r.c0; col <= r.c1; col++) {
         const key = keyOf(col, row);
         const old = this.sheets[s].cells.get(key);
-        const id = this.internStyle(patch({ ...(old?.s ? this.styles[old.s] : {}) }));
+        const was = old?.s ?? 0;
+        let id = patched.get(was);
+        if (id === undefined) patched.set(was, (id = this.internStyle(patch({ ...(was ? this.styles[was] : {}) }))));
         if ((old?.s ?? 0) === id) continue;
         if (!old) created++;
         const after: Cell = { ...old };
@@ -1441,6 +1473,7 @@ export class Workbook {
     if (!height) return;
     const [outW, outH] = opts.transpose ? [height, width] : [width, height];
     if (dest.col + outW > MAX_COLS || dest.row + outH > MAX_ROWS) throw new SyntaxProblem('That does not fit on the sheet.');
+    this.assertChangeable(width * height * (opts.cut ? 2 : 1));
     const grabbed: Array<{ dc: number; dr: number; sc: number; sr: number; cell?: Cell; value: Value }> = [];
     for (let dr = 0; dr < height; dr++) {
       const sr = rows ? rows[dr] : src.r0 + dr;
@@ -1528,6 +1561,7 @@ export class Workbook {
     const down = target.r1 > src.r1 || target.r0 < src.r0;
     const right = target.c1 > src.c1 || target.c0 < src.c0;
     if (down && right) return;
+    this.assertChangeable((target.c1 - target.c0 + 1) * (target.r1 - target.r0 + 1));
     let created = 0;
     const put = (col: number, row: number, after: Cell | undefined) => {
       const key = keyOf(col, row);
@@ -1606,8 +1640,13 @@ export class Workbook {
    * A to Z: numbers, then text, then TRUE/FALSE; Z to A: TRUE/FALSE, text, numbers. Errors and then empty cells always
    * go last, as in Excel.
    */
-  sortBy(s: number, r: Range, keys: Array<{ col: number; ascending: boolean }>): void {
-    if (this.sheets[s].merges.some(m => overlaps(m, r))) throw new SyntaxProblem('Some of these cells are merged, and merged cells cannot be sorted. Unmerge them first (Merge > Unmerge cells), then sort.');
+  sortBy(s: number, whole: Range, keys: Array<{ col: number; ascending: boolean }>): void {
+    // Rows and columns past the cells in use are empty, and empty rows go last: they are left as they are (a whole
+    // column sorts the rows in use, not all 100,000).
+    const used = this.usedBounds(s);
+    const r = { ...whole, r1: Math.min(whole.r1, Math.max(whole.r0, used.rows - 1)), c1: Math.min(whole.c1, Math.max(whole.c0, used.cols - 1)) };
+    this.assertChangeable((r.c1 - r.c0 + 1) * (r.r1 - r.r0 + 1));
+    if (this.sheets[s].merges.some(m => overlaps(m, whole))) throw new SyntaxProblem('Some of these cells are merged, and merged cells cannot be sorted. Unmerge them first (Merge > Unmerge cells), then sort.');
     // A list formula that fills cells in the block: moving it (or the cells it fills) would leave it unable to fill.
     if (this.sheets[s].cells.size && this.calc.listKeys(s).some(k => {
       const area = this.spillArea(s, colOfKey(k), rowOfKey(k));
@@ -1795,17 +1834,42 @@ export class Workbook {
   }
 
   /** A change to how a sheet is shown, already made: its own Undo step, so restoring a copy from an earlier structural step cannot take it away. */
-  private viewStep(before: () => void, after: () => void, join = false): void {
+  private viewStep(before: () => void, after: () => void, join = false, weight?: number): void {
     this.version++;
+    const w = weight === undefined ? {} : { weight };
     if (this.stepGroup) {
-      this.stepGroup.push({ kind: 'view', before, after });
+      this.stepGroup.push({ kind: 'view', before, after, ...w });
       return;
     }
     const top = this.undoStack[this.undoStack.length - 1];
     if (join && top?.kind === 'view') {
       top.after = after;
       this.redoStack = [];
-    } else this.pushUndo({ kind: 'view', before, after });
+    } else this.pushUndo({ kind: 'view', before, after, ...w });
+  }
+
+  /**
+   * A change to a sheet's filter (and so to the rows it hides), as one Undo step that keeps only the filter and those
+   * rows, before and after: on 100,000 rows that is a few hundred kilobytes, where a copy of the workbook is tens of MB.
+   */
+  private filterStep(s: number, fn: () => void): void {
+    const state = () => {
+      const sh = this.sheets[s];
+      return { filter: sh.filter ? structuredClone(sh.filter) : null, hidden: [...sh.hiddenRows] };
+    };
+    const before = state();
+    fn();
+    const after = state();
+    const put = (to: ReturnType<typeof state>) => () => {
+      const sh = this.sheets[s];
+      sh.filter = to.filter ? structuredClone(to.filter) : null;
+      sh.hiddenRows.clear();
+      for (const r of to.hidden) sh.hiddenRows.add(r);
+      // SUBTOTAL and AGGREGATE leave out the rows a filter hides: their answers change with it.
+      this.calc.changed();
+    };
+    this.viewStep(put(before), put(after), false, (before.hidden.length + after.hidden.length) * 8 + 200);
+    this.calc.changed();
   }
 
   /** Several widths or heights changed together (a whole selection), or any changes with them: one Undo. */
@@ -1828,6 +1892,7 @@ export class Workbook {
           after: () => {
             for (const v of views) v.after();
           },
+          weight: views.reduce((n, v) => n + (v.weight ?? 0), 0),
         });
       } else if (group.length === 1) this.pushUndo(group[0]);
       else if (group.length) this.pushUndo({ kind: 'group', steps: group });
@@ -2292,12 +2357,15 @@ export class Workbook {
     const filled = (c: number, r: number) => r < used.rows && c < used.cols && this.value(s, c, r) !== null;
     const rowFilled = (r: number) => { for (let c = c0; c <= c1; c++) if (filled(c, r)) return true; return false; };
     const colFilled = (c: number) => { for (let r = r0; r <= r1; r++) if (filled(c, r)) return true; return false; };
-    for (let grew = true; grew; ) {
-      grew = false;
-      if (r0 > 0 && rowFilled(r0 - 1)) { r0--; grew = true; }
-      if (r1 < MAX_ROWS - 1 && rowFilled(r1 + 1)) { r1++; grew = true; }
-      if (c0 > 0 && colFilled(c0 - 1)) { c0--; grew = true; }
-      if (c1 < MAX_COLS - 1 && colFilled(c1 + 1)) { c1++; grew = true; }
+    // Up and down as far as it goes (each step looks along one row), then left and right (each step looks down the
+    // block), until neither grows: the same block as growing one row or column at a time each way, without looking
+    // down 100,000 rows again for every row added.
+    for (let wider = true; wider; ) {
+      wider = false;
+      while (r0 > 0 && rowFilled(r0 - 1)) r0--;
+      while (r1 < MAX_ROWS - 1 && rowFilled(r1 + 1)) r1++;
+      while (c0 > 0 && colFilled(c0 - 1)) { c0--; wider = true; }
+      while (c1 < MAX_COLS - 1 && colFilled(c1 + 1)) { c1++; wider = true; }
     }
     return { c0, r0, c1, r1 };
   }
@@ -2306,7 +2374,7 @@ export class Workbook {
   setFilter(s: number, range: Range | null): void {
     const sheet = this.sheets[s];
     if (range && range.r1 <= range.r0) throw new SyntaxProblem('A filter needs a header row and at least one row of data under it. Select the table (or a cell in it) and try again.');
-    this.snapshotChange(() => {
+    this.filterStep(s, () => {
       if (sheet.filter) for (let r = sheet.filter.range.r0 + 1; r <= sheet.filter.range.r1; r++) sheet.hiddenRows.delete(r);
       sheet.filter = range ? { range: { ...range }, cols: new Map() } : null;
     });
@@ -2317,7 +2385,7 @@ export class Workbook {
     const sheet = this.sheets[s];
     const f = sheet.filter;
     if (!f || col < f.range.c0 || col > f.range.c1) return;
-    this.snapshotChange(() => {
+    this.filterStep(s, () => {
       const filter = sheet.filter!;
       // New rows typed under the table are taken in, as Excel does when a filter is applied again (a table's own
       // filter grows with the table instead, and stops above its total row).
@@ -2340,7 +2408,7 @@ export class Workbook {
   clearFilters(s: number): void {
     const f = this.sheets[s].filter;
     if (!f || (!f.cols.size && !f.rules?.size)) return;
-    this.snapshotChange(() => {
+    this.filterStep(s, () => {
       f.cols.clear();
       f.rules?.clear();
       this.applyFilter(s);
@@ -2352,7 +2420,7 @@ export class Workbook {
     const sheet = this.sheets[s];
     const f = sheet.filter;
     if (!f || col < f.range.c0 || col > f.range.c1) return;
-    this.snapshotChange(() => {
+    this.filterStep(s, () => {
       const filter = sheet.filter!;
       filter.rules ??= new Map();
       filter.cols.delete(col);
@@ -2426,14 +2494,12 @@ export class Workbook {
   sortFilter(s: number, col: number, ascending: boolean): void {
     const f = this.sheets[s].filter;
     if (!f || f.range.r1 <= f.range.r0) return;
-    this.snapshotChange(() => {
-      const r = { ...f.range, r0: f.range.r0 + 1 };
-      if (this.sheets[s].merges.some(m => overlaps(m, r))) throw new SyntaxProblem('Some of these cells are merged, and merged cells cannot be sorted. Unmerge them first, then sort.');
-      const undo = this.undoStack.length;
+    const r = { ...f.range, r0: f.range.r0 + 1 };
+    if (this.sheets[s].merges.some(m => overlaps(m, r))) throw new SyntaxProblem('Some of these cells are merged, and merged cells cannot be sorted. Unmerge them first, then sort.');
+    // The sort's cells and the filter applied again: one Undo step.
+    this.asOneStep(() => {
       this.sortRange(s, r, col, ascending);
-      // sortRange made its own undo step: this whole change is one step.
-      this.undoStack.length = undo;
-      this.applyFilter(s);
+      this.filterStep(s, () => this.applyFilter(s));
     });
   }
 
@@ -2848,14 +2914,14 @@ export class Workbook {
       for (const [field, target, max] of [['colW', sheet.colW, MAX_COLS], ['rowH', sheet.rowH, MAX_ROWS]] as const) {
         const raw = rs[field];
         if (raw && typeof raw === 'object') {
-          for (const [i, w] of Object.entries(raw as Record<string, unknown>).slice(0, 5000)) {
+          for (const [i, w] of Object.entries(raw as Record<string, unknown>).slice(0, max)) {
             const idx = Number(i);
             if (Number.isInteger(idx) && idx >= 0 && idx < max && typeof w === 'number' && w >= 8 && w <= 800) target.set(idx, w);
           }
         }
       }
       if (Array.isArray(rs.rowFit)) {
-        for (const r of rs.rowFit.slice(0, 5000)) if (Number.isInteger(r) && sheet.rowH.has(r as number)) sheet.rowFit.add(r as number);
+        for (const r of rs.rowFit.slice(0, MAX_ROWS)) if (Number.isInteger(r) && sheet.rowH.has(r as number)) sheet.rowFit.add(r as number);
       }
       // Fields added later (merged cells, frozen panes, hidden rows and columns, the filter): each is checked, and a
       // file without them opens as before.
@@ -3057,11 +3123,43 @@ export class Workbook {
   }
 
   /** The values of a range as CSV (or tab-separated). Text that could run as a formula in another program is defused. */
+  /**
+   * The cells of a range that show something (a value, a formula, or a value a list fills), found from the cells kept
+   * rather than by looking at each cell of the range: Select All with one cell at AMJ100000 is 100 million cells.
+   */
+  shownKeys(s: number, r: Range): Set<number> {
+    const held = new Set<number>();
+    const hold = (k: number) => {
+      const c = colOfKey(k);
+      const row = rowOfKey(k);
+      if (c >= r.c0 && c <= r.c1 && row >= r.r0 && row <= r.r1) held.add(k);
+    };
+    for (const [k, cell] of this.sheets[s].cells) if (cell.v !== undefined || cell.f !== undefined) hold(k);
+    for (const k of this.calc.listKeys(s)) {
+      const g = this.calc.spillGrid(s, k);
+      if (g) for (let dr = 0; dr < g.length; dr++) for (let dc = 0; dc < g[0].length; dc++) hold(keyOf(colOfKey(k) + dc, rowOfKey(k) + dr));
+    }
+    return held;
+  }
+
   exportText(s: number, r: Range, delimiter: ',' | '\t', shown = true): string {
+    // Every cell that shows nothing is written empty without being looked at.
+    const held = this.shownKeys(s, r);
+    const rowsHeld = new Set<number>();
+    for (const k of held) rowsHeld.add(rowOfKey(k));
+    const emptyLine = delimiter.repeat(r.c1 - r.c0);
     const lines: string[] = [];
     for (let row = r.r0; row <= r.r1; row++) {
+      if (!rowsHeld.has(row)) {
+        lines.push(emptyLine);
+        continue;
+      }
       const fields: string[] = [];
       for (let col = r.c0; col <= r.c1; col++) {
+        if (!held.has(keyOf(col, row))) {
+          fields.push('');
+          continue;
+        }
         const v = this.value(s, col, row);
         // A number with no format of its own is written with every digit (447700900123, not 4.47701E+11); dates and
         // formatted numbers as shown.
@@ -3127,6 +3225,7 @@ export class Workbook {
   /** Puts copied cells down with their top-left corner at `dest` (one Undo step); relative references shift, as in a paste. */
   pasteCells(s: number, dest: { col: number; row: number }, copied: CopiedCells): void {
     if (dest.col + copied.width > MAX_COLS || dest.row + copied.height > MAX_ROWS) throw new SyntaxProblem('That does not fit on the sheet.');
+    this.assertChangeable(copied.width * copied.height);
     const byPlace = new Map(copied.cells.map(x => [x.dr * copied.width + x.dc, x]));
     const changes: Change[] = [];
     let created = 0;
@@ -3467,7 +3566,7 @@ export function runsAsFormula(text: string): boolean {
 export function cutInWords(cut: { rows: number; cols: number }): string {
   const parts = [cut.rows ? plural(cut.rows, 'row') : '', cut.cols ? plural(cut.cols, 'column') : ''].filter(Boolean);
   if (!parts.length) return '';
-  return `${parts.join(' and ')} did not fit and ${cut.rows + cut.cols === 1 ? 'was' : 'were'} left out: a sheet here holds ${MAX_ROWS.toLocaleString()} rows and ${MAX_COLS} columns (to column ${colName(MAX_COLS - 1)}).`;
+  return `${parts.join(' and ')} did not fit and ${cut.rows + cut.cols === 1 ? 'was' : 'were'} left out: a sheet here holds ${MAX_ROWS.toLocaleString()} rows and ${MAX_COLS.toLocaleString()} columns (to column ${colName(MAX_COLS - 1)}).`;
 }
 
 /**
