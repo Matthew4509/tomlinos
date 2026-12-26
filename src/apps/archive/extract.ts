@@ -101,7 +101,9 @@ export async function extractEntries(
   for (const e of pick) {
     if (o.aborted()) return 'aborted';
     if (o.stopped()) break;
-    if (e.parts.length > MAX_DEPTH) {
+    // A file's depth is the folders it sits in (its name is not one); a folder's counts itself. A file in exactly
+    // MAX_DEPTH folders comes out, as "more than 64 folders deep" says.
+    if ((e.folder ? e.parts.length : e.parts.length - 1) > MAX_DEPTH) {
       run.deep++;
       continue;
     }

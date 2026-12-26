@@ -39,7 +39,8 @@ test('two names that come to one in a folder both come out, the second as " (2)"
 
 test('too deep, locked and damaged entries are left out and named; the rest come out', async () => {
   const fs = await fresh();
-  const deep = Array.from({ length: MAX_DEPTH }, (_, i) => `d${i}`).join('/') + '/far.txt';
+  // In one folder more than MAX_DEPTH (a file in exactly MAX_DEPTH folders comes out: W24-P2-1).
+  const deep = Array.from({ length: MAX_DEPTH + 1 }, (_, i) => `d${i}`).join('/') + '/far.txt';
   const pick = [
     file(deep, 'too far down'),
     file('locked.txt', 'secret', { locked: true }),
