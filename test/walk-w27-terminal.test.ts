@@ -324,3 +324,22 @@ test('W27-P2 (ls into a pipe): ls passes folder names on without the / it shows 
   await run('ls > Documents/list.txt');
   assert.equal(await fs.readText('/Documents/list.txt'), 'Desktop\nDocuments\nMusic\nPictures\nVideos\n');
 });
+
+test('W27-P2 (empty pipe): a command that passes nothing on gives nothing, not one blank line', async () => {
+  const { fs, run, lines } = await desktop();
+  await fs.mkdir('/Documents/emptydir');
+  await fs.writeText('/Documents/empty.txt', '');
+  assert.deepEqual(await run('ls Documents/emptydir | cat'), []);
+  assert.deepEqual(await run('ls Documents/emptydir | head'), []);
+  assert.deepEqual(await run('ls Documents/emptydir | tail -n 3'), []);
+  assert.deepEqual(await run('ls Documents/emptydir | grep -v x'), []);
+  assert.deepEqual(await run('grep -v x Documents/empty.txt'), []);
+  assert.deepEqual((await run('ls Documents/emptydir | grep -c x')).map(s => s.trim()), ['0']);
+  assert.deepEqual((await run('ls Documents/emptydir | wc -l')).map(s => s.trim()), ['0']);
+  // A name that matches nothing: ls says so, and cat after it prints no blank line.
+  const none = await lines('ls Documents/nothing* | cat');
+  assert.equal(none.length, 1, JSON.stringify(none));
+  assert.equal(none[0].kind, 'err');
+  // An empty line that was printed is still passed on.
+  assert.deepEqual(await run('echo | cat'), ['']);
+});

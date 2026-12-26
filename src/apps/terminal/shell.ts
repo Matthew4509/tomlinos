@@ -628,7 +628,8 @@ export class TerminalShell {
 
   /** Piped text as lines, the way a file's are read. */
   private stdinLines(): string[] {
-    return (this.stdin ?? '').replace(/\n$/, '').split('\n');
+    // Nothing piped in is no lines, not one empty line (ls emptydir | cat prints nothing).
+    return this.stdin ? this.stdin.replace(/\n$/, '').split('\n') : [];
   }
 
   private async dispatch(line: string): Promise<Line[]> {
@@ -1049,7 +1050,8 @@ export class TerminalShell {
         continue;
       }
       const lines = text.split('\n');
-      if (text.endsWith('\n')) lines.pop();
+      // An empty file, or nothing piped in, has no lines (not one empty one).
+      if (text.endsWith('\n') || !text) lines.pop();
       let hits = 0;
       for (let i = 0; i < lines.length; i++) {
         if (i % 5000 === 0) await this.breathe();
