@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { FileSystem } from '../src/fs/fs.ts';
 import { MemoryStore } from '../src/store/memory-store.ts';
 import { protectedReason } from '../src/shell/actions.ts';
-import { TerminalShell, type Machine } from '../src/apps/terminal/shell.ts';
+import { lsDate, TerminalShell, type Machine } from '../src/apps/terminal/shell.ts';
 import { makeTrainingMachine } from '../src/apps/terminal/training.ts';
 
 async function desktop(store = new MemoryStore()) {
@@ -281,4 +281,37 @@ test('W27-P2 (help): the help names |, ;, && and || and says what each does', as
   assert.match((await run2('cd folder || mkdir folder')).join(' '), /No such file or directory/);
   assert.ok(await fs.stat('/Documents/folder'), 'mkdir ran after the cd that went wrong');
   assert.deepEqual(await run2('cd folder && pwd'), ['/Documents/folder']);
+});
+
+test('W27-P2 (ls -l): "total" is the KB the files take, not how many there are; a date over six months old shows its year', async () => {
+  const { fs, run } = await desktop();
+  await fs.mkdir('/Documents/sizes');
+  await fs.writeText('/Documents/sizes/a.txt', 'x'.repeat(3000));
+  await fs.writeText('/Documents/sizes/b.txt', 'y'.repeat(2000));
+  await fs.mkdir('/Documents/sizes/inner');
+  const long = await run('ls -l Documents/sizes');
+  assert.equal(long[0], 'total 5', JSON.stringify(long));
+  assert.equal((await run('ls -lh Documents/sizes'))[0], 'total 4.9 KB');
+  // A file named alone has no total, as in ls.
+  assert.ok(!(await run('ls -l Documents/sizes/a.txt')).some(l => l.startsWith('total')));
+  // Dates: the time within the last six months; the year (and no time) for older, or for a date well ahead.
+  const now = Date.UTC(2026, 11, 26, 12, 0);
+  const lastYear = lsDate(Date.UTC(2025, 11, 26, 5, 10), now);
+  assert.match(lastYear, /2025/);
+  assert.doesNotMatch(lastYear, /\d\d:\d\d/);
+  const recent = lsDate(Date.UTC(2026, 9, 1, 5, 10), now);
+  assert.match(recent, /\d\d:\d\d/);
+  assert.doesNotMatch(recent, /2026/);
+  assert.match(lsDate(Date.UTC(2027, 5, 1), now), /2027/);
+  assert.equal(lsDate(0, now), '');
+  // ls -l itself: with this device's clock a year on, the files made today show their year.
+  const real = Date.now;
+  const made = new Date().getFullYear();
+  Date.now = () => real() + 400 * 86400000;
+  try {
+    const later = await run('ls -l Documents/sizes');
+    assert.ok(later.slice(1).every(l => l.includes(String(made))), JSON.stringify(later));
+  } finally {
+    Date.now = real;
+  }
 });

@@ -144,6 +144,17 @@ export function globToRegex(glob: string, ignoreCase = true): RegExp {
 }
 const hasGlob = (s: string) => /[*?]/.test(s);
 
+/**
+ * ls -l's date, as ls gives it: the day and time for the last six months, and the day and year (no time) for anything
+ * older, or more than an hour ahead of this device's clock, so last year's file never reads as this year's.
+ */
+export function lsDate(modified: number, now = Date.now()): string {
+  if (!modified) return '';
+  const recent = modified > now - 182.5 * 86400000 && modified <= now + 3600000;
+  const shown: Intl.DateTimeFormatOptions = recent ? { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false } : { month: 'short', day: '2-digit', year: 'numeric' };
+  return new Date(modified).toLocaleString(undefined, shown);
+}
+
 /** A word of a command line, and whether any of its * or ? was quoted or escaped (then it is a name, not a pattern). */
 export interface Word {
   text: string;
@@ -901,9 +912,11 @@ export class TerminalShell {
       entries.sort((a, b) => a.name.localeCompare(b.name));
       if (targets.length > 1) out.push({ text: `${t}:` });
       if (flags.has('l')) {
-        out.push({ text: `total ${entries.length}`, kind: 'dim' });
+        // What the files listed take, in KB as ls counts it (or as -h shows sizes); a file named alone has no total.
+        const bytes = entries.reduce((n, x) => n + x.size, 0);
+        if (e.kind === 'folder') out.push({ text: `total ${flags.has('h') ? formatSize(bytes) : Math.ceil(bytes / 1024)}`, kind: 'dim' });
         for (const x of entries) {
-          const when = x.modified ? new Date(x.modified).toLocaleString(undefined, { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+          const when = lsDate(x.modified);
           const size = flags.has('h') ? formatSize(x.size) : String(x.size);
           out.push({ text: `${x.kind === 'folder' ? 'drwxr-xr-x' : '-rw-r--r--'} ${this.machine.user} ${size.padStart(9)} ${when.padEnd(13)} ${x.name}`, kind: x.kind === 'folder' ? 'dir' : undefined });
         }
