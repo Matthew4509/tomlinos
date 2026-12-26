@@ -1298,16 +1298,19 @@ export class TerminalShell {
 
   /** Tab: completes the last word against the folder it points into; returns the new line, or the choices. */
   async complete(line: string): Promise<{ line: string; choices: string[] }> {
-    // The word starts after the last space that is not escaped: "My\ F" is one word, My F.
+    // The word starts after the last space or operator (| ; && > <) outside quotes and escapes, read by shellChars as
+    // Enter reads the line: "My\ F" is one word, My F, and so is "My F while its quote is still open. A lone & is
+    // taken as part of a name (Tom\ &\ J), as before: this shell runs nothing in the background.
+    const { chars, open } = readShell(line);
+    const bareAmp = (k: number) => chars[k]?.kind === 'bare' && chars[k].c === '&';
     let at = 0;
-    for (let i = 0; i < line.length; i++) {
-      if (line[i] === '\\') i++;
-      else if (/\s/.test(line[i])) at = i + 1;
-    }
-    const word = line.slice(at).replace(/\\(.)/g, '$1');
-    if (at === 0) {
+    for (const ch of chars) if (ch.kind === 'bare' && (/[\s|;<>]/.test(ch.c) || (bareAmp(ch.i) && (bareAmp(ch.i - 1) || bareAmp(ch.i + 1))))) at = ch.i + 1;
+    const word = chars.slice(at).filter(ch => ch.kind !== 'mark').map(ch => ch.c).join('');
+    // A command is what comes first on the line, and after | ; && or || (a path with a / is a file, even there).
+    const before = chars.slice(0, at).filter(ch => !(ch.kind === 'bare' && /\s/.test(ch.c))).at(-1);
+    if ((!before || (before.kind === 'bare' && /[|;&]/.test(before.c))) && !word.includes('/')) {
       const hits = TYPED_COMMANDS.filter(n => n.startsWith(word));
-      return hits.length === 1 ? { line: hits[0] + ' ', choices: [] } : { line, choices: hits };
+      return hits.length === 1 ? { line: line.slice(0, at) + hits[0] + ' ', choices: [] } : { line, choices: hits };
     }
     const slash = word.lastIndexOf('/');
     const dirArg = slash >= 0 ? word.slice(0, slash) || '/' : '.';
@@ -1320,15 +1323,21 @@ export class TerminalShell {
     }
     // Every character the shell reads as more than a letter of a name is escaped: spaces, quote marks, backslashes, and
     // the & ; ( ) a name may hold (| < > * ? it may not), so the line Tab gives names that one item.
-    const quote = (s: string) => s.replace(/([\s'"\\&;()])/g, '\\$1');
+    // Inside a quote still open the name is given inside it: there only " and \ need a backslash, and a ' inside '...' is
+    // closed, escaped and opened again ('it'\''s.txt'). A file's name then gets its closing quote; a folder's waits for more.
+    const quote =
+      open === '"' ? (s: string) => s.replace(/(["\\])/g, '\\$1')
+      : open === "'" ? (s: string) => s.replace(/'/g, "'\\''")
+      : (s: string) => s.replace(/([\s'"\\&;()])/g, '\\$1');
+    const start = line.slice(0, at) + (open ?? '') + (slash >= 0 ? quote(word.slice(0, slash + 1)) : '');
     if (entries.length === 1) {
       const e = entries[0];
-      return { line: line.slice(0, at) + (slash >= 0 ? quote(word.slice(0, slash + 1)) : '') + quote(e.name) + (e.kind === 'folder' ? '/' : ' '), choices: [] };
+      return { line: start + quote(e.name) + (e.kind === 'folder' ? '/' : (open ?? '') + ' '), choices: [] };
     }
     // Several: fill in what they all share, and list them.
     let common = entries[0]?.name ?? '';
     for (const e of entries) while (!e.name.toLowerCase().startsWith(common.toLowerCase())) common = common.slice(0, -1);
-    const filled = common.length > stem.length ? line.slice(0, at) + (slash >= 0 ? quote(word.slice(0, slash + 1)) : '') + quote(common) : line;
+    const filled = common.length > stem.length ? start + quote(common) : line;
     return { line: filled, choices: entries.map(e => e.name + (e.kind === 'folder' ? '/' : '')).sort() };
   }
 }

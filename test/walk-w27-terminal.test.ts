@@ -101,7 +101,8 @@ test('W27-P1-4: Tab completes a name holding & ; ( ) or a quote mark into a line
   for (const name of names) await fs.writeText(`/Documents/${name}`, `inside ${name}\n`);
   await run('cd Documents');
   for (const name of names) {
-    const typed = 'cat ' + name.slice(0, name.length - 5).replace(/ /g, '\\ ');
+    // Typed escaped, as the shell needs it: a bare && or ; starts a new command, whose name Tab then completes.
+    const typed = 'cat ' + name.slice(0, name.length - 5).replace(/([ &;()'])/g, '\\$1');
     const { line } = await sh.complete(typed);
     assert.deepEqual(await run(line), [`inside ${name}`], `Tab on ${JSON.stringify(typed)} gave ${JSON.stringify(line)}`);
   }
@@ -362,4 +363,40 @@ test('W27-P2 (two names): du and tree take each name given, and cd with two name
   assert.deepEqual(cd, [{ text: 'bash: cd: too many arguments', kind: 'err' }]);
   assert.equal(sh.cwd, '/', 'cd went nowhere');
   assert.deepEqual(await run('cd Documents && pwd'), ['/Documents']);
+});
+
+test('W27-P2 (Tab): Tab completes inside an open quote, and offers commands after | ; && and ||', async () => {
+  const { fs, sh, run } = await desktop();
+  await fs.writeText('/Documents/Tom & Jerry.txt', 'cat and mouse\n');
+  await fs.writeText("/Documents/it's.txt", 'quoted\n');
+  await fs.mkdir('/Documents/My Folder');
+  await fs.writeText('/Documents/My Folder/inside.txt', 'in here\n');
+  await run('cd Documents');
+  // Inside "...": the name is completed in the quote, and a file's quote is closed.
+  const tom = await sh.complete('cat "Tom');
+  assert.equal(tom.line, 'cat "Tom & Jerry.txt" ');
+  assert.deepEqual(await run(tom.line), ['cat and mouse']);
+  // Inside '...', a ' in the name is closed, escaped and opened again.
+  const its = await sh.complete("cat 'it");
+  assert.equal(its.line, "cat 'it'\\''s.txt' ");
+  assert.deepEqual(await run(its.line), ['quoted']);
+  // A folder stays open for the next Tab.
+  const folder = await sh.complete('cat "My F');
+  assert.equal(folder.line, 'cat "My Folder/');
+  const inside = await sh.complete(folder.line + 'in');
+  assert.equal(inside.line, 'cat "My Folder/inside.txt" ');
+  assert.deepEqual(await run(inside.line), ['in here']);
+  // After | ; && and ||, the word is a command.
+  assert.equal((await sh.complete('ls | gr')).line, 'ls | grep ');
+  assert.equal((await sh.complete('ls ; who')).line, 'ls ; whoami ');
+  assert.equal((await sh.complete('ls&&pw')).line, 'ls&&pwd ');
+  assert.equal((await sh.complete('ls || hostn')).line, 'ls || hostname ');
+  assert.deepEqual((await sh.complete('ls | h')).choices, ['head', 'help', 'history', 'hostname']);
+  // The word after the command is still a file, and so is a redirect's.
+  assert.equal((await sh.complete('ls | grep x To')).line, 'ls | grep x Tom\\ \\&\\ Jerry.txt ');
+  assert.equal((await sh.complete('echo hi > Tom')).line, 'echo hi > Tom\\ \\&\\ Jerry.txt ');
+  assert.equal((await sh.complete('echo hi >Tom')).line, 'echo hi >Tom\\ \\&\\ Jerry.txt ');
+  // As before: the first word, and an escaped space.
+  assert.equal((await sh.complete('gre')).line, 'grep ');
+  assert.equal((await sh.complete('cat My\\ F')).line, 'cat My\\ Folder/');
 });
