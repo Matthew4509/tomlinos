@@ -320,7 +320,9 @@ export const readerApp: AppDef = {
         const id = String(d.id ?? '');
         if (!PLACE_ID.test(id)) return fail(new Error('not a book'));
         if (d.type === 'reader-place-get') {
-          readPlaces().then(all => {
+          // In turn with the other index reads and changes: a collection asks for every work's place at once, and a
+          // damaged places file is then kept aside, and the person told, once, not once a work.
+          inTurn(readPlaces).then(all => {
             placeUnread.delete(id);
             reply({ place: all[id] ?? null });
           }, error => {

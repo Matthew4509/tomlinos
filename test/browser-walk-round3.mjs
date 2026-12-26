@@ -338,6 +338,22 @@ await step('W26-P0-1: minimising and restoring the Reader keeps the page: the co
   ok(/^Page 3 of /.test(next[1]), 'after Next: ' + next[1]);
 });
 
+await step('W26-P1-2: a damaged places file is kept aside once, and said once, when a collection asks for every place at once', async () => {
+  await fsWrite('/System/reader-places.json', '{"lib-the-sign-of-the-four":{"chapter":2,"ratio":0.1},"lib-a-study-in-scarlet":{"chapter":1,"ra');
+  await openApp('reader');
+  await RF().locator('.r-tile', { hasText: 'Sherlock' }).first().click({ timeout: 20000 });
+  await RF().locator('.r-tile-book').first().waitFor({ timeout: 20000 });
+  await page.waitForTimeout(3000);
+  const told = await page.locator('.toast', { hasText: 'The list of reading places was damaged' }).count();
+  const kept = await page.evaluate(async () => {
+    const { FileSystem } = await import('/app/fs/fs.js');
+    const { ServerStore } = await import('/app/store/server-store.js');
+    const fs = new FileSystem(new ServerStore('api/store.php'));
+    return (await fs.list('/System', true)).filter(e => e.name.startsWith('reader-places.damaged')).length;
+  });
+  eq([told, kept], [1, 1], 'messages and copies kept aside');
+});
+
 await step('W26-P0-2: a 2 KB EPUB whose page nests 60,000 tags deep is refused in plain words, without the desktop standing still', async () => {
   await fsWrite('/Documents/Deep Nest.epub', [...epub('Deep Nest', { 'd.xhtml': '<div>'.repeat(60000) + 'Deep words' + '</div>'.repeat(60000) + '<p>After the nest.</p>' })]);
   await watchStalls();
