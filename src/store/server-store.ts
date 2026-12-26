@@ -45,6 +45,9 @@ export function encodeCommit(ops: StoreOp[]): Uint8Array {
 const NOT_THE_STORE =
   "The answer did not come from this desktop's server (a network sign-in page or a proxy may be in the way), so it could not be read just now. Nothing was changed. Try again; if it keeps happening, check the connection.";
 
+/** Said when fewer bytes of a file arrived than the server sent (the connection was cut part-way). */
+export const CUT_SHORT = 'The file arrived cut short (the connection broke part-way), so it was not opened. Nothing was changed. Try again.';
+
 function mediaType(res: Response): string {
   return (res.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
 }
@@ -186,7 +189,12 @@ export class ServerStore implements Store {
     }
     if (!isStoreRecord(res)) throw new StoreError(NOT_THE_STORE);
     const version = res.headers.get('X-Store-Version') ?? '';
-    return { version, data: await bodyBytes(res, watch) };
+    const data = await bodyBytes(res, watch);
+    // The server says how many bytes it sent (X-Store-Bytes): fewer arrived, so the reply was cut short on the way. Said
+    // so, never taken as the file (an encrypted one would read as changed on the server, L7).
+    const sent = Number(res.headers.get('X-Store-Bytes') ?? NaN);
+    if (Number.isSafeInteger(sent) && sent !== data.length) throw new StoreError(CUT_SHORT);
+    return { version, data };
   }
 
   /** What one record counts against the storage limit, as the server reckons it (store.php op=charge). */
