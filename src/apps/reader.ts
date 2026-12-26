@@ -252,21 +252,23 @@ export const readerApp: AppDef = {
      * kept under (one per file, so each file book keeps its own place).
      */
     async function readBookFile(): Promise<{ title: string; author: string; text: string; key: string }> {
-      if (!filePath) throw new Error('no file was opened');
-      const entry = await fs.stat(filePath);
+      // Taken once: a reopen with another file while this one is read must not swap the file part way through.
+      const path = filePath;
+      if (!path) throw new Error('no file was opened');
+      const entry = await fs.stat(path);
       if (!entry || entry.kind !== 'file') throw new Error('that file is not there any more');
       if (entry.size > MAX_FILE_BYTES) throw new Error('that file is too big for the Reader');
-      const key = fileBookKey(filePath);
-      const name = baseName(filePath);
+      const key = fileBookKey(path);
+      const name = baseName(path);
       const title = splitExtension(name)[0];
       if (extensionOf(name) === 'epub') {
         const { epubToText } = await import('./reader-epub.ts');
         // Closing the window stops the reading (a big book is read page by page on the desktop's own thread).
-        return { ...(await epubToText(await fs.readFile(filePath), title, signal)), key };
+        return { ...(await epubToText(await fs.readFile(path), title, signal)), key };
       }
       // A saved book is named "Title - Author.txt".
       const cut = title.lastIndexOf(' - ');
-      const text = bookText(await fs.readFile(filePath));
+      const text = bookText(await fs.readFile(path));
       return cut > 0 ? { title: title.slice(0, cut), author: title.slice(cut + 3), text, key } : { title, author: '', text, key };
     }
 
@@ -297,7 +299,12 @@ export const readerApp: AppDef = {
     on(window, 'message', (e: MessageEvent) => {
       if (e.source !== frame.contentWindow || e.origin !== location.origin) return;
       const d = (e.data ?? {}) as Record<string, unknown>;
-      const reply = (answer: Record<string, unknown>) => frame.contentWindow?.postMessage({ rid: d.rid, ...answer }, location.origin);
+      // An answer goes only to the page that asked: after a reopen or a reload the frame holds a new page (the same
+      // window, a new document), and a late answer to the old page's request must not meet a new request by its rid.
+      const asker = frame.contentDocument;
+      const reply = (answer: Record<string, unknown>) => {
+        if (frame.contentDocument === asker) frame.contentWindow?.postMessage({ rid: d.rid, ...answer }, location.origin);
+      };
       const fail = (error: unknown) => reply({ error: error instanceof Error ? error.message : String(error) });
       if (d.type === 'reader-hello') {
         frame.contentWindow?.postMessage({ type: 'reader-host', name: 'TOMLIN OS' }, location.origin);
