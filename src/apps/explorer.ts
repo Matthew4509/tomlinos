@@ -132,6 +132,7 @@ export const explorerApp: AppDef = {
           { label: 'Upload files...', action: () => shell.transfers.choose('files', path) },
           { label: 'Upload a folder...', action: () => shell.transfers.choose('folder', path) },
           { label: 'Download', enabled: some, action: download },
+          { label: 'Earlier versions...', enabled: () => count() === 1, action: () => void shell.actions.earlierVersions(chosen()[0]) },
           { separator: true },
           { label: 'Open Terminal here', shown: () => shell.hasApp('terminal'), action: () => void shell.openApp('terminal', path) },
           item(act.properties),

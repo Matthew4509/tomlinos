@@ -142,6 +142,16 @@ async function audit(t: Tab): Promise<{ missing: string[]; unreached: string[]; 
         files++;
         const text = dec.decode((await t.store.get(e.id))!.data);
         if (!CONTENT.test(text)) bad.push(`${path}/${e.name}: "${text.slice(0, 40)}"`);
+        // Its earlier versions (gap 4) are records its entry names too, and each must be there and whole.
+        for (const v of e.versions ?? []) {
+          if (!keys.has(v.id)) {
+            missing.push(`${path}/${e.name} (earlier version)`);
+            continue;
+          }
+          reached.add(v.id);
+          const old = dec.decode((await t.store.get(v.id))!.data);
+          if (!CONTENT.test(old)) bad.push(`${path}/${e.name} (earlier version): "${old.slice(0, 40)}"`);
+        }
       }
     }
   };

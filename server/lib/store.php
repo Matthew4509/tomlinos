@@ -779,6 +779,18 @@ function store_check(string $dataDir, bool $repair = false): array
                     $walk[] = $id;
                 } else {
                     $reached[$id] = true;
+                    // A file's earlier versions (src/fs/fs.ts Version) are records its entry names too.
+                    foreach (is_array($e['versions'] ?? null) ? $e['versions'] : [] as $v) {
+                        $vid = is_array($v) ? (string) ($v['id'] ?? '') : '';
+                        if ($vid === '') {
+                            continue;
+                        }
+                        if (!isset($keys[$vid])) {
+                            $report['missing'][] = $vid;
+                        } else {
+                            $reached[$vid] = true;
+                        }
+                    }
                 }
             }
         }

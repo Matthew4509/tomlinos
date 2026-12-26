@@ -4,7 +4,7 @@
 // and how much your files take up (measured on request, as it reads every folder).
 import { h, on } from '../core/dom.ts';
 import { formatSize, plural } from '../core/format.ts';
-import { folderRecordSizes } from '../fs/fs.ts';
+import { folderRecordSizes, versionsOf } from '../fs/fs.ts';
 import { joinPath } from '../fs/names.ts';
 import { icon } from '../shell/icons.ts';
 import { bindContextMenu } from '../shell/menu.ts';
@@ -353,6 +353,8 @@ export const taskManagerApp: AppDef = {
       let bytes = 0;
       let files = 0;
       let folders = 0;
+      let versionBytes = 0;
+      let versions = 0;
       const unread: string[] = [];
       // What the server counts against the storage limit, by the rule it sends (store.php op=charge): every file and
       // every folder is one record, and a record counts its own size and stamp, but at least a minimum.
@@ -380,13 +382,20 @@ export const taskManagerApp: AppDef = {
             files++;
             bytes += e.size;
             counted += recordCharge(e.size);
+            // Its earlier versions are records of their own, counted too, and named.
+            for (const v of versionsOf(e)) {
+              versions++;
+              versionBytes += v.size;
+              counted += recordCharge(v.size);
+            }
           }
         }
       };
       try {
         await walk('/');
         if (app.signal.aborted) return;
-        const plain = `${formatSize(bytes)} in ${plural(files, 'file')} and ${plural(folders, 'folder')}`;
+        const kept = versions ? `, and ${formatSize(versionBytes)} in ${plural(versions, 'earlier version')} of files` : '';
+        const plain = `${formatSize(bytes)} in ${plural(files, 'file')} and ${plural(folders, 'folder')}${kept}`;
         const whole = rule
           ? `${formatSize(counted)} counted against your storage limit (${plain}; every file and folder counts at least ${formatSize(rule.min)})`
           : shell.storeLabel.includes('server')

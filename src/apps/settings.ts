@@ -115,6 +115,7 @@ export const settingsApp: AppDef = {
     const storageWhere = h('div', { class: 'bin-line' }, `Your files are kept ${shell.storeLabel.includes('server') ? 'on' : 'in'} ${shell.storeLabel}.`);
     const storageBin = h('div', { class: 'bin-line' });
     const storageChats = h('div', { class: 'bin-line' });
+    const storageVersions = h('div', { class: 'bin-line' }, 'Saving over a file keeps the copy from before as an earlier version (up to 10 a file, for 30 days, at most one every 10 minutes). Earlier versions count toward your storage; File Explorer shows them under File, Earlier versions.');
     const paintStorage = () => {
       storageBin.textContent = 'Deleting a file moves it to the Recycle Bin, ' + (bin.clear === 'days' ? `which clears it after ${bin.days} day${bin.days === 1 ? '' : 's'}.` : bin.clear === 'daily' ? 'which clears it the next day.' : 'where it stays until you empty it.');
       const ai = shell.session.data.aiHistoryDays;
@@ -329,7 +330,7 @@ export const settingsApp: AppDef = {
       h('h2', { class: 'set-h' }, 'Storage'),
       h('div', { class: 'bin-tile' },
         h('span', { class: 'bin-tile-pic', 'aria-hidden': 'true' }, icon('files', 40)),
-        h('div', { class: 'bin-tile-lines', role: 'status' }, storageWhere, storageBin, storageChats)),
+        h('div', { class: 'bin-tile-lines', role: 'status' }, storageWhere, storageBin, storageVersions, storageChats)),
     );
     drawSwatches();
     if (arg === 'ai') requestAnimationFrame(() => aiHead.scrollIntoView({ block: 'start' }));
