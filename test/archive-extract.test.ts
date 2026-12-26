@@ -62,7 +62,8 @@ test('every file comes out over several batches, and Stop keeps what was written
   assert.equal(first.done, BATCH_FILES + 20, 'every file, over more than one batch');
   let reached = 0;
   const second = extractRun(pick);
-  const how = await extractEntries(fs, pick, '/Documents', 'pack (2)', second, { stopped: () => reached >= BATCH_FILES, aborted: () => false, reaching: n => (reached = n) });
+  // Stop is pressed as the file after the first full batch is reached: that file is not saved (W24-P1-4), the batch is.
+  const how = await extractEntries(fs, pick, '/Documents', 'pack (2)', second, { stopped: () => reached > BATCH_FILES, aborted: () => false, reaching: n => (reached = n) });
   assert.equal(how, 'stopped');
   assert.equal(second.done, BATCH_FILES, 'the full batch written before Stop was seen');
   assert.equal((await fs.list(second.root)).length, BATCH_FILES);

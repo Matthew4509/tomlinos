@@ -32,10 +32,14 @@ function listed(lines: string[]): string {
   return shown.join('\n');
 }
 
-/** "photos.tar.gz" -> "photos". */
+/**
+ * "photos.tar.gz" -> "photos". The spaces and dots a folder name may not start or end with come off ("a..zip" -> "a",
+ * "Report final .zip" -> "Report final"), or the folder made for it would be refused and nothing could be extracted.
+ */
 export function archiveStem(name: string): string {
   const stripped = name.replace(/\.(tar\.gz|tgz|tar|zip|gz)$/i, '');
-  return stripped && stripped !== name ? stripped : splitExtension(name)[0] || 'Extracted';
+  const stem = stripped && stripped !== name ? stripped : splitExtension(name)[0];
+  return stem.trim().replace(/[\s.]+$/, '') || 'Extracted';
 }
 
 /** The new folder an archive's files go into, beside names already `taken`: "photos.v1 (2)", as a folder's dot is part of its name. */
@@ -104,9 +108,13 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
   const stopBtn = h('button', { type: 'button', class: 'tool wide', title: 'Stop extracting; the files already extracted stay' }, 'Stop');
   stopBtn.hidden = true;
   let stopped = false;
+  /** Aborted by Stop (and by closing the window), so a big file's unpacking ends part-way rather than going on. */
+  let halt = new AbortController();
+  app.signal.addEventListener('abort', () => halt.abort(), { once: true });
   /** Stop, from this window's button or the Task Manager: the files already extracted stay. */
   const stopExtract = () => {
     stopped = true;
+    halt.abort();
     stopBtn.disabled = true;
   };
   const where = h('span', { class: 'archive-where' });
@@ -116,6 +124,12 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
   app.root.replaceChildren(h('div', { class: 'toolbar' }, allBtn, someBtn, upBtn, stopBtn, where), list, status);
 
   const keyOf = (parts: string[]) => parts.map(nameKey).join('/');
+  // A file is chosen as itself, by its place in the archive, not by its name: "a.txt" ticked is not also "A.txt", and
+  // two entries of one name are each their own row.
+  const place = new Map(entries.map((e, i) => [e, i]));
+  const fileKey = (e: ArchiveEntry) => '#' + place.get(e);
+  /** The key a row is ticked under: a folder's folded path and "/", or the file entry's own. */
+  const rowKey = (row: Row) => (row.folder || !row.entry ? keyOf([...here, row.name]) + '/' : fileKey(row.entry));
   const under = (e: ArchiveEntry, parts: string[]) => e.parts.length > parts.length && parts.every((p, i) => nameKey(e.parts[i]) === nameKey(p));
 
   /** What sits directly in the folder `here`: files, and folders (named or implied by a file's path). */
@@ -126,7 +140,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
       const name = e.parts[here.length];
       const folder = e.folder || e.parts.length > here.length + 1;
       // Folders whose names fold together are one folder; files keep a row each, as they are extracted each under a name.
-      const key = folder ? nameKey(name) + '/' : '\0' + name;
+      const key = folder ? nameKey(name) + '/' : fileKey(e);
       const row: Row = byKey.get(key) ?? { name, folder, size: 0 };
       if (!e.folder) row.size += e.size;
       if (!folder) row.entry = e;
@@ -143,7 +157,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
     upBtn.disabled = here.length === 0;
     someBtn.disabled = chosen.size === 0;
     shown = rows().map(row => {
-      const key = keyOf([...here, row.name]) + (row.folder ? '/' : '');
+      const key = rowKey(row);
       const tick = h('input', { type: 'checkbox', 'aria-label': `Choose ${row.name}`, checked: chosen.has(key) });
       const locked = !row.folder && row.entry?.locked;
       // A link, device or the like in a .tar: listed with why it is not made.
@@ -263,6 +277,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
     const name = extractFolderName(archiveName, taken);
     allBtn.disabled = someBtn.disabled = true;
     stopped = false;
+    halt = new AbortController();
     stopBtn.hidden = false;
     stopBtn.disabled = false;
     const run = extractRun(pick);
@@ -273,6 +288,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
       const how = await extractEntries(shell.fs, pick, folder, name, run, {
         stopped: () => stopped,
         aborted: () => app.signal.aborted,
+        signal: halt.signal,
         reaching: (n, shownAs) => {
           status.textContent = `Extracting ${n} of ${fileCount}: ${shownAs}`;
           job.update(`${n} of ${fileCount}: ${shownAs}`, fileCount ? (n - 1) / fileCount : null);
@@ -298,10 +314,13 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
         await shell.dialogs.alert(`Extracted ${plural(done, 'file')} into “${target}”`, parts.join('\n\n'));
       }
     } catch (error) {
-      const { done } = run;
-      status.textContent = `Stopped after ${plural(done, 'file')}.`;
-      if (error instanceof ArchiveError) await shell.dialogs.alert('Could not extract everything', `${error.message} ${plural(done, 'file')} before it were extracted.`);
-      else await shell.report('Could not extract', error);
+      // Where the folder made for them is, as the end and Stop messages say: it stays, empty or part-filled.
+      const { done, target, root } = run;
+      const kept = target ? `${plural(done, 'file')} before it ${done === 1 ? 'was' : 'were'} extracted into “${target}”, in ${folder}; that folder stays as it is.` : 'Nothing was extracted.';
+      status.textContent = `Stopped after ${plural(done, 'file')}${target ? `, put in “${target}”` : ''}.`;
+      if (target) shell.toast(`Stopped: ${plural(done, 'file')} of ${fileCount} were extracted into “${target}”.`, { label: 'Open folder', run: () => void shell.openPath(root) });
+      if (error instanceof ArchiveError) await shell.dialogs.alert('Could not extract everything', `${error.message} ${kept}`);
+      else await shell.report(target ? `Could not extract everything into “${target}” (${plural(done, 'file')} before it ${done === 1 ? 'is' : 'are'} there)` : 'Could not extract', error);
     } finally {
       job.end();
       allBtn.disabled = false;
@@ -314,10 +333,10 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
   on(upBtn, 'click', goUp, app.signal);
   on(allBtn, 'click', () => void extract(entries), app.signal);
   on(someBtn, 'click', () => {
-    const keys = [...chosen];
+    const folders = [...chosen].filter(c => c.endsWith('/'));
     void extract(entries.filter(e => {
-      const k = keyOf(e.parts);
-      return keys.some(c => (c.endsWith('/') ? (k + '/').startsWith(c) : k === c));
+      const k = keyOf(e.parts) + '/';
+      return chosen.has(fileKey(e)) || folders.some(c => k.startsWith(c));
     }));
   }, app.signal);
   render();

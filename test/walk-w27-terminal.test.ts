@@ -1,0 +1,195 @@
+// Walk W27 (December 2026) of the Terminal: the faults found in its command engine, each failing before its fix. The
+// shell runs over an in-memory desktop, the way a person types into it.
+// Run: node --test test/walk-w27-terminal.test.ts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { FileSystem } from '../src/fs/fs.ts';
+import { MemoryStore } from '../src/store/memory-store.ts';
+import { protectedReason } from '../src/shell/actions.ts';
+import { TerminalShell, type Machine } from '../src/apps/terminal/shell.ts';
+import { makeTrainingMachine } from '../src/apps/terminal/training.ts';
+
+async function desktop(store = new MemoryStore()) {
+  const fs = new FileSystem(store);
+  const machine: Machine = {
+    fs, user: 'wren', host: 'tomlinos', home: '/', pretend: false, protectedReason,
+    virtual: { '/etc/os-release': 'ID_LIKE=debian\n' },
+    async trash(paths) {
+      await fs.remove(paths);
+      return 'Moved to the Recycle Bin.';
+    },
+    async open() {},
+  };
+  const sh = new TerminalShell(machine, makeTrainingMachine);
+  const lines = (line: string) => sh.run(line);
+  const run = async (line: string) => (await sh.run(line)).map(l => l.text);
+  return { fs, sh, run, lines, store };
+}
+
+test('W27-P0-1: grep on a text file over 512 KB says it was not searched, instead of printing nothing as if nothing matched', async () => {
+  const { fs, lines } = await desktop();
+  await fs.writeText('/Documents/server.log', 'INFO quiet line of the log\n'.repeat(25000) + 'ERROR the disk is full\n');
+  await fs.writeText('/Documents/small.txt', 'ERROR in the small one\n');
+  for (const cmd of ['grep ERROR Documents/server.log', 'grep -c ERROR Documents/server.log']) {
+    const out = await lines(cmd);
+    assert.ok(out.some(l => l.kind === 'err' && /server\.log/.test(l.text) && /too big/.test(l.text)), `${cmd} printed ${JSON.stringify(out)}`);
+  }
+  // grep -r searches the rest and names the file it passed over.
+  const walked = await lines('grep -r ERROR Documents');
+  assert.ok(walked.some(l => l.text === 'Documents/small.txt:ERROR in the small one'), JSON.stringify(walked));
+  assert.ok(walked.some(l => l.kind === 'err' && /not searched/.test(l.text) && l.text.includes('Documents/server.log')), JSON.stringify(walked));
+  // A file of the System folder is refused in words, as cat refuses it, not passed over in silence.
+  await fs.writeText('/System/secret.txt', 'ERROR hidden\n');
+  const system = await lines('grep ERROR /System/secret.txt');
+  assert.ok(system.some(l => l.kind === 'err'), JSON.stringify(system));
+  // A picture is still passed over without a word, as grep -I does.
+  await fs.writeFile('/Documents/photo.bin', new Uint8Array([0xff, 0xfe, 0x00, 0x80, 0x81]));
+  assert.deepEqual(await lines('grep ERROR Documents/photo.bin'), []);
+});
+
+test('W27-P0-2: grep inside a pipe passes every matching line on, and its "stopped" note is never passed on as a line', async () => {
+  const { fs, run, lines } = await desktop();
+  await fs.writeText('/Documents/k.txt', 'z\n'.repeat(3000));
+  const count = async (line: string) => (await run(line)).join(' ').trim();
+  assert.equal(await count('cat Documents/k.txt | grep z | wc -l'), '3000');
+  assert.equal(await count('grep -v q Documents/k.txt | wc -l'), '3000');
+  // Into a file, every line too, and no note in the file.
+  await run('grep z Documents/k.txt > Documents/out.txt');
+  assert.equal(await fs.readText('/Documents/out.txt'), 'z\n'.repeat(3000));
+  // On screen the cap stays, and its note is said as an error line (never data for a next command).
+  const shown = await lines('grep z Documents/k.txt');
+  assert.equal(shown.filter(l => l.text === 'z').length, 2000);
+  assert.ok(shown.some(l => l.kind === 'err' && /stopped after 2000/.test(l.text)), 'the note says the screen stopped');
+});
+
+test('W27-P1-2: tail -n +2 shows the file from line 2 on, as in bash, not its last two lines', async () => {
+  const { fs, run } = await desktop();
+  await fs.writeText('/Documents/five.txt', 'a\nb\nc\nd\ne\n');
+  assert.deepEqual(await run('tail -n +2 Documents/five.txt'), ['b', 'c', 'd', 'e']);
+  assert.deepEqual(await run('tail -n+4 Documents/five.txt'), ['d', 'e']);
+  assert.deepEqual(await run('tail -n +1 Documents/five.txt'), ['a', 'b', 'c', 'd', 'e']);
+  assert.deepEqual(await run('tail -n +0 Documents/five.txt'), ['a', 'b', 'c', 'd', 'e']);
+  assert.deepEqual(await run('cat Documents/five.txt | tail -n +3'), ['c', 'd', 'e']);
+  // A file over 512 KB is refused for +N (from its start, the part read would not reach its end), not cut short.
+  await fs.writeText('/Documents/big.log', 'line\n'.repeat(120000));
+  const big = await run('tail -n +2 Documents/big.log');
+  assert.equal(big.length, 1);
+  assert.match(big[0], /too big/);
+  // Plain tail -n 2 is as before.
+  assert.deepEqual(await run('tail -n 2 Documents/five.txt'), ['d', 'e']);
+});
+
+test('W27-P1-3: a grep that matches nothing fails the && and || test, as in bash', async () => {
+  const { fs, run } = await desktop();
+  await fs.writeText('/Documents/a.txt', 'hello\n');
+  assert.deepEqual(await run('grep nomatch Documents/a.txt && echo FOUND'), []);
+  assert.deepEqual(await run('grep nomatch Documents/a.txt || echo NONE'), ['NONE']);
+  assert.deepEqual(await run('grep -l nomatch Documents/a.txt || echo NONE'), ['NONE']);
+  assert.deepEqual(await run('cat Documents/a.txt | grep nomatch || echo NONE'), ['NONE']);
+  // A match still goes well.
+  assert.deepEqual(await run('grep hello Documents/a.txt && echo FOUND'), ['hello', 'FOUND']);
+  assert.deepEqual(await run('grep -v nomatch Documents/a.txt && echo FOUND'), ['hello', 'FOUND']);
+  // The pipeline's result is its last command's: a grep with no match before wc does not fail it.
+  assert.deepEqual((await run('grep nomatch Documents/a.txt | wc -l && echo COUNTED')).map(s => s.trim()), ['0', 'COUNTED']);
+  // grep -c prints its count, 0 included, and is not counted as failing.
+  assert.deepEqual(await run('grep -c nomatch Documents/a.txt && echo COUNTED'), ['0', 'COUNTED']);
+});
+
+test('W27-P1-4: Tab completes a name holding & ; ( ) or a quote mark into a line the shell reads as that one name', async () => {
+  const { fs, sh, run } = await desktop();
+  const names = ['Tom & Jerry.txt', 'a;b.txt', 'paren (1).txt', "it's.txt", 'x&&y.txt'];
+  for (const name of names) await fs.writeText(`/Documents/${name}`, `inside ${name}\n`);
+  await run('cd Documents');
+  for (const name of names) {
+    const typed = 'cat ' + name.slice(0, name.length - 5).replace(/ /g, '\\ ');
+    const { line } = await sh.complete(typed);
+    assert.deepEqual(await run(line), [`inside ${name}`], `Tab on ${JSON.stringify(typed)} gave ${JSON.stringify(line)}`);
+  }
+  // The shared start of several names is escaped the same way.
+  await fs.writeText('/Documents/z&y one.txt', '1\n');
+  await fs.writeText('/Documents/z&y two.txt', '2\n');
+  const shared = await sh.complete('cat z');
+  assert.equal(shared.line, 'cat z\\&y\\ ');
+});
+
+/** A store where another window saves a file just as this one goes to read its bytes (the old record is then gone). */
+class RacingStore extends MemoryStore {
+  before: { key: string; run: () => Promise<void> } | null = null;
+  async get(key: string) {
+    const hook = this.before;
+    if (hook && hook.key === key) {
+      this.before = null;
+      await hook.run();
+    }
+    return super.get(key);
+  }
+}
+
+test('W27-P1-5: >> and cat on a file another window saved just as it was read do not say it "may have been deleted"', async () => {
+  const store = new RacingStore();
+  const mine = await desktop(store);
+  const other = new FileSystem(store);
+  await mine.fs.writeText('/Documents/log.txt', 'one\n');
+  const race = async () => {
+    store.before = { key: (await mine.fs.stat('/Documents/log.txt'))!.id, run: async () => void (await other.writeText('/Documents/log.txt', 'one\ntwo\n')) };
+  };
+  await race();
+  const appended = await mine.run('echo three >> Documents/log.txt');
+  assert.ok(!appended.some(l => /deleted/i.test(l)), `the file was never deleted, but the terminal said ${JSON.stringify(appended)}`);
+  assert.ok(appended.some(l => /changed in another window/.test(l)), JSON.stringify(appended));
+  assert.equal(await mine.fs.readText('/Documents/log.txt'), 'one\ntwo\n', 'nothing was added over the other window\'s save');
+  // cat reads it again, as it is now.
+  await race();
+  assert.deepEqual(await mine.run('cat Documents/log.txt'), ['one', 'two']);
+});
+
+test('W27-P1-9: one damaged folder below makes find, du, tree and grep -r name it and go on with the rest', async () => {
+  const { fs, lines, store } = await desktop();
+  await fs.mkdir('/Documents/keep');
+  await fs.writeText('/Documents/keep/a.txt', 'needle a\n');
+  await fs.mkdir('/Documents/broken');
+  await fs.writeText('/Documents/broken/b.txt', 'needle b\n');
+  await fs.mkdir('/Documents/zlast');
+  await fs.writeText('/Documents/zlast/c.txt', 'needle c\n');
+  // The folder's record cut in half on disk.
+  const broken = (await fs.stat('/Documents/broken'))!.id;
+  (store as unknown as { records: Map<string, { data: Uint8Array }> }).records.get(broken)!.data = new TextEncoder().encode('{"v":1,"entr');
+  fs.forgetAll();
+  const names = (out: { text: string; kind?: string }[]) => out.map(l => l.text);
+  const damaged = (out: { text: string; kind?: string }[]) => out.find(l => l.kind === 'err' && l.text.includes('Documents/broken') && /damaged/.test(l.text));
+
+  const found = await lines('find Documents -name "*.txt"');
+  assert.ok(names(found).includes('Documents/keep/a.txt') && names(found).includes('Documents/zlast/c.txt'), JSON.stringify(found));
+  assert.ok(damaged(found), JSON.stringify(found));
+  assert.ok(!found.some(l => /\(\w{8,}\)/.test(l.text)), 'the store key is not shown');
+
+  const grepped = await lines('grep -r needle Documents');
+  assert.ok(names(grepped).includes('Documents/keep/a.txt:needle a') && names(grepped).includes('Documents/zlast/c.txt:needle c'), JSON.stringify(grepped));
+  assert.ok(damaged(grepped), JSON.stringify(grepped));
+
+  const tree = await lines('tree Documents');
+  assert.ok(names(tree).some(t => t.endsWith('a.txt')) && names(tree).some(t => t.endsWith('c.txt')), JSON.stringify(tree));
+  assert.ok(tree.some(l => l.kind === 'err' && /damaged/.test(l.text)), JSON.stringify(tree));
+
+  const du = await lines('du Documents');
+  assert.ok(damaged(du), JSON.stringify(du));
+  assert.ok(du.some(l => /at least/.test(l.text)), `du gives a lower bound, not a total: ${JSON.stringify(du)}`);
+});
+
+test('W27-P1-10: head and tail of a file over 512 KB made of one long line show the part read and say it was cut', async () => {
+  const { fs, lines, run } = await desktop();
+  await fs.writeText('/Documents/one-line.json', '[' + '1,'.repeat(400000) + '1]\n');
+  const head = await lines('head -n 1 Documents/one-line.json');
+  assert.equal(head[0].kind, undefined);
+  assert.ok(head[0].text.startsWith('[1,1,') && head[0].text.length > 500000, `head printed ${JSON.stringify(head.map(l => l.text.slice(0, 20)))}`);
+  assert.ok(head.some(l => l.kind === 'err' && /longer than 512 KB/.test(l.text)), JSON.stringify(head.map(l => l.text.slice(0, 80))));
+  const tail = await lines('tail -n 1 Documents/one-line.json');
+  assert.ok(tail[0].text.endsWith('1,1]') && tail[0].text.length > 500000, `tail printed ${JSON.stringify(tail.map(l => l.text.slice(-20)))}`);
+  assert.ok(tail.some(l => l.kind === 'err' && /longer than 512 KB/.test(l.text)));
+  // Piped on, the note is not passed as a line.
+  assert.deepEqual((await run('head -n 1 Documents/one-line.json | wc -l')).map(s => s.trim()).filter(s => /^\d+$/.test(s)), ['1']);
+  // A big file of ordinary lines is as before: whole lines, no note.
+  await fs.writeText('/Documents/big.log', 'line\n'.repeat(120000));
+  assert.deepEqual(await run('head -n 2 Documents/big.log'), ['line', 'line']);
+  assert.deepEqual(await run('tail -n 2 Documents/big.log'), ['line', 'line']);
+});

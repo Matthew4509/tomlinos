@@ -4,7 +4,7 @@
 // pretend Debian machine that lives in this page's memory, for learning; it is labelled as pretend everywhere.
 // Pure of the page: output comes back as lines, so the unit tests can drive a whole session.
 import type { FileSystem, Entry } from '../../fs/fs.ts';
-import { FileChanged } from '../../fs/errors.ts';
+import { FileChanged, FolderDamaged, RecordMissing } from '../../fs/errors.ts';
 import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath } from '../../fs/names.ts';
 import { formatSize } from '../../core/format.ts';
 import { copyReason, destinationReason } from '../../shell/actions.ts';
@@ -279,6 +279,8 @@ export function splitWords(line: string): string[] {
 }
 
 class Fail extends Error {}
+/** A file that is not text (a picture, say): grep passes it over without a word, as grep -I does. */
+class NotText extends Fail {}
 
 const invalidOption = (cmd: string, letter: string) => new Fail(`${cmd}: invalid option -- '${letter}'\nType help for the options this shell knows.`);
 
@@ -362,35 +364,59 @@ export class TerminalShell {
   }
 
   /**
-   * A text file's contents. head and tail of a file over MAX_READ get only its first or last MAX_READ bytes, cut at
-   * whole lines, so the start or end of a big log can still be seen.
+   * A file's bytes. One saved in another window between the look and the read (its old record gone) is read once more,
+   * as it is now, rather than said to be "deleted": it never was.
    */
-  private async readText(path: string, arg: string, end?: 'head' | 'tail'): Promise<string> {
+  private async readBytes(path: string, arg: string): Promise<Uint8Array> {
+    try {
+      return await this.machine.fs.readFile(path);
+    } catch (error) {
+      if (!(error instanceof RecordMissing)) throw error;
+    }
+    try {
+      return await this.machine.fs.readFile(path);
+    } catch (error) {
+      if (error instanceof RecordMissing) throw new Fail(`${arg}: changed in another window while this read it. Run it again.`);
+      throw error;
+    }
+  }
+
+  /**
+   * A text file's contents. head and tail of a file over MAX_READ get only its first or last MAX_READ bytes, cut at
+   * whole lines, so the start or end of a big log can still be seen. When those bytes hold no whole line (one line
+   * longer than MAX_READ), the part read is given and `cutLine` is called, for the command to say so.
+   */
+  private async readText(path: string, arg: string, end?: 'head' | 'tail', cutLine?: () => void): Promise<string> {
     if (this.machine.virtual?.[path] !== undefined) return this.machine.virtual[path];
     this.refuseOutOf(path, arg);
     const e = await this.mustStat(path, arg);
     if (e.kind === 'folder') throw new Fail(`${arg}: Is a directory`);
     if (e.size > MAX_READ && end) {
-      const bytes = await this.machine.fs.readFile(path);
+      const bytes = await this.readBytes(path, arg);
       try {
         if (end === 'head') {
           const t = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, MAX_READ), { stream: true });
-          return t.slice(0, t.lastIndexOf('\n') + 1);
+          const nl = t.lastIndexOf('\n');
+          if (nl < 0) cutLine?.();
+          return nl < 0 ? t : t.slice(0, nl + 1);
         }
         let from = bytes.length - MAX_READ;
         while (from < bytes.length && (bytes[from] & 0xc0) === 0x80) from++;
         const t = utf8.decode(bytes.subarray(from));
-        return t.slice(t.indexOf('\n') + 1);
+        // The file's own last line end is not where a line starts.
+        const nl = t.slice(0, -1).indexOf('\n');
+        if (nl < 0) cutLine?.();
+        return t.slice(nl + 1);
       } catch (error) {
-        if (error instanceof TypeError) throw new Fail(`${arg}: not a text file (try: open ${arg})`);
+        if (error instanceof TypeError) throw new NotText(`${arg}: not a text file (try: open ${arg})`);
         throw error;
       }
     }
     if (e.size > MAX_READ) throw new Fail(`${arg}: too big to show here (${formatSize(e.size)}; the terminal shows up to 512 KB). Try head or open.`);
     try {
-      return utf8.decode(await this.machine.fs.readFile(path));
+      return utf8.decode(await this.readBytes(path, arg));
     } catch (error) {
-      if (error instanceof TypeError) throw new Fail(`${arg}: not a text file (try: open ${arg})`);
+      if (error instanceof TypeError) throw new NotText(`${arg}: not a text file (try: open ${arg})`);
       throw error;
     }
   }
@@ -486,8 +512,11 @@ export class TerminalShell {
       for (const [i, stage] of p.stages.entries()) {
         let said: Line[];
         try {
+          // Only what the last command prints reaches the screen; the rest is the next command's input.
+          this.toScreen = i === p.stages.length - 1;
+          this.failed = false;
           said = await this.dispatch(stage);
-          ok = !said.some(l => l.kind === 'err');
+          ok = !this.failed && !said.some(l => l.kind === 'err');
         } catch (error) {
           said = this.said(error);
           ok = false;
@@ -516,6 +545,15 @@ export class TerminalShell {
   /** The text piped in from the command before (cmd | grep x), or null when there is none. */
   private stdin: string | null = null;
 
+  /**
+   * Whether what the command running now prints is shown on screen, where grep caps it (the screen keeps only its last
+   * rows anyway). Piped into another command or written to a file, every line is passed on.
+   */
+  private toScreen = true;
+
+  /** Set by a command that printed no error yet did not go well (a grep that matched nothing), for && and ||. */
+  private failed = false;
+
   /** Piped text as lines, the way a file's are read. */
   private stdinLines(): string[] {
     return (this.stdin ?? '').replace(/\n$/, '').split('\n');
@@ -542,6 +580,7 @@ export class TerminalShell {
     if (known !== undefined) for (const f of flags) if (!known.includes(f)) throw invalidOption(cmd, f);
     const path = redirect ? this.resolve(redirect.path) : '';
     if (redirect) this.refuseInto(parentPath(path), `bash: ${redirect.path}`);
+    if (redirect) this.toScreen = false;
     const out = await this.command(cmd, args, flags, plain);
     if (!redirect) return out;
     // echo -n leaves off the line end, in a file as on screen.
@@ -596,14 +635,20 @@ export class TerminalShell {
       }
       case 'head':
       case 'tail': {
-        // -n N, -nN and -N all set the count; any other option is refused.
+        // -n N, -nN and -N all set the count; any other option is refused. tail -n +N, as in bash, is from line N on.
         let n = 10;
+        let from = 0;
         const files: string[] = [];
         const count = (v: string | undefined) => {
-          const k = Number(v);
+          const plus = cmd === 'tail' && v !== undefined && /^\+\d+$/.test(v);
+          const k = Number(plus ? v.slice(1) : v);
           if (v === undefined || v === '' || !Number.isInteger(k) || k < 0) throw new Fail(`${cmd}: invalid number of lines: '${v ?? ''}'`);
-          return k;
+          // +0 and +1 are both the whole file.
+          from = plus ? Math.max(1, k) : 0;
+          return plus ? n : k;
         };
+        // slice(-0) is the whole file, so "tail -n 0" is spelt out: nothing.
+        const pick = (lines: string[]) => (cmd === 'head' ? lines.slice(0, n) : from ? lines.slice(from - 1) : n === 0 ? [] : lines.slice(-n));
         for (let i = 0; i < args.length; i++) {
           const a = args[i];
           if (a === '-n') n = count(args[++i]);
@@ -612,18 +657,18 @@ export class TerminalShell {
           else if (a.length > 1 && a.startsWith('-')) throw invalidOption(cmd, a[1]);
           else files.push(a);
         }
-        if (!files.length && this.stdin !== null) {
-          const lines = this.stdinLines();
-          return (cmd === 'head' ? lines.slice(0, n) : n === 0 ? [] : lines.slice(-n)).map(text => ({ text }));
-        }
+        if (!files.length && this.stdin !== null) return pick(this.stdinLines()).map(text => ({ text }));
         if (!files.length) throw new Fail(`${cmd}: which file?`);
         const out: Line[] = [];
         for (const [i, f] of files.entries()) {
           if (files.length > 1) out.push({ text: `${i ? '\n' : ''}==> ${f} <==`, kind: 'dim' });
-          const t = await this.readText(this.resolve(f), f, cmd);
+          // From line N on needs the whole file: one over 512 KB is refused rather than shown from part way.
+          let longLine = false;
+          const t = await this.readText(this.resolve(f), f, from ? undefined : cmd, () => (longLine = true));
           const lines = t ? t.replace(/\n$/, '').split('\n') : [];
-          // slice(-0) is the whole file, so "tail -n 0" is spelt out: nothing.
-          for (const text of cmd === 'head' ? lines.slice(0, n) : n === 0 ? [] : lines.slice(-n)) out.push({ text });
+          for (const text of pick(lines)) out.push({ text });
+          // An error line, so it is never passed on as part of the file.
+          if (longLine) out.push({ text: `${cmd}: ${f}: its ${cmd === 'head' ? 'first' : 'last'} line is longer than 512 KB, so only the ${cmd === 'head' ? 'first' : 'last'} 512 KB of it are shown`, kind: 'err' });
         }
         return out;
       }
@@ -678,7 +723,7 @@ export class TerminalShell {
           else if (e.kind === 'file') {
             // A new "modified" time, written over the same copy that was read, so a save made in between is not undone.
             try {
-              await fs.writeFile(path, await fs.readFile(path), { replacing: 'id' in e ? e.id : '' });
+              await fs.writeFile(path, await this.readBytes(path, a), { replacing: 'id' in e ? e.id : '' });
             } catch (error) {
               if (error instanceof FileChanged) throw new Fail(`touch: '${a}' was changed in another window while this ran, so it was left as that change made it.`);
               throw error;
@@ -801,30 +846,46 @@ export class TerminalShell {
 
   /**
    * Every item under `root` (breadth first, paths absolute), up to MAX_WALK. `cut` says there was more: whatever
-   * counts or searches the items must then say its answer is incomplete, never pass it off as the whole.
+   * counts or searches the items must then say its answer is incomplete, never pass it off as the whole. `damaged`
+   * holds the folders whose record could not be read: the walk goes on past them, and they must be named.
    */
-  private async walk(root: string): Promise<{ items: Array<{ path: string; entry: Entry }>; cut: boolean }> {
+  private async walk(root: string): Promise<{ items: Array<{ path: string; entry: Entry }>; cut: boolean; damaged: string[] }> {
     const items: Array<{ path: string; entry: Entry }> = [];
+    const damaged: string[] = [];
     const queue = [root];
     for (let q = 0; q < queue.length; q++) {
       const folder = queue[q];
-      // Hidden files are included, as find, du and grep -r include dot files on Debian.
-      for (const entry of await this.machine.fs.list(folder, true)) {
-        if (items.length >= MAX_WALK) return { items, cut: true };
+      let entries: Entry[];
+      try {
+        // Hidden files are included, as find, du and grep -r include dot files on Debian.
+        entries = await this.machine.fs.list(folder, true);
+      } catch (error) {
+        if (!(error instanceof FolderDamaged)) throw error;
+        damaged.push(folder);
+        continue;
+      }
+      for (const entry of entries) {
+        if (items.length >= MAX_WALK) return { items, cut: true, damaged };
         const path = joinPath(folder, entry.name);
         items.push({ path, entry });
         if (entry.kind === 'folder') queue.push(path);
       }
       await this.breathe();
     }
-    return { items, cut: false };
+    return { items, cut: false, damaged };
   }
 
   private stoppedNote(cmd: string): Line {
     return { text: `${cmd}: stopped after ${MAX_WALK} items; results are incomplete`, kind: 'err' };
   }
 
+  /** What find, du, tree and grep -r say of a folder whose record cannot be read: its name, not its store key. */
+  private damagedNote(cmd: string, shown: string, what: string): Line {
+    return { text: `${cmd}: '${shown}': this folder's record is damaged, so what is in it was ${what}. Its files may still be safe; the store needs repairing.`, kind: 'err' };
+  }
+
   private shown(path: string, arg: string, root: string): string {
+    if (path === root) return arg;
     const rel = path.slice(root === '/' ? 1 : root.length + 1);
     return arg === '.' ? `./${rel}` : `${arg.replace(/\/$/, '')}/${rel}`;
   }
@@ -848,11 +909,12 @@ export class TerminalShell {
     }
     const root = this.resolve(start);
     await this.mustStat(root, `find: '${start}'`);
-    const { items, cut } = await this.walk(root);
+    const { items, cut, damaged } = await this.walk(root);
     const out: Line[] = [];
     for (const { path, entry } of items) {
       if (names.every(re => re.test(entry.name)) && types.every(t => (t === 'd') === (entry.kind === 'folder'))) out.push({ text: this.shown(path, start, root), kind: entry.kind === 'folder' ? 'dir' : undefined });
     }
+    for (const d of damaged) out.push(this.damagedNote('find', this.shown(d, start, root), 'not listed'));
     if (cut) out.push(this.stoppedNote('find'));
     return out;
   }
@@ -870,6 +932,8 @@ export class TerminalShell {
     const out: Line[] = [];
     const files: Array<{ path: string; label: string }> = piped ? [{ path: '', label: '(standard input)' }] : [];
     let cut = false;
+    // The files grep -r passes over for their size: named at the end, so a search that missed them never reads as "no match".
+    const tooBig: string[] = [];
     for (const t of await this.expand(targets)) {
       const path = this.resolve(t);
       const e = await this.mustStat(path, `grep: ${t}`);
@@ -877,18 +941,28 @@ export class TerminalShell {
       else if (recursive) {
         const walked = await this.walk(path);
         cut ||= walked.cut;
-        for (const w of walked.items) if (w.entry.kind === 'file' && w.entry.size <= MAX_READ) files.push({ path: w.path, label: this.shown(w.path, t, path) });
+        for (const d of walked.damaged) out.push(this.damagedNote('grep', this.shown(d, t, path), 'not searched'));
+        for (const w of walked.items) {
+          if (w.entry.kind !== 'file') continue;
+          if (w.entry.size <= MAX_READ) files.push({ path: w.path, label: this.shown(w.path, t, path) });
+          else tooBig.push(this.shown(w.path, t, path));
+        }
       } else out.push({ text: `grep: ${t}: Is a directory`, kind: 'err' });
     }
     const many = files.length > 1 || recursive;
     let printed = 0;
     let full = false;
+    let matched = false;
     for (const f of files) {
       let text: string;
       try {
         text = piped ? (this.stdin ?? '') : await this.readText(f.path, f.label);
-      } catch {
-        continue; // Pictures and other non-text files are skipped, as grep -I does.
+      } catch (error) {
+        // Pictures and other non-text files are skipped, as grep -I does. Any other refusal (too big, a System file, a
+        // read that failed) is said: passed over in silence, it would look exactly like "no match".
+        if (error instanceof NotText) continue;
+        for (const l of this.said(error)) out.push(l.kind === 'err' ? { ...l, text: `grep: ${l.text}` } : l);
+        continue;
       }
       const lines = text.split('\n');
       if (text.endsWith('\n')) lines.pop();
@@ -901,7 +975,7 @@ export class TerminalShell {
         if (flags.has('l')) break;
         if (flags.has('c')) continue;
         // The cap is counted within a file too: one big log could print a quarter of a million lines.
-        if (printed >= MAX_MATCHES) {
+        if (this.toScreen && printed >= MAX_MATCHES) {
           full = true;
           break;
         }
@@ -911,11 +985,19 @@ export class TerminalShell {
       if (flags.has('l')) {
         if (hits) out.push({ text: f.label });
       } else if (flags.has('c')) out.push({ text: `${many ? f.label + ':' : ''}${hits}` });
+      matched ||= hits > 0;
       if (full) break;
       await this.breathe();
     }
-    if (full) out.push({ text: `grep: stopped after ${MAX_MATCHES} matching lines; there may be more`, kind: 'dim' });
+    // An error line, so that even where it shows it is never taken as a matching line.
+    if (full) out.push({ text: `grep: stopped after ${MAX_MATCHES} matching lines on screen; there may be more (pipe it on, or write it to a file, to get them all)`, kind: 'err' });
+    if (tooBig.length) {
+      const named = tooBig.slice(0, 5).join(', ') + (tooBig.length > 5 ? ` and ${tooBig.length - 5} more` : '');
+      out.push({ text: `grep: ${tooBig.length === 1 ? '1 file' : `${tooBig.length} files`} over 512 KB not searched (the terminal reads up to 512 KB): ${named}`, kind: 'err' });
+    }
     if (cut) out.push(this.stoppedNote('grep'));
+    // No match is a failure for && and ||, as in bash; grep -c has printed its count (0 too), so it went well.
+    if (!matched && !flags.has('c')) this.failed = true;
     return out;
   }
 
@@ -925,8 +1007,10 @@ export class TerminalShell {
     const walked = e.kind === 'file' ? null : await this.walk(root);
     const total = walked ? walked.items.reduce((n, w) => n + w.entry.size, 0) : e.size;
     const size = human ? formatSize(total) : String(Math.ceil(total / 1024));
-    // A partial sum is never shown as the total: it is said to be a lower bound.
-    if (walked?.cut) return [this.stoppedNote('du'), { text: `at least ${size}${human ? '' : ' KB'} in ${arg} (not the total)`, kind: 'dim' }];
+    // A partial sum is never shown as the total: it is said to be a lower bound (stopped, or a damaged folder not counted).
+    const notes = walked ? walked.damaged.map(d => this.damagedNote('du', this.shown(d, arg, root), 'not counted')) : [];
+    if (walked?.cut) notes.push(this.stoppedNote('du'));
+    if (notes.length) return [...notes, { text: `at least ${size}${human ? '' : ' KB'} in ${arg} (not the total)`, kind: 'dim' }];
     return [{ text: `${size}\t${arg}` }];
   }
 
@@ -936,9 +1020,19 @@ export class TerminalShell {
     let dirs = 0;
     let files = 0;
     let cut = false;
+    let damaged = 0;
     const draw = async (path: string, indent: string) => {
       await this.breathe();
-      const entries = (await this.machine.fs.list(path)).sort((a, b) => a.name.localeCompare(b.name));
+      let entries: Entry[];
+      try {
+        entries = (await this.machine.fs.list(path)).sort((a, b) => a.name.localeCompare(b.name));
+      } catch (error) {
+        // A damaged folder is marked where it stands, and the rest of the tree is still drawn.
+        if (!(error instanceof FolderDamaged)) throw error;
+        damaged++;
+        out.push({ text: `${indent}(this folder's record is damaged, so what is in it is not shown)`, kind: 'err' });
+        return;
+      }
       for (const [i, e] of entries.entries()) {
         if (cut) return;
         if (dirs + files >= MAX_WALK) {
@@ -956,7 +1050,8 @@ export class TerminalShell {
     if ((await this.mustStat(root, arg)).kind !== 'folder') throw new Fail(`tree: ${arg}: Not a directory`);
     await draw(root, '');
     if (cut) out.push(this.stoppedNote('tree'));
-    out.push({ text: `\n${dirs} director${dirs === 1 ? 'y' : 'ies'}, ${files} file${files === 1 ? '' : 's'}${cut ? ' shown' : ''}`, kind: 'dim' });
+    if (damaged) out.push({ text: `tree: ${damaged === 1 ? 'a folder' : `${damaged} folders`} could not be read (damaged); ${damaged === 1 ? 'its' : 'their'} files may still be safe, but the store needs repairing.`, kind: 'err' });
+    out.push({ text: `\n${dirs} director${dirs === 1 ? 'y' : 'ies'}, ${files} file${files === 1 ? '' : 's'}${cut || damaged ? ' shown' : ''}`, kind: 'dim' });
     return out;
   }
 
@@ -1025,7 +1120,7 @@ export class TerminalShell {
     }
     const e = await this.mustStat(src, src);
     if (e.kind === 'file') {
-      await fs.writeFile(dest, await fs.readFile(src), { mustBeNew: true });
+      await fs.writeFile(dest, await this.readBytes(src, sources[0].a), { mustBeNew: true });
       return [];
     }
     const [copied] = await fs.copy([src], parentPath(dest));
@@ -1132,7 +1227,9 @@ export class TerminalShell {
     } catch {
       return { line, choices: [] };
     }
-    const quote = (s: string) => s.replace(/([\s'"\\])/g, '\\$1');
+    // Every character the shell reads as more than a letter of a name is escaped: spaces, quote marks, backslashes, and
+    // the & ; ( ) a name may hold (| < > * ? it may not), so the line Tab gives names that one item.
+    const quote = (s: string) => s.replace(/([\s'"\\&;()])/g, '\\$1');
     if (entries.length === 1) {
       const e = entries[0];
       return { line: line.slice(0, at) + (slash >= 0 ? quote(word.slice(0, slash + 1)) : '') + quote(e.name) + (e.kind === 'folder' ? '/' : ' '), choices: [] };
