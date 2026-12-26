@@ -4,7 +4,7 @@
 // pretend Debian machine that lives in this page's memory, for learning; it is labelled as pretend everywhere.
 // Pure of the page: output comes back as lines, so the unit tests can drive a whole session.
 import type { FileSystem, Entry } from '../../fs/fs.ts';
-import { FileChanged } from '../../fs/errors.ts';
+import { FileChanged, RecordMissing } from '../../fs/errors.ts';
 import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath } from '../../fs/names.ts';
 import { formatSize } from '../../core/format.ts';
 import { copyReason, destinationReason } from '../../shell/actions.ts';
@@ -364,6 +364,24 @@ export class TerminalShell {
   }
 
   /**
+   * A file's bytes. One saved in another window between the look and the read (its old record gone) is read once more,
+   * as it is now, rather than said to be "deleted": it never was.
+   */
+  private async readBytes(path: string, arg: string): Promise<Uint8Array> {
+    try {
+      return await this.machine.fs.readFile(path);
+    } catch (error) {
+      if (!(error instanceof RecordMissing)) throw error;
+    }
+    try {
+      return await this.machine.fs.readFile(path);
+    } catch (error) {
+      if (error instanceof RecordMissing) throw new Fail(`${arg}: changed in another window while this read it. Run it again.`);
+      throw error;
+    }
+  }
+
+  /**
    * A text file's contents. head and tail of a file over MAX_READ get only its first or last MAX_READ bytes, cut at
    * whole lines, so the start or end of a big log can still be seen.
    */
@@ -373,7 +391,7 @@ export class TerminalShell {
     const e = await this.mustStat(path, arg);
     if (e.kind === 'folder') throw new Fail(`${arg}: Is a directory`);
     if (e.size > MAX_READ && end) {
-      const bytes = await this.machine.fs.readFile(path);
+      const bytes = await this.readBytes(path, arg);
       try {
         if (end === 'head') {
           const t = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, MAX_READ), { stream: true });
@@ -390,7 +408,7 @@ export class TerminalShell {
     }
     if (e.size > MAX_READ) throw new Fail(`${arg}: too big to show here (${formatSize(e.size)}; the terminal shows up to 512 KB). Try head or open.`);
     try {
-      return utf8.decode(await this.machine.fs.readFile(path));
+      return utf8.decode(await this.readBytes(path, arg));
     } catch (error) {
       if (error instanceof TypeError) throw new NotText(`${arg}: not a text file (try: open ${arg})`);
       throw error;
@@ -696,7 +714,7 @@ export class TerminalShell {
           else if (e.kind === 'file') {
             // A new "modified" time, written over the same copy that was read, so a save made in between is not undone.
             try {
-              await fs.writeFile(path, await fs.readFile(path), { replacing: 'id' in e ? e.id : '' });
+              await fs.writeFile(path, await this.readBytes(path, a), { replacing: 'id' in e ? e.id : '' });
             } catch (error) {
               if (error instanceof FileChanged) throw new Fail(`touch: '${a}' was changed in another window while this ran, so it was left as that change made it.`);
               throw error;
@@ -1062,7 +1080,7 @@ export class TerminalShell {
     }
     const e = await this.mustStat(src, src);
     if (e.kind === 'file') {
-      await fs.writeFile(dest, await fs.readFile(src), { mustBeNew: true });
+      await fs.writeFile(dest, await this.readBytes(src, sources[0].a), { mustBeNew: true });
       return [];
     }
     const [copied] = await fs.copy([src], parentPath(dest));

@@ -111,3 +111,34 @@ test('W27-P1-4: Tab completes a name holding & ; ( ) or a quote mark into a line
   const shared = await sh.complete('cat z');
   assert.equal(shared.line, 'cat z\\&y\\ ');
 });
+
+/** A store where another window saves a file just as this one goes to read its bytes (the old record is then gone). */
+class RacingStore extends MemoryStore {
+  before: { key: string; run: () => Promise<void> } | null = null;
+  async get(key: string) {
+    const hook = this.before;
+    if (hook && hook.key === key) {
+      this.before = null;
+      await hook.run();
+    }
+    return super.get(key);
+  }
+}
+
+test('W27-P1-5: >> and cat on a file another window saved just as it was read do not say it "may have been deleted"', async () => {
+  const store = new RacingStore();
+  const mine = await desktop(store);
+  const other = new FileSystem(store);
+  await mine.fs.writeText('/Documents/log.txt', 'one\n');
+  const race = async () => {
+    store.before = { key: (await mine.fs.stat('/Documents/log.txt'))!.id, run: async () => void (await other.writeText('/Documents/log.txt', 'one\ntwo\n')) };
+  };
+  await race();
+  const appended = await mine.run('echo three >> Documents/log.txt');
+  assert.ok(!appended.some(l => /deleted/i.test(l)), `the file was never deleted, but the terminal said ${JSON.stringify(appended)}`);
+  assert.ok(appended.some(l => /changed in another window/.test(l)), JSON.stringify(appended));
+  assert.equal(await mine.fs.readText('/Documents/log.txt'), 'one\ntwo\n', 'nothing was added over the other window\'s save');
+  // cat reads it again, as it is now.
+  await race();
+  assert.deepEqual(await mine.run('cat Documents/log.txt'), ['one', 'two']);
+});
