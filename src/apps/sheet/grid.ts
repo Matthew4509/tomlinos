@@ -8,6 +8,7 @@ import type { Shell } from '../../shell/types.ts';
 import { addressOf, CellLocked, colName, MAX_COLS, MAX_ROWS, SyntaxProblem } from './refs.ts';
 import { cfLook, type CfLook } from './condfmt.ts';
 import { CellError, type CellStyle } from './values.ts';
+import { generalToFit } from './numfmt.ts';
 import { describeValidation, listItems, passes, validationAt, type Validation } from './validate.ts';
 import { formulaHelper } from './autocomplete.ts';
 import { cssFamily, sizePx, STANDARD_PX } from '../../core/fonts.ts';
@@ -657,7 +658,11 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
     let clipW = cw - button;
     if (tw > cw - pad * 2 - button - indent) {
       if (isNum && style?.fmt !== 'text') {
-        text = '#'.repeat(Math.max(1, Math.floor((cw - pad * 2 - button - indent) / Math.max(1, ctx.measureText('#').width))));
+        // A General number is shown with fewer decimals (or in E notation) to fit, as a spreadsheet does; ##### only
+        // when nothing shorter fits.
+        const room = cw - pad * 2 - button - indent;
+        const fitted = !style?.fmt ? generalToFit(v as number, t => ctx.measureText(t).width <= room) : null;
+        text = fitted ?? '#'.repeat(Math.max(1, Math.floor(room / Math.max(1, ctx.measureText('#').width))));
         tw = ctx.measureText(text).width;
       } else if (align === 'l' && !mergedBlock && !button) {
         // Text runs on into empty cells on its right (not into merged ones, and not past this pane).
