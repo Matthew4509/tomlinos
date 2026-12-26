@@ -42,6 +42,9 @@ import { askCanvasTo, askNewPicture, askResizeTo, askTextSpec } from './photoedi
 import { barsOn, carryBars, keepBarsOn, memePanel, readBars, readSavedBars, savedBars, type BarsSettings } from './photoedit/meme.ts';
 
 const MAX_FILE = 60 * 1024 * 1024;
+/** How .jpg and .webp are saved (they lose a little detail; said in the status bar after such a save). */
+const LOSSY_QUALITY = 0.92;
+const LOSSY_EXTS = new Set(['jpg', 'jpeg', 'webp']);
 /** Beyond this many pixels a picture is refused (about 200 MB once decoded, for one layer). */
 const MAX_PIXELS = MAX_PICTURE_PIXELS;
 /** The most letters a text layer holds. */
@@ -112,6 +115,8 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   app.root.classList.add('pe');
   /** The file the window has open (kept in step by the document window below, `file`). */
   let path: string | null = null;
+  /** The file last saved as .jpg or .webp, while the picture is as saved there: the status bar names the quality. */
+  let lossyAt: string | null = null;
   let dirty = false;
   /** Bumped by each Open: only the last one chosen may land. */
   let openGen = 0;
@@ -362,7 +367,8 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     app.setDirty(unsaved);
     const on = doc.onMask ? `on the mask of “${doc.active.name}”` : `on “${doc.active.name}”`;
     const layers = doc.layers.length > 1 ? `  ·  ${doc.layers.length} layers, ${on}` : doc.onMask ? `  ·  ${on}` : '';
-    status.textContent = `${name}  ·  ${doc.width} × ${doc.height} pixels${layers}  ·  ${Math.round(zoom * 100)}%${unsaved ? '  ·  not saved' : ''}`;
+    const lossy = !unsaved && path !== null && lossyAt === path ? `  ·  Saved at quality ${Math.round(LOSSY_QUALITY * 100)}. Use PNG to keep every pixel.` : '';
+    status.textContent = `${name}  ·  ${doc.width} × ${doc.height} pixels${layers}  ·  ${Math.round(zoom * 100)}%${unsaved ? '  ·  not saved' : ''}${lossy}`;
   }
   function note(text: string) {
     hint.textContent = text;
@@ -645,6 +651,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       }
       dirty = false;
       clean = doc.history.mark();
+      lossyAt = null;
       recoveredName = null;
       recoveredFolder = null;
       flatAgreed.clear();
@@ -720,7 +727,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       x.drawImage(source, 0, 0);
       source = c;
     }
-    return toPng(source, type, 0.92);
+    return toPng(source, type, LOSSY_QUALITY);
   }
 
   /** A flat file drops the layers: asked once per file name. False = do not save. */
@@ -888,6 +895,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
         clean = snap.at;
       } else clean = null;
       flatSaved = snap.flatLayers;
+      lossyAt = LOSSY_EXTS.has(extensionOf(snap.dest)) ? path : null;
       refresh();
     },
     moved(p) {
