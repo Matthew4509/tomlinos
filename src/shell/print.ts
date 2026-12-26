@@ -1,4 +1,5 @@
-// Printing through the browser, for the apps that print their own pages (CAD Draft, Spreadsheet, Write, PDF Viewer):
+// Printing through the browser, for the apps that print their own pages (CAD Draft, Spreadsheet, Write, PDF Viewer,
+// and one picture from Photo Editor or Pictures, shell/print-picture.ts):
 // the pages go into one holder at the end of the page, the body is marked so the print style (public/style.css,
 // .printing-sheet) shows only that holder, and print() is called.
 //

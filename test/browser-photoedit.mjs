@@ -947,6 +947,151 @@ await step('a filter on a big photo runs in its worker: the desktop keeps going,
   await freshPicture(200, 150);
 });
 
+// ---- Gap 9: a picture file added as a layer (from the Layer menu, or dragged from File Explorer), and File > Print ----
+const BLUE = [0, 0, 255, 255];
+const WHITE9 = [255, 255, 255, 255];
+const undoTitle9 = () => W().getByRole('button', { name: 'Undo' }).getAttribute('title');
+async function addPictureFromMenu(name) {
+  await menu('Layer', 'Add picture as layer...');
+  await page.locator('.dialog .pick-row', { hasText: name }).first().dblclick();
+}
+
+await step('gap 9: Layer > Add picture as layer... puts the picture on a new layer named after the file, in the middle; one Undo takes it away', async () => {
+  await freshPicture(100, 50);
+  await tool('Fill (paint bucket)');
+  await colourIs('#0000ff');
+  await clickPic(5, 5);
+  await saveAsName('gap9-blue.png');
+  await freshPicture(400, 300);
+  await addPictureFromMenu('gap9-blue.png');
+  await page.locator('.toast', { hasText: 'Added “gap9-blue.png” as a layer' }).first().waitFor();
+  eq(await layerNames(), ['gap9-blue', 'Background'], 'a layer named after the file, above');
+  // 100 × 50 in the middle of 400 × 300: from (150, 125) to (249, 174).
+  eq(await pixel(150, 125), BLUE, 'top left corner of the picture');
+  eq(await pixel(249, 174), BLUE, 'bottom right corner');
+  eq(await pixel(149, 125), WHITE9, 'white just left of it');
+  eq(await pixel(150, 175), WHITE9, 'white just under it');
+  ok((await undoTitle9()).startsWith('Undo Add picture as layer'), 'one step: ' + (await undoTitle9()));
+  await W().locator('.pe-stage').focus();
+  await page.keyboard.press('Control+z');
+  eq(await layerNames(), ['Background'], 'Undo takes the layer away');
+  eq(await pixel(200, 150), WHITE9, 'white again');
+});
+
+await step('gap 9: a picture bigger than the canvas is asked about: made smaller to fit, or kept its size with the edges cut off', async () => {
+  await freshPicture(800, 400);
+  await tool('Fill (paint bucket)');
+  await colourIs('#0000ff');
+  await clickPic(5, 5);
+  await saveAsName('gap9-wide.png');
+  await freshPicture(400, 300);
+  await addPictureFromMenu('gap9-wide.png');
+  const ask = page.locator('.dialog', { hasText: 'The picture is bigger' });
+  await ask.waitFor();
+  ok((await ask.innerText()).includes('800 × 400 pixels') && (await ask.innerText()).includes('(400 × 200)'), 'the sizes are named: ' + (await ask.innerText()));
+  await ask.getByRole('button', { name: 'Make it smaller' }).click();
+  await page.locator('.toast', { hasText: 'made smaller to fit (400 × 200)' }).first().waitFor();
+  eq(await layerNames(), ['gap9-wide', 'Background'], 'added');
+  eq(await pixel(200, 50), BLUE, 'from the top of the band');
+  eq(await pixel(200, 249), BLUE, 'to its bottom');
+  eq(await pixel(200, 49), WHITE9, 'white above it');
+  eq(await pixel(200, 250), WHITE9, 'white below it');
+  await W().locator('.pe-stage').focus();
+  await page.keyboard.press('Control+z');
+  // Kept its size: 800 × 400 centred on 400 × 300 covers it all.
+  await addPictureFromMenu('gap9-wide.png');
+  await ask.waitFor();
+  await ask.getByRole('button', { name: 'Keep its size' }).click();
+  await page.locator('.toast', { hasText: 'Added “gap9-wide.png” as a layer.' }).first().waitFor();
+  eq(await pixel(0, 0), BLUE, 'it covers the corner');
+  eq(await pixel(399, 299), BLUE, 'and the far corner');
+  await W().locator('.pe-stage').focus();
+  await page.keyboard.press('Control+z');
+});
+
+await step('gap 9: a picture dragged from File Explorer onto the canvas is added as a layer, and stays where it was in File Explorer', async () => {
+  await freshPicture(400, 300);
+  // The keys go to the desktop, not the picture (where Ctrl+E is Merge down).
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Control+Alt+e');
+  const x = page.locator('.win', { has: page.locator('.explorer') }).last();
+  await x.waitFor();
+  const item = x.locator('.item', { hasText: 'gap9-blue' }).first();
+  if (!(await item.waitFor({ timeout: 1500 }).then(() => true, () => false))) await x.locator('.item', { hasText: 'Pictures' }).first().dblclick();
+  await item.waitFor({ timeout: 10000 });
+  const from = await item.boundingBox();
+  const exp = await x.boundingBox();
+  const stage = await W().locator('.pe-stage').boundingBox();
+  // A point on the picture's stage that File Explorer does not cover.
+  const spots = [[stage.x + stage.width - 40, stage.y + stage.height - 40], [stage.x + 40, stage.y + stage.height - 40], [stage.x + stage.width - 40, stage.y + 40], [stage.x + 40, stage.y + 40]];
+  const spot = spots.find(([sx, sy]) => sx < exp.x || sx > exp.x + exp.width || sy < exp.y || sy > exp.y + exp.height);
+  try {
+    ok(spot, 'a part of the picture is not under File Explorer');
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(spot[0], spot[1], { steps: 12 });
+    ok(await W().locator('.pe-stage.drop-target').count() === 1, 'the picture is marked as a place to drop');
+    await page.mouse.up();
+    // Read from the store, then added: the layer list shows it a moment later.
+    await W().locator('.pe-layer', { hasText: 'gap9-blue' }).waitFor({ timeout: 10000 });
+    eq(await layerNames(), ['gap9-blue', 'Background'], 'a layer named after the file');
+    eq(await pixel(200, 150), BLUE, 'in the middle');
+    ok(await x.locator('.item', { hasText: 'gap9-blue' }).count() >= 1, 'the file is still in Pictures');
+  } finally {
+    await x.getByRole('button', { name: 'Close', exact: true }).first().click();
+  }
+  await W().locator('.pe-stage').focus();
+  await page.keyboard.press('Control+z');
+});
+
+await step('gap 9: File > Print prints the picture as it looks (all its layers), fitted to the page or at actual size, portrait or landscape', async () => {
+  await page.evaluate(() => {
+    window.__printed = null;
+    window.print = () => {
+      const holder = document.querySelector('body > .sheet-print');
+      window.__printed = {
+        printing: document.body.classList.contains('printing-sheet'),
+        pages: holder ? [...holder.querySelectorAll('.print-sheet-page')].map(p => {
+          const img = p.querySelector('img');
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          c.getContext('2d').drawImage(img, 0, 0);
+          return { w: img.style.width, h: img.style.height, cls: p.className, size: [img.naturalWidth, img.naturalHeight], mid: [...c.getContext('2d').getImageData(img.naturalWidth >> 1, img.naturalHeight >> 1, 1, 1).data] };
+        }) : [],
+      };
+    };
+  });
+  await freshPicture(400, 300);
+  await addPictureFromMenu('gap9-blue.png');
+  await W().locator('.pe-layer', { hasText: 'gap9-blue' }).waitFor({ timeout: 10000 });
+  await menu('File', 'Print...');
+  const d = page.locator('.dialog', { hasText: 'Print “' });
+  await d.waitFor();
+  eq(await d.locator('select[aria-label="Which way round"]').inputValue(), 'landscape', 'a wide picture starts landscape');
+  ok((await d.innerText()).includes('prints 253 × 190 mm'), 'fitted: ' + (await d.innerText()));
+  await d.locator('select[aria-label="Size"]').selectOption('actual');
+  ok((await d.innerText()).includes('prints 106 × 79 mm'), 'actual size: ' + (await d.innerText()));
+  await d.getByRole('button', { name: 'Print...' }).click();
+  await page.waitForFunction(() => window.__printed, null, { timeout: 10000 });
+  const p = await page.evaluate(() => window.__printed);
+  ok(p.printing, 'printing mode');
+  eq(p.pages.length, 1, 'one page');
+  eq(p.pages[0].size, [400, 300], 'the whole picture');
+  eq(p.pages[0].mid, BLUE, 'with the added layer in it');
+  eq([p.pages[0].w, p.pages[0].h], ['105.83mm', '79.38mm'], '96 pixels to the inch');
+  ok(p.pages[0].cls.includes('paper-a4-landscape'), 'A4 landscape: ' + p.pages[0].cls);
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  eq(await page.evaluate(() => !!document.querySelector('body > .sheet-print')), false, 'cleaned up after');
+  // Ctrl+P opens the same box.
+  await W().locator('.pe-stage').focus();
+  await page.keyboard.press('Control+p');
+  await d.waitFor();
+  await d.getByRole('button', { name: 'Cancel' }).click();
+  await d.waitFor({ state: 'detached' });
+  await freshPicture(200, 150);
+});
+
 await step('no errors in the page', async () => {
   eq(problems.filter(p => !/status of 404/.test(p)), [], 'problems');
 });

@@ -766,6 +766,9 @@ body.is-dragging .win-body { pointer-events: none; }
 
 /* Printing a sheet: only its pages go to paper, each on a page of its own size (named pages). */
 .sheet-print { display: none; }
+/* One picture on a page (Photo Editor, Pictures: shell/print-picture.ts), in the middle of the paper. */
+.picture-print-page { display: flex; align-items: center; justify-content: center; overflow: hidden; box-sizing: border-box; }
+.picture-print-form { display: flex; flex-direction: column; gap: 8px; min-width: 300px; }
 @page sheet-a4-portrait { size: A4 portrait; margin: 0; }
 @page sheet-a4-landscape { size: A4 landscape; margin: 0; }
 @page sheet-letter-portrait { size: letter portrait; margin: 0; }

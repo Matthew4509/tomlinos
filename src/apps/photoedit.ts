@@ -3,12 +3,14 @@
 // hardness, opacity, spacing and pen pressure), retouching (clone, heal, smudge, dodge / burn, blur / sharpen), colour
 // (levels, curves, hue / saturation, colour balance, threshold, posterise, desaturate), move / scale / turn, crop,
 // resize, canvas size, filters with settings (blurs, sharpen, noise, pixelate, emboss, edges, vignette), undo and redo; text with an outline; Meme (bars and text boxes, photoedit/meme.ts);
-// opens and saves PNG, JPEG, WebP and OpenRaster (.ora, layers kept). The desktop's menu bar and toolbars
+// opens and saves PNG, JPEG, WebP and OpenRaster (.ora, layers kept); a picture file added as a layer (Layer menu, or
+// dragged onto the picture); File > Print (shell/print-picture.ts). The desktop's menu bar and toolbars
 // (shell/menubar.ts, shell/toolbars.ts): Standard, Tools (down the left) and Tool options, kept per person.
 // All our own code; the sums are in photoedit/*.ts. A picture is only ever drawn into a canvas, so nothing inside a
 // file (an SVG's script, say) can run.
 import { css, h, on } from '../core/dom.ts';
 import { formatSize } from '../core/format.ts';
+import { errorWords } from '../shell/dialogs.ts';
 import { baseName, nameKey, parentPath, splitExtension } from '../fs/names.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import { extensionOf } from '../shell/filetypes.ts';
@@ -30,7 +32,9 @@ import { Doc, makeCanvas, makeLayer, paintText, surfaceOf, textBounds, type Laye
 import { clipRect, group, PixelPatch, TILE, unionRect, type HistoryMark, type Rect } from './photoedit/history.ts';
 import { combine, cropMask, ellipseMask, feather, invertMask, polygonMask, rectMask, rectSize, wandMask, type Combine, type Mask, type Point } from './photoedit/selection.ts';
 import { blurSharpenDab, cloneDab, DabPath, dabRect, dodgeBurnDab, healDab, makeCarry, makeStroke, smudgeDab, type Carry, type Dab, type StrokeState } from './photoedit/retouch.ts';
-import { blendInfo, copyName, flatLeavesOut, flatQuestion, moveItem, nextName, noRoomForLayer } from './photoedit/layers.ts';
+import { blendInfo, copyName, flatLeavesOut, flatQuestion, layerNameOf, moveItem, nextName, noRoomForLayer, placePicture } from './photoedit/layers.ts';
+import { takeDrops } from '../shell/dragdrop.ts';
+import { printPicture } from '../shell/print-picture.ts';
 import { buildOra, MAX_SIDE, openOra, OraProblem, thumbSize, type OraLayer, type TextOutline, type TextSpec } from './photoedit/ora.ts';
 import { boxBounds, corners, dragBox, HANDLES, handlePoint, hitHandle, isIdentity, type Box, type Handle } from './photoedit/transform.ts';
 import { FONT_FAMILIES } from './photoedit/text.ts';
@@ -2165,6 +2169,160 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       img.close();
     }
   }
+  // ---- Layer > Add picture as layer..., and a picture dragged onto the canvas ----
+  const isPicture = (name: string) => OPEN_EXTS.includes(extensionOf(name));
+  /**
+   * A picture file (any kind Photo Editor opens; an .ora as its whole picture) on a new layer of its own above the one
+   * being worked on, named after the file and in the middle. One bigger than this picture is asked about: made smaller
+   * to fit, or kept its size with the edges cut off. One Undo takes it away. False: it was not added (said why).
+   */
+  async function addPictureLayer(bytes: Uint8Array, name: string): Promise<boolean> {
+    settle();
+    const gen = file.generation;
+    const roomFirst = noRoomForLayer(doc.width, doc.height, doc.withMasks().length, maskCount());
+    if (roomFirst) {
+      await shell.dialogs.alert('No room for another layer', roomFirst);
+      return false;
+    }
+    let source: Awaited<ReturnType<typeof decode>>;
+    try {
+      let picture = bytes;
+      let kind = name;
+      if (extensionOf(name) === 'ora') {
+        picture = await (await openOra(bytes)).mergedPng();
+        kind = 'merged.png';
+      }
+      const tooBig = pictureTooBig(picture);
+      if (tooBig) {
+        await shell.dialogs.alert('Too many pixels', tooBig);
+        return false;
+      }
+      source = await decode(picture, kind);
+    } catch (error) {
+      await shell.dialogs.alert('Could not add that picture', error instanceof OraProblem
+        ? `“${name}” could not be read as a layered picture. ${error.message}`
+        : `“${name}” could not be read as a picture. It may be damaged, or a kind this browser does not know.`);
+      return false;
+    }
+    try {
+      const w = source.width || 300, hgt = source.height || 150;
+      if (w * hgt > MAX_PIXELS || w > MAX_SIDE || hgt > MAX_SIDE) {
+        await shell.dialogs.alert('Too many pixels', `“${name}” is ${w} × ${hgt} pixels, more than Photo Editor holds (${MAX_PIXELS / 1e6} million pixels, ${MAX_SIDE.toLocaleString()} on a side).`);
+        return false;
+      }
+      const elsewhere = () => {
+        if (file.current(gen)) return false;
+        shell.toast(`“${name}” was not added: another picture was opened while it was loading.`);
+        return true;
+      };
+      if (elsewhere()) return false;
+      let shrink = false;
+      if (w > doc.width || hgt > doc.height) {
+        const fit = placePicture(w, hgt, doc.width, doc.height, true);
+        const answer = await shell.dialogs.ask<'shrink' | 'keep' | null>({
+          title: 'The picture is bigger',
+          text: `“${name}” is ${w} × ${hgt} pixels; this picture is ${doc.width} × ${doc.height}. Make it smaller to fit (${fit.w} × ${fit.h})? If it keeps its size, the parts past the edges are cut off.`,
+          buttons: [{ label: 'Make it smaller', value: 'shrink', primary: true }, { label: 'Keep its size', value: 'keep' }, { label: 'Cancel', value: null }],
+          cancel: null,
+        });
+        if (!answer || elsewhere()) return false;
+        shrink = answer === 'shrink';
+        settle();
+      }
+      // Asked again: a layer may have been added while the question was open.
+      const room = noRoomForLayer(doc.width, doc.height, doc.withMasks().length, maskCount());
+      if (room) {
+        await shell.dialogs.alert('No room for another layer', room);
+        return false;
+      }
+      const at = placePicture(w, hgt, doc.width, doc.height, shrink);
+      const layer = makeLayer(doc.width, doc.height, layerNameOf(name));
+      layer.ctx.imageSmoothingQuality = 'high';
+      layer.ctx.drawImage(source, at.x, at.y, at.w, at.h);
+      // An SVG holding web content (a foreignObject) marks the canvas unreadable: never let it into the picture.
+      try {
+        layer.ctx.getImageData(0, 0, 1, 1);
+      } catch {
+        await shell.dialogs.alert('Cannot add this picture', extensionOf(name) === 'svg'
+          ? 'This SVG holds web content that Photo Editor cannot use. Save it as PNG from the program that made it, then add that.'
+          : `“${name}” holds content this browser does not let Photo Editor use.`);
+        return false;
+      }
+      // The new layer and letting go of the selection are one step: one Undo takes the picture away.
+      const mark = doc.history.pushes;
+      const where = doc.indexOf(doc.active) + 1;
+      doc.setLayers('Add picture as layer', [...doc.layers.slice(0, where), layer, ...doc.layers.slice(where)], layer);
+      if (doc.selection) doc.setSelection('Select none', null);
+      doc.history.squash(mark, 'Add picture as layer');
+      panel.refresh();
+      refresh();
+      setTool('move');
+      shell.toast(at.bigger && shrink
+        ? `Added “${name}” as a layer, made smaller to fit (${at.w} × ${at.h}). Drag to place it; Enter when done.`
+        : `Added “${name}” as a layer. Drag to place it; Enter when done.`);
+      return true;
+    } finally {
+      closeImage(source);
+    }
+  }
+  /** A picture in the person's files added as a layer; false when it was not (said why). */
+  async function addPicturePath(p: string): Promise<boolean> {
+    try {
+      const entry = await shell.fs.stat(p);
+      if (!entry || entry.kind !== 'file') throw new Error('gone');
+      if (entry.size > MAX_FILE) {
+        await shell.dialogs.alert('Too big to add', `“${entry.name}” is ${formatSize(entry.size)}. Photo Editor takes pictures up to ${formatSize(MAX_FILE)}.`);
+        return false;
+      }
+      return await addPictureLayer(await shell.fs.readFile(p), entry.name);
+    } catch (error) {
+      await shell.dialogs.alert('Could not add that picture', error instanceof Error && error.message === 'gone'
+        ? 'That file is not there any more. It may have been moved or deleted.'
+        : errorWords(error, `“${baseName(p)}” could not be read.`));
+      return false;
+    }
+  }
+  const addPicturePicked = async () => {
+    settle();
+    const p = await pickFile(shell, { title: 'Add picture as layer', folder: path ? parentPath(path) : '/Pictures', accept: OPEN_EXTS, types: OPEN_CHOICES, ok: 'Add' });
+    if (p) await addPicturePath(p);
+    stage.focus({ preventScroll: true });
+  };
+  /** Pictures added one after another; the first one not added stops the rest. */
+  async function addPictures(items: Array<() => Promise<boolean>>): Promise<void> {
+    for (const add of items) if (!(await add())) break;
+  }
+  // Dragged from File Explorer or the desktop: each picture among the items becomes a layer (nothing is moved).
+  takeDrops(stage, paths => paths.some(isPicture), paths => void addPictures(paths.filter(isPicture).map(p => () => addPicturePath(p))), app.signal);
+  // Dragged in from the computer's own folders.
+  on(stage, 'dragover', (e: DragEvent) => {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }, app.signal);
+  on(stage, 'drop', (e: DragEvent) => {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    const files = [...e.dataTransfer.files].filter(f => isPicture(f.name));
+    if (!files.length) return void shell.toast('Only pictures can be added as layers.');
+    void addPictures(files.map(f => async () => {
+      if (f.size > MAX_FILE) {
+        await shell.dialogs.alert('Too big to add', `“${f.name}” is ${formatSize(f.size)}. Photo Editor takes pictures up to ${formatSize(MAX_FILE)}.`);
+        return false;
+      }
+      return addPictureLayer(new Uint8Array(await f.arrayBuffer()), f.name);
+    }));
+  }, app.signal);
+
+  // ---- File > Print: the picture as it looks (all its layers together) ----
+  async function printFlat(): Promise<void> {
+    settle();
+    const flat = doc.flatten();
+    const name = path ? baseName(path) : recoveredName ?? 'Untitled.png';
+    await printPicture(shell, name, async () => new Blob([await toPng(flat) as BlobPart], { type: 'image/png' }), doc.width, doc.height);
+    stage.focus({ preventScroll: true });
+  }
+
   on(app.root, 'paste', async (e: ClipboardEvent) => {
     const target = e.target as HTMLElement;
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
@@ -2255,6 +2413,8 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     { label: 'Save', hint: 'Ctrl+S', action: () => void save() },
     { label: 'Save as...', hint: 'Ctrl+Shift+S', action: () => void saveAs() },
     { separator: true },
+    { label: 'Print...', hint: 'Ctrl+P', action: () => void printFlat() },
+    { separator: true },
     { label: 'Close', action: () => app.close() },
   ];
   const editMenu = (): MenuItem[] => [
@@ -2294,6 +2454,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   ];
   const layerMenu = (): MenuItem[] => [
     { label: 'New layer', action: () => void addLayer() },
+    { label: 'Add picture as layer...', action: () => void addPicturePicked() },
     { label: 'Duplicate layer', action: duplicateLayer },
     { label: 'Delete layer', disabled: doc.layers.length < 2, action: deleteLayer },
     { separator: true },
@@ -2428,6 +2589,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       'Painting: brush and eraser (size, hardness, opacity, spacing, pen pressure), line, arrow, rectangle, ellipse, fill, gradient. Retouching: clone, heal, smudge, dodge / burn, blur / sharpen.',
       'Colour: brightness and contrast, levels, curves, hue and saturation, colour balance, threshold, posterise, desaturate, invert. Filters: greyscale, sepia, blur a little, sharpen a little; and with settings and a preview: Gaussian blur, motion blur, sharpen (unsharp mask), high pass, reduce noise, add noise, pixelate, emboss, find edges, vignette. On a big photo a filter can take a few seconds.',
       'Move, stretch and turn a layer or a selection; crop, resize, canvas size, rotate, flip.',
+      'A picture file as a layer: Layer > Add picture as layer..., or drag the picture from File Explorer onto this one. It goes in the middle, on a layer named after the file; one bigger than this picture can be made smaller to fit. Print (File > Print, Ctrl+P): the picture as it looks, fitted to the page or at actual size, portrait or landscape.',
       'Files: opens PNG, JPEG, GIF (first frame), WebP, AVIF, BMP, SVG, ICO and OpenRaster (.ora). Saves PNG, JPEG and WebP as one flat picture, and .ora with the layers (GIMP and Krita open it). JPEG and WebP lose a little detail each time they are saved (PNG and .ora do not), so Save does nothing when there are no changes. Saving over a photo asks first when the file holds what is not kept (camera details, print size, colour profile, 16-bit or CMYK colour); a moving GIF, PNG or WebP keeps its first frame only and is always saved as a new file.',
       'Left out: opening GIMP .xcf or Photoshop .psd files with their layers (flatten them elsewhere first, or save as .ora in GIMP); masks in an .ora from GIMP or Krita (the layer opens as it looks); layer groups (an .ora with groups opens as one list); paths and Bézier curves; perspective and warp; camera RAW, CMYK, 16-bit colour and colour profiles; most of GIMP\'s filters; scripts, plug-ins and batch work; animation.',
       `Limits: pictures up to ${MAX_PIXELS / 1e6} million pixels and ${MAX_SIDE.toLocaleString()} on a side; all layers together up to about 150 million pixels (for example 12 layers of 12 megapixels; a mask counts as a layer), and 100 layers at most. Undo keeps the most recent steps up to about 256 MB.`,
@@ -2437,7 +2599,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     await shell.dialogs.alert('Photo Editor keys', [
       'Tools: ' + TOOLS.map(([, , name, key]) => `${keyName(key)} ${name.split(' (')[0].split(':')[0]}`).join(' · '),
       'Space (held): move around · + and - zoom · 0 fit · 1 actual size · [ and ] brush size · X swap colours',
-      'Ctrl+Z undo · Ctrl+Y redo · Ctrl+X / C / V cut, copy, paste · Delete clear · Ctrl+A select all · Ctrl+Shift+A select none · Ctrl+I invert · Ctrl+E merge down · Ctrl+L levels · Ctrl+M curves · Ctrl+U hue and saturation · F7 Layers panel',
+      'Ctrl+P print · Ctrl+Z undo · Ctrl+Y redo · Ctrl+X / C / V cut, copy, paste · Delete clear · Ctrl+A select all · Ctrl+Shift+A select none · Ctrl+I invert · Ctrl+E merge down · Ctrl+L levels · Ctrl+M curves · Ctrl+U hue and saturation · F7 Layers panel',
       'Enter applies a crop or a move, closes a lasso · Escape cancels them',
     ].join('\n\n'));
   }
@@ -2483,6 +2645,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     };
     if (ctrl && k === 's') return act(() => void (e.repeat ? undefined : e.shiftKey ? saveAs() : save()));
     if (ctrl && k === 'o') return act(() => void (e.repeat ? undefined : openPicked()));
+    if (ctrl && k === 'p' && !e.shiftKey && !e.altKey) return act(() => void (e.repeat ? undefined : printFlat()));
     // In a box being typed in, Ctrl+Z undoes the typing, not the picture.
     if (typing) return;
     if (ctrl && k === 'z') return act(() => (e.shiftKey ? redo() : undo()));

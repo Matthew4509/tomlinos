@@ -93,6 +93,23 @@ export function flatQuestion(ext: string, name: string, layers: readonly FlatLay
   return `A .${ext} file holds one flat picture. “${name}” will have this picture as you see it, with its ${layers.length} layer${layers.length === 1 ? '' : 's'} joined${last ? `, ${last}` : ''}. To keep the layers, save a copy as .ora (OpenRaster; GIMP and Krita open it too).`;
 }
 
+/**
+ * Where a picture added as a layer goes on a canvas of docW × docH: centred, and, with `shrink`, made smaller (keeping
+ * its shape, never under 1 pixel) when it is wider or taller than the canvas. `bigger`: it is wider or taller.
+ */
+export function placePicture(picW: number, picH: number, docW: number, docH: number, shrink: boolean): { x: number; y: number; w: number; h: number; bigger: boolean } {
+  const bigger = picW > docW || picH > docH;
+  const k = bigger && shrink ? Math.min(docW / picW, docH / picH) : 1;
+  const w = Math.max(1, Math.round(picW * k)), h = Math.max(1, Math.round(picH * k));
+  return { x: Math.round((docW - w) / 2), y: Math.round((docH - h) / 2), w, h, bigger };
+}
+
+/** A layer's name from a picture's file name: without its ending, spaces tidied, at most 60 letters ("Layer" if none). */
+export function layerNameOf(fileName: string): string {
+  const stem = fileName.replace(/\.[^./\\]{1,10}$/, '').replace(/\s+/g, ' ').trim();
+  return [...stem].slice(0, 60).join('').trim() || 'Layer';
+}
+
 /** "Layer 3": the first number not taken by a name of the form "<base> <n>". */
 export function nextName(names: string[], base = 'Layer'): string {
   const taken = new Set(names);
