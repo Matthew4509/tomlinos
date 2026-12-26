@@ -979,6 +979,27 @@ export class FileSystem {
     return this.writeFile(path, utf8.encode(text), options);
   }
 
+  /**
+   * Gives a file a new "modified" time and changes nothing else: only its folder's record is written, and the file's
+   * bytes are neither read nor sent again (the Terminal's touch). With `replacing`, as writeFile: a different copy found
+   * there is left as it is (FileChanged), and nothing there is FileGone.
+   */
+  async setModified(path: string, when: number, options: { replacing?: string } = {}): Promise<Entry> {
+    const name = baseName(path);
+    return this.change(async c => {
+      const parentKey = await c.folderKey(parentPath(path));
+      const folder = await c.folder(parentKey);
+      const old = findEntry(folder, name);
+      if (!old && options.replacing) throw new FileGone(name);
+      if (!old) throw new FsError(`"${name}" is not there any more. It may have been moved or deleted.`);
+      if (old.kind !== 'file') throw new FsError(`"${old.name}" is a folder, not a file.`);
+      if (options.replacing && old.id !== options.replacing) throw new FileChanged(old.name, old.id);
+      old.modified = when;
+      c.saveFolder(parentKey, folder);
+      return { result: { ...old }, changed: [parentPath(path)] };
+    });
+  }
+
   async mkdir(path: string, options: { hidden?: boolean } = {}): Promise<Entry> {
     const name = baseName(path);
     checkName(name);
