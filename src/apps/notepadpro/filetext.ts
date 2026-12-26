@@ -23,6 +23,10 @@ export interface CodeFile {
   mixed: Mixed | null;
   /** Why the bytes may not be text (asked about before opening), or null. */
   odd: 'utf-16' | 'binary' | null;
+  /** A UTF-8 file with this many stray bytes read as Western letters (said on opening). */
+  strays?: number;
+  /** A UTF-8 file that ends part-way through a letter (said on opening). */
+  cut?: boolean;
 }
 
 /**
@@ -44,6 +48,8 @@ export function readCodeFile(bytes: Uint8Array): CodeFile | null {
   let raw: string;
   let encoding: Encoding = 'utf-8';
   let bom: boolean;
+  let strays = 0;
+  let cut = false;
   try {
     raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     bom = hasBom(bytes);
@@ -58,10 +64,12 @@ export function readCodeFile(bytes: Uint8Array): CodeFile | null {
     const file = decodeFile(bytes);
     if (!file) return null;
     ({ text: raw, encoding, bom } = file);
+    strays = file.strays ?? 0;
+    cut = !!file.cut;
   }
   const text = toBox(raw);
   const ends = lineEndings(raw);
-  return { text, eol: detectEol(raw, '\n'), bom, encoding, mixed: ends ? { text, ends } : null, odd: encoding === 'utf-8' ? oddBytes(bytes, raw) : null };
+  return { text, eol: detectEol(raw, '\n'), bom, encoding, mixed: ends ? { text, ends } : null, odd: encoding === 'utf-8' ? oddBytes(bytes, raw) : null, ...(strays ? { strays } : {}), ...(cut ? { cut } : {}) };
 }
 
 /** Each "\n" of the editor's text as it is written: kept from the file when it had mixed endings, otherwise `eol`. */

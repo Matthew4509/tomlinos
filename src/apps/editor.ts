@@ -11,7 +11,7 @@ import { baseName, parentPath } from '../fs/names.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef } from '../shell/types.ts';
 import {
-  cannotHold, decodeFile, detectEol, encodedSize, encodeFile, ENCODING_NAMES, EOL_NAMES, EOL_SHORT, fileSize, GoneError, MAX_TEXT_BYTES, findNext, keptEndings, lineCol, lineEndings, lineStart,
+  cannotHold, decodeFile, strayNote, detectEol, encodedSize, encodeFile, ENCODING_NAMES, EOL_NAMES, EOL_SHORT, fileSize, GoneError, MAX_TEXT_BYTES, findNext, keptEndings, lineCol, lineEndings, lineStart,
   MAX_BOX_LINES, boxLines, replaceAll, sameMatch, toBox, toFile, tooManyLines, withEndings, type Encoding, type Eol,
 } from './notepad/text.ts';
 import { APPS } from './catalog.ts';
@@ -238,6 +238,8 @@ export const editorApp: AppDef = {
             }
             area.readOnly = false;
             if (encoding === 'windows-1252') shell.toast('This file is not UTF-8, so it was opened as Windows-1252 (Western) text and is saved back that way.');
+            const strays = strayNote(file);
+            if (strays) shell.toast(strays);
           }
         }
       } catch (error) {
