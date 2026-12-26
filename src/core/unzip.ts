@@ -40,7 +40,8 @@ export interface ArchiveEntry {
    * read() refuses it with that reason, so an extract names it under "Left out" instead of losing it without a word.
    */
   leftOut?: string;
-  read(): Promise<Uint8Array>;
+  /** The file's bytes. Aborting `signal` (Stop) ends a long unpack part-way, with ArchiveStopped. */
+  read(signal?: AbortSignal): Promise<Uint8Array>;
 }
 
 /** The most one file may unpack to, and the most a whole archive may. */
@@ -389,7 +390,7 @@ export function readZip(b: Uint8Array): ArchiveEntry[] {
       continue;
     }
     claimed += size;
-    const read = async (): Promise<Uint8Array> => {
+    const read = async (signal?: AbortSignal): Promise<Uint8Array> => {
       if (flags & 1) throw new ArchiveError(`“${parts.join('/')}” is locked with a password. This opener does not unlock zip passwords.`);
       if (local + 30 > b.length || u32(b, local) !== 0x04034b50) throw new ArchiveError(`“${parts.join('/')}” is damaged in this .zip.`);
       const start = local + 30 + u16(b, local + 26) + u16(b, local + 28);
@@ -409,7 +410,7 @@ export function readZip(b: Uint8Array): ArchiveEntry[] {
         // Too big to unpack in a browser tab is said as itself, by name: the file is not a zip bomb for being big. The
         // claimed size stays the unpack limit, so a file that unpacks to more than it says is still the bomb.
         if (size > MAX_ENTRY) throw new ArchiveError(`“${parts.join('/')}” unpacks to ${formatSize(size)}, more than the ${formatSize(MAX_ENTRY)} the desktop unpacks for one file. It was not opened.`);
-        const out = await unpack(data, 'deflate-raw', size);
+        const out = await unpack(data, 'deflate-raw', size, signal);
         if (out.length !== size) throw new ArchiveError(`“${parts.join('/')}” did not unpack to the size the .zip says. It may be damaged.`);
         return checked(out);
       }

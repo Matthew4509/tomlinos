@@ -108,9 +108,13 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
   const stopBtn = h('button', { type: 'button', class: 'tool wide', title: 'Stop extracting; the files already extracted stay' }, 'Stop');
   stopBtn.hidden = true;
   let stopped = false;
+  /** Aborted by Stop (and by closing the window), so a big file's unpacking ends part-way rather than going on. */
+  let halt = new AbortController();
+  app.signal.addEventListener('abort', () => halt.abort(), { once: true });
   /** Stop, from this window's button or the Task Manager: the files already extracted stay. */
   const stopExtract = () => {
     stopped = true;
+    halt.abort();
     stopBtn.disabled = true;
   };
   const where = h('span', { class: 'archive-where' });
@@ -267,6 +271,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
     const name = extractFolderName(archiveName, taken);
     allBtn.disabled = someBtn.disabled = true;
     stopped = false;
+    halt = new AbortController();
     stopBtn.hidden = false;
     stopBtn.disabled = false;
     const run = extractRun(pick);
@@ -277,6 +282,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
       const how = await extractEntries(shell.fs, pick, folder, name, run, {
         stopped: () => stopped,
         aborted: () => app.signal.aborted,
+        signal: halt.signal,
         reaching: (n, shownAs) => {
           status.textContent = `Extracting ${n} of ${fileCount}: ${shownAs}`;
           job.update(`${n} of ${fileCount}: ${shownAs}`, fileCount ? (n - 1) / fileCount : null);

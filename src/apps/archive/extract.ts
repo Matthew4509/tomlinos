@@ -4,7 +4,7 @@
 // password and damaged files are left out and counted; the files of one folder go in batches, one save each. The
 // window (../archive.ts) chooses the folder, shows the progress and the Stop button, and says how it went.
 import { joinPath, nameKey, uniqueNameAmong } from '../../fs/names.ts';
-import { ArchiveError, type ArchiveEntry } from '../../core/unzip.ts';
+import { ArchiveError, ArchiveStopped, type ArchiveEntry } from '../../core/unzip.ts';
 
 /** Folders inside folders an extract makes, at most: a deeper entry is left out (and said), not a near-endless walk. */
 export const MAX_DEPTH = 64;
@@ -43,11 +43,12 @@ const keyOf = (parts: string[]) => parts.map(nameKey).join('/');
 /**
  * Extracts `pick` into a new folder `name` (or the name the file system gives it) inside `folder`, filling `run` as it
  * goes. 'stopped' when `stopped()` turned true (what was written stays), 'aborted' when `aborted()` did (the window
- * closed). An ArchiveError from the archive itself, or a file system error, is thrown.
+ * closed). `signal`, aborted with Stop, ends a long unpack part-way; a file whose unpack Stop came during is not saved.
+ * An ArchiveError from the archive itself, or a file system error, is thrown.
  */
 export async function extractEntries(
   fs: ExtractFs, pick: ArchiveEntry[], folder: string, name: string, run: ExtractRun,
-  o: { stopped: () => boolean; aborted: () => boolean; reaching?: (n: number, shownAs: string) => void },
+  o: { stopped: () => boolean; aborted: () => boolean; reaching?: (n: number, shownAs: string) => void; signal?: AbortSignal },
 ): Promise<'done' | 'stopped' | 'aborted'> {
   // Files looked at so far (written, waiting in a batch, or left out), for "Extracting 12 of 300".
   let reached = 0;
@@ -116,14 +117,20 @@ export async function extractEntries(
     }
     let bytes: Uint8Array;
     try {
-      bytes = await e.read();
+      bytes = await e.read(o.signal);
     } catch (error) {
+      if (error instanceof ArchiveStopped) {
+        if (o.aborted()) return 'aborted';
+        break;
+      }
       // A damaged or unreadable file is left out and named; the rest still come out.
       if (!(error instanceof ArchiveError)) throw error;
       run.skipped.push(error.message);
       continue;
     }
     if (o.aborted()) return 'aborted';
+    // Stop pressed while this file was being unpacked: it is not sent, as Stop said nothing more would be.
+    if (o.stopped()) break;
     const dir = await ensure(e.parts.slice(0, -1));
     const fileName = giveName(dir, e.parts[e.parts.length - 1], false, `“${shownAs}”`);
     const dirPath = joinPath(root, ...dir);
