@@ -852,6 +852,8 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   // The picture's file, and Save and Save as one at a time (shell/docwindow.ts): a second Save while one is on its way
   // waits its turn, and a picture replaced meanwhile (New, Open, a paste as a new picture) keeps its own name and mark.
   const file = createDocWindow<PictureSnapshot>(shell, {
+    // A save that fails after the window was ended (End now) says its changes are gone, not "try again" (W21-P1-4).
+    signal: app.signal,
     async prepare(asNew) {
       settle();
       if (asNew || file.path === null) return true;

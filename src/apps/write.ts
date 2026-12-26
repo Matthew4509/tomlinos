@@ -1397,6 +1397,8 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   // The document's file, and one Save at a time (shell/docwindow.ts): an older, slower Save must not finish after (and
   // overwrite) a newer one, and a Save as waits for a Save on its way.
   const file = createDocWindow<{ bytes: Uint8Array; doc: typeof savedDoc; page: string; as: 'docx' | 'txt' | 'md' }>(shell, {
+    // A save that fails after the window was ended (End now) says its changes are gone, not "try again" (W21-P1-4).
+    signal: app.signal,
     prepare: async asNew => {
       if (asNew) return true;
       writeAs = kind;

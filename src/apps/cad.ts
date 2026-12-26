@@ -1742,6 +1742,8 @@ export const cadApp: AppDef = {
      * were, so it answers false (not saved).
      */
     const file = createDocWindow<{ bytes: Uint8Array; v: number }>(shell, {
+      // A save that fails after the window was ended (End now) says its changes are gone, not "try again" (W21-P1-4).
+      signal: app.signal,
       // The version is taken with the bytes: a change made while the save is on its way stays unsaved.
       snapshot: () => ({ bytes: bytes(), v: version }),
       check: () => fitsTheFile(),

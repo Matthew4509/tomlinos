@@ -1155,6 +1155,8 @@ export const sheetApp: AppDef = {
     // waits for the save on its way, so it sees the file as that one left it instead of taking it for a change made
     // somewhere else.
     const file = createDocWindow<{ bytes: Uint8Array; version: number; as: 'sheet' | 'xlsx' }>(shell, {
+      // A save that fails after the window was ended (End now) says its changes are gone, not "try again" (W21-P1-4).
+      signal: app.signal,
       prepare: async asNew => {
         if (!grid.commit()) return false;
         if (asNew) return true;
