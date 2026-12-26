@@ -4,7 +4,7 @@
 // pretend Debian machine that lives in this page's memory, for learning; it is labelled as pretend everywhere.
 // Pure of the page: output comes back as lines, so the unit tests can drive a whole session.
 import type { FileSystem, Entry } from '../../fs/fs.ts';
-import { FileChanged, FolderDamaged, RecordMissing } from '../../fs/errors.ts';
+import { FileChanged, FolderDamaged, FsError, RecordMissing } from '../../fs/errors.ts';
 import { baseName, joinPath, nameKey, nameProblem, parentPath, splitPath } from '../../fs/names.ts';
 import { formatSize } from '../../core/format.ts';
 import { copyReason, destinationReason } from '../../shell/actions.ts';
@@ -284,6 +284,32 @@ class NotText extends Fail {}
 
 const invalidOption = (cmd: string, letter: string) => new Fail(`${cmd}: invalid option -- '${letter}'\nType help for the options this shell knows.`);
 
+/** A store or file-system error met by the write of a redirect, said as bash says it: "bash: file: ...". */
+class Prefixed extends Error {
+  readonly prefix: string;
+  readonly inner: unknown;
+  constructor(prefix: string, inner: unknown) {
+    super(inner instanceof Error ? inner.message : String(inner));
+    this.prefix = prefix;
+    this.inner = inner;
+  }
+}
+
+/** What each command does, for a store error said in its own words ("this may not have been moved"). */
+const DONE: Partial<Record<string, string>> = { bash: 'saved', echo: 'saved', mv: 'moved', cp: 'copied', scp: 'copied', mkdir: 'made', nano: 'made', vi: 'made', vim: 'made' };
+
+/**
+ * A store error's words, made right for the command that met it: the store speaks of a save ("may not have been
+ * saved ... save again"), which fits an app's Save, not mv, cp or mkdir typed here.
+ */
+function inWordsOf(message: string, cmd: string): string {
+  const done = DONE[cmd] ?? 'done';
+  return message
+    .replace(/\b(may not have been|was not|nothing was) saved\b/g, `$1 ${done}`)
+    .replace(/\bSave again\b/g, 'Run it again')
+    .replace(/\bsave again\b/g, 'run it again');
+}
+
 export class TerminalShell {
   cwd: string;
   private previous: string;
@@ -326,6 +352,58 @@ export class TerminalShell {
   private refuseInto(folder: string, said: string): void {
     const why = this.machine.pretend ? null : destinationReason(folder);
     if (why) throw new Fail(`${said}: ${why}`);
+    if (this.inMadeUp(folder)) throw new Fail(`${said}: ${this.readOnly(folder)}`);
+  }
+
+  /** A folder that holds the made-up files a Debian machine shows (/etc), so ls and cd find it there. */
+  private madeUpFolder(path: string): boolean {
+    return splitPath(path).length > 0 && Object.keys(this.machine.virtual ?? {}).some(v => v.startsWith(path + '/'));
+  }
+
+  /** A made-up folder or any folder under one (/etc/x): nothing can be put there. */
+  private inMadeUp(path: string): boolean {
+    return this.madeUpFolder(path) || Object.keys(this.machine.virtual ?? {}).some(v => path.startsWith(parentPath(v) + '/'));
+  }
+
+  /** Something stat gave that is made up (a /etc file, or /etc itself): it has no record, so no id. */
+  private madeUp(path: string, e: object): boolean {
+    return !('id' in e) && splitPath(path).length > 0;
+  }
+
+  /** The one line every change to the made-up files is refused with, in the terminal (no dialog). */
+  private readOnly(path: string): string {
+    return `Read-only file system (/${splitPath(path)[0]} is made up by this terminal to look like Debian; nothing in it can be changed)`;
+  }
+
+  /**
+   * The folder a new item goes into must be there. One that never was is said not to exist, here, rather than the file
+   * system's "is not there any more", which fits only a folder deleted while the command ran.
+   */
+  private async mustBeFolder(folder: string, said: string): Promise<void> {
+    const e = await this.stat(folder);
+    if (!e) throw new Fail(`${said}: No such file or directory`);
+    if (e.kind !== 'folder') throw new Fail(`${said}: Not a directory`);
+  }
+
+  /**
+   * A folder's entries, with the made-up files a Debian machine shows, so ls, find, tree, du and grep -r all see /etc
+   * as cat does. A made-up folder has no record: it holds its made-up files alone. /etc itself is not added to the
+   * folder above it: that is the person's home, and is listed as File Explorer shows it.
+   */
+  private async list(path: string, hidden = false): Promise<Entry[]> {
+    const made: Entry[] = [];
+    for (const [v, text] of Object.entries(this.machine.virtual ?? {})) {
+      if (parentPath(v) === joinPath(path)) made.push({ name: baseName(v), id: '', kind: 'file', size: text.length, modified: 0 });
+    }
+    let entries: Entry[];
+    try {
+      entries = await this.machine.fs.list(path, hidden);
+    } catch (error) {
+      if (!made.length || !(error instanceof FsError) || error instanceof FolderDamaged || splitPath(path).length === 0) throw error;
+      entries = [];
+    }
+    for (const m of made) if (!entries.some(x => nameKey(x.name) === nameKey(m.name))) entries.push(m);
+    return entries;
   }
 
   /** Refuses to read or copy the desktop's own System files (a remembered mailbox password is in one), as File
@@ -354,7 +432,8 @@ export class TerminalShell {
   private async stat(path: string): Promise<Entry | { kind: 'folder' | 'file'; name: string; size: number; modified: number } | null> {
     if (splitPath(path).length === 0) return { kind: 'folder', name: '/', size: 0, modified: 0 };
     if (this.machine.virtual?.[path] !== undefined) return { kind: 'file', name: baseName(path), size: this.machine.virtual[path].length, modified: 0 };
-    return this.machine.fs.stat(path);
+    const e = await this.machine.fs.stat(path);
+    return e ?? (this.madeUpFolder(path) ? { kind: 'folder', name: baseName(path), size: 0, modified: 0 } : null);
   }
 
   private async mustStat(path: string, arg: string) {
@@ -518,7 +597,7 @@ export class TerminalShell {
           said = await this.dispatch(stage);
           ok = !this.failed && !said.some(l => l.kind === 'err');
         } catch (error) {
-          said = this.said(error);
+          said = await this.saidOf(error, stage);
           ok = false;
         }
         // One push per line: a spread of a quarter of a million lines overflows the call stack.
@@ -540,6 +619,51 @@ export class TerminalShell {
   private said(error: unknown): Line[] {
     if (error instanceof Fail) return error.message.split('\n').map((text, i): Line => ({ text, kind: i ? 'dim' : 'err' }));
     return [{ text: error instanceof Error ? error.message : String(error), kind: 'err' }];
+  }
+
+  /**
+   * What a command that failed on a store or file-system error says: named by the command, as Debian's are ("mv: ..."),
+   * in words right for it (never "save again" for mv), and a damaged folder by its path, never by its store key.
+   */
+  private async saidOf(error: unknown, stage: string): Promise<Line[]> {
+    if (error instanceof Fail || !(error instanceof Error)) return this.said(error);
+    let prefix = splitWords(stage)[0] ?? '';
+    let cmd = prefix;
+    if (error instanceof Prefixed) {
+      prefix = error.prefix;
+      cmd = 'bash';
+      error = error.inner;
+      if (error instanceof Fail || !(error instanceof Error)) return this.said(error);
+    }
+    const inner = error as Error;
+    if (inner instanceof FolderDamaged) {
+      const at = await this.damagedPath(inner.key, stage);
+      return [{ text: `${prefix}: ${at ? `'${at}': this folder's record is damaged` : "a folder's record on the way is damaged"}, so it could not be read. Its files may still be safe; the store needs repairing.`, kind: 'err' }];
+    }
+    return [{ text: `${prefix}: ${inWordsOf(inner.message, cmd)}`, kind: 'err' }];
+  }
+
+  /** Where the folder a FolderDamaged names is, looked for along the paths the command named and the one it stands in. */
+  private async damagedPath(key: string, stage: string): Promise<string | null> {
+    if (key === '/') return '/';
+    const paths: string[] = [];
+    try {
+      paths.push(...splitWords(stage).slice(1).filter(w => !w.startsWith('-')).map(w => this.resolve(w)), this.cwd);
+    } catch {
+      paths.push(this.cwd);
+    }
+    for (const p of paths) {
+      const parts = splitPath(p);
+      for (let i = 1; i <= parts.length; i++) {
+        const at = joinPath(...parts.slice(0, i));
+        try {
+          if ((await this.machine.fs.stat(at))?.id === key) return at;
+        } catch {
+          break; // The damaged folder is above this one; another path may pass it.
+        }
+      }
+    }
+    return null;
   }
 
   /** The text piped in from the command before (cmd | grep x), or null when there is none. */
@@ -587,13 +711,14 @@ export class TerminalShell {
     const text = out.filter(l => l.kind !== 'err').map(l => l.text).join('\n') + (cmd === 'echo' && args[0] === '-n' ? '' : '\n');
     const e = await this.stat(path);
     if (e?.kind === 'folder') throw new Fail(`${redirect.path}: Is a directory`);
+    if (!e) await this.mustBeFolder(parentPath(path), `bash: ${redirect.path}`);
     const before = redirect.append && e ? await this.readText(path, redirect.path) : '';
     // >> writes the file it read plus the new lines: only over that same copy, so a save made in between is not lost.
     try {
       await this.machine.fs.writeText(path, before + text, redirect.append ? (e ? { replacing: 'id' in e ? e.id : '' } : { mustBeNew: true }) : {});
     } catch (error) {
       if (error instanceof FileChanged) throw new Fail(`bash: ${redirect.path}: changed in another window while this ran, so nothing was added. Run it again to add to it as it is now.`);
-      throw error;
+      throw new Prefixed(`bash: ${redirect.path}`, error);
     }
     return out.filter(l => l.kind === 'err');
   }
@@ -719,8 +844,10 @@ export class TerminalShell {
           const path = this.resolve(a);
           this.refuseInto(parentPath(path), `touch: cannot touch '${a}'`);
           const e = await this.stat(path);
-          if (!e) await fs.writeFile(path, new Uint8Array(0), { mustBeNew: true });
-          else if (e.kind === 'file') {
+          if (!e) {
+            await this.mustBeFolder(parentPath(path), `touch: cannot touch '${a}'`);
+            await fs.writeFile(path, new Uint8Array(0), { mustBeNew: true });
+          } else if (e.kind === 'file') {
             // A new "modified" time, written over the same copy that was read, so a save made in between is not undone.
             try {
               await fs.writeFile(path, await this.readBytes(path, a), { replacing: 'id' in e ? e.id : '' });
@@ -744,6 +871,7 @@ export class TerminalShell {
           // rm -f passes over a name that is not there, as on Debian.
           if (cmd === 'rm' && flags.has('f') && !(await this.stat(path))) continue;
           const e = await this.mustStat(path, a);
+          if (this.madeUp(path, e)) throw new Fail(`${cmd}: cannot remove '${a}': ${this.readOnly(path)}`);
           if (e.kind === 'folder' && cmd === 'rm' && !flags.has('r') && !flags.has('R')) throw new Fail(`rm: cannot remove '${a}': Is a directory (use rm -r)`);
           if (cmd === 'rmdir' && (e.kind !== 'folder' || (await fs.list(path, true)).length)) throw new Fail(`rmdir: failed to remove '${a}': ${e.kind !== 'folder' ? 'Not a directory' : 'Directory not empty'}`);
           const why = this.machine.protectedReason(path);
@@ -767,7 +895,7 @@ export class TerminalShell {
         for (const a of plain) {
           const path = this.resolve(a);
           this.refuseOutOf(path, `open: ${a}`);
-          await this.mustStat(path, a);
+          if (this.madeUp(path, await this.mustStat(path, a))) throw new Fail(`open: ${a}: made up by this terminal to look like Debian, not one of your files, so no app can open it (cat shows what it says)`);
           await this.machine.open(path);
         }
         return [];
@@ -792,7 +920,7 @@ export class TerminalShell {
       case 'logout':
         return this.exit();
       case 'sudo':
-        return [{ text: `${this.machine.user} is not in the sudoers file. This incident will be reported.`, kind: 'err' }, { text: '(There is nothing to be root over: this shell only reaches your own files.)', kind: 'dim' }];
+        return [{ text: `${this.machine.user} is not in the sudoers file.`, kind: 'err' }, { text: '(There is nothing to be root over: this shell only reaches your own files.)', kind: 'dim' }];
       case 'apt':
       case 'apt-get':
       case 'dpkg':
@@ -803,7 +931,12 @@ export class TerminalShell {
         if (this.machine.open && plain[0]) {
           const path = this.resolve(plain[0]);
           this.refuseInto(parentPath(path), `${cmd}: cannot open '${plain[0]}'`);
-          if (!(await this.stat(path))) await fs.writeFile(path, new Uint8Array(0), { mustBeNew: true });
+          const there = await this.stat(path);
+          if (there && this.madeUp(path, there)) throw new Fail(`${cmd}: cannot open '${plain[0]}': ${this.readOnly(path)}`);
+          if (!there) {
+            await this.mustBeFolder(parentPath(path), `${cmd}: cannot open '${plain[0]}'`);
+            await fs.writeFile(path, new Uint8Array(0), { mustBeNew: true });
+          }
           await this.machine.open(path);
           return [{ text: `Opened ${plain[0]} in Light Notes.`, kind: 'dim' }];
         }
@@ -823,11 +956,7 @@ export class TerminalShell {
       const e = await this.mustStat(path, `ls: cannot access '${t}'`);
       let entries: Array<{ name: string; kind: 'file' | 'folder'; size: number; modified: number }>;
       if (e.kind === 'file') entries = [{ ...e, name: t }];
-      else {
-        entries = await this.machine.fs.list(path, flags.has('a'));
-        const extra = Object.keys(this.machine.virtual ?? {}).filter(v => parentPath(v) === path && !entries.some(x => nameKey(x.name) === nameKey(baseName(v))));
-        entries.push(...extra.map(v => ({ name: baseName(v), kind: 'file' as const, size: this.machine.virtual![v].length, modified: 0 })));
-      }
+      else entries = await this.list(path, flags.has('a'));
       entries.sort((a, b) => a.name.localeCompare(b.name));
       if (targets.length > 1) out.push({ text: `${t}:` });
       if (flags.has('l')) {
@@ -858,7 +987,7 @@ export class TerminalShell {
       let entries: Entry[];
       try {
         // Hidden files are included, as find, du and grep -r include dot files on Debian.
-        entries = await this.machine.fs.list(folder, true);
+        entries = await this.list(folder, true);
       } catch (error) {
         if (!(error instanceof FolderDamaged)) throw error;
         damaged.push(folder);
@@ -1025,7 +1154,7 @@ export class TerminalShell {
       await this.breathe();
       let entries: Entry[];
       try {
-        entries = (await this.machine.fs.list(path)).sort((a, b) => a.name.localeCompare(b.name));
+        entries = (await this.list(path)).sort((a, b) => a.name.localeCompare(b.name));
       } catch (error) {
         // A damaged folder is marked where it stands, and the rest of the tree is still drawn.
         if (!(error instanceof FolderDamaged)) throw error;
@@ -1070,6 +1199,8 @@ export class TerminalShell {
       }
       const e = await this.mustStat(s.path, `${cmd}: cannot stat '${s.a}'`);
       if (cmd === 'cp' && e.kind === 'folder' && !flags.has('r') && !flags.has('R')) throw new Fail(`cp: -r not specified; omitting directory '${s.a}'`);
+      // A made-up /etc file is copied out as the text cat shows; nothing is ever moved out of /etc, nor /etc copied whole.
+      if (this.madeUp(s.path, e) && (cmd === 'mv' || e.kind === 'folder')) throw new Fail(`${cmd}: cannot ${cmd === 'cp' ? 'copy' : 'move'} '${s.a}': ${cmd === 'mv' ? this.readOnly(s.path) : 'it is made up by this terminal to look like Debian; copy the files in it one at a time'}`);
       if (cmd === 'mv') {
         const why = this.machine.protectedReason(s.path);
         if (why) throw new Fail(`mv: cannot move '${s.a}': ${why}`);
@@ -1093,9 +1224,12 @@ export class TerminalShell {
         if (nameKey(parentPath(s.path)) === nameKey(dest)) throw new Fail(`${cmd}: '${s.a}' and '${joinPath(destArg, name)}' are the same file`);
         if (await this.stat(joinPath(dest, name))) throw new Fail(`${cmd}: '${destArg}' already has something called '${name}' (nothing is overwritten here; remove it first)`);
       }
-      const paths = sources.map(s => s.path);
-      if (cmd === 'cp') await fs.copy(paths, dest);
-      else await fs.move(paths, dest);
+      const made = (p: string) => this.machine.virtual?.[p] !== undefined;
+      const paths = sources.map(s => s.path).filter(p => !made(p));
+      if (cmd === 'cp') {
+        for (const s of sources) if (made(s.path)) await fs.writeText(joinPath(dest, baseName(s.path)), this.machine.virtual![s.path], { mustBeNew: true });
+        if (paths.length) await fs.copy(paths, dest);
+      } else await fs.move(paths, dest);
       return [];
     }
     // A name ending in / means a folder: when there is none, nothing is renamed to that name (as bash).
@@ -1120,7 +1254,8 @@ export class TerminalShell {
     }
     const e = await this.mustStat(src, src);
     if (e.kind === 'file') {
-      await fs.writeFile(dest, await this.readBytes(src, sources[0].a), { mustBeNew: true });
+      const madeUp = this.machine.virtual?.[src];
+      await fs.writeFile(dest, madeUp !== undefined ? new TextEncoder().encode(madeUp) : await this.readBytes(src, sources[0].a), { mustBeNew: true });
       return [];
     }
     const [copied] = await fs.copy([src], parentPath(dest));
@@ -1192,7 +1327,13 @@ export class TerminalShell {
     if (!remote || !to) throw new Fail('usage: scp training:path/on/training local-folder   (e.g. scp training:notes/tips.txt .)');
     if (this.machine.pretend) throw new Fail('Run scp from your desktop (exit first); it copies FROM the training machine TO your files.');
     const training = await this.makeTraining();
-    const rpath = joinPath(...splitPath(remote[1].startsWith('/') ? remote[1] : `${training.home}/${remote[1]}`));
+    // Read as the training machine reads a path: from its home unless it starts with /, and . and .. taken as there.
+    const rparts = remote[1].startsWith('/') ? [] : splitPath(training.home);
+    for (const part of remote[1].split('/')) {
+      if (part === '..') rparts.pop();
+      else if (part && part !== '.') rparts.push(part);
+    }
+    const rpath = joinPath(...rparts);
     const e = await training.fs.stat(rpath);
     if (!e || e.kind !== 'file') throw new Fail(`scp: ${remote[1]}: No such file`);
     const bytes = await training.fs.readFile(rpath);
@@ -1201,6 +1342,7 @@ export class TerminalShell {
     const target = d?.kind === 'folder' ? joinPath(dest, e.name) : dest;
     this.refuseInto(parentPath(target), `scp: cannot write '${to}'`);
     if (await this.stat(target)) throw new Fail(`scp: '${baseName(target)}' already exists here (nothing is overwritten)`);
+    await this.mustBeFolder(parentPath(target), `scp: cannot write '${to}'`);
     await this.machine.fs.writeFile(target, bytes, { mustBeNew: true });
     return [{ text: `${e.name.padEnd(30)} 100% ${formatSize(bytes.length).padStart(9)}   pretend link   00:00`, kind: 'dim' }];
   }
