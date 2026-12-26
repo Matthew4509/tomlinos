@@ -74,6 +74,8 @@ async function openTm() {
 const termWin = () => page.locator('.win', { has: page.locator('.term-in') }).first();
 async function term(line) {
   const input = termWin().locator('.term-in');
+  // While a command runs the line keeps the keyboard and an Enter waits: each line is typed once the last has finished.
+  await page.waitForFunction(i => i.getAttribute('aria-busy') !== 'true', await input.elementHandle(), { timeout: 60000 });
   await input.fill(line);
   await input.press('Enter');
   await page.waitForTimeout(200);

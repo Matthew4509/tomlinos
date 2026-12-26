@@ -316,7 +316,9 @@ await step('Terminal (Ctrl+Alt+T): real files, Tab, and the training ssh round t
   const w = front();
   const input = w.locator('.term-in');
   await input.waitFor();
+  // While a command runs the line keeps the keyboard and an Enter waits: each line is typed once the last has finished.
   const type = async text => {
+    await page.waitForFunction(i => i.getAttribute('aria-busy') !== 'true', await input.elementHandle(), { timeout: 30000 });
     await input.fill(text);
     await input.press('Enter');
   };

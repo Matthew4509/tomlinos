@@ -96,9 +96,11 @@ run_suite() {
     audit-aimodels) script=test/browser-audit-aimodels.mjs; extra=("$DATA-models" 3191) ;;
     # These two need no server: they serve out/ to the browser themselves and take a folder for their pictures.
     menubar|toolbars) script=test/browser-$suite.mjs; extra=() ;;
-    # These two take a scratch folder for the files they make (and the media one the server's data folder too).
+    # These take a scratch folder for the files they make (and the media ones the server's data folder too).
     audit4-archive) script=test/browser-$suite.mjs; extra=("$DATA-scratch") ;;
-    audit4-l9-media) script=test/browser-$suite.mjs; extra=("$DATA" "$DATA-scratch") ;;
+    audit4-l9-media|audit4-media-epub) script=test/browser-$suite.mjs; extra=("$DATA" "$DATA-scratch") ;;
+    # The F2 audit reads the server's data folder to find the sheet it saved there.
+    audit4-sheet-f2) script=test/browser-$suite.mjs; extra=("$DATA") ;;
     *) script=test/browser-$suite.mjs; extra=() ;;
   esac
   local failed=0
