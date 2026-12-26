@@ -8,11 +8,12 @@
 // schedule and on demand) and the public and school holidays for a chosen place, each in its own colour with a tick to
 // show or hide it (calendar-sources.ts). File > Import adds the events of another .ics file and says what happened to
 // each; File > Export saves this calendar as an .ics file, line for line.
-import { css, h, on } from '../core/dom.ts';
+import { css, h, on, svg } from '../core/dom.ts';
 import { FsError } from '../fs/errors.ts';
 import { baseName } from '../fs/names.ts';
 import { COUNTRIES, regionOf, schoolNote, schoolYears } from '../core/holidays.ts';
-import { addDays, addMonths, calendarName, dateKey, eventsShownByDay, eventsShownOn, importEvents, icsWhole, importSummary, isDate, isTime, monthCells, occursOn, parseIcs, timeLabel, weekdayNames, writeIcs, type CalEvent, type ImportReport, type Repeat } from '../core/ical.ts';
+import { daysBetween, weekdayOf } from '../core/dates.ts';
+import { addDays, addMonths, calendarName, dateKey, dayLabel, eventsShownByDay, eventsShownOn, everyOf, importEvents, icsWhole, importSummary, isDate, isOverride, isTime, monthCells, occursOn, parseIcs, showingStart, timeLabel, weekdayNames, weekdaysOf, writeIcs, type CalEvent, type ImportReport, type Repeat } from '../core/ical.ts';
 import { ServiceApi } from '../net/service.ts';
 import { writeChosen } from '../shell/docwindow.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
@@ -23,10 +24,14 @@ import { formBusy } from '../shell/formbusy.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { helpMenu } from './classic-menus.ts';
-import { CALENDAR_PATH, REMIND_CHOICES, dayOfArg, repeatLabel, repeatSkipHint } from './calendar-words.ts';
+import { CALENDAR_PATH, REMIND_CHOICES, dayOfArg, repeatLabel, repeatSkipHint, weekdayName } from './calendar-words.ts';
+import { changeAll, changeLater, changeShowing, withoutEvent, withoutLater, withoutShowing, type Scope } from './calendar/repeats.ts';
+import { findEvents } from './calendar/find.ts';
+import { blocksOn, hourLabel, slotLabel, weekOf, type CalView } from './calendar/time.ts';
+import { toolIcon } from '../shell/toolicons.ts';
 import { COLOURS, MAX_SUBSCRIPTIONS, REFRESH_CHOICES, SETTINGS_PATH, SUBSCRIPTIONS_FOLDER, applyRefreshes, colourValue, fetchLink, fetchedLabel, keepFetched, holidayNotes, isDue, linkSite, normaliseLink, publicEvents, readSettings, schoolEvents, settingsDamaged, writeSettings, yearsAround, type CalendarSettings, type LinkFetched, type RefreshOutcome, type Subscription } from './calendar-sources.ts';
 
-export { CALENDAR_PATH };
+export { CALENDAR_PATH, withoutEvent };
 
 const REPEATS: Array<[Repeat, string]> = [['none', 'Does not repeat'], ['daily', 'Every day'], ['weekly', 'Every week'], ['monthly', 'Every month'], ['yearly', 'Every year']];
 const REMINDS = REMIND_CHOICES;
@@ -38,27 +43,6 @@ const CHECK_EVERY_MS = 5 * 60_000;
 export function monthOn(day: string, n: number): string {
   const [y, m] = addMonths(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, n);
   return dateKey(new Date(y, m, Math.min(Number(day.slice(8)), new Date(y, m + 1, 0).getDate())));
-}
-
-/**
- * The list with this event deleted. A repeat goes "and all its repeats": its moved or changed showings (their own
- * events in the file, sharing its UID) go with it, so none is left behind on its own.
- */
-export function withoutEvent(list: CalEvent[], e: CalEvent): CalEvent[] {
-  const uid = e.keep?.uid;
-  const series = e.repeat !== 'none' && !!uid && e.keep?.copy?.of === uid;
-  const left = list.filter(x => x.uid !== e.uid && !(series && x.keep?.uid === uid && !!x.keep?.copy?.of.startsWith(`${uid}#`)));
-  // A moved showing deleted: the series must still skip the day it was moved from, so that day is written into the
-  // series as an EXDATE (the same day, written as the file wrote it), or it comes back after a save and reopen.
-  const from = e.keep?.lines.find(raw => /^RECURRENCE-ID[;:]/i.test(raw));
-  if (!uid || !from) return left;
-  const exdate = `EXDATE${from.slice('RECURRENCE-ID'.length).replace(/;RANGE=[^;:]*/i, '')}`;
-  return left.map(x => {
-    const k = x.keep;
-    if (!k || k.uid !== uid || k.lines.some(raw => /^RECURRENCE-ID[;:]/i.test(raw)) || k.lines.includes(exdate)) return x;
-    if (!k.rule.length && !k.extra) return x;
-    return { ...x, keep: { ...k, lines: [...k.lines, exdate] } };
-  });
 }
 
 /** Where a shown event comes from. */
@@ -115,6 +99,12 @@ export const calendarApp: AppDef = {
     let [year, month] = [new Date().getFullYear(), new Date().getMonth()];
     /** The side panel holds a form: looking at another month must not throw away what is typed in it. */
     let editing = false;
+    /** The side panel shows what Find events found (drawn again with any change, until the day is shown). */
+    let finding = false;
+    /** Month, week or day. */
+    let view: CalView = 'month';
+    /** In the week and day views, the hour chosen on the chosen day (the one keyboard stop there). */
+    let chosenTime = '09:00';
     /** Set while a form is open: whether anything in it differs from what it opened with. */
     let formDirty: (() => boolean) | null = null;
     const isDirty = () => !!formDirty?.();
@@ -200,9 +190,25 @@ export const calendarApp: AppDef = {
     const next = h('button', { type: 'button', class: 'tool', 'aria-label': 'Next month' }, '›');
     const todayBtn = h('button', { type: 'button', class: 'tool wide' }, 'Today');
     const grid = h('div', { class: 'cal-month-grid', role: 'grid', 'aria-label': 'Month' });
+    // The week and day views: the days across the top (with their all-day events), then the hours, which scroll.
+    const timeHead = h('div', { class: 'cal-time-head', role: 'rowgroup' });
+    const timeBody = h('div', { class: 'cal-time-body', role: 'rowgroup' });
+    const timeGrid = h('div', { class: 'cal-time-grid', role: 'grid', 'aria-label': 'Week', hidden: true }, timeHead, timeBody);
     const side = h('div', { class: 'cal-side' });
     const list = h('div', { class: 'cal-list', role: 'group', 'aria-label': 'Calendars' });
     const status = h('div', { class: 'cal-status', role: 'status' });
+    const findIn = h('input', { type: 'search', class: 'field cal-find', 'aria-label': 'Find events', placeholder: 'Find events', maxlength: 200, autocomplete: 'off', spellcheck: false });
+
+    /** What Previous and Next move by in the view shown. */
+    const unit = () => (view === 'month' ? 'month' : view === 'week' ? 'week' : 'day');
+    /** The view's one keyboard stop: the chosen day in the month, the chosen hour of it in the week or the day. */
+    const stop = () => (view === 'month' ? grid : timeGrid).querySelector<HTMLElement>('[tabindex="0"]');
+    const viewPicture = (kind: CalView) => {
+      const lines = kind === 'month' ? 'M1.5 7h13M1.5 10.5h13M5.8 4v10.5M10.2 4v10.5' : kind === 'week' ? 'M4.5 4v10.5M6.5 4v10.5M8.5 4v10.5M10.5 4v10.5M12.5 4v10.5' : 'M4.5 7.5h8M4.5 10h8M4.5 12.5h5';
+      return svg('svg', { viewBox: '0 0 16 16', width: 16, height: 16, class: `ti ti-view-${kind}`, fill: 'none', stroke: 'currentColor', 'stroke-width': '1', 'stroke-linecap': 'round', 'aria-hidden': 'true', focusable: 'false' },
+        svg('rect', { x: '1.5', y: '1.5', width: '13', height: '13', rx: '1' }), svg('path', { d: 'M1.5 4h13' }), svg('path', { d: lines }));
+    };
+    const showView = (kind: CalView) => void setView(kind);
 
     const canAdd = () => !!api;
     const bar = classicBar({
@@ -215,10 +221,17 @@ export const calendarApp: AppDef = {
           { separator: true },
           { label: 'Close', icon: 'close', action: () => app.close() },
         ] },
-        { label: 'View', items: [
+        { label: 'Edit', items: [
+          { label: 'Find events', icon: 'find', shortcut: 'Ctrl+F', action: () => findIn.focus() },
+        ] },
+        { label: 'View', items: () => [
+          { label: 'Month', checked: () => view === 'month', action: () => showView('month') },
+          { label: 'Week', checked: () => view === 'week', action: () => showView('week') },
+          { label: 'Day', checked: () => view === 'day', action: () => showView('day') },
+          { separator: true },
           { label: 'Today', action: () => void leaveForm().then(ok => ok && choose(todayKey(), true)) },
-          { label: 'Previous month', icon: 'back', action: () => shift(-1) },
-          { label: 'Next month', icon: 'forward', action: () => shift(1) },
+          { label: `Previous ${unit()}`, icon: 'back', action: () => shift(-1) },
+          { label: `Next ${unit()}`, icon: 'forward', action: () => shift(1) },
         ] },
         { label: 'Calendars', items: () => [
           { label: 'Add a calendar by its link...', enabled: canAdd, action: () => void addSubscription() },
@@ -239,12 +252,25 @@ export const calendarApp: AppDef = {
         '|',
         { id: 'refresh', label: 'Refresh subscribed calendars', icon: 'refresh', enabled: () => !!api && settings.subscriptions.length > 0, action: () => void refreshAll(true) },
         { id: 'holidays', label: 'Public and school holidays', icon: 'settings', action: () => void holidaySettings() },
+        '|',
+        { id: 'month', label: 'Month', picture: () => viewPicture('month'), pressed: () => view === 'month', action: () => showView('month') },
+        { id: 'week', label: 'Week', picture: () => viewPicture('week'), pressed: () => view === 'week', action: () => showView('week') },
+        { id: 'day', label: 'Day', picture: () => viewPicture('day'), pressed: () => view === 'day', action: () => showView('day') },
+        '|',
+        { widget: h('label', { class: 'cal-search' }, toolIcon('find'), findIn) },
       ],
-    }, { layer: shell.menus, signal: app.signal, scope: app.root, label: 'Calendar menu bar', doc: () => grid.querySelector<HTMLElement>('.cal-cell[tabindex="0"]') });
+    }, { layer: shell.menus, signal: app.signal, scope: app.root, label: 'Calendar menu bar', doc: () => stop() });
 
     // The list of calendars shows on the left but comes after the month for the keyboard: Tab goes from the month's
     // buttons to its days first.
-    app.root.append(bar.el, h('div', { class: 'toolbar' }, prev, next, todayBtn, title), h('div', { class: 'cal-main with-list' }, grid, list, side), status);
+    app.root.append(bar.el, h('div', { class: 'toolbar' }, prev, next, todayBtn, title), h('div', { class: 'cal-main with-list' }, grid, timeGrid, list, side), status);
+    on(app.root, 'keydown', (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        findIn.focus();
+        findIn.select();
+      }
+    }, app.signal);
 
     function calendarTicks(): BarItem[] {
       const items: BarItem[] = [{ label: ownName, checked: () => settings.own.shown, action: () => void toggle('own') }];
@@ -256,7 +282,6 @@ export const calendarApp: AppDef = {
       return items;
     }
 
-    const cellOf = (day: string) => grid.querySelector<HTMLElement>(`[data-day="${day}"]`);
 
     function drawMonth(): void {
       title.textContent = new Date(year, month, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
@@ -333,6 +358,7 @@ export const calendarApp: AppDef = {
     function drawDay(focusAfter = false): void {
       const signal = fresh();
       editing = false;
+      finding = false;
       formDirty = null;
       app.setDirty(false);
       const [y, m, d] = chosen.split('-').map(Number);
@@ -344,7 +370,7 @@ export const calendarApp: AppDef = {
           e.where ? h('span', { class: 'hint' }, e.where) : null,
           e.repeat !== 'none' ? h('span', { class: 'hint' }, repeatLabel(e)) : null,
           src.kind === 'own' ? null : h('span', { class: 'hint' }, src.name)), src);
-        b.addEventListener('click', () => (src.kind === 'own' ? edit(e) : view(e, src)), { signal });
+        b.addEventListener('click', () => openEvent(e, chosen), { signal });
         return b;
       });
       const add = h('button', { type: 'button', class: 'btn' }, 'Add an event on this day');
@@ -354,16 +380,115 @@ export const calendarApp: AppDef = {
         ...(rows.length ? rows : [h('p', { class: 'hint' }, 'Nothing on this day.')]),
         add,
       );
-      if (focusAfter) cellOf(chosen)?.focus();
+      if (focusAfter) stop()?.focus();
+    }
+
+    /** The side panel drawn again after a change from elsewhere: what it shows stays (a form being filled in, what was found). */
+    function sideAgain(): void {
+      if (editing) return;
+      if (finding) drawFound();
+      else drawDay();
+    }
+
+    /** An event opened from the day `day` it shows on: its own form, or what a read-only one says. */
+    function openEvent(e: CalEvent, day: string): void {
+      const src = sourceFor(e);
+      if (src.kind === 'own') edit(e, { day: showingStart(e, day) ?? day });
+      else viewEvent(e, src);
+    }
+
+    /** The view shown (month, week or day), its title and what Previous and Next say. */
+    function drawView(): void {
+      grid.hidden = view !== 'month';
+      timeGrid.hidden = view === 'month';
+      prev.setAttribute('aria-label', `Previous ${unit()}`);
+      next.setAttribute('aria-label', `Next ${unit()}`);
+      if (view === 'month') drawMonth();
+      else drawTime();
+    }
+
+    /** Each drawn event of the week or day, with the day it was drawn on. */
+    let drawnEvents = new WeakMap<Element, [CalEvent, string]>();
+    const HOUR_PX = 40;
+
+    function drawTime(): void {
+      showMonthOf(chosen);
+      const days = view === 'week' ? weekOf(chosen) : [chosen];
+      const today = (markedToday = todayKey());
+      const said = (day: string, o: Intl.DateTimeFormatOptions) => {
+        const [y, m, d] = day.split('-').map(Number);
+        return new Date(y, m - 1, d).toLocaleDateString(undefined, o);
+      };
+      title.textContent = view === 'week'
+        ? `${said(days[0], { day: 'numeric', month: 'short' })} – ${said(days[6], { day: 'numeric', month: 'short', year: 'numeric' })}`
+        : said(chosen, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+      timeGrid.setAttribute('aria-label', view === 'week' ? 'Week' : 'Day');
+      css(timeGrid, { '--days': String(days.length) });
+      const byDay = eventsShownByDay(within(allShown(), days[0], days[days.length - 1]), days);
+      const laid = new Map(days.map(d => [d, blocksOn(byDay.get(d) ?? [], d)]));
+      drawnEvents = new WeakMap();
+      const drawn = <T extends HTMLElement>(el: T, e: CalEvent, day: string): T => {
+        drawnEvents.set(el, [e, day]);
+        return coloured(el, sourceFor(e));
+      };
+      const place = <T extends HTMLElement>(el: T, row: number | string, col: number): T => {
+        css(el, { 'grid-row': String(row), 'grid-column': String(col) });
+        return el;
+      };
+      const mark = (d: string) => `${d === today ? ' today' : ''}${d === chosen ? ' chosen-day' : ''}`;
+      timeHead.replaceChildren(
+        h('div', { class: 'cal-row', role: 'row' }, place(h('span', { class: 'cal-time-corner', role: 'columnheader' }, h('span', { class: 'sr-only' }, 'Time')), 1, 1),
+          ...days.map((d, i) => place(h('span', { role: 'columnheader', class: `cal-time-dow${mark(d)}`, 'data-day': d, 'aria-current': d === today ? 'date' : null, title: view === 'week' ? 'Show this day' : null },
+            `${said(d, { weekday: 'short' })} `, h('span', { class: 'cal-num' }, Number(d.slice(8)))), 1, i + 2))),
+        h('div', { class: 'cal-row', role: 'row' }, place(h('span', { class: 'cal-time-label', role: 'rowheader' }, 'All day'), 2, 1),
+          ...days.map((d, i) => {
+            const all = laid.get(d)!.allDay;
+            return place(h('div', { role: 'gridcell', class: `cal-allday${mark(d)}`, 'data-day': d, 'aria-label': `${said(d, { weekday: 'long', day: 'numeric', month: 'long' })}, all day${all.length ? `: ${all.map(e => e.title).join(', ')}` : ''}` },
+              ...all.map(e => drawn(h('span', { class: 'cal-chip cal-tchip', 'aria-hidden': 'true', title: `${timeLabel(e)}: ${e.title}` }, `${e.start ? `${e.start} ` : ''}${e.title}`), e, d))), 2, i + 2);
+          })),
+      );
+      const rows: HTMLElement[] = [];
+      const stopHour = Number(chosenTime.slice(0, 2));
+      for (let hour = 0; hour < 24; hour++) {
+        const time = hourLabel(hour);
+        rows.push(h('div', { class: 'cal-row', role: 'row' }, place(h('span', { class: 'cal-time-label', role: 'rowheader' }, time), hour + 1, 1),
+          ...days.map((d, i) => {
+            const isStop = d === chosen && hour === stopHour;
+            const busy = laid.get(d)!.timed.filter(b => b.from < (hour + 1) * 60 && Math.max(b.to, b.from + 30) > hour * 60);
+            return place(h('div', {
+              role: 'gridcell', tabindex: isStop ? 0 : -1, class: `cal-slot${mark(d)}${isStop ? ' chosen' : ''}`, 'data-day': d, 'data-time': time,
+              'aria-selected': String(isStop),
+              'aria-label': `${slotLabel(d, time)}${busy.length ? `, ${busy.map(b => `${b.event.title} ${timeLabel(b.event)}`).join(', ')}` : ''}`,
+            }), hour + 1, i + 2);
+          })));
+      }
+      const columns = days.map((d, i) => place(h('div', { class: 'cal-time-col', 'aria-hidden': 'true' }, ...laid.get(d)!.timed.map(b => {
+        const e = b.event;
+        const el = drawn(h('div', { class: `cal-tevent${sourceFor(e).kind === 'own' ? '' : ' other-calendar'}`, title: `${timeLabel(e)}: ${e.title}${e.where ? ` (${e.where})` : ''}` },
+          h('span', { class: 'cal-tevent-time' }, timeLabel(e)), h('span', { class: 'cal-tevent-title' }, e.title)), e, d);
+        css(el, { top: `${(b.from / 1440) * 100}%`, height: `${(Math.max(b.to - b.from, 30) / 1440) * 100}%`, left: `${(b.col / b.cols) * 100}%`, width: `${100 / b.cols}%` });
+        return el;
+      })), '1 / span 24', i + 2));
+      timeBody.replaceChildren(...rows, ...columns);
+      drawStatus();
     }
 
     function draw(focusAfter = false): void {
-      drawMonth();
+      drawView();
       drawDay(focusAfter);
     }
 
+    /** Shows the month, the week or the day, on the day chosen. */
+    function setView(kind: CalView): void {
+      const was = view;
+      view = kind;
+      drawView();
+      if (kind !== 'month' && was === 'month') timeBody.scrollTop = Math.max(0, (Number(chosenTime.slice(0, 2)) - 1) * HOUR_PX);
+      bar.refresh();
+    }
+
     /** An event from a read-only calendar: what it says, and where to change it. */
-    function view(e: CalEvent, src: Source): void {
+    function viewEvent(e: CalEvent, src: Source): void {
       const signal = fresh();
       const back = h('button', { type: 'button', class: 'btn' }, 'Back to the day');
       back.addEventListener('click', () => drawDay(true), { signal });
@@ -407,8 +532,8 @@ export const calendarApp: AppDef = {
 
     /** After a save from a form that was closed meanwhile: the month and the day shown, with the change in them. */
     function redrawBehind(): void {
-      drawMonth();
-      if (!editing) drawDay();
+      drawView();
+      sideAgain();
     }
 
     /** Runs a save from the form, with `saving` set until it and the redraw after it are done. */
@@ -423,58 +548,140 @@ export const calendarApp: AppDef = {
       }
     }
 
-    function edit(existing: CalEvent | null): void {
+    /** Asks which showings of a repeat a change or a delete is for, as other calendars do; null when the person cancels. */
+    async function askScope(kind: 'change' | 'delete', name: string, can: { one: boolean; later: boolean }): Promise<Scope | null> {
+      const buttons: Array<{ label: string; value: Scope | null; primary?: boolean }> = [];
+      if (can.one) buttons.push({ label: 'Only this one', value: 'one', primary: true });
+      if (can.later) buttons.push({ label: 'This and later ones', value: 'later', primary: !can.one });
+      buttons.push({ label: 'All of them', value: 'all', primary: !can.one && !can.later });
+      buttons.push({ label: 'Cancel', value: null });
+      const text = kind === 'change'
+        ? `“${name}” repeats. Which showings should change?${can.one ? '' : ' A change to how it repeats is made from this showing on, or to all of them.'}`
+        : `“${name}” repeats. Which showings should be deleted?`;
+      return shell.dialogs.ask<Scope | null>({ title: kind === 'change' ? 'Change a repeating event' : 'Delete a repeating event', text, buttons, cancel: null });
+    }
+
+    /** An hour after a time ("09:30" gives "10:30"); '' past 23:00, where the day ends. */
+    const hourAfter = (time: string): string => {
+      const [hh, mm] = time.split(':').map(Number);
+      return hh < 23 ? `${String(hh + 1).padStart(2, '0')}:${String(mm).padStart(2, '0')}` : '';
+    };
+
+    /**
+     * The form for a new event (on `at.day`, at `at.time` when a time was clicked) or for one to change. A repeat opened
+     * on one of its showings shows that showing's day; Save and Delete ask whether they are for that one, that one and
+     * the later ones, or all of them.
+     */
+    function edit(existing: CalEvent | null, at: { day?: string; time?: string } = {}): void {
       const signal = fresh();
       editing = true;
-      const e: CalEvent = existing ? { ...(existing.of ?? existing) } : { uid: crypto.randomUUID(), title: '', date: chosen, start: '', end: '', notes: '', repeat: 'none', remind: -1 };
+      finding = false;
+      const base = existing ? existing.of ?? existing : null;
+      const isSeries = !!base && base.repeat !== 'none' && !isOverride(base);
+      const isOne = !!base && isOverride(base);
+      const showDay = base ? (isSeries && at.day && isDate(at.day) && at.day >= base.date ? at.day : base.date) : at.day && isDate(at.day) ? at.day : chosen;
+      const time = at.time && isTime(at.time) ? at.time : '';
+      const e: CalEvent = base
+        ? { ...base, date: showDay, ...(base.endDate ? { endDate: addDays(base.endDate, daysBetween(base.date, showDay)) } : {}) }
+        : { uid: crypto.randomUUID(), title: '', date: showDay, start: time, end: time ? hourAfter(time) : '', notes: '', repeat: 'none', remind: -1 };
       const titleIn = h('input', { type: 'text', class: 'field', value: e.title, maxlength: 500, 'aria-label': 'What' });
-      // A repeat is one event: its date is the day of its first showing, whichever showing was opened, and moving it
-      // moves them all. Named for what it is, so that is never a surprise.
-      const isSeries = !!existing && e.repeat !== 'none';
-      const dateName = isSeries ? 'First day' : 'Date';
-      const dateIn = h('input', { type: 'date', class: 'field', value: e.date, 'aria-label': dateName });
+      const dateIn = h('input', { type: 'date', class: 'field', value: e.date, 'aria-label': 'Date' });
       const allDay = h('input', { type: 'checkbox', checked: !e.start });
       const startIn = h('input', { type: 'time', class: 'field', value: e.start || '09:00', 'aria-label': 'Starts' });
       const endIn = h('input', { type: 'time', class: 'field', value: e.end, 'aria-label': 'Ends' });
       // Only for an event past midnight or over several days. It moves along with the date, so it keeps its length.
       const endDayIn = h('input', { type: 'date', class: 'field', value: e.endDate ?? '', 'aria-label': 'Ends on' });
+      // Plain text: an address, a room, a contact's address (a place to go, later, for a day's route).
+      const whereIn = h('input', { type: 'text', class: 'field', value: e.where ?? '', maxlength: 500, 'aria-label': 'Where' });
+
+      // ---- How it repeats: how often, every how many, on which weekdays, and when it ends ----
+      const repeatSel = h('select', { class: 'field', 'aria-label': 'Repeats' }, ...REPEATS.map(([v, l]) => h('option', { value: v }, l)));
+      repeatSel.value = e.repeat;
+      const everyIn = h('input', { type: 'number', class: 'field cal-every-n', min: 1, max: 99, step: 1, value: String(everyOf(e)), 'aria-label': 'Every how many' });
+      const everyUnit = h('span', { class: 'cal-every-unit' });
+      const everyRow = h('div', { class: 'cal-every' }, h('span', {}, 'Every'), everyIn, everyUnit);
+      // A weekday is a button that stays pressed (Monday first, as the month is drawn).
+      const dayTicks = [1, 2, 3, 4, 5, 6, 0].map(d => h('button', { type: 'button', class: 'cal-wd', 'aria-pressed': 'false', 'aria-label': weekdayName(d, 'long'), 'data-weekday': d }, weekdayName(d)));
+      const ticksRow = h('div', { class: 'cal-weekdays', role: 'group', 'aria-label': 'On these days' }, h('span', {}, 'On'), ...dayTicks);
+      const pressed = (t: HTMLElement) => t.getAttribute('aria-pressed') === 'true';
+      const setTicks = (days: number[]) => dayTicks.forEach(t => t.setAttribute('aria-pressed', String(days.includes(Number(t.dataset.weekday)))));
+      const ticked = () => dayTicks.filter(pressed).map(t => Number(t.dataset.weekday)).sort((a, b) => a - b);
+      for (const t of dayTicks) {
+        t.addEventListener('click', () => {
+          t.setAttribute('aria-pressed', String(!pressed(t)));
+          t.dispatchEvent(new Event('change', { bubbles: true }));
+        }, { signal });
+      }
+      setTicks(weekdaysOf(e).length ? weekdaysOf(e) : isDate(e.date) ? [weekdayOf(e.date)] : []);
+      const endSel = h('select', { class: 'field', 'aria-label': 'Repeat ends' },
+        h('option', { value: 'never' }, 'Never'), h('option', { value: 'date' }, 'On a date'), h('option', { value: 'count' }, 'After a number of times'));
+      endSel.value = e.count ? 'count' : e.until ? 'date' : 'never';
+      const untilIn = h('input', { type: 'date', class: 'field', value: e.until ?? '', 'aria-label': 'Last day' });
+      const countIn = h('input', { type: 'number', class: 'field cal-every-n', min: 1, max: 999, step: 1, value: String(e.count || 10), 'aria-label': 'How many times' });
+      const endsRow = h('div', { class: 'cal-repeat-ends' }, h('label', { class: 'form-row' }, 'Repeat ends ', endSel), untilIn, countIn);
+      /** The repeat as the form now sets it. */
+      const repeatNow = (): Pick<CalEvent, 'repeat' | 'count' | 'until' | 'every' | 'weekdays'> => {
+        const repeat = repeatSel.value as Repeat;
+        if (repeat === 'none') return { repeat, count: 0, until: '', every: undefined, weekdays: undefined };
+        const n = Number(everyIn.value);
+        const days = ticked();
+        const own = isDate(dateIn.value) ? weekdayOf(dateIn.value) : -1;
+        const c = Number(countIn.value);
+        return {
+          repeat,
+          every: Number.isInteger(n) && n > 1 ? n : undefined,
+          // The first day's own weekday alone is a plain weekly repeat.
+          weekdays: repeat === 'weekly' && days.length && !(days.length === 1 && days[0] === own) ? days : undefined,
+          count: endSel.value === 'count' && Number.isInteger(c) && c >= 1 ? c : 0,
+          until: endSel.value === 'date' ? untilIn.value : '',
+        };
+      };
+      // What the repeat comes to, in words ("Every 2 weeks on Mon, Thu, until Fri 18 Dec 2026").
+      const ends = h('p', { class: 'hint cal-ends' });
+      // Monthly on the 31st (or 29th, 30th) leaves out the months without that day: said before the person relies on it.
+      const skips = h('p', { class: 'hint cal-skips' });
+      const syncRepeat = () => {
+        const r = repeatNow();
+        const repeats = r.repeat !== 'none';
+        everyRow.hidden = !repeats;
+        ticksRow.hidden = r.repeat !== 'weekly';
+        endsRow.hidden = !repeats;
+        untilIn.hidden = endSel.value !== 'date';
+        countIn.hidden = endSel.value !== 'count';
+        const n = Number(everyIn.value);
+        const unitWords: Record<string, [string, string]> = { daily: ['day', 'days'], weekly: ['week', 'weeks'], monthly: ['month', 'months'], yearly: ['year', 'years'] };
+        everyUnit.textContent = repeats ? unitWords[r.repeat][n === 1 ? 0 : 1] : '';
+        const label = repeats && isDate(dateIn.value) ? repeatLabel(r) : '';
+        ends.textContent = label;
+        ends.hidden = !label;
+        skips.textContent = repeatSkipHint(r.repeat, dateIn.value);
+        skips.hidden = !skips.textContent;
+      };
       let dateWas = e.date;
       dateIn.addEventListener('change', () => {
         if (endDayIn.value && isDate(endDayIn.value) && isDate(dateWas) && isDate(dateIn.value)) {
-          const [[y0, m0, d0], [y1, m1, d1]] = [dateWas, dateIn.value].map(v => v.split('-').map(Number));
-          endDayIn.value = addDays(endDayIn.value, Math.round((Date.UTC(y1, m1 - 1, d1) - Date.UTC(y0, m0 - 1, d0)) / 86400000));
+          endDayIn.value = addDays(endDayIn.value, daysBetween(dateWas, dateIn.value));
+        }
+        // A weekly repeat on the first day's own weekday follows the day when it moves.
+        if (isDate(dateWas) && isDate(dateIn.value)) {
+          const days = ticked();
+          if (!days.length || (days.length === 1 && days[0] === weekdayOf(dateWas))) setTicks([weekdayOf(dateIn.value)]);
         }
         if (isDate(dateIn.value)) dateWas = dateIn.value;
+        syncRepeat();
       }, { signal });
-      // Plain text: an address, a room, a contact's address (a place to go, later, for a day's route).
-      const whereIn = h('input', { type: 'text', class: 'field', value: e.where ?? '', maxlength: 500, 'aria-label': 'Where' });
-      const repeatSel = h('select', { class: 'field', 'aria-label': 'Repeats' }, ...REPEATS.map(([v, l]) => h('option', { value: v }, l)));
-      repeatSel.value = e.repeat;
-      // Where a repeat ends ("for 3 days", "until ...") is set in My Projects; shown here, and kept while Repeats stays
-      // the same. A different repeat drops the count (3 days are not 3 weeks); "until" is a date, so it stays.
-      const limits = (): Pick<CalEvent, 'count' | 'until'> => {
-        const repeat = repeatSel.value as Repeat;
-        if (repeat === 'none') return { count: 0, until: '' };
-        return { count: repeat === e.repeat ? e.count ?? 0 : 0, until: e.until ?? '' };
-      };
-      const ends = h('p', { class: 'hint cal-ends' });
-      const syncEnds = () => {
-        const l = limits();
-        const label = l.count || l.until ? repeatLabel({ repeat: repeatSel.value as Repeat, ...l }) : '';
-        ends.textContent = label ? `Ends: ${label.slice(label.indexOf(',') + 2)}` : '';
-        ends.hidden = !label;
-      };
-      syncEnds();
-      repeatSel.addEventListener('change', syncEnds, { signal });
-      // Monthly on the 31st (or 29th, 30th) leaves out the months without that day: said before the person relies on it.
-      const skips = h('p', { class: 'hint cal-skips' });
-      const syncSkips = () => {
-        skips.textContent = repeatSkipHint(repeatSel.value as Repeat, dateIn.value);
-        skips.hidden = !skips.textContent;
-      };
-      syncSkips();
-      repeatSel.addEventListener('change', syncSkips, { signal });
-      dateIn.addEventListener('change', syncSkips, { signal });
+      // Another kind of repeat starts again from every one (2 weeks are not 2 months).
+      let kindWas = repeatSel.value;
+      repeatSel.addEventListener('change', () => {
+        if (repeatSel.value !== kindWas && kindWas !== 'none') everyIn.value = '1';
+        kindWas = repeatSel.value;
+      }, { signal });
+      for (const el of [repeatSel, everyIn, endSel, untilIn, countIn, ...dayTicks]) {
+        el.addEventListener('change', syncRepeat, { signal });
+        el.addEventListener('input', syncRepeat, { signal });
+      }
+      syncRepeat();
+
       const remindSel = h('select', { class: 'field', 'aria-label': 'Reminder' }, ...REMINDS.map(([v, l]) => h('option', { value: v }, l)));
       remindSel.value = String(REMINDS.some(r => r[0] === e.remind) ? e.remind : -1);
       const notesIn = h('textarea', { class: 'field', rows: 4, 'aria-label': 'Notes' });
@@ -490,21 +697,20 @@ export const calendarApp: AppDef = {
       side.replaceChildren(
         h('h3', {}, existing ? 'Change event' : 'New event'),
         h('label', { class: 'form-row' }, 'What ', titleIn),
-        h('label', { class: 'form-row' }, `${dateName} `, dateIn),
-        ...(isSeries ? [h('p', { class: 'hint cal-series' }, 'This changes every showing, not only the one you opened.')] : []),
+        h('label', { class: 'form-row' }, 'Date ', dateIn),
+        ...(isOne ? [h('p', { class: 'hint cal-series' }, 'One showing of a repeating event, changed on its own: what you change here is for this showing only.')] : []),
         h('label', { class: 'form-check' }, allDay, ' All day'),
         times,
         h('label', { class: 'form-row' }, 'Ends on, if a later day ', endDayIn),
         h('label', { class: 'form-row' }, 'Where ', whereIn),
-        h('label', { class: 'form-row' }, 'Repeats ', repeatSel),
-        skips,
-        ends,
+        ...(isOne ? [] : [h('label', { class: 'form-row' }, 'Repeats ', repeatSel), everyRow, ticksRow, endsRow, skips, ends]),
         h('label', { class: 'form-row' }, 'Reminder ', remindSel),
         h('label', { class: 'form-row' }, 'Notes ', notesIn),
         problem,
         h('div', { class: 'row-buttons' }, saveBtn, cancel, existing ? del : null),
       );
-      const snap = () => JSON.stringify([titleIn.value, dateIn.value, allDay.checked, startIn.value, endIn.value, endDayIn.value, whereIn.value, repeatSel.value, remindSel.value, notesIn.value]);
+      const repeatSnap = () => JSON.stringify([repeatSel.value, everyIn.value, ticked().join(','), endSel.value, untilIn.value, countIn.value]);
+      const snap = () => JSON.stringify([titleIn.value, dateIn.value, allDay.checked, startIn.value, endIn.value, endDayIn.value, whereIn.value, repeatSnap(), remindSel.value, notesIn.value]);
       const was = snap();
       formDirty = () => snap() !== was;
       side.addEventListener('input', () => app.setDirty(isDirty()), { signal });
@@ -522,7 +728,14 @@ export const calendarApp: AppDef = {
         const later = endDay > dateIn.value;
         if (later && !allDay.checked && !end) return void (problem.textContent = 'Choose an end time for that end day, or clear the end day.');
         if (end && (!isTime(end) || (!later && end <= start))) return void (problem.textContent = 'The end time must be after the start time, or choose a later end day (or leave it empty).');
-        const typed: CalEvent = { ...e, title: titleIn.value.trim(), date: dateIn.value, start, end, endDate: later ? endDay : undefined, notes: notesIn.value, where: whereIn.value.trim(), repeat: repeatSel.value as Repeat, ...limits(), remind: Number(remindSel.value) };
+        if (repeatSel.value !== 'none' && !isOne) {
+          const n = Number(everyIn.value);
+          if (!Number.isInteger(n) || n < 1 || n > 99) return void (problem.textContent = 'Repeat every 1 to 99, as a whole number.');
+          if (endSel.value === 'date' && (!isDate(untilIn.value) || untilIn.value < dateIn.value)) return void (problem.textContent = 'Choose the last day of the repeat, on or after this event’s date.');
+          const c = Number(countIn.value);
+          if (endSel.value === 'count' && (!Number.isInteger(c) || c < 1 || c > 999)) return void (problem.textContent = 'Say how many times it happens: 1 to 999.');
+        }
+        const typed: CalEvent = { ...e, title: titleIn.value.trim(), date: dateIn.value, start, end, endDate: later ? endDay : undefined, notes: notesIn.value, where: whereIn.value.trim(), ...(isOne ? {} : repeatNow()), remind: Number(remindSel.value) };
         // Only what was changed in the form is saved, onto the event as the file holds it now (as Contacts does): a change
         // made in another window since the form opened is kept. The day and times go together, as do a repeat and its end.
         const [o, f] = [JSON.parse(was) as unknown[], JSON.parse(snap()) as unknown[]];
@@ -531,9 +744,16 @@ export const calendarApp: AppDef = {
         if (differs(0)) changes.title = typed.title;
         if (differs(1, 2, 3, 4, 5)) Object.assign(changes, { date: typed.date, start, end, endDate: typed.endDate });
         if (differs(6)) changes.where = typed.where;
-        if (differs(7)) Object.assign(changes, { repeat: typed.repeat, count: typed.count, until: typed.until });
+        if (differs(7) && !isOne) Object.assign(changes, repeatNow());
         if (differs(8)) changes.remind = typed.remind;
         if (differs(9)) changes.notes = typed.notes;
+        // A repeat: which showings the change is for. A change to how it repeats is not for one showing alone.
+        let scope: Scope | null = null;
+        if (isSeries) {
+          if (!isDirty()) return drawDay(true);
+          scope = await askScope('change', typed.title, { one: !differs(7), later: showDay > base!.date });
+          if (!scope || signal.aborted) return;
+        }
         // An edit of an event someone deleted meanwhile (another window) is refused, not quietly put back.
         const edited = existing !== null;
         let saved = typed;
@@ -541,15 +761,18 @@ export const calendarApp: AppDef = {
           if (!(await save(list => {
             const now = list.find(x => x.uid === typed.uid);
             if (edited && !now) throw new FsError('This event was deleted in another window, so your changes were not saved. Choose New event to add it again.');
+            if (scope === 'one') return changeShowing(list, now!, showDay, typed);
+            if (scope === 'later') return changeLater(list, now!, showDay, changes, typed, crypto.randomUUID());
+            if (scope === 'all') return changeAll(list, now!, showDay, changes, typed);
             saved = edited && now ? { ...now, ...changes } : typed;
             if (saved.endDate === undefined) delete saved.endDate;
             return [...list.filter(x => x.uid !== typed.uid), saved];
           }, [saveBtn, del], side))) return;
           // The form was closed meanwhile (Cancel): what is shown now stays, with the saved event in it.
           if (signal.aborted) return redrawBehind();
-          // Saving a later showing stays on that day, unless the event was moved off it.
-          if (saved.date !== e.date || !occursOn(saved, chosen)) {
-            chosen = saved.date;
+          // Saving stays on the day shown, unless the event (or the showing) was moved off it.
+          if (scope ? typed.date !== showDay : saved.date !== showDay || !occursOn(saved, chosen)) {
+            chosen = scope ? typed.date : saved.date;
             showMonthOf(chosen);
           }
           draw(true);
@@ -564,10 +787,18 @@ export const calendarApp: AppDef = {
         void leaveForm().then(ok => ok && !signal.aborted && drawDay(true));
       }, { signal });
       del.addEventListener('click', async () => {
-        const ok = await shell.dialogs.confirm({ title: 'Delete this event?', text: `“${e.title}”${e.repeat !== 'none' ? ' and all its repeats' : ''} will be removed from the calendar.`, ok: 'Delete', danger: true, cancel: 'Keep it' });
-        if (!ok) return;
+        let scope: Scope | null = 'all';
+        if (isSeries) {
+          scope = await askScope('delete', e.title, { one: true, later: showDay > base!.date });
+          if (!scope) return;
+        } else if (!(await shell.dialogs.confirm({ title: 'Delete this event?', text: `“${e.title}” will be removed from the calendar.`, ok: 'Delete', danger: true, cancel: 'Keep it' }))) return;
         await whileSaving(async () => {
-          if (!(await save(list => withoutEvent(list, e), [saveBtn, del]))) return;
+          if (!(await save(list => {
+            const now = list.find(x => x.uid === e.uid) ?? e;
+            if (isSeries && scope === 'one') return withoutShowing(list, now, showDay);
+            if (isSeries && scope === 'later') return withoutLater(list, now, showDay);
+            return withoutEvent(list, now);
+          }, [saveBtn, del]))) return;
           if (signal.aborted) return redrawBehind();
           draw(true);
         });
@@ -696,8 +927,8 @@ export const calendarApp: AppDef = {
         // A form being filled in stays as it is (a refresh can finish while someone types).
         if (!app.signal.aborted) {
           drawList();
-          drawMonth();
-          if (!editing) drawDay();
+          drawView();
+          sideAgain();
         }
       }
     }
@@ -1005,21 +1236,168 @@ export const calendarApp: AppDef = {
       }
     }, app.signal);
     function shift(n: number): void {
-      [year, month] = addMonths(year, month, n);
-      // The chosen day comes along (the same date, or the month's last if shorter): it is the month's one keyboard
-      // stop, so the month shown always has one.
-      const day = Math.min(Number(chosen.slice(8)), new Date(year, month + 1, 0).getDate());
-      chosen = dateKey(new Date(year, month, day));
-      drawMonth();
-      if (!editing) drawDay();
+      if (view === 'month') {
+        [year, month] = addMonths(year, month, n);
+        // The chosen day comes along (the same date, or the month's last if shorter): it is the month's one keyboard
+        // stop, so the month shown always has one.
+        const day = Math.min(Number(chosen.slice(8)), new Date(year, month + 1, 0).getDate());
+        chosen = dateKey(new Date(year, month, day));
+      } else {
+        // A week or a day on (or back), the chosen hour kept.
+        chosen = addDays(chosen, n * (view === 'week' ? 7 : 1));
+        showMonthOf(chosen);
+      }
+      drawView();
+      sideAgain();
     }
+
+    // The week and the day: a click on an hour makes an event then (on the half hour when the click is in the lower
+    // half), a click on an event opens it, a click on a day's name shows that day. The chosen hour is the one keyboard
+    // stop: the arrow keys move it, Enter makes an event then.
+    on(timeGrid, 'click', (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const item = target?.closest('.cal-tevent, .cal-tchip');
+      const opened = item ? drawnEvents.get(item) : undefined;
+      if (opened) {
+        const [e, day] = opened;
+        void leaveForm().then(ok => {
+          if (!ok) return;
+          chosen = day;
+          drawView();
+          openEvent(e, day);
+        });
+        return;
+      }
+      const slot = target?.closest<HTMLElement>('.cal-slot');
+      if (slot?.dataset.day && slot.dataset.time) {
+        const lower = event.offsetY > slot.clientHeight / 2;
+        const time = `${slot.dataset.time.slice(0, 3)}${lower ? '30' : '00'}`;
+        const day = slot.dataset.day;
+        void leaveForm().then(ok => {
+          if (!ok) return;
+          [chosen, chosenTime] = [day, slot.dataset.time!];
+          draw();
+          stop()?.focus({ preventScroll: true });
+          edit(null, { day, time });
+        });
+        return;
+      }
+      const allDayCell = target?.closest<HTMLElement>('.cal-allday');
+      if (allDayCell?.dataset.day) {
+        const day = allDayCell.dataset.day;
+        void leaveForm().then(ok => {
+          if (!ok) return;
+          chosen = day;
+          draw();
+          edit(null, { day });
+        });
+        return;
+      }
+      const head = target?.closest<HTMLElement>('.cal-time-dow');
+      if (head?.dataset.day && view === 'week') {
+        const day = head.dataset.day;
+        void leaveForm().then(ok => {
+          if (!ok) return;
+          chosen = day;
+          setView('day');
+          drawDay();
+        });
+      }
+    }, app.signal);
+    on(timeGrid, 'keydown', (event: KeyboardEvent) => {
+      if (!(event.target instanceof HTMLElement) || !event.target.classList.contains('cal-slot')) return;
+      const days: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, PageUp: -7, PageDown: 7 };
+      const hours: Record<string, number> = { ArrowUp: -1, ArrowDown: 1 };
+      if (event.key in days) {
+        event.preventDefault();
+        const day = addDays(chosen, view === 'day' && event.key.startsWith('Page') ? Math.sign(days[event.key]) : days[event.key]);
+        void leaveForm().then(ok => ok && choose(day, true));
+      } else if (event.key in hours || event.key === 'Home' || event.key === 'End') {
+        event.preventDefault();
+        const hour = event.key === 'Home' ? 0 : event.key === 'End' ? 23 : Math.min(23, Math.max(0, Number(chosenTime.slice(0, 2)) + hours[event.key]));
+        chosenTime = hourLabel(hour);
+        drawTime();
+        stop()?.focus();
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        void leaveForm().then(ok => ok && edit(null, { day: chosen, time: chosenTime }));
+      }
+    }, app.signal);
+
+    // ---- Find events ----
+
+    /** What Find events found, in the side panel: each opens on its day. */
+    function drawFound(): void {
+      const query = findIn.value.trim();
+      if (!query) return drawDay();
+      const signal = fresh();
+      editing = false;
+      finding = true;
+      formDirty = null;
+      app.setDirty(false);
+      const { found, more } = findEvents(allShown(), query, todayKey());
+      const row = (e: CalEvent, day: string) => {
+        const src = sourceFor(e);
+        const b = coloured(h('button', { type: 'button', class: `cal-event cal-found${src.kind === 'own' ? '' : ' other-calendar'}` },
+          h('span', { class: 'cal-event-time' }, `${dayLabel(day, true)} · ${timeLabel(e)}`),
+          h('span', { class: 'cal-event-title' }, e.title),
+          e.where ? h('span', { class: 'hint' }, e.where) : null,
+          e.repeat !== 'none' ? h('span', { class: 'hint' }, repeatLabel(e)) : null,
+          src.kind === 'own' ? null : h('span', { class: 'hint' }, src.name)), src);
+        b.addEventListener('click', () => {
+          chosen = day;
+          showMonthOf(day);
+          drawView();
+          openEvent(e, day);
+        }, { signal });
+        return b;
+      };
+      const coming = found.filter(f => f.upcoming);
+      const earlier = found.filter(f => !f.upcoming);
+      const clear = h('button', { type: 'button', class: 'btn' }, 'Clear and show the day');
+      clear.addEventListener('click', () => {
+        findIn.value = '';
+        drawDay(true);
+      }, { signal });
+      const n = found.length + more;
+      side.replaceChildren(
+        h('h3', {}, n ? `${n} event${n === 1 ? '' : 's'} found for “${query}”` : `Nothing found for “${query}”`),
+        ...(coming.length ? [h('h4', { class: 'cal-found-group' }, 'Coming up'), ...coming.map(f => row(f.event, f.day))] : []),
+        ...(earlier.length ? [h('h4', { class: 'cal-found-group' }, 'Earlier'), ...earlier.map(f => row(f.event, f.day))] : []),
+        ...(more ? [h('p', { class: 'hint' }, `And ${more} more: add a word to find fewer.`)] : []),
+        ...(n ? [] : [h('p', { class: 'hint' }, 'Events are found by their name, place and notes, in every month of the calendars shown.')]),
+        h('div', { class: 'row-buttons' }, clear),
+      );
+    }
+    on(findIn, 'input', () => {
+      // A form being filled in stays: Enter shows what was found, after asking about any changes in it.
+      if (editing) return;
+      if (findIn.value.trim()) drawFound();
+      else if (finding) drawDay();
+    }, app.signal);
+    on(findIn, 'keydown', (event: KeyboardEvent) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        void leaveForm().then(ok => {
+          if (!ok) return;
+          if (findIn.value.trim()) drawFound();
+          side.querySelector<HTMLElement>('.cal-found')?.focus();
+        });
+      } else if (event.key === 'Escape' && findIn.value) {
+        event.preventDefault();
+        event.stopPropagation();
+        findIn.value = '';
+        if (finding) drawDay();
+      }
+    }, app.signal);
     on(prev, 'click', () => shift(-1), app.signal);
     on(next, 'click', () => shift(1), app.signal);
     on(todayBtn, 'click', () => void leaveForm().then(ok => ok && choose(todayKey(), true)), app.signal);
     app.onClose(leaveForm);
     file.watch(shell.changes, app.signal, list => {
       events = list;
-      drawMonth();
+      drawView();
+      if (finding && !editing) drawFound();
     });
     // Another window changed the calendars (a tick, a new subscription, a refresh): shown here too.
     shell.changes.on(paths => {
@@ -1029,8 +1407,8 @@ export const calendarApp: AppDef = {
       void loadSettings().then(() => (copies ? loadCopies() : undefined)).then(() => {
         if (app.signal.aborted) return;
         drawList();
-        drawMonth();
-        if (!editing) drawDay();
+        drawView();
+        sideAgain();
       });
     }, app.signal);
 
@@ -1057,7 +1435,7 @@ export const calendarApp: AppDef = {
     const timer = setInterval(() => void refreshAll(false), CHECK_EVERY_MS);
     // Midnight passed with the window open (or the clock was changed): the today mark moves to the new day.
     const dayCheck = setInterval(() => {
-      if (todayKey() !== markedToday) drawMonth();
+      if (todayKey() !== markedToday) drawView();
     }, 30_000);
     app.signal.addEventListener('abort', () => {
       clearInterval(timer);

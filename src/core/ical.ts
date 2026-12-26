@@ -26,6 +26,15 @@ export interface CalEvent {
   count?: number;
   /** The last day (YYYY-MM-DD) a repeat may show on ("stop repeating"); '' or absent: no end. */
   until?: string;
+  /** A repeat every this many days, weeks, months or years (the file's INTERVAL); 1 or absent: every one. */
+  every?: number;
+  /** A weekly repeat on these weekdays (0 = Sunday), in order; absent: on the first day's own weekday. */
+  weekdays?: number[];
+  /** Days (YYYY-MM-DD, here) this repeat no longer shows on, skipped here since the file was read: written as EXDATE. */
+  exdates?: string[];
+  /** A showing of a repeat changed on its own here: the repeat's file UID and the day (here) of the showing it takes
+   *  the place of. Written as an event of that UID with a RECURRENCE-ID, as the standard has it. */
+  replaces?: { uid: string; day: string };
   /** Where it is (the file's LOCATION). */
   where?: string;
   /** The My Projects project it belongs to (its uid), if any. */
@@ -49,7 +58,7 @@ interface EventKeep {
   time: string[];
   rule: string[];
   place: string[];
-  was: { date: string; start: string; end: string; endDate: string; repeat: Repeat; count: number; until: string; where: string };
+  was: { date: string; start: string; end: string; endDate: string; repeat: Repeat; count: number; until: string; where: string; every?: number; weekdays?: string };
   /** Everything in the file outside its events (time zones, the calendar's name), shared by all its events. */
   calendar: string[];
   /** The file's repeat rule beyond its kind: every how many (INTERVAL), on which weekdays (BYDAY, 0 = Sunday), the
@@ -59,6 +68,10 @@ interface EventKeep {
   extra?: string[];
   /** Days a repeat skips (EXDATE: a showing cancelled in the other calendar; or one moved, which has its own event). */
   skip?: string[];
+  /** The days of `skip` the file's own EXDATE lines give (not those of a moved showing). */
+  exdays?: string[];
+  /** On a moved or changed showing (it has a RECURRENCE-ID): the day here of the showing it takes the place of. */
+  recurs?: string;
   /** Which copy this is, when the file gives several events the same UID. */
   copy?: Copy;
   /** A repeating event's start as the file wrote it, in its own zone (UTC counts as one): each showing is placed from
@@ -648,6 +661,9 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
           if (cur.count) e.count = cur.count;
           if (cur.until) e.until = cur.until;
           if (cur.until && cur.untilAt !== undefined) keep.untilAt = cur.untilAt;
+          // Every 2 weeks, on Mondays and Thursdays: shown in the form, and changed there.
+          if (keep.shape && keep.shape.every > 1) e.every = keep.shape.every;
+          if (e.repeat === 'weekly' && keep.shape?.days.length) e.weekdays = [...keep.shape.days];
         }
         // Only a repeat is placed again day by day; a single showing keeps the time it was converted to.
         if (e.repeat === 'none' || !e.start) delete keep.zone;
@@ -655,7 +671,8 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
         if (cur.project) e.project = cur.project;
         if (cur.cancelled) e.cancelled = true;
         keep.uid = fileUid || base;
-        keep.was = { date: e.date, start: e.start, end: e.end, endDate: e.endDate ?? '', repeat: e.repeat, count: e.count ?? 0, until: e.until ?? '', where: e.where ?? '' };
+        keep.was = { date: e.date, start: e.start, end: e.end, endDate: e.endDate ?? '', repeat: e.repeat, count: e.count ?? 0, until: e.until ?? '', where: e.where ?? '', every: e.every ?? 1, weekdays: (e.weekdays ?? []).join(',') };
+        if (cur.movedFrom) keep.recurs = cur.movedFrom;
         e.keep = keep;
         events.push(e);
         if (cur.zoneLost) zoneLost.add(e);
@@ -714,7 +731,10 @@ function readIcs(text: string): { events: CalEvent[]; calendar: string[]; unread
       if (line.name === 'EXDATE') {
         for (const value of line.value.split(',').slice(0, 1000)) {
           const day = parseStamp({ ...line, value }, zoneRules)?.date;
-          if (day) (cur.keep.skip ??= []).push(day);
+          if (day) {
+            (cur.keep.skip ??= []).push(day);
+            (cur.keep.exdays ??= []).push(day);
+          }
         }
       }
       if (line.name === 'DTSTART' || line.name === 'DTEND' || line.name === 'DURATION') cur.keep.time.push(line.raw);
@@ -774,7 +794,9 @@ export function writeIcs(events: CalEvent[], previous?: string | null): string {
   for (const raw of before?.unread.flat() ?? []) out.push(foldLine(raw));
   for (const e of copiesInOrder(events)) {
     const k = e.keep;
-    out.push('BEGIN:VEVENT', writeLine('UID', k?.uid || e.uid), writeLine('SUMMARY', escapeValue(e.title)));
+    // A showing changed on its own here goes in as one of its repeat's events: the repeat's UID, and the showing named.
+    const series = e.replaces && !k ? events.find(x => x !== e && !isOverride(x) && (x.keep?.uid || x.uid) === e.replaces!.uid) : undefined;
+    out.push('BEGIN:VEVENT', writeLine('UID', series ? e.replaces!.uid : k?.uid || e.uid), writeLine('SUMMARY', escapeValue(e.title)));
     const endDay = endDayOf(e);
     const timeKept = timeKeptOf(e);
     if (timeKept) {
@@ -785,6 +807,10 @@ export function writeIcs(events: CalEvent[], previous?: string | null): string {
       // In a file an all-day end is the day after the last.
       else if (!e.start && endDay) out.push(`DTEND;VALUE=DATE:${stamp(addDays(endDay, 1), '')}`);
     }
+    if (series) out.push(instanceLine('RECURRENCE-ID', series, e.replaces!.day, here));
+    const every = e.repeat === 'none' ? 1 : everyNow(e);
+    const days = weekdaysOf(e);
+    const shapeParts = [...(every > 1 ? [`INTERVAL=${every}`] : []), ...(days.length ? [`BYDAY=${days.map(d => WEEKDAYS[d]).join(',')}`] : [])];
     // A start in a zone or in UTC (the file's own, or one written here) has its UNTIL in UTC, as the standard asks.
     const dtstart = timeKept ? k!.time.find(raw => /^DTSTART[;:]/i.test(raw)) : undefined;
     const utc = timeKept ? !!dtstart && (/TZID=/i.test(dtstart.slice(0, dtstart.indexOf(':'))) || /Z\s*$/i.test(dtstart)) : !!e.start;
@@ -792,17 +818,21 @@ export function writeIcs(events: CalEvent[], previous?: string | null): string {
     const until = e.repeat !== 'none' && e.until && isDate(e.until) ? e.until : '';
     if (k && k.rule.length && k.was.repeat === e.repeat) {
       const sameEnd = k.was.count === count && k.was.until === until;
+      const sameEvery = e.repeat === 'none' || every === (k.was.every ?? 1);
+      const sameDays = e.repeat !== 'weekly' || days.join(',') === (k.was.weekdays ?? '');
       // The start written anew on another day than the rule was read from (moved, or out of its zone): weekdays and
       // month days the rule names for the old start follow the new one.
       const ruleDay = k.zone?.date ?? k.was.date;
       const moved = !timeKept && e.date !== ruleDay;
-      if (sameEnd && (!moved || e.repeat === 'none')) {
+      if (sameEnd && sameEvery && sameDays && (!moved || e.repeat === 'none')) {
         for (const raw of k.rule) out.push(foldLine(raw));
       } else if (e.repeat !== 'none') {
-        // Only the end changed (Stop repeating), or the start moved: the file's own rule keeps its other parts (which
-        // weekdays, every 2 weeks).
+        // Only the end changed (Stop repeating), how often or which weekdays, or the start moved: the file's own rule
+        // keeps its other parts (its week's first day, the second Tuesday).
         let parts = ruleValue(k.rule[0]).split(';').filter(p => p && (sameEnd || !/^(COUNT|UNTIL)=/i.test(p)));
         if (moved) parts = partsMoved(parts, ruleDay, e.date);
+        if (!sameEvery) parts = [...parts.filter(p => !/^INTERVAL=/i.test(p)), ...(every > 1 ? [`INTERVAL=${every}`] : [])];
+        if (!sameDays) parts = [...parts.filter(p => !/^BYDAY=/i.test(p)), ...(days.length ? [`BYDAY=${days.map(d => WEEKDAYS[d]).join(',')}`] : [])];
         // An unchanged end keeps the file's own COUNT or UNTIL.
         if (!sameEnd && count) parts.push(`COUNT=${count}`);
         else if (!sameEnd && until) parts.push(`UNTIL=${untilStamp(until, !!e.start, utc)}`);
@@ -810,7 +840,7 @@ export function writeIcs(events: CalEvent[], previous?: string | null): string {
         for (const raw of k.rule.slice(1)) out.push(foldLine(raw));
       }
     } else if (e.repeat !== 'none') {
-      out.push(`RRULE:FREQ=${e.repeat.toUpperCase()}${count ? `;COUNT=${count}` : until ? `;UNTIL=${untilStamp(until, !!e.start, utc)}` : ''}`);
+      out.push(`RRULE:${[`FREQ=${e.repeat.toUpperCase()}`, ...shapeParts, ...(count ? [`COUNT=${count}`] : until ? [`UNTIL=${untilStamp(until, !!e.start, utc)}`] : [])].join(';')}`);
     }
     if (e.notes) out.push(writeLine('DESCRIPTION', escapeValue(e.notes)));
     const where = (e.where ?? '').trim();
@@ -821,7 +851,15 @@ export function writeIcs(events: CalEvent[], previous?: string | null): string {
     if (e.project && PROJECT_ID.test(e.project)) out.push(`X-TOMLINOS-PROJECT:${e.project}`);
     // Skipped or added days the file wrote floating beside a floating start follow the start into its zone.
     const floatingStart = !!k && !timeKept && !!e.start && k.time.some(raw => /^DTSTART(?![^:]*TZID=)[^:]*:\d{8}T\d{6}\s*$/i.test(raw));
-    for (const raw of k?.lines ?? []) out.push(foldLine(floatingStart ? zonedDays(raw, here) : raw));
+    // A repeat's start time changed here (or all day became timed): the days it skips are named again with the new
+    // time, as the standard matches a skipped showing by its start, so other calendars still skip them.
+    const skipsAnew = !!k && e.repeat !== 'none' && !timeKept && e.start !== k.was.start && !!k.exdays?.length;
+    const skipped = [...(skipsAnew ? k!.exdays! : []), ...(e.repeat !== 'none' ? e.exdates ?? [] : [])];
+    for (const raw of k?.lines ?? []) {
+      if (skipsAnew && /^EXDATE[;:]/i.test(raw)) continue;
+      out.push(foldLine(floatingStart ? zonedDays(raw, here) : raw));
+    }
+    for (const day of [...new Set(skipped)].sort()) out.push(foldLine(instanceLine('EXDATE', e, day, here)));
     // RFC 5545 asks for one DTSTAMP in every event. One made here gets it now, last, where the file's own lines go, so
     // it reads back among them and is written back as it was.
     if (!k) out.push(`DTSTAMP:${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`);
@@ -857,6 +895,23 @@ function partsMoved(parts: string[], from: string, to: string): string[] {
   });
 }
 
+/** How many days, weeks, months or years apart a repeat's showings are: 1 unless the event says more. */
+export const everyOf = (e: Pick<CalEvent, 'every'>): number => (Number.isInteger(e.every) && e.every! > 1 && e.every! <= 1000 ? e.every! : 1);
+
+/** How often a repeat repeats as it now stands: a file's INTERVAL belongs to its own kind of repeat, so a repeat changed
+ *  here to another kind (every 2 weeks made monthly) starts again from every one, unless how often was changed too. */
+function everyNow(e: CalEvent): number {
+  const n = everyOf(e);
+  const k = e.keep;
+  return k && k.rule.length && k.was.repeat !== e.repeat && n === (k.was.every ?? 1) ? 1 : n;
+}
+
+/** A weekly repeat's own weekdays (0 = Sunday), in order and each once; [] for none (its first day's weekday). */
+export function weekdaysOf(e: Pick<CalEvent, 'repeat' | 'weekdays'>): number[] {
+  if (e.repeat !== 'weekly' || !e.weekdays?.length) return [];
+  return [...new Set(e.weekdays.filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b);
+}
+
 /**
  * The file's own rule as the event now stands: its shape while it keeps its kind of repeat (a weekday that named the
  * old start follows a moved one, as when written); the zone its start is written in while its time is as the file
@@ -864,10 +919,21 @@ function partsMoved(parts: string[], from: string, to: string): string[] {
  */
 function ruleNow(e: CalEvent): { shape?: EventKeep['shape']; zone?: EventKeep['zone']; untilAt?: number } {
   const k = e.keep;
-  if (!k) return {};
+  const every = everyNow(e);
+  const days = weekdaysOf(e);
+  if (!k) return e.repeat !== 'none' && (every > 1 || days.length) ? { shape: { every, days, weekStart: 1 } } : {};
   const kept = k.rule.length > 0 && k.was.repeat === e.repeat;
   const zone = k.zone && e.start && timeKeptOf(e) ? k.zone : undefined;
   let shape = kept ? k.shape : undefined;
+  // How often, or which weekdays, changed here: the file's rule keeps its other parts (its week's first day, the
+  // second Tuesday of the month).
+  const everyChanged = every !== (k.was.every ?? 1);
+  const daysChanged = e.repeat === 'weekly' && days.join(',') !== (k.was.weekdays ?? '');
+  if (e.repeat !== 'none' && (!kept || everyChanged || daysChanged)) {
+    const base = shape ?? { every: 1, days: [], weekStart: k.shape?.weekStart ?? 1 };
+    shape = { ...base, every, ...(daysChanged || !kept ? { days: e.repeat === 'weekly' ? days : [] } : {}) };
+    if (!kept && every === 1 && !days.length) shape = undefined;
+  }
   const ruleDay = k.zone?.date ?? k.was.date;
   if (shape && !zone && e.date !== ruleDay && shape.days.length === 1 && shape.days[0] === weekdayOf(ruleDay)) shape = { ...shape, days: [] };
   const untilAt = kept && e.start && e.until && e.until === k.was.until ? k.untilAt : undefined;
@@ -954,7 +1020,7 @@ function weekdayIndex(diff: number, firstDay: number, shape: NonNullable<EventKe
 export function occursOn(e: CalEvent, day: string): boolean {
   if (e.cancelled) return false;
   // A rule this calendar cannot show still has its first day, which may be skipped like any other.
-  if ((e.repeat !== 'none' || e.keep?.rule.length || e.keep?.extra) && e.keep?.skip?.includes(day)) return false;
+  if ((e.repeat !== 'none' || e.keep?.rule.length || e.keep?.extra) && (e.keep?.skip?.includes(day) || e.exdates?.includes(day))) return false;
   if (day === e.date) return true;
   // An extra day the file gives (RDATE) shows whatever the rule and its end say.
   if (e.keep?.extra?.includes(day) && day > e.date) return true;
@@ -972,7 +1038,7 @@ export function occursOn(e: CalEvent, day: string): boolean {
  * starts (absent for an all-day event). A repeat written in another zone is counted in that zone (its weekdays, its
  * month days, its daylight-saving changes), and each showing then falls on the day its moment is here.
  */
-function showingOn(e: CalEvent, day: string): { n: number; at?: number } | null {
+function showingOn(e: CalEvent, day: string): { n: number; at?: number; source?: string } | null {
   const { shape, zone } = ruleNow(e);
   const [Y, M, D] = day.split('-').map(Number);
   if (!zone) {
@@ -984,7 +1050,7 @@ function showingOn(e: CalEvent, day: string): { n: number; at?: number } | null 
   }
   const [h, mi] = zone.time.split(':').map(Number);
   const at = (source: string) => { const [y, mo, d] = source.split('-').map(Number); return zoneToUtc(y, mo, d, h, mi, zone.name, zone.rules); };
-  if (day === e.date) return { n: 0, at: at(zone.date) ?? undefined };
+  if (day === e.date) return { n: 0, at: at(zone.date) ?? undefined, source: zone.date };
   if (e.repeat === 'none' || day < e.date) return null;
   // The zone's day is the first showing's day there, moved as this day is from the first here; a daylight-saving
   // change in either zone can put a showing a day either side.
@@ -994,9 +1060,63 @@ function showingOn(e: CalEvent, day: string): { n: number; at?: number } | null 
     const n = showingIndex(zone.date, e.repeat, shape, source);
     if (n < 0) continue;
     const t = at(source);
-    if (t !== null && dateKey(new Date(t)) === day) return { n, at: t };
+    if (t !== null && dateKey(new Date(t)) === day) return { n, at: t, source };
   }
   return null;
+}
+
+/** Which showing of a repeat the one starting on this day is (0 = the first), counted as the rule counts them (a
+ *  skipped showing counts too, as COUNT does in the standard); -1 when none starts then. */
+export function showingNumber(e: CalEvent, day: string): number {
+  if (!occursOn(e, day)) return -1;
+  return showingOn(e, day)?.n ?? (day === e.date ? 0 : -1);
+}
+
+/** The day the showing seen on `day` starts: that day, or an earlier one for a showing that runs on into it (past
+ *  midnight, or over several days); null when the event does not show then. */
+export function showingStart(e: CalEvent, day: string): string | null {
+  const s = e.of ?? e;
+  if (occursOn(s, day)) return day;
+  if (day < s.date) return null;
+  if (s.repeat === 'none' && !s.keep?.extra?.length) return s.date;
+  const span = Math.min(MAX_SPAN_DAYS, (s.endDate ? daysBetween(s.date, s.endDate) : 0) + 1);
+  for (let i = 1; i <= span; i++) {
+    const d = addDays(day, -i);
+    if (d < s.date) break;
+    if (occursOn(s, d)) return d;
+  }
+  return null;
+}
+
+/** Is this one changed or moved showing of a repeat (an event with a RECURRENCE-ID), not an event of its own? */
+export const isOverride = (e: CalEvent): boolean => !!e.replaces || !!e.keep?.lines.some(raw => /^RECURRENCE-ID[;:]/i.test(raw));
+
+/**
+ * A line naming one showing of a repeat (EXDATE or RECURRENCE-ID) as the standard asks: in the same form as the
+ * repeat's start is written (a date; a time in UTC, in a named zone, or floating), with that showing's own time.
+ */
+function instanceLine(name: string, series: CalEvent, day: string, here: HereZone): string {
+  if (!series.start) return `${name};VALUE=DATE:${stamp(day, '')}`;
+  const k = series.keep;
+  const dt = k && timeKeptOf(series) ? k.time.find(raw => /^DTSTART[;:]/i.test(raw)) : undefined;
+  if (!dt) return zonedLine(name, day, series.start, here);
+  const colon = dt.indexOf(':');
+  const params = dt.slice(0, colon);
+  const value = dt.slice(colon + 1).trim();
+  if (/^\d{8}$/.test(value)) return `${name};VALUE=DATE:${stamp(day, '')}`;
+  const shown = showingOn(series, day);
+  if (/Z$/i.test(value)) {
+    const [y, m, d] = day.split('-').map(Number);
+    const [h, mi] = series.start.split(':').map(Number);
+    const at = shown?.at ?? new Date(y, m - 1, d, h, mi).getTime();
+    return `${name}:${new Date(at).toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`;
+  }
+  const tz = /;TZID=("[^"]*"|[^;:]*)/i.exec(params)?.[1];
+  // The seconds as the start gives them, so the showing is named to the second.
+  const seconds = (text: string) => text.slice(0, -2) + (/T\d{6}$/.exec(value) ? value.slice(-2) : '00');
+  if (tz && k!.zone) return `${name};TZID=${tz}:${seconds(stamp(shown?.source ?? day, k!.zone.time))}`;
+  // A zone neither this browser nor the file describes: its times were taken as written, so they are written so.
+  return `${name}${tz ? `;TZID=${tz}` : ''}:${seconds(stamp(day, series.start))}`;
 }
 
 /** The first day on or after `from` the event shows on, looking at most `within` days ahead; null when none. */
@@ -1103,7 +1223,7 @@ const RUNNING = new WeakMap<CalEvent, { sig: string; blocks: Map<number, Map<str
  * a club calendar's events, froze the page.
  */
 function runningInto(e: CalEvent, day: string, span: number, here: string): CalEvent | undefined {
-  const sig = [here, span, e.date, e.start, e.end, e.endDate, e.repeat, e.count, e.until, e.cancelled, e.keep?.skip?.length].join('|');
+  const sig = [here, span, e.date, e.start, e.end, e.endDate, e.repeat, e.count, e.until, e.cancelled, e.keep?.skip?.length, everyOf(e), weekdaysOf(e).join(','), e.exdates?.join(',')].join('|');
   let kept = RUNNING.get(e);
   if (!kept || kept.sig !== sig) RUNNING.set(e, (kept = { sig, blocks: new Map() }));
   const block = Math.floor(daysBetween('2000-01-01', day) / BLOCK_DAYS);

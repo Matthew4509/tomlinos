@@ -324,12 +324,14 @@ await step('Calendar: "Every day" is offered; a run-for event shows "Ends: for 3
   ok((await C().locator('.cal-ends').innerText()).includes('for 3 days'), 'says how it ends');
   await C().getByLabel('Where').fill('Home office');
   await C().getByRole('button', { name: 'Save' }).click();
+  // A repeat: the change is for all its showings.
+  await D().getByRole('button', { name: 'All of them' }).click();
   await C().locator('.cal-side .cal-event', { hasText: 'Home office' }).waitFor({ timeout: 10000 });
   ok(!(await calendarDay(plus(4))).some(t => t.includes('Audit and review: Corner Bakery')), 'still three days only after the save');
   await close(C());
 });
 
-await step('Calendar: changing a later showing of a repeat says it is the first day and every showing; saving stays on that day', async () => {
+await step('Calendar: changing a later showing of a repeat shows its own day and asks which showings; All of them stays on that day', async () => {
   await calendarDay(TODAY);
   await C().getByRole('button', { name: 'New event' }).click();
   await C().getByLabel('What').fill('Weekly check');
@@ -339,12 +341,14 @@ await step('Calendar: changing a later showing of a repeat says it is the first 
   const later = plus(14);
   ok((await calendarDay(later)).some(t => t.includes('Weekly check')), 'shows two weeks on');
   await C().locator('.cal-side .cal-event', { hasText: 'Weekly check' }).click();
-  eq(await C().getByLabel('First day').inputValue(), TODAY, 'the date box is named for what it holds');
-  ok((await C().locator('.cal-series').innerText()).includes('every showing'), 'says it changes every showing');
+  eq(await C().getByLabel('Date', { exact: true }).inputValue(), later, 'the date box holds the showing opened');
   await C().getByLabel('What').fill('Weekly check-up');
   await C().getByRole('button', { name: 'Save' }).click();
+  ok((await D().innerText()).includes('Which showings should change?'), 'asks which showings');
+  await D().getByRole('button', { name: 'All of them' }).click();
   await C().locator('.cal-side .cal-event', { hasText: 'Weekly check-up' }).waitFor();
   eq(await C().locator('.cal-cell.chosen').getAttribute('data-day'), later, 'still on the showing that was opened');
+  ok((await calendarDay(TODAY)).some(t => t.includes('Weekly check-up')), 'the first showing changed too');
   // A one-off event has a plain Date, and no such words.
   await C().getByRole('button', { name: 'New event' }).click();
   ok(await C().getByLabel('Date', { exact: true }).count(), 'a new event says Date');
