@@ -199,8 +199,10 @@ async function playList(app: AppHandle, path: string): Promise<void> {
     leftOut = leftOutWords(baseName(path), found, found.paths.length - items.length);
   } catch (error) {
     if (app.signal.aborted) return;
+    // The window says so first: the report waits for OK, and the window behind it should not still say "Loading".
+    message('This playlist could not be opened.');
     await app.shell.report('Could not open the playlist', error);
-    return message('This playlist could not be opened.');
+    return;
   }
   if (app.signal.aborted) return;
   // What was left out is said, rather than lines vanishing without a word.
@@ -335,8 +337,11 @@ async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promis
     }
     app.root.replaceChildren(isVideo ? media : h('div', { class: 'player-stage' }, icon('music', 96), h('div', { class: 'player-name' }, name), media), status);
   } catch (error) {
-    await shell.report('Could not open the file', error);
+    // A late failure for a file the window has moved on from shows nothing over the one that followed it.
+    if (signal.aborted) return;
+    // The window says so first: the report waits for OK, and the window behind it should not still say "Loading".
     message('This file could not be opened.');
+    await shell.report('Could not open the file', error);
   }
 }
 
