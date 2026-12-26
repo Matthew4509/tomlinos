@@ -86,15 +86,15 @@ const fsWrite = (path, data) =>
 const exact = name => new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$');
 const ew = () => page.locator('.win', { has: page.locator('.explorer') }).last();
 const item = name => ew().locator('.item', { has: page.locator('.item-name', { hasText: exact(name) }) }).first();
-/** Opens /<folder>/<name> by double-clicking it in File Explorer (which is closed after); returns nothing. */
-async function openInExplorer(folder, name) {
+/** Opens /<folder>/<name> by double-clicking it in File Explorer (which is closed after, unless `keep`). */
+async function openInExplorer(folder, name, { keep = false } = {}) {
   await page.keyboard.press('Control+Alt+e');
   await item(folder).waitFor({ timeout: 15000 });
   await item(folder).dblclick();
   await item(name).waitFor({ timeout: 15000 });
   await item(name).dblclick();
   await page.waitForTimeout(300);
-  await ew().locator('.win-close').click().catch(() => {});
+  if (!keep) await ew().locator('.win-close').click().catch(() => {});
 }
 /** The longest time the page stood still, in ms, since the watch was (re)started. */
 const watchStalls = () => page.evaluate(() => {
@@ -163,6 +163,115 @@ await step('W25-P0-1: a video whose subtitles show 3,000 lines at once plays wit
   const status = await playerWin().locator('.statusbar').innerText();
   ok(stall < 1500, `the page stood still for ${stall} ms`);
   ok(/crowd\.vtt not shown: 3,000 lines show at the same moment/.test(status), 'status: ' + status);
+});
+
+/** A WAV of `seconds` of a quiet tone, 8 kHz mono. */
+function wav(seconds) {
+  const rate = 8000;
+  const n = rate * seconds;
+  const b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVE', 8); b.write('fmt ', 12);
+  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28);
+  b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(3000 * Math.sin((i * 2 * Math.PI * 440) / rate)), 44 + i * 2);
+  return b;
+}
+const inPlayer = () => page.evaluate(() => !!document.activeElement?.closest('.win .player'));
+
+await step('W25-P1-1: a playlist with lines the Player cannot follow says how many and why; one of only Windows paths says so', async () => {
+  await fsWrite('/Music/tone.wav', [...wav(2)]);
+  await fsWrite('/Music/mixed.m3u', ['#EXTM3U', 'tone.wav', 'C:\\Music\\far.mp3', 'http://example.invalid/a.mp3', 'notes.txt', ''].join('\r\n'));
+  await fsWrite('/Music/wmp.m3u', 'C:\\Music\\a.mp3\r\nD:\\b.mp3\r\n');
+  await openInExplorer('Music', 'mixed.m3u');
+  await page.locator('.toast', { hasText: '3 lines of mixed.m3u were left out: 1 is a Windows path' }).first().waitFor({ timeout: 15000 });
+  await closeAll();
+  await openInExplorer('Music', 'wmp.m3u');
+  const said = await playerWin().locator('.app-message').innerText({ timeout: 15000 });
+  ok(/^Nothing in wmp\.m3u can be played\. 2 lines of wmp\.m3u were left out: 2 are Windows paths/.test(said), 'it says: ' + said);
+});
+
+await step('W25-P2-8: a playlist where nothing can be played says so, not only the last item\'s words', async () => {
+  await fsWrite('/Music/allbad.m3u', 'gone-one.wav\ngone-two.wav\n');
+  await openInExplorer('Music', 'allbad.m3u');
+  await playerWin().locator('.app-message', { hasText: 'Nothing in allbad.m3u could be played: none of the 2 files it names could be opened.' }).waitFor({ timeout: 15000 });
+});
+
+/** The store address of a file's bytes, found by opening it once in the Player: the GET whose body is `size` bytes or near. */
+async function recordUrl(folder, name, size) {
+  let found = null;
+  const seen = r => {
+    const len = Number(r.headers()['content-length'] ?? 0);
+    if (/api\/store/.test(r.url()) && r.request().method() === 'GET' && len >= size && len < size + 4096) found = r.url();
+  };
+  page.on('response', seen);
+  await openInExplorer(folder, name);
+  await playerWin().locator('audio').waitFor({ timeout: 15000 });
+  page.off('response', seen);
+  await closeAll();
+  ok(found, 'the file\'s store address was not seen');
+  return found;
+}
+
+await step('W25-P1-4: right after the Player opens a file, Ctrl+O opens its Open window', async () => {
+  // As File Explorer opens it: the Player comes up in front, Explorer stays open behind it.
+  await openInExplorer('Music', 'tone.wav', { keep: true });
+  await playerWin().locator('audio').waitFor({ timeout: 15000 });
+  await page.waitForTimeout(300);
+  ok(await inPlayer(), 'the keyboard is not in the Player');
+  await page.keyboard.press('Control+o');
+  await D().filter({ hasText: 'Open music or video' }).first().waitFor({ timeout: 5000 });
+});
+
+let toneUrl = null;
+await step('W25-P1-5, W25-P2-1: Escape stops a load as Cancel does, and after Cancel the keyboard stays in the Player', async () => {
+  await fsWrite('/Music/long.wav', [...wav(40)]);
+  toneUrl = await recordUrl('Music', 'long.wav', 640000);
+  await page.route(toneUrl, async route => {
+    await new Promise(z => setTimeout(z, 4000));
+    await route.continue().catch(() => {});
+  });
+  await openInExplorer('Music', 'long.wav', { keep: true });
+  await playerWin().locator('.player-loading').waitFor({ timeout: 10000 });
+  await page.keyboard.press('Escape');
+  await playerWin().locator('.app-message', { hasText: 'long.wav was not opened: loading it was cancelled.' }).waitFor({ timeout: 3000 });
+  await closeAll();
+  await openInExplorer('Music', 'long.wav');
+  const cancel = playerWin().getByRole('button', { name: 'Cancel' });
+  await cancel.waitFor({ timeout: 10000 });
+  await cancel.focus();
+  await page.keyboard.press('Enter');
+  await playerWin().locator('.app-message', { hasText: 'was not opened' }).waitFor({ timeout: 3000 });
+  ok(await inPlayer(), 'after Cancel the keyboard left the Player: ' + (await page.evaluate(() => document.activeElement?.tagName)));
+});
+
+await step('W25-P2-7: when a read fails, the window behind the report says so, not "Loading"', async () => {
+  ok(toneUrl, 'no store address from the step before');
+  await page.route(toneUrl, route => route.fulfill({ status: 503, body: 'busy' }));
+  await openInExplorer('Music', 'long.wav');
+  await D().first().waitFor({ timeout: 15000 });
+  const behind = await playerWin().locator('.viewer-body').innerText();
+  ok(!/Loading/.test(behind) && !(await playerWin().locator('progress').count()), 'behind the report: ' + behind);
+});
+
+await step('W25-P1-6: at its smallest the Player keeps its play control within reach', async () => {
+  await openInExplorer('Music', 'tone.wav');
+  const win = playerWin();
+  await win.locator('audio').waitFor({ timeout: 15000 });
+  const corner = await win.locator('.win-edge.edge-se').boundingBox();
+  await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(10, 10, { steps: 8 });
+  await page.mouse.up();
+  const box = await win.boundingBox();
+  ok(box.width >= 320 && box.height >= 300, `the window shrank to ${Math.round(box.width)} x ${Math.round(box.height)}`);
+  const reach = await win.evaluate(w => {
+    const stage = w.querySelector('.player-stage');
+    stage.scrollTop = stage.scrollHeight;
+    const a = w.querySelector('audio').getBoundingClientRect();
+    const s = stage.getBoundingClientRect();
+    return a.top >= s.top - 1 && a.bottom <= s.bottom + 1;
+  });
+  ok(reach, 'the play control is cut off');
 });
 
 // ---- Reader (W26) ----

@@ -289,6 +289,14 @@ async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promis
     const bar = h('progress', { class: 'player-progress', max: 1, 'aria-label': `Loading ${name}` });
     const cancel = h('button', { type: 'button', class: 'btn' }, 'Cancel');
     cancel.addEventListener('click', () => stop.abort(), { signal });
+    // Escape stops the read as Cancel does, while it is being read.
+    const reading = new AbortController();
+    app.root.addEventListener('keydown', (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      stop.abort();
+    }, { signal: AbortSignal.any([signal, reading.signal]) });
     app.root.replaceChildren(h('div', { class: 'player-loading' }, loading, bar, cancel));
     let shownPct = -1;
     const progress = (got: number, total: number | null) => {
@@ -305,6 +313,8 @@ async function playOne(app: AppHandle, arg: string, list?: TrackOptions): Promis
     } catch (error) {
       if (!stop.signal.aborted) throw error;
       bytes = new Uint8Array();
+    } finally {
+      reading.abort();
     }
     if (signal.aborted) return;
     // Stopped by Cancel: in a playlist too, nothing is skipped to (the person chose to stop).

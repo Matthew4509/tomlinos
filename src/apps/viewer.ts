@@ -26,7 +26,8 @@ export interface ViewerSpec {
 
 export function openableViewer(app: AppHandle, arg: string | undefined, spec: ViewerSpec): Promise<void> {
   const shell = app.shell;
-  const body = h('div', { class: 'viewer-body' });
+  // The work area can take the keyboard (not by Tab), so the menu bar's keys reach it whatever the file shows.
+  const body = h('div', { class: 'viewer-body', tabindex: '-1' });
   let current = arg;
   let run: AbortController | null = null;
   let picking = false;
@@ -65,5 +66,19 @@ export function openableViewer(app: AppHandle, arg: string | undefined, spec: Vi
     ],
   }, { layer: shell.menus, signal: app.signal, scope: app.root, label: `${spec.name} menu bar`, bindShortcuts: true });
   app.root.replaceChildren(bar.el, body);
-  return Promise.resolve(start(arg));
+  // The keyboard stays in the window: opened with it on the window's frame, or when what had it is taken off (a file
+  // shown in place of its loading bar, Cancel pressed, a file chosen in the Open window, whose old control is gone),
+  // the work area takes it, so Ctrl+O, Alt+F and F10 still reach the menu bar. Elsewhere (another window, a dialog,
+  // a control in this one) it is left where it is.
+  const settle = () => {
+    const frame = app.root.closest('.win');
+    const now = document.activeElement;
+    if (frame?.classList.contains('active') && (!now || now === document.body || now === frame)) body.focus({ preventScroll: true });
+  };
+  const watch = new MutationObserver(settle);
+  watch.observe(body, { childList: true, subtree: true });
+  app.signal.addEventListener('abort', () => watch.disconnect(), { once: true });
+  const shown = Promise.resolve(start(arg));
+  settle();
+  return shown;
 }
