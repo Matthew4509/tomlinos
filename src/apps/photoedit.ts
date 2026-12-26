@@ -652,6 +652,9 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       if (facts.animated) shell.toast(`“${entry.name}” moves: Photo Editor shows its first frame only. Saving makes a new file, so the moving picture stays as it is.`);
       panel.refresh();
       fit();
+      // Opened as the browser draws it, which is the whole size with the missing part blank: said, so a Save over it
+      // (which asks first, opened.losses) is not taken for a save of the whole picture.
+      if (facts.cutShort) void shell.dialogs.alert('Part of this picture is missing', `“${entry.name}” is cut short: the file ends before the picture does, so part of it may be blank here. Saving over it asks first; Save as keeps the file as it is.`);
       return true;
     } catch (error) {
       await shell.dialogs.alert('Could not open that', error instanceof Error && error.message === 'gone'

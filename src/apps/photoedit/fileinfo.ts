@@ -17,9 +17,11 @@ export interface FileFacts {
   deep: boolean;
   /** CMYK (printing) colours. */
   cmyk: boolean;
+  /** A PNG or GIF that stops before its end mark (a PNG's IEND part, a GIF's closing byte): part of the picture is missing. */
+  cutShort: boolean;
 }
 
-const NONE: FileFacts = { animated: false, details: false, printSize: false, profile: false, deep: false, cmyk: false };
+const NONE: FileFacts = { animated: false, details: false, printSize: false, profile: false, deep: false, cmyk: false, cutShort: false };
 const MAX_PARTS = 10_000;
 
 const ascii = (b: Uint8Array, at: number, n: number) => String.fromCharCode(...b.subarray(at, at + n));
@@ -29,7 +31,9 @@ const le32 = (b: Uint8Array, at: number) => b[at] + (b[at + 1] << 8) + (b[at + 2
 function png(b: Uint8Array): FileFacts {
   const f = { ...NONE };
   let at = 8;
-  for (let n = 0; n < MAX_PARTS && at + 8 <= b.length; n++) {
+  let n = 0;
+  let end = false;
+  for (; n < MAX_PARTS && at + 8 <= b.length; n++) {
     const len = be32(b, at);
     const type = ascii(b, at + 4, 4);
     const data = at + 8;
@@ -42,9 +46,14 @@ function png(b: Uint8Array): FileFacts {
     else if (type === 'iCCP' || type === 'gAMA') f.profile = true;
     // Unit 1 = per metre: a real print size (unit 0 is only a shape).
     else if (type === 'pHYs' && data + 9 <= b.length && b[data + 8] === 1) f.printSize = true;
-    else if (type === 'IEND') break;
+    else if (type === 'IEND') {
+      end = true;
+      break;
+    }
     at = data + len + 4;
   }
+  // The bytes ran out before the IEND part every whole PNG ends with (not the walk's cap, which only stops looking).
+  if (!end && n < MAX_PARTS) f.cutShort = true;
   return f;
 }
 
@@ -111,21 +120,21 @@ function gif(b: Uint8Array): FileFacts {
     at++;
   };
   let frames = 0;
-  for (let n = 0; n < MAX_PARTS && at < b.length; n++) {
+  let n = 0;
+  for (; n < MAX_PARTS && at < b.length; n++) {
     const kind = b[at];
     if (kind === 0x21) {
       at += 2;
       skipBlocks();
     } else if (kind === 0x2c) {
-      if (++frames > 1) {
-        f.animated = true;
-        break;
-      }
+      if (++frames > 1) f.animated = true;
       const flags = b[at + 9];
       at += 10 + (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0) + 1;
       skipBlocks();
     } else break;
   }
+  // The bytes ran out before the closing byte (0x3b) a whole GIF ends with. Another byte there is not read as cut short.
+  if (at >= b.length && n < MAX_PARTS) f.cutShort = true;
   return f;
 }
 
@@ -173,5 +182,6 @@ export function lostBySaving(f: FileFacts): string[] {
   if (f.profile) out.push('its colour profile (colours may shift a little)');
   if (f.deep) out.push('its 16-bit colour (saved as 8-bit)');
   if (f.cmyk) out.push('its CMYK printing colours (saved as RGB)');
+  if (f.cutShort) out.push('its damaged end: the file is cut short, so part of the picture may be blank here, and saving over it makes that for good');
   return out;
 }
