@@ -45,8 +45,8 @@ test('W23-P1-6: a VERSION file with a byte-order mark reads as its version, so a
 test('W23-P2-7: a newer note dated with the day only is believed after a full time on the same day; an older day is still refused', { skip: noPhp }, () => {
   const priv = mkdtempSync(join(tmpdir(), 'tomlinos-w23-'));
   try {
-    assert.equal(php(priv, `echo $try('0.4.0', '2026-12-28T10:00:00Z'), "\\n", $try('0.4.1', '2026-12-28'), "\\n", $try('0.4.2', '2026-12-27');`),
-      'believed 0.4.0\nbelieved 0.4.1\nREFUSED The update note offered (0.4.2, dated 2026-12-27) is older than one this server has already seen (0.4.0, dated 2026-12-28), so it was ignored: it may be a replayed copy. Nothing was changed.');
+    assert.equal(php(priv, `echo $try('0.4.0', '2026-01-28T10:00:00Z'), "\\n", $try('0.4.1', '2026-01-28'), "\\n", $try('0.4.2', '2026-01-27');`),
+      'believed 0.4.0\nbelieved 0.4.1\nREFUSED The update note offered (0.4.2, dated 2026-01-27) is older than one this server has already seen (0.4.0, dated 2026-01-28), so it was ignored: it may be a replayed copy. Nothing was changed.');
   } finally {
     rmSync(priv, { recursive: true, force: true });
   }

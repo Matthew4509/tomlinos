@@ -9,6 +9,7 @@ import { CALENDAR_PATH, REMIND_CHOICES, dayArg, repeatLabel } from './calendar-w
 import { serialQueue } from '../core/serial.ts';
 import { parseVcf } from '../core/vcard.ts';
 import { FsError } from '../fs/errors.ts';
+import { describeError } from '../shell/dialogs.ts';
 import { formBusy } from '../shell/formbusy.ts';
 import { classicBar, toolTip, type BarMenu, type ToolButton, type ToolEntry } from '../shell/menubar.ts';
 import { keepDamaged } from '../shell/jsonfile.ts';
@@ -24,13 +25,15 @@ import {
 } from './projects/data.ts';
 
 /** A project's page remembers which list it was opened from, so Back returns there (not to where it is now). */
-export type ProjectsView = { kind: 'list' } | { kind: 'finished' } | { kind: 'project'; uid: string; from: 'list' | 'finished' } | { kind: 'settings' };
+export type ProjectsView = { kind: 'list' } | { kind: 'finished' } | { kind: 'removed' } | { kind: 'project'; uid: string; from: 'list' | 'finished' } | { kind: 'settings' };
 type View = ProjectsView;
 
 /** What the menu bar and the toolbar call: the app gives its own. */
 export interface ProjectsBarDeps {
   view: () => View;
   finishedCount: () => number;
+  /** How many are removed (hidden, not erased): View > Removed projects puts them back. */
+  removedCount?: () => number;
   addProject: () => void;
   appointment: () => void;
   go: (view: View) => void;
@@ -60,8 +63,9 @@ export function projectsBar(d: ProjectsBarDeps): { menus: BarMenu[]; tools: Tool
       { label: 'Close', icon: 'close', action: d.close },
     ] },
     { label: 'View', items: () => [
-      { label: 'Projects', checked: () => !fromFinished() && d.view().kind !== 'settings', action: () => d.go({ kind: 'list' }) },
+      { label: 'Projects', checked: () => !fromFinished() && d.view().kind !== 'settings' && d.view().kind !== 'removed', action: () => d.go({ kind: 'list' }) },
       { label: `Finished projects (${d.finishedCount()})`, icon: 'done', checked: fromFinished, action: () => d.go({ kind: 'finished' }) },
+      { label: `Removed projects (${d.removedCount?.() ?? 0})`, checked: () => d.view().kind === 'removed', action: () => d.go({ kind: 'removed' }) },
       { separator: true },
       { label: 'Settings', icon: 'settings', checked: () => d.view().kind === 'settings', action: toggleSettings },
     ] },
@@ -197,10 +201,11 @@ export const projectsApp: AppDef = {
 
     const body = h('div', { class: 'proj-body' });
     // A classic menu bar over a toolbar of small pictures; both call the same actions (projectsBar), so they never differ.
-    const finishedCount = () => projects.filter(p => p.finished).length;
+    const finishedCount = () => projects.filter(p => p.finished && !p.removed).length;
     const parts = projectsBar({
       view: () => view,
       finishedCount,
+      removedCount: () => projects.filter(p => p.removed).length,
       addProject: () => void addProject(),
       appointment: () => void appointment(),
       go: next => void go(next),
@@ -235,26 +240,60 @@ export const projectsApp: AppDef = {
 
     /** The last change to the projects still being saved: the next waits for it, so each is made on top of the one before. */
     const saving = serialQueue();
+    /**
+     * A change whose save failed may still have been made: the server can take it and the answer be lost on the way
+     * back. The file is read again first; when it holds the change (`landed`, or by default: it reads as this change
+     * made over the list as it was), that is success, so nothing says "save again", which would make it twice
+     * (W16-P1-2 for bookings; here for every other write). The list shown is then the file's.
+     */
+    async function heldAfterAll<T>(read: () => Promise<T[]>, before: T[], apply: (list: T[]) => T[], landed?: (list: T[]) => boolean): Promise<T[] | null> {
+      const now = await read().catch(() => null);
+      if (!now) return null;
+      const there = landed ? landed(now) : JSON.stringify(now) === JSON.stringify(apply(before));
+      return there ? now : null;
+    }
+
+    /**
+     * Says a save failed. After My Projects was closed (End now in the Task Manager) there is nothing left to try again
+     * in: the words say the change was not made and what the file keeps (W21-P1-4, as for documents).
+     */
+    async function saveFailed(title: string, what: string, error: unknown): Promise<void> {
+      if (!signal.aborted) return shell.report(title, error);
+      await shell.dialogs.alert('Change not saved', `My Projects was closed before its save finished, and the save then failed, so the change was not made. ${what} keeps what it held before.`, describeError(error));
+    }
+
     /** Saves one change to the projects; false (after saying why) when it could not be saved. */
-    async function changeProjects(apply: (list: Project[]) => Project[]): Promise<boolean> {
+    async function changeProjects(apply: (list: Project[]) => Project[], landed?: (list: Project[]) => boolean): Promise<boolean> {
+      const before = projects;
       try {
         projects = await saving(() => file.change(apply));
         return true;
       } catch (error) {
         // The edit form asks the person what to keep (askClash).
         if (error instanceof EditClash) throw error;
-        await shell.report('Could not save your projects', error);
+        const now = await heldAfterAll(() => file.load(), before, apply, landed);
+        if (now) {
+          projects = now;
+          return true;
+        }
+        await saveFailed('Could not save your projects', 'Your projects file', error);
         return false;
       }
     }
     const patch = (uid: string, fields: Partial<Project>) => changeProjects(list => patchProject(list, uid, fields));
 
     async function changeCalendar(apply: (list: CalEvent[]) => CalEvent[]): Promise<boolean> {
+      const before = events;
       try {
         events = await calendar.change(apply);
         return true;
       } catch (error) {
-        await shell.report('Could not save the calendar', error);
+        const now = await heldAfterAll(() => calendar.load(), before, apply);
+        if (now) {
+          events = now;
+          return true;
+        }
+        await saveFailed('Could not save the calendar', 'The calendar', error);
         return false;
       }
     }
@@ -276,12 +315,13 @@ export const projectsApp: AppDef = {
       app.setDirty(false);
       if (view.kind === 'project') {
         const p = find(view.uid);
-        if (p) drawProject(p, view.from);
+        if (p && !p.removed) drawProject(p, view.from);
         else {
           view = { kind: 'list' };
           drawList(false);
         }
       } else if (view.kind === 'finished') drawList(true);
+      else if (view.kind === 'removed') drawRemoved();
       else if (view.kind === 'settings') drawSettings();
       else drawList(false);
       if (active) body.querySelector<HTMLElement>(`[data-key="${CSS.escape(active)}"]`)?.focus();
@@ -307,12 +347,12 @@ export const projectsApp: AppDef = {
     function redrawRow(uid: string): void {
       const p = find(uid);
       const old = rowEls.get(uid);
-      if (view.kind !== 'list' || !p || p.finished || !old?.isConnected) return draw();
+      if (view.kind !== 'list' || !p || p.finished || p.removed || !old?.isConnected) return draw();
       const focused = document.activeElement instanceof HTMLElement && old.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
       const list = old.parentElement;
       if (!list) return draw();
       const fresh = listRow(p, false);
-      const shown = sortProjects(projects.filter(x => !x.finished));
+      const shown = sortProjects(projects.filter(x => !x.finished && !x.removed));
       const after = shown[shown.findIndex(x => x.uid === uid) + 1];
       old.remove();
       const before = after ? rowEls.get(after.uid) : undefined;
@@ -372,7 +412,7 @@ export const projectsApp: AppDef = {
     }
 
     function drawList(finished: boolean): void {
-      const list = sortProjects(projects.filter(p => p.finished === finished));
+      const list = sortProjects(projects.filter(p => p.finished === finished && !p.removed));
       rowEls.clear();
       const rows = list.map(p => {
         const row = listRow(p, finished);
@@ -387,6 +427,23 @@ export const projectsApp: AppDef = {
       body.replaceChildren(
         h('h2', { class: 'proj-heading' }, finished ? 'Finished projects' : 'My projects'),
         rows.length ? h('ul', { class: 'proj-list' }, ...rows) : empty);
+    }
+
+    /** Removed projects: hidden, not erased. Each can be put back, with everything booked for it. */
+    function drawRemoved(): void {
+      const rows = sortProjects(projects.filter(p => p.removed)).map(p => {
+        const back = h('button', { type: 'button', class: 'btn', 'data-key': `restore-${p.uid}` }, 'Put back');
+        on(back, 'click', () => void patch(p.uid, { removed: false }).then(ok => ok && (shell.toast(`“${p.name}” is back on your ${p.finished ? 'finished ' : ''}projects.`), draw())), signal);
+        const firstLine = p.notes.split('\n').find(l => l.trim()) ?? '';
+        return h('li', { class: 'proj-row' },
+          h('div', { class: 'proj-line' }, h('span', { class: 'proj-name' }, p.name)),
+          firstLine ? h('p', { class: 'proj-notes' }, firstLine) : null,
+          back);
+      });
+      body.replaceChildren(
+        h('h2', { class: 'proj-heading' }, 'Removed projects'),
+        h('p', { class: 'hint' }, 'Removed projects are hidden, not erased: they stay in Documents/Projects.json, and what was booked for them stays in your calendar. Put one back to see it again.'),
+        rows.length ? h('ul', { class: 'proj-list' }, ...rows) : h('p', { class: 'proj-empty' }, 'No removed projects.'));
     }
 
     function entryRow(e: CalEvent, when: string, p: Project, withStop: boolean): HTMLElement {
@@ -512,11 +569,24 @@ export const projectsApp: AppDef = {
             draw();
           }
         }, signal);
+        const remove = h('button', { type: 'button', class: 'btn', 'data-key': 'remove' }, 'Remove project');
+        on(remove, 'click', async () => {
+          const sure = await shell.dialogs.confirm({
+            title: 'Remove this project?',
+            text: `“${p.name}” is hidden from My Projects, the Panel and the booking windows. It is hidden, not erased: it stays in Documents/Projects.json, what was booked for it stays in your calendar, and View > Removed projects puts it back.`,
+            ok: 'Remove project',
+            cancel: 'Keep it',
+          });
+          if (!sure || !(await patch(p.uid, { removed: true }))) return;
+          shell.toast(`“${p.name}” was removed. View > Removed projects puts it back.`);
+          view = { kind: from };
+          draw();
+        }, signal);
         head = h('div', { class: 'proj-head' },
           h('div', { class: 'proj-line' }, p.finished ? null : star(p), h('h2', { class: 'proj-title' }, p.name), siteLink(p)),
           p.finished ? h('p', { class: 'hint' }, 'Finished. Bring it back to book things for it again.') : null,
           p.notes ? h('p', { class: 'proj-notes-full' }, p.notes) : null,
-          h('div', { class: 'row-buttons' }, edit, finish),
+          h('div', { class: 'row-buttons' }, edit, finish, remove),
           p.finished ? null : actionButtons(p));
       }
       body.replaceChildren(
@@ -690,7 +760,7 @@ export const projectsApp: AppDef = {
         const now = await calendar.load().catch(() => null);
         if (now) events = now;
         if (!now?.some(e => e.uid === entry.uid)) {
-          await shell.report('Could not save the calendar', error);
+          await saveFailed('Could not save the calendar', 'The calendar', error);
           if (now && !busyForm) draw();
           return;
         }
@@ -714,7 +784,7 @@ export const projectsApp: AppDef = {
     }
 
     async function appointment(p?: Project): Promise<void> {
-      const active = sortProjects(projects.filter(x => !x.finished || x.uid === p?.uid));
+      const active = sortProjects(projects.filter(x => !x.removed && (!x.finished || x.uid === p?.uid)));
       const entry = await askEntry(shell, { settings, heading: 'Appointment', project: p, appointment: { projects: active, people: await contactNames() } });
       if (entry) await saveEntry(entry);
     }
@@ -734,7 +804,7 @@ export const projectsApp: AppDef = {
       });
       if (!ok || !name.value.trim()) return;
       const p = newProject(name.value, site.value, notes.value);
-      if (await changeProjects(list => [...list, p])) {
+      if (await changeProjects(list => [...list, p], list => list.some(x => x.uid === p.uid))) {
         if (view.kind !== 'list') view = { kind: 'list' };
         draw();
         body.querySelector<HTMLElement>(`[data-key="open-${p.uid}"]`)?.focus();

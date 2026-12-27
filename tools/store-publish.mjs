@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeZip } from './zip.mjs';
+import { checkClock, networkTime } from './release.mjs';
 
 const REPO = 'Matthew4509/tomlinos';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -40,7 +41,7 @@ export function publishSteps({ dir, id, tag, zipPath, title, version, notes }) {
   ];
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   const flag = name => {
     const i = args.indexOf(name);
@@ -89,6 +90,8 @@ function main() {
     zips: [`https://github.com/${REPO}/releases/download/${tag}/${file}`],
   });
   apps.sort((a, b) => a.id.localeCompare(b.id));
+  // A list signed on a clock that ran fast would be refused by every server (B1); a test folder (--out) is not checked.
+  if (!out) checkClock(await networkTime());
   const payload = Buffer.from(JSON.stringify(cataloguePayload(apps)));
   const sig = sign(null, payload, createPrivateKey(readFileSync(keyPath)));
   mkdirSync(dirname(cataloguePath), { recursive: true });
@@ -107,4 +110,4 @@ function main() {
 }
 
 // Run as a command only (the tests load the steps above without signing anything).
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

@@ -275,6 +275,9 @@ export class Session {
   private fs: FileSystem;
   private timer = 0;
   private waiting = false;
+  /** A one-off choice (touchSoon, saveNow) waits to be written; and how many writes carrying one are on their way. */
+  private oneOffWaiting = false;
+  private oneOffOut = 0;
   private loaded = false;
   /** Why the settings kept could not be read at the start (not "none yet"): nothing is then saved over them. */
   private unread: unknown = null;
@@ -324,12 +327,48 @@ export class Session {
   /** The settings as this page last read or wrote them. */
   private base: Record<string, string> = {};
 
-  /** Marks the session changed; it is written a moment later, once, however many changes come in between. */
+  /**
+   * Marks the session changed by something that comes in bursts (dragging icons, sizing windows, a folder's cells): it
+   * is written a moment later (800 ms), once, however many changes come in between. Never asks before the page is left.
+   */
   touch(): void {
     if (!this.loaded) return;
-    clearTimeout(this.timer);
     this.waiting = true;
-    this.timer = window.setTimeout(() => void this.flush(), 800);
+    // A one-off choice already waiting keeps its earlier moment: a burst never holds it back.
+    if (this.oneOffWaiting && this.timer) return;
+    this.schedule(800);
+  }
+
+  /**
+   * Marks a one-off choice the person made (a pin, a colour, a list or a tick box): written soon (about 150 ms), and
+   * until it is on the server the page asks before it is left or reloaded (see `unsavedChoice`).
+   */
+  touchSoon(): void {
+    if (!this.loaded) return;
+    this.waiting = true;
+    this.oneOffWaiting = true;
+    this.schedule(150);
+  }
+
+  /** A choice that decides what is deleted, or how the screen locks: written at once, and asked about on leaving until it is. */
+  saveNow(): Promise<void> {
+    if (!this.loaded) return this.saving;
+    this.waiting = true;
+    this.oneOffWaiting = true;
+    return this.flush();
+  }
+
+  /** A one-off choice is still waiting to be written, or on its way: leaving the page now could lose it. */
+  get unsavedChoice(): boolean {
+    return this.loaded && (this.oneOffWaiting || this.oneOffOut > 0);
+  }
+
+  private schedule(ms: number): void {
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => {
+      this.timer = 0;
+      void this.flush();
+    }, ms);
   }
 
   /** Writes a change that is still waiting for its moment (before the screen locks, when the server refuses writes). */
@@ -348,11 +387,14 @@ export class Session {
 
   flush(): Promise<void> {
     clearTimeout(this.timer);
+    this.timer = 0;
     if (this.held) {
       this.waiting = this.loaded;
       return this.saving;
     }
     this.waiting = false;
+    const oneOff = this.oneOffWaiting;
+    this.oneOffWaiting = false;
     if (!this.loaded) return this.saving;
     if (this.unread) {
       const reason = this.unread instanceof Error ? ` (${this.unread.message})` : '';
@@ -362,12 +404,14 @@ export class Session {
       this.onSaveError(new FsError(`Your desktop settings could not be read when this page opened${reason}, so changes made here are not kept, to avoid writing over them. Reload the page to read them again.`));
       return this.saving;
     }
+    if (oneOff) this.oneOffOut++;
     this.saving = this.saving
       .then(() => this.write())
       .then(() => void (this.saveFailed = false), error => {
         this.saveFailed = true;
         this.onSaveError(error);
-      });
+      })
+      .finally(() => void (oneOff && this.oneOffOut--));
     return this.saving;
   }
 
@@ -521,7 +565,7 @@ export class Session {
     this.data.views[path] = prefs;
     const keys = Object.keys(this.data.views);
     for (const old of keys.slice(0, Math.max(0, keys.length - MAX_VIEWS))) delete this.data.views[old];
-    this.touch();
+    this.touchSoon();
   }
 
   viewFor(path: string): ViewPrefs {

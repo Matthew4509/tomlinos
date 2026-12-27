@@ -58,6 +58,9 @@ try {
         header('Content-Type: application/octet-stream');
         header('X-Store-Version: ' . $record[0]);
         header('Content-Length: ' . strlen($record[1]));
+        // The length again, in a line a host that packs (gzips) the answer leaves alone: a reply cut short on the way is
+        // then told from a changed file (an encrypted one would read as tampering).
+        header('X-Store-Bytes: ' . strlen($record[1]));
         echo $record[1];
         exit;
     }

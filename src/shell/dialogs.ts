@@ -109,7 +109,14 @@ export class DialogLayer {
         if (b.primary && options.onPrimary && !options.onPrimary()) return;
         finish(b.value);
       };
-      options.buttons.forEach((b, i) => buttons[i].addEventListener('click', () => press(b), { signal: abort.signal }));
+      // The second click of a double click on the button that opened this dialog can land on one of its buttons, drawn
+      // under the pointer a moment before: that is not a press of it (memo A3). A click counted as the second of a pair
+      // (detail 2 or more) in the first 300 ms is let go; a single click, a tap or a key press always counts.
+      const opened = performance.now();
+      options.buttons.forEach((b, i) => buttons[i].addEventListener('click', (event: MouseEvent) => {
+        if (event.detail > 1 && performance.now() - opened < 300) return;
+        press(b);
+      }, { signal: abort.signal }));
       on(dialog, 'input', refresh, abort.signal);
       on(dialog, 'change', refresh, abort.signal);
       on(dialog, 'keydown', (event: KeyboardEvent) => {
@@ -137,9 +144,11 @@ export class DialogLayer {
           }
         }
       }, abort.signal);
-      // A click outside the dialog is a cancel, but only for dialogs that can be cancelled safely.
-      on(backdrop, 'pointerdown', (event: PointerEvent) => {
-        if (event.target === backdrop && options.buttons.some(b => b.value === options.cancel)) finish(options.cancel);
+      // A press outside the dialog does nothing (W16-P0-1): only its buttons and Escape close it, so a stray click never
+      // throws away what was typed, and a double click on a button that opens a dialog does not close it again at once.
+      // The press does not take the keyboard away from the dialog either, so Escape and Tab still work in it.
+      on(backdrop, 'mousedown', (event: MouseEvent) => {
+        if (event.target === backdrop) event.preventDefault();
       }, abort.signal);
       const primaryAt = options.buttons.findIndex(b => b.primary);
       if (primaryAt >= 0) options.primaryButton?.(buttons[primaryAt]);

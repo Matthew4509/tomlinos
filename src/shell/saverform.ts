@@ -172,7 +172,7 @@ export function saverControls(shell: Shell, signal: AbortSignal): Node[] {
   });
 
   function kept(part: 'saver' | 'look' | 'other'): void {
-    shell.session.touch();
+    void shell.session.saveNow();
     shell.applyLockHint();
     saved.emit({ from: me, part });
     paint();

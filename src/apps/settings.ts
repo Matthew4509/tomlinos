@@ -148,7 +148,7 @@ export const settingsApp: AppDef = {
       bin.clear = clearSel.value as typeof bin.clear;
       void shell.applyBinPolicy(true).then(ok => {
         if (!ok) Object.assign(bin, before);
-        else shell.session.touch();
+        else void shell.session.saveNow();
         showBin();
       });
     }, app.signal);
@@ -163,7 +163,7 @@ export const settingsApp: AppDef = {
       bin.days = n;
       void shell.applyBinPolicy(true).then(ok => {
         if (!ok) bin.days = before;
-        else shell.session.touch();
+        else void shell.session.saveNow();
         showBin();
       });
     }, app.signal);
@@ -175,7 +175,7 @@ export const settingsApp: AppDef = {
       }
       binProblem.textContent = '';
       bin.limitMb = n;
-      shell.session.touch();
+      void shell.session.saveNow();
       showBin();
     }, app.signal);
     showBin();
@@ -231,14 +231,27 @@ export const settingsApp: AppDef = {
     aiPick.value = String(shell.session.data.aiHistoryDays);
     new MutationObserver(paintStorage).observe(aiNote, { childList: true, characterData: true, subtree: true });
     const chatApi = shell.account ? new ServiceApi(shell.account.api.base, 'chat') : null;
+    // The desktop-wide settings kept on the server (Chat's vanish days, the front page) are read again when another tab
+    // says it changed one, and when this tab is shown again (another device), so the old values do not stay (W19-P1-3).
+    const shared = 'BroadcastChannel' in window ? new BroadcastChannel('tomlinos-shared-settings') : null;
+    if (shared) app.signal.addEventListener('abort', () => shared.close(), { once: true });
+    const rereads: Array<() => void> = [];
+    const reread = () => rereads.forEach(r => r());
+    if (shared) shared.onmessage = reread;
+    on(document, 'visibilitychange', () => {
+      if (!document.hidden) reread();
+    }, app.signal);
     if (chatApi) {
-      void chatApi.call<{ vanishDays: number; owner: boolean }>('settings').then(r => {
-        vanishPick.value = String(r.vanishDays);
+      const readVanish = () => void chatApi.call<{ vanishDays: number; owner: boolean }>('settings').then(r => {
+        // Not while the person is choosing in it.
+        if (document.activeElement !== vanishPick) vanishPick.value = String(r.vanishDays);
         vanishPick.disabled = !r.owner;
         storage.vanish = r.vanishDays;
         paintStorage();
         setInfoTip(vanishTip, r.owner ? EVERYONE : `${EVERYONE} Only the owner can change it.`);
       }).catch(() => (vanishNote.textContent = 'Chat is not reachable just now.'));
+      readVanish();
+      rereads.push(readVanish);
       on(vanishPick, 'change', async () => {
         const days = Number(vanishPick.value);
         const putBack = () => void chatApi.call<{ vanishDays: number }>('settings').then(r => (vanishPick.value = String(r.vanishDays)));
@@ -252,6 +265,7 @@ export const settingsApp: AppDef = {
         try {
           await chatApi.call('settings', { body: { vanishDays: days, ...who } });
           storage.vanish = days;
+          shared?.postMessage('vanish');
           vanishNote.textContent = days ? `Saved: messages vanish after ${days} days.` : 'Saved: messages are kept until someone deletes them.';
         } catch (error) {
           vanishNote.textContent = errorWords(error, 'It could not be saved.');
@@ -287,10 +301,15 @@ export const settingsApp: AppDef = {
         infoTip('what visitors see', 'With the Reader, someone who finds this site, or a search engine’s robot, sees only an old book; Log in for more, in its corner, brings up the sign-in. Your own books and the Gutenberg library need a sign-in.')),
       frontNote) : null;
     if (account && frontBox) {
-      void account.api.status().then(st => { frontPick.value = st.front ?? 'reader'; }).catch(() => undefined);
+      const readFront = () => void account.api.status().then(st => {
+        if (document.activeElement !== frontPick) frontPick.value = st.front ?? 'reader';
+      }).catch(() => undefined);
+      readFront();
+      rereads.push(readFront);
       on(frontPick, 'change', async () => {
         try {
           await account.api.setFront(frontPick.value as 'reader' | 'signin');
+          shared?.postMessage('front');
           frontNote.textContent = frontPick.value === 'reader' ? 'Saved: visitors see the Reader.' : 'Saved: visitors see the sign-in.';
         } catch (error) {
           frontNote.textContent = errorWords(error, 'It could not be saved.');

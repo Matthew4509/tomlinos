@@ -26,7 +26,7 @@ export class FileChanged extends FsError {
 export class FolderDamaged extends FsError {
   readonly key: string;
   constructor(key: string) {
-    super(`A folder's record is damaged (${key}). Its files may still be safe; the store needs repairing.`);
+    super("A folder's record (its list of what it holds) is damaged, so it could not be read. Its files may still be safe; the store needs repairing.");
     this.name = 'FolderDamaged';
     this.key = key;
   }

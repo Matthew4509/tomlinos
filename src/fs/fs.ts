@@ -1055,6 +1055,21 @@ export class FileSystem {
   }
 
   /**
+   * Mends the first damaged folder on the way to `path`, the folder itself included, nearest the top first (File
+   * Explorer's "Repair this folder", E1): a damaged folder further up stops every folder below it being read. Returns
+   * which folder was mended and what mendFolder found, or null when none on the way needed it.
+   */
+  async repairPath(path: string): Promise<{ path: string; keptAs: string; entries: Entry[] } | null> {
+    const parts = splitPath(path);
+    for (let i = 1; i <= parts.length; i++) {
+      const at = joinPath(...parts.slice(0, i));
+      const mended = await this.mendFolder(at);
+      if (mended) return { path: at, ...mended };
+    }
+    return null;
+  }
+
+  /**
    * Creates the file, or replaces its contents if it exists. Returns the saved entry. With `replacing` (the id of the copy
    * the person opened; every save makes a new id), a different copy found there at the moment of saving is not replaced:
    * FileChanged is thrown instead, and FileGone when nothing is there any more (deleted or moved meanwhile), rather

@@ -878,24 +878,26 @@ function auth_throttle_wait(string $dataDir, string $ip, string $name): int
 /**
  * The sign-in brake, checked and charged in one step under the lock, so a burst of parallel tries cannot all pass
  * the check before any is counted. Returns the wait in seconds (nothing charged), or 0 after charging this try; a
- * right password then calls auth_throttle_clear for the name.
+ * right password then calls auth_throttle_clear for the name. With $address false (a prompt while signed in, D1) the
+ * try is charged to the name only, not to the address's count that brings the picture check to everyone there.
  */
-function auth_throttle_take(string $dataDir, string $ip, string $name, mixed &$before = null): int
+function auth_throttle_take(string $dataDir, string $ip, string $name, mixed &$before = null, bool $address = true): int
 {
-    return auth_locked($dataDir, static function () use ($dataDir, $ip, $name, &$before): int {
+    return auth_locked($dataDir, static function () use ($dataDir, $ip, $name, &$before, $address): int {
         $wait = auth_throttle_wait($dataDir, $ip, $name);
         if ($wait === 0) {
             // The name's count as it was, for a right password to put back (auth_throttle_refund).
             $t = auth_read_throttle(auth_dir($dataDir) . '/throttle.json');
             $before = ['key' => auth_throttle_key($name, auth_throttle_ip($ip)), 'entry' => $t['name'][auth_throttle_key($name, auth_throttle_ip($ip))] ?? null];
-            auth_throttle_fail($dataDir, $ip, $name);
+            auth_throttle_fail($dataDir, $ip, $name, $address);
         }
 
         return $wait;
     });
 }
 
-function auth_throttle_fail(string $dataDir, string $ip, string $name): void
+/** Counts one wrong try for the name from this address, and (unless $address is false) for the address too. */
+function auth_throttle_fail(string $dataDir, string $ip, string $name, bool $address = true): void
 {
     // Only real-looking names get a bucket: anything typed could otherwise grow the file without end.
     if (auth_name_problem($name) !== null) {
@@ -905,11 +907,13 @@ function auth_throttle_fail(string $dataDir, string $ip, string $name): void
         return;
     }
     $ip = auth_throttle_ip($ip);
-    auth_locked($dataDir, static function () use ($dataDir, $ip, $name): void {
+    auth_locked($dataDir, static function () use ($dataDir, $ip, $name, $address): void {
         $path = auth_dir($dataDir) . '/throttle.json';
         $t = auth_read_throttle($path);
         $now = time();
-        $t['ip'][$ip] = array_values(array_filter([...($t['ip'][$ip] ?? []), $now], static fn ($at) => $now - $at < 900));
+        if ($address) {
+            $t['ip'][$ip] = array_values(array_filter([...($t['ip'][$ip] ?? []), $now], static fn ($at) => $now - $at < 900));
+        }
         $key = $name === '' ? '' : auth_throttle_key($name, $ip);
         $prev = $t['name'][$key] ?? ['count' => 0, 'last' => 0];
         // A name left alone for a week starts again (the longest hold is 64 hours, so a hold never outlives its count).
@@ -953,15 +957,16 @@ function auth_throttle_fail(string $dataDir, string $ip, string $name): void
 
 /** Gives back the try auth_throttle_take charged to this address, when it turned out right: people sharing one
     connection (a household, an office) must not use up each other's tries by signing in correctly. */
-function auth_throttle_refund(string $dataDir, string $ip, ?array $before = null): void
+function auth_throttle_refund(string $dataDir, string $ip, ?array $before = null, bool $address = true): void
 {
     // Tries are booked by auth_throttle_ip (an IPv6 address by its /64), so the refund looks there too.
     $ip = auth_throttle_ip($ip);
-    auth_locked($dataDir, static function () use ($dataDir, $ip, $before): void {
+    auth_locked($dataDir, static function () use ($dataDir, $ip, $before, $address): void {
         $path = auth_dir($dataDir) . '/throttle.json';
         $t = auth_read_throttle($path);
         $changed = false;
-        if (!empty($t['ip'][$ip])) {
+        // A try charged to the name only (a prompt while signed in) took nothing from the address to give back.
+        if ($address && !empty($t['ip'][$ip])) {
             array_pop($t['ip'][$ip]);
             if (!$t['ip'][$ip]) {
                 unset($t['ip'][$ip]);
@@ -1391,8 +1396,15 @@ const AUTH_CODE_USED = 'That two-step code is not right (or was already used), s
 function confirm_identity(string $dataDir, array $user, array $body, bool $spend = true): array
 {
     // The same brake as signing in: someone at an unlocked, unattended desktop cannot try passwords at full speed.
+    // Charged to the name only (D1): a signed-in person mistyping must not bring the picture check to everyone else at
+    // the same address; the name's hold is what stops guessing here.
     $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
-    $wait = auth_throttle_take($dataDir, $ip, $user['name']);
+    // Not a guess, so not charged: no password, or one that is not text.
+    $typed = $body['password'] ?? null;
+    if (!is_string($typed) || $typed === '') {
+        api_fail(403, 'Type your current password first, so nothing was changed.');
+    }
+    $wait = auth_throttle_take($dataDir, $ip, $user['name'], $charged, false);
     if ($wait > 0) {
         api_fail(429, sprintf('Too many wrong tries. Wait %s, then try again.', wait_words($wait)), ['wait' => $wait]);
     }
@@ -1406,15 +1418,16 @@ function confirm_identity(string $dataDir, array $user, array $body, bool $spend
     if (!empty($user['totp']['enabled'])) {
         $proof = auth_code_proof($dataDir, $user, body_str($body, 'code'));
         if ($proof === null || ($spend && !auth_proof_use($dataDir, $user, $proof))) {
-            // An empty box is a code not typed, not a guess.
-            if ($proof === null && trim(body_str($body, 'code')) !== '') {
+            // An empty box is a code not typed, not a guess: the right password with it is not charged (D1).
+            if (trim(body_str($body, 'code')) === '') {
+                auth_throttle_refund($dataDir, $ip, $charged, false);
+            } elseif ($proof === null) {
                 auth_history_add($dataDir, $user['id'], 'Wrong two-step code while signed in (asked before a change)');
             }
             api_fail(403, AUTH_CODE_USED);
         }
     }
     auth_throttle_clear($dataDir, $user['name']);
-    auth_throttle_refund($dataDir, $ip);
 
     return $proof;
 }

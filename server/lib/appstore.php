@@ -18,6 +18,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/download.php';
 require_once __DIR__ . '/folders.php';
 require_once __DIR__ . '/jsonfile.php';
+require_once __DIR__ . '/seen.php';
 
 const APPSTORE_SOURCES = [
     'https://raw.githubusercontent.com/Matthew4509/tomlinos/main/appstore/catalogue.json',
@@ -126,20 +127,26 @@ function appstore_read_signed(array $signed, ?int &$made = null): array
  * A signed catalogue older than the newest one this server has read is refused: it is still signed, so whoever sits
  * between this server and the store could otherwise serve an old one again, bringing back a version that was withdrawn.
  * The newest "made" time read is kept in the data folder (appstore-seen.json). Without a data folder, nothing is kept.
+ * A list made more than a day ahead of this server's clock is refused and never remembered, and a remembered time that
+ * far ahead is not believed (lib/seen.php, W22-P1-2): one list signed on a fast clock must not block every real one.
  */
 function appstore_fresh_enough(array $config, int $made): void
 {
+    if (seen_too_far_ahead($made)) {
+        throw new RuntimeException('the app list it gave is dated more than a day ahead of this server\'s clock, so it was not believed (if this server\'s date is wrong, the host can set it right)');
+    }
     $dataDir = rtrim((string) ($config['data_dir'] ?? ''), '/\\');
     if ($dataDir === '') {
         return;
     }
     $path = $dataDir . '/appstore-seen.json';
     $seen = json_read_mendable($path, []);
-    $newest = is_int($seen['made'] ?? null) ? $seen['made'] : 0;
+    $newest = is_int($seen['made'] ?? null) && !seen_too_far_ahead($seen['made']) ? $seen['made'] : 0;
     if ($made < $newest) {
         throw new RuntimeException('the app list it gave is older than one this server has already read');
     }
-    if ($made > $newest) {
+    // Also written when the remembered time was one too far ahead (read as 0 above): it is replaced by an honest one.
+    if ($made !== $newest) {
         json_write_atomic($path, ['made' => $made]);
     }
 }

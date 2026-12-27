@@ -16,6 +16,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/download.php';
 require_once __DIR__ . '/folders.php';
 require_once __DIR__ . '/jsonfile.php';
+require_once __DIR__ . '/seen.php';
 
 const UPDATE_DEFAULT_SOURCE = 'https://raw.githubusercontent.com/Matthew4509/tomlinos/main/releases/latest.json';
 const UPDATE_MAX_ZIP = 96 * 1024 * 1024;
@@ -84,7 +85,8 @@ function update_fetch_release(array $config): array
  * Checks a signed release note against the release key ($keyB64: its public half, base64) and reads it.
  * A note dated before the newest one this server has already believed is refused: whoever sits between this server and
  * GitHub (or a stale cache) could keep answering with an old signed note, so the owner is told "Up to date" while a
- * newer release waits. The newest believed note is remembered in update/release-seen.json.
+ * newer release waits. The newest believed note is remembered in update/release-seen.json. A note dated more than a day
+ * ahead of this server's clock is refused and never remembered (lib/seen.php, W23-P1-4).
  */
 function update_read_release(array $signed, string $keyB64, ?string $priv = null): array
 {
@@ -107,22 +109,32 @@ function update_read_release(array $signed, string $keyB64, ?string $priv = null
     $release = ['version' => (string) $r['version'], 'date' => (string) ($r['date'] ?? ''), 'notes' => (string) ($r['notes'] ?? ''),
         'zip' => (string) $r['zip'], 'sha256' => (string) $r['sha256'], 'bytes' => (int) ($r['bytes'] ?? 0)];
     $dated = static fn (string $d): bool => (bool) preg_match('/^\d{4}-\d{2}-\d{2}/', $d);
-    // A note dated with the day only ("2026-12-28", from an older signer) is compared by the day. On the same day a
-    // note with a time is the newer one: the day-only one came first, from the older signer. Kept equal, a timed note
-    // would never be remembered over it, and that day's morning note could be replayed after its evening one.
-    $order = static function (string $a, string $b): int {
-        if (strlen($a) !== 10 && strlen($b) !== 10) return strcmp($a, $b);
-        $day = strcmp(substr($a, 0, 10), substr($b, 0, 10));
-        if ($day !== 0) return $day;
-        return (strlen($a) === 10 ? 0 : 1) - (strlen($b) === 10 ? 0 : 1);
-    };
+    // A note dated with the day only ("2026-12-28") is compared by the day: as text it would sort before every time on
+    // that same day, so a newer note would be refused as older.
+    $order = static fn (string $a, string $b): int => strlen($a) === 10 || strlen($b) === 10 ? strcmp(substr($a, 0, 10), substr($b, 0, 10)) : strcmp($a, $b);
+    if ($dated($release['date']) && seen_date_too_far_ahead($release['date'])) {
+        throw new RuntimeException(sprintf('The update note offered (%s) is dated %s, more than a day ahead of this server\'s clock (%s), so it was ignored. If this server\'s date is wrong, the host can set it right. Nothing was changed.',
+            $release['version'], substr($release['date'], 0, 10), gmdate('Y-m-d')));
+    }
     $seen = update_release_seen($priv);
     if ($dated($release['date'])) {
-        if ($seen !== null && $order($release['date'], $seen['date']) < 0) {
+        $cmp = $seen === null ? 1 : $order($release['date'], $seen['date']);
+        // The same day, one of them dated by the day only: the time cannot tell them apart, so the version does. A
+        // lower version that day is an older note replayed; a higher one is newer.
+        $sameDay = $seen !== null && $cmp === 0 && (strlen($release['date']) === 10 || strlen($seen['date']) === 10);
+        if ($sameDay) {
+            $cmp = version_compare($release['version'], $seen['version']);
+        }
+        if ($seen !== null && $cmp < 0) {
             throw new RuntimeException(sprintf('The update note offered (%s, dated %s) is older than one this server has already seen (%s, dated %s), so it was ignored: it may be a replayed copy. Nothing was changed.',
                 $release['version'], substr($release['date'], 0, 10), $seen['version'], substr($seen['date'], 0, 10)));
         }
-        if ($seen === null || $order($release['date'], $seen['date']) > 0) {
+        // Remembered: a newer note; the same note with its full time in place of the day alone. A full time is never
+        // replaced by the day alone of that same day, which would lose the time.
+        $keep = $seen === null
+            || ($cmp > 0 && !($sameDay && strlen($release['date']) === 10 && strlen($seen['date']) > 10))
+            || ($cmp === 0 && $sameDay && strlen($release['date']) > 10);
+        if ($keep) {
             // Not remembered, an older replayed note would be believed next time: refused instead.
             if (!update_write_file(update_dir($priv) . '/release-seen.json', (string) json_encode(['version' => $release['version'], 'date' => $release['date']]))) {
                 throw new RuntimeException('The update folder could not be written (is the disk full?). Nothing was changed.');
@@ -144,7 +156,11 @@ function update_check_offered(array $release, string $wanted): void
     }
 }
 
-/** The newest release note this server has believed (version and date), or null before the first. */
+/**
+ * The newest release note this server has believed (version and date), or null before the first. One dated more than a
+ * day ahead of this server's clock (remembered before that was refused) is not believed: it would block every real note
+ * until that date. A damaged one is kept as release-seen.damaged-<time>.json for the owner (W23-P2-8).
+ */
 function update_release_seen(?string $priv = null): ?array
 {
     // One that cannot be read just now throws: read as "none seen", an older replayed note would be believed.
@@ -153,15 +169,47 @@ function update_release_seen(?string $priv = null): ?array
     } catch (JsonFileUnreadable) {
         throw new RuntimeException('The update folder could not be read just now. Try again in a moment. Nothing was changed.');
     } catch (JsonFileDamaged) {
+        json_set_aside(update_dir($priv) . '/release-seen.json');
         $s = null;
     }
+    if (!is_array($s) || !preg_match('/^\d{4}-\d{2}-\d{2}/', (string) ($s['date'] ?? '')) || seen_date_too_far_ahead((string) $s['date'])) {
+        return null;
+    }
 
-    return is_array($s) && preg_match('/^\d{4}-\d{2}-\d{2}/', (string) ($s['date'] ?? '')) ? ['version' => (string) ($s['version'] ?? ''), 'date' => (string) $s['date']] : null;
+    return ['version' => (string) ($s['version'] ?? ''), 'date' => (string) $s['date']];
 }
 
 function update_newer(string $a, string $b): bool
 {
     return version_compare($a, $b, '>');
+}
+
+/** True for a version this updater can compare: three whole numbers, as 0.3.1. */
+function update_version_known(string $v): bool
+{
+    return (bool) preg_match('/^\d+\.\d+\.\d+$/', $v);
+}
+
+/**
+ * Plain words for the person running updates when the VERSION file does not hold a version (empty, a word, two lines: hand-edited or cut short),
+ * or null when it does (W23-P1-6). Compared as it is, any release could look newer or older wrongly; it is said so
+ * instead, and the newest signed release may still be installed, which writes a good VERSION.
+ */
+function update_version_words(string $v): ?string
+{
+    if (update_version_known($v)) {
+        return null;
+    }
+    $shown = preg_replace('/[^\x20-\x7E]+/', ' ', $v);
+    $held = trim($shown) === '' ? 'is empty' : 'holds "' . (strlen($shown) > 40 ? substr($shown, 0, 40) . '...' : $shown) . '"';
+
+    return "The version running here could not be read (its VERSION file $held; a version looks like 0.3.1).";
+}
+
+/** Whether a signed release may be installed over what runs now: a higher version, or any when that is unknown. */
+function update_can_install(string $current, string $version): bool
+{
+    return !update_version_known($current) || update_newer($version, $current);
 }
 
 /** A path inside the zip that may be written, mapped to its place on disk; null = left alone. */

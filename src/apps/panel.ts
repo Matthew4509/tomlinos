@@ -11,7 +11,7 @@ import { h, on } from '../core/dom.ts';
 import { readLocalJson } from '../core/local.ts';
 import { addDays, dateKey, dayLabel, eventsShownOn, occursOn, parseIcs, timeLabel, type CalEvent } from '../core/ical.ts';
 import { CALENDAR_PATH } from './calendar-words.ts';
-import { otherCalendars, SUBSCRIPTIONS_FOLDER } from './calendar-sources.ts';
+import { otherCalendars, SETTINGS_PATH as CALENDAR_SETTINGS, SUBSCRIPTIONS_FOLDER } from './calendar-sources.ts';
 import { decodeText, MAX_RECORD_FILE } from '../shell/recordfile.ts';
 import type { Entry } from '../fs/fs.ts';
 import { icon, type IconName } from '../shell/icons.ts';
@@ -569,7 +569,7 @@ export const panelApp: AppDef = {
     function renderFocus(): void {
       const todayKey = dateKey(new Date());
       focusTile.hidden = !shell.hasApp('projects') || (!projectList.length && !projectsUnread);
-      const starred = sortProjects(projectList.filter(p => p.focus && !p.finished));
+      const starred = sortProjects(projectList.filter(p => p.focus && !p.finished && !p.removed));
       const rows = starred.map(p => {
         const n = nextFor(events, p.uid, todayKey, hoursMinutes(new Date()));
         const when = n ? (n.next === todayKey ? 'Today' : n.next === addDays(todayKey, 1) ? 'Tomorrow' : dayLabel(n.next)) : '';
@@ -650,8 +650,23 @@ export const panelApp: AppDef = {
       }, signal);
     }
 
+    // Calendar's own settings (holidays switched on or off, a subscription shown or hidden) live in /System, which
+    // changes often (every desktop setting): the Today tile is read again only when that file itself changed (W17-P1-3).
+    let calendarSettings: string | null | undefined;
+    const calendarSettingsChanged = async () => {
+      const id = (await shell.fs.stat(CALENDAR_SETTINGS).catch(() => undefined))?.id ?? null;
+      const changed = calendarSettings !== undefined && id !== calendarSettings;
+      calendarSettings = id;
+      return changed;
+    };
+    void calendarSettingsChanged();
     shell.changes.on(paths => {
       if (current === 'overview' && paths.some(p => p === '/Documents' || RECENT_FOLDERS.includes(p) || p.toLowerCase() === SUBSCRIPTIONS_FOLDER.toLowerCase())) void refreshOverview();
+      else if (current === 'overview' && paths.some(p => p.toLowerCase() === '/system')) {
+        void calendarSettingsChanged().then(changed => {
+          if (changed) void refreshOverview();
+        });
+      }
       if (paths.includes(PAD_FOLDER)) {
         void paintPads();
         void reloadPad();
