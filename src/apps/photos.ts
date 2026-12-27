@@ -14,8 +14,12 @@ import { pictureTooBig } from '../core/imagesize.ts';
 import { APPS } from './catalog.ts';
 import { openableViewer } from './viewer.ts';
 import { printPicture } from '../shell/print-picture.ts';
+import { offerDocument } from '../ai/tools/surfaces.ts';
+import { countColours, COUNT_SIDE } from '../ai/tools/colours.ts';
 
 const MAX_IMAGE_BYTES = 60 * 1024 * 1024;
+/** Why the AI's change tools leave a picture in Pictures alone (it is a viewer: changes are made in Photo Editor). */
+const VIEW_ONLY = 'Pictures only shows pictures. To change this one, open it in Photo Editor first with open_file_in (app photoedit; the person is asked), then ask again.';
 
 const drop = (u: string | null) => {
   if (u) URL.revokeObjectURL(u);
@@ -317,6 +321,32 @@ export async function showPictures(app: AppHandle, arg: string | undefined, setD
     drop(url);
     url = null;
   }, { once: true });
+  // The picture showing, offered to the AI's image_info (look only: its change tools are told to use Photo Editor).
+  offerDocument(app, {
+    kind: 'image', app: 'photos', editable: false,
+    name: () => names[index] ?? '',
+    path: () => (names[index] !== undefined ? joinPath(folder, names[index]) : null),
+    async info() {
+      const showing = !!shown && img.naturalWidth > 0;
+      let colours: Array<{ hex: string | null; share: number }> = [];
+      if (showing) {
+        const small = h('canvas', { width: COUNT_SIDE, height: COUNT_SIDE });
+        const x = small.getContext('2d', { willReadFrequently: true })!;
+        try {
+          x.drawImage(img, 0, 0, COUNT_SIDE, COUNT_SIDE);
+          colours = countColours(x.getImageData(0, 0, COUNT_SIDE, COUNT_SIDE).data);
+        } catch {
+          // A drawing the browser will not let be read back: its colours are not said.
+        }
+      }
+      return {
+        width: showing ? img.naturalWidth : 0, height: showing ? img.naturalHeight : 0, layers: [], active: -1, onMask: false, selection: null,
+        colours, bytes: shown?.bytes.length ?? null, saved: true, undo: 0,
+      };
+    },
+    plan: () => ({ ok: false, why: VIEW_ONLY }),
+    apply: async () => ({ ok: false, why: VIEW_ONLY }),
+  });
   layout();
   await show();
   view.focus({ preventScroll: true });

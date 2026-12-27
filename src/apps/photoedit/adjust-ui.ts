@@ -65,6 +65,13 @@ function drawHistogram(c: HTMLCanvasElement, hist: Histogram, ch: Channel, marks
   }
 }
 
+/** Brightness and contrast's change: brightness, contrast and colour (saturation), each -100 to 100. The AI's adjust
+ *  makes the same change (ai-surface.ts). */
+export const brightnessRun = (brightness: number, contrast: number, colour: number) => (p: Pixels): void => {
+  brightnessContrast(p, brightness, contrast);
+  saturation(p, colour);
+};
+
 /** A colour window's controls: what it shows, the change it makes, and whether its settings change nothing. */
 interface Adjuster {
   body: HTMLElement;
@@ -81,10 +88,7 @@ const ADJUSTERS: Record<AdjustKind, (sample: Pixels) => Adjuster> = {
   brightness: () => {
     const b = slider('Brightness', -100, 100, 0), c = slider('Contrast', -100, 100, 0), s = slider('Colour', -100, 100, 0);
     const body = h('div', { class: 'pe-form' }, b.row, c.row, s.row);
-    const run = (p: Pixels) => {
-      brightnessContrast(p, b.value, c.value);
-      saturation(p, s.value);
-    };
+    const run = (p: Pixels) => brightnessRun(b.value, c.value, s.value)(p);
     const isNone = () => !b.value && !c.value && !s.value;
     return { body, run, isNone };
   },

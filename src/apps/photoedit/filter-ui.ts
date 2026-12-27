@@ -89,6 +89,13 @@ function defOf(kind: FilterKind): FilterDef {
   }
 }
 
+/** How far past the part changed a filter reads, for these settings (the AI's apply_filter reads as far). */
+export const filterReach = (kind: FilterKind, values: Values): number => defOf(kind).reach(values);
+
+/** A filter's sliders, lowest to highest (the AI's apply_filter puts its amount along the first). */
+export const filterSliders = (kind: FilterKind): Array<{ id: string; min: number; max: number; step: number }> =>
+  defOf(kind).controls.flatMap(c => (c.kind === 'slider' ? [{ id: c.id, min: c.min, max: c.max, step: c.step ?? 1 }] : []));
+
 /** The settings each control starts at (for the tests, and the first preview). */
 export function defaultValues(kind: FilterKind): Values {
   return Object.fromEntries(defOf(kind).controls.map(c => [c.id, c.kind === 'check' ? (c.value ? 1 : 0) : c.value]));

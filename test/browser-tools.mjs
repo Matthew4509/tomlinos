@@ -319,7 +319,7 @@ await step('the grammar route (?toolroute=grammar): a JSON schema is sent, JSON 
   const sent = await allSent();
   const first = sent.at(-2);
   ok(first.format && first.format.type === 'json_object', 'a schema was asked for');
-  ok(JSON.parse(first.format.schema).anyOf.length === 15, 'an answer or one of the 14 tools (Apps, Files and Help)');
+  ok(JSON.parse(first.format.schema).anyOf.length === 16, 'an answer or one of the 15 tools (Apps, Files, New picture and Help)');
   ok(/^Result of list_files: /.test(sent.at(-1).last), 'the result came back: ' + sent.at(-1).last.slice(0, 60));
   ok(!(await lastAnswer(w).innerText()).includes('{'), 'the person sees words, not JSON');
 });

@@ -4,8 +4,9 @@ import { appsGroup } from './groups/apps.ts';
 import { documentsGroup } from './groups/documents.ts';
 import { filesGroup } from './groups/files.ts';
 import { helpGroup } from './groups/help.ts';
+import { imagesGroup, newPictureGroup } from './groups/images.ts';
 import { pdfGroup } from './groups/pdf.ts';
 import { sheetGroup } from './groups/sheet.ts';
 import type { ToolGroup } from './types.ts';
 
-export const GROUPS: readonly ToolGroup[] = [appsGroup, filesGroup, documentsGroup, sheetGroup, pdfGroup, helpGroup];
+export const GROUPS: readonly ToolGroup[] = [appsGroup, filesGroup, documentsGroup, sheetGroup, pdfGroup, newPictureGroup, imagesGroup, helpGroup];

@@ -1,7 +1,7 @@
-// Which open document a Documents, Sheet or PDF tool works on: the one named by its path (open in a window), or the one
-// in front. The tools work on documents open in their apps, never on a file behind the person's back: a file that is
-// not open is refused with words that say to open it first (open_file_in, which asks the person). Every path goes
-// through the path rules (paths.ts): a document in the System folder, or hidden, is never reached.
+// Which open document a Documents, Sheet, PDF or Images tool works on: the one named by its path (open in a window), or
+// the one in front. The tools work on documents open in their apps, never on a file behind the person's back: a file
+// that is not open is refused with words that say to open it first (open_file_in, which asks the person). Every path
+// goes through the path rules (paths.ts): a document in the System folder, or hidden, is never reached.
 //
 // A change remembers, from its card (describe) to its run, which window's document the card named, so a window brought
 // to the front while the card waits does not get the change instead. The run checks that document is still open.
@@ -15,7 +15,7 @@ type Kind = DocSurface['kind'];
 type Of<K extends Kind> = Extract<DocSurface, { kind: K }>;
 
 /** The apps of each kind, as the words say them. */
-const APPS_OF: Record<Kind, string> = { text: 'Write, Light Notes or Light Code', sheet: 'Spreadsheet', pages: 'PDF Viewer or Reader' };
+const APPS_OF: Record<Kind, string> = { text: 'Write, Light Notes or Light Code', sheet: 'Spreadsheet', pages: 'PDF Viewer or Reader', image: 'Photo Editor or Pictures' };
 
 /** The card's choice, kept for the run (the same arguments object goes to both). */
 const chosen = new WeakMap<Args, DocSurface>();
@@ -36,8 +36,11 @@ export function openOf<K extends Kind>(host: ToolHost, kind: K): Array<Of<K>> {
   return (host.documents?.() ?? []).filter((s): s is Of<K> => s.kind === kind && seen(s));
 }
 
-/** The document a call works on: its `path` (open in a window), else the one in front. */
-export async function documentFor<K extends Kind>(args: Args, ctx: ToolContext, kind: K): Promise<Of<K>> {
+/**
+ * The document a call works on: its `path` (open in a window), else the one in front. `prefer`: with no path, the front
+ * one of those it likes, when there is one (a picture in Photo Editor before one in Pictures, for a change).
+ */
+export async function documentFor<K extends Kind>(args: Args, ctx: ToolContext, kind: K, prefer?: (doc: Of<K>) => boolean): Promise<Of<K>> {
   const open = openOf(ctx.host, kind);
   const kept = chosen.get(args);
   if (kept) {
@@ -58,15 +61,15 @@ export async function documentFor<K extends Kind>(args: Args, ctx: ToolContext, 
     }
     if (!doc) throw new ToolRefused(`“${plainWords(entry!.name)}” is not open in ${APPS_OF[kind]}. Open it first with open_file_in (the person is asked), then ask again.`);
   } else {
-    doc = open[0];
+    doc = (prefer && open.find(prefer)) || open[0];
     if (!doc) throw new ToolRefused(`No ${APPS_OF[kind]} document is open. Open one first with open_file_in (the person is asked), then ask again.`);
   }
   return doc;
 }
 
 /** For a change's card: the document, kept for its run. */
-export async function documentForCard<K extends Kind>(args: Args, ctx: ToolContext, kind: K): Promise<Of<K>> {
-  const doc = await documentFor(args, ctx, kind);
+export async function documentForCard<K extends Kind>(args: Args, ctx: ToolContext, kind: K, prefer?: (doc: Of<K>) => boolean): Promise<Of<K>> {
+  const doc = await documentFor(args, ctx, kind, prefer);
   chosen.set(args, doc);
   return doc;
 }

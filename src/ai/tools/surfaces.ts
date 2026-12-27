@@ -1,4 +1,4 @@
-// What a document app offers the AI's tools (the Documents, Sheet and PDF groups): a small surface over the document
+// What a document app offers the AI's tools (the Documents, Sheet, PDF and Images groups): a small surface over the document
 // open in one of its windows. The app makes it from its own code (its own find, its own commands, its own Undo), so the
 // tools hold no second copy of any app's logic, and every change a surface makes is one step on that app's Undo.
 //
@@ -93,7 +93,80 @@ export interface PageSurface extends SurfaceBase {
   find(words: string, signal: AbortSignal): Promise<Array<{ page: number; text: string }>>;
 }
 
-export type DocSurface = TextSurface | SheetSurface | PageSurface;
+/**
+ * A shape for draw_shape. Every number is a percent of the picture, 0 to 100, from its top left: x of its width, y of
+ * its height, and a radius of its shorter side (so a circle stays round on any picture).
+ */
+export interface ShapeSpec {
+  kind: 'rect' | 'ellipse' | 'circle' | 'line' | 'arrow' | 'curve' | 'polygon' | 'star';
+  /** rect, ellipse, line, arrow: x1 y1 x2 y2; curve: x1 y1 x2 y2 and how far it bends (+ down, - up); circle, star:
+   *  the middle x y; polygon: x y of each corner. */
+  points: number[];
+  /** circle, star: the radius. */
+  r?: number;
+  /** A star's points. */
+  tips?: number;
+  /** Hex colours; null: none. A line's colour is its outline. */
+  fill: string | null;
+  outline: string | null;
+  /** The outline's or line's width in pixels; null: one that suits the picture's size. */
+  width: number | null;
+}
+
+export const TURNS = ['right', 'left', 'around', 'flip_left_right', 'flip_upside_down'] as const;
+export type Turn = (typeof TURNS)[number];
+export const IMAGE_FILTERS = ['greyscale', 'sepia', 'invert', 'blur', 'motion_blur', 'sharpen', 'reduce_noise', 'add_noise', 'pixelate', 'emboss', 'find_edges', 'vignette'] as const;
+export type ImageFilter = (typeof IMAGE_FILTERS)[number];
+
+/** A job on a picture open in Photo Editor. Places are in percent of the picture as ShapeSpec's; sizes in pixels. */
+export type ImageJob =
+  | { op: 'shapes'; shapes: ShapeSpec[] }
+  /** x y: the middle of the words; size: their height in percent of the picture's height. */
+  | { op: 'text'; text: string; x: number; y: number; size: number; colour: string; outline: string | null; bold: boolean }
+  /** x y null: the whole layer (inside the selection); else the area of one colour round that point (the paint bucket). */
+  | { op: 'fill'; x: number | null; y: number | null; colour: string; tolerance: number }
+  | { op: 'crop'; x1: number; y1: number; x2: number; y2: number }
+  | { op: 'resize'; width: number; height: number }
+  | { op: 'rotate'; turn: Turn }
+  /** Each -100 to 100, as Colours › Brightness and contrast has them. */
+  | { op: 'adjust'; brightness: number; contrast: number; colour: number }
+  /** amount 1 to 100: how strong, along the filter window's own main setting; null: the window's usual. */
+  | { op: 'filter'; filter: ImageFilter; amount: number | null }
+  | { op: 'layer'; name: string };
+
+export interface ImageInfo {
+  width: number;
+  height: number;
+  /** Bottom first. `text`: the words of a text layer. */
+  layers: Array<{ name: string; visible: boolean; opacity: number; mode: string; locked: boolean; text: string | null; mask: boolean }>;
+  /** The layer the tools change (an index into layers). */
+  active: number;
+  /** True while Photo Editor paints on the active layer's mask. */
+  onMask: boolean;
+  /** The selection's box in pixels, or null. */
+  selection: { x: number; y: number; w: number; h: number } | null;
+  /** The main colours (hex, or null for see-through), each with its share from 0 to 1. */
+  colours: Array<{ hex: string | null; share: number }>;
+  /** The file's size in bytes, when it has one. */
+  bytes: number | null;
+  /** True when what shows is as saved. */
+  saved: boolean;
+  /** Undo steps there are. */
+  undo: number;
+}
+
+/** A picture open in Photo Editor (editable) or Pictures (look only: change tools are told to open it in Photo Editor). */
+export interface ImageSurface extends SurfaceBase {
+  readonly kind: 'image';
+  readonly editable: boolean;
+  info(): Promise<ImageInfo>;
+  /** What the job would do, changing nothing (places: how many things it draws). */
+  plan(job: ImageJob): JobResult;
+  /** Does the job as one step on Photo Editor's Undo. */
+  apply(job: ImageJob, signal: AbortSignal): Promise<JobResult>;
+}
+
+export type DocSurface = TextSurface | SheetSurface | PageSurface | ImageSurface;
 
 /** The surfaces of the open windows, by window id. */
 const offered = new Map<string, DocSurface>();

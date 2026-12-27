@@ -45,6 +45,9 @@ import { layersPanel } from './photoedit/layers-ui.ts';
 import { layerOps } from './photoedit/layer-ops.ts';
 import { askCanvasTo, askNewPicture, askResizeTo, askTextSpec } from './photoedit/dialogs.ts';
 import { barsOn, carryBars, keepBarsOn, memePanel, readBars, readSavedBars, savedBars, type BarsSettings } from './photoedit/meme.ts';
+import { paintShape, type PixelShape } from './photoedit/shapes.ts';
+import { pictureSurface } from './photoedit/ai-surface.ts';
+import { offerDocument } from '../ai/tools/surfaces.ts';
 
 const MAX_FILE = 60 * 1024 * 1024;
 /** How .jpg and .webp are saved (they lose a little detail; said in the status bar after such a save). */
@@ -484,10 +487,11 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   }
 
   // ---- Opening and saving ----
-  function blank(w: number, hgt: number, white: boolean) {
+  /** A new picture: one Background layer, white (or `colour`), or see-through when `white` is false. */
+  function blank(w: number, hgt: number, white: boolean, colour = '#ffffff') {
     const layer = makeLayer(w, hgt, 'Background');
     if (white) {
-      layer.ctx.fillStyle = '#ffffff';
+      layer.ctx.fillStyle = colour;
       layer.ctx.fillRect(0, 0, w, hgt);
     }
     xf = null;
@@ -1091,38 +1095,11 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     const len = Math.hypot(b.x - a.x, b.y - a.y);
     return { x: a.x + Math.cos(ang) * len, y: a.y + Math.sin(ang) * len };
   }
+  /** The Line, Arrow, Rectangle and Ellipse tools' shape, in the colour and size chosen (photoedit/shapes.ts draws it,
+   *  as it draws the AI's). */
   function drawShape(c: CanvasRenderingContext2D, kind: Tool, a: Point, b: Point): Rect {
-    const lw = size.value;
-    c.save();
-    c.strokeStyle = c.fillStyle = colour.value;
-    c.lineWidth = lw;
-    c.lineCap = c.lineJoin = 'round';
-    c.beginPath();
-    let pad = lw;
-    if (kind === 'line' || kind === 'arrow') {
-      c.moveTo(a.x, a.y);
-      c.lineTo(b.x, b.y);
-      c.stroke();
-      if (kind === 'arrow') {
-        const ang = Math.atan2(b.y - a.y, b.x - a.x);
-        const head = Math.max(10, lw * 3);
-        pad = head + lw;
-        c.beginPath();
-        c.moveTo(b.x, b.y);
-        c.lineTo(b.x - head * Math.cos(ang - 0.45), b.y - head * Math.sin(ang - 0.45));
-        c.lineTo(b.x - head * Math.cos(ang + 0.45), b.y - head * Math.sin(ang + 0.45));
-        c.closePath();
-        c.fill();
-      }
-    } else if (kind === 'rect') {
-      c.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
-      fillBox.checked ? c.fill() : c.stroke();
-    } else if (kind === 'ellipse') {
-      c.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, Math.PI * 2);
-      fillBox.checked ? c.fill() : c.stroke();
-    }
-    c.restore();
-    return { x: Math.floor(Math.min(a.x, b.x) - pad), y: Math.floor(Math.min(a.y, b.y) - pad), w: Math.ceil(Math.abs(b.x - a.x) + 2 * pad) + 1, h: Math.ceil(Math.abs(b.y - a.y) + 2 * pad) + 1 };
+    const filled = fillBox.checked && (kind === 'rect' || kind === 'ellipse');
+    return paintShape(c, { kind: kind as PixelShape['kind'], pts: [a.x, a.y, b.x, b.y], fill: filled ? colour.value : null, outline: filled ? null : colour.value, width: size.value });
   }
   function drawGradient(c: CanvasRenderingContext2D, a: Point, b: Point) {
     const [r1, g1, b1] = hexToRgba(colour.value);
@@ -1940,9 +1917,10 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   async function askResize() {
     settle();
     const got = await askResizeTo(shell, { w: doc.width, h: doc.height }, doc.layers.length, roomAt);
-    if (!got) return;
-    const nw = got.w;
-    const nh = got.h;
+    if (got) resizeTo(got.w, got.h);
+  }
+  /** Every layer drawn again at the new size, as one Undo step (Image › Resize picture, and the AI's resize). */
+  function resizeTo(nw: number, nh: number) {
     everyLayer('Resize', nw, nh, (c, src) => {
       // Halving in steps keeps a big reduction smooth instead of grainy.
       let from: HTMLCanvasElement = src;
@@ -2722,11 +2700,37 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   sizeWatch.observe(stage);
   app.signal.addEventListener('abort', () => sizeWatch.disconnect());
 
+  // The picture, offered to the AI's Images tools (ai/tools/groups/images.ts) while the window is open: every job goes
+  // through the commands above, and is one step on this window's Undo.
+  offerDocument(app, pictureSurface(doc, {
+    name: () => (path ? baseName(path) : recoveredName ?? 'Untitled.png'),
+    path: () => path,
+    saved: () => !dirty && !xf,
+    bytes: async () => (path ? (await shell.fs.stat(path).catch(() => null))?.size ?? null : null),
+    settle,
+    changed,
+    roomAt,
+    layerRoom: () => noRoomForLayer(doc.width, doc.height, doc.withMasks().length, maskCount()),
+    cropTo,
+    resizeTo,
+    rotate: dir => rotate(dir),
+    flip: horizontal => flipAll(horizontal),
+    addLayer: name => addLayer(name),
+    version: () => `${file.generation}:${edits}`,
+  }));
+
   setTool('brush');
   blank(800, 600, true);
   // A narrow window starts with the Layers panel hidden (the toolbar button brings it back).
   if (app.root.clientWidth && app.root.clientWidth < 700) showPanel(false);
-  if (arg && recovery.owns(arg)) {
+  // A new picture asked for by the AI's new_canvas: "canvas:<width>x<height>:<#hex or clear>" (no file is read).
+  const fresh = arg ? /^canvas:(\d{1,5})x(\d{1,5}):(#[0-9a-f]{6}|clear)$/i.exec(arg) : null;
+  if (fresh && Number(fresh[1]) * Number(fresh[2]) <= MAX_PIXELS && Number(fresh[1]) >= 1 && Number(fresh[2]) >= 1) {
+    blank(Number(fresh[1]), Number(fresh[2]), fresh[3].toLowerCase() !== 'clear', fresh[3]);
+    // A window for a new picture, as File › New's: another new_canvas gets a window of its own.
+    app.setPath?.(null);
+    refresh();
+  } else if (arg && recovery.owns(arg)) {
     try {
       await openOraFile(await shell.fs.readFile(arg));
       const was = await recovery.adopt(arg);
