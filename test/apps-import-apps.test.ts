@@ -18,7 +18,7 @@ const SHARED = new Set(['catalog', 'classic-menus', 'viewer', 'calendar-sources'
 const DEBT = [
   'aimodels -> assistant/hfsearch.ts', 'aimodels -> assistant/suggest.ts',
   'appmanager -> storeapp.ts',
-  'chat -> assistant/claude.ts', 'chat -> assistant/engine.ts', 'chat -> assistant/models.ts', 'chat -> assistant/openrouter.ts', 'chat -> assistant/persona.ts', 'chat -> assistant/prefs.ts',
+  'chat -> assistant/claude.ts', 'chat -> assistant/engine.ts', 'chat -> assistant/models.ts', 'chat -> assistant/openrouter.ts', 'chat -> assistant/prefs.ts',
   'chat -> notepadpro/findfiles.ts',
   'editor -> notepad/history.ts', 'editor -> notepad/recovery.ts', 'editor -> notepad/text.ts',
   'mail -> contacts.ts',

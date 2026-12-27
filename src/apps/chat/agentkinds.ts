@@ -1,11 +1,9 @@
 // The two kinds of agent Chat's Agents tab talks to (the Agent interface is in chat/agent.ts): a service reached with
 // the person's own key (Claude, OpenRouter; assistant/claude.ts streams both), and the built-in AI run on this device
-// (assistant/engine.ts), who is Gemma, the same person everywhere (assistant/persona.ts).
-import type { FileSystem } from '../../fs/fs.ts';
+// (assistant/engine.ts), a plain helpful assistant.
 import type { ServiceApi } from '../../net/service.ts';
 import { askClaude, CLAUDE_MAX_INPUT } from '../assistant/claude.ts';
-import { checkDevice, type OnDevice } from '../assistant/engine.ts';
-import { inHerOwnWords, jobAsked, personaTurns } from '../assistant/persona.ts';
+import { checkDevice, trimHistory, type OnDevice } from '../assistant/engine.ts';
 import type { Agent, AgentReply, AgentTurns, CloudAgent, DeviceAgent } from './agent.ts';
 
 /** "Try a shorter version": the longest answer asked for, in word-pieces (about 150 words). */
@@ -49,22 +47,14 @@ export class ServiceAgent implements Agent {
   }
 }
 
-/**
- * The built-in AI on this device. A quick job is done by the plain helper, and its answer (a summary, a rewrite) is kept
- * as written: her filters are for chat. Stop is the engine's own (it ends the answer where it is).
- */
+/** The built-in AI on this device: the plain system prompt and the recent turns. Stop is the engine's own (it ends the answer where it is). */
 export class OnDeviceAgent implements Agent {
   readonly id: DeviceAgent;
   private readonly ai: OnDevice;
-  private readonly fs: FileSystem;
-  private readonly person: () => string;
 
-  /** `person`: the signed-in person's name, which she is told. */
-  constructor(id: DeviceAgent, ai: OnDevice, fs: FileSystem, person: () => string) {
+  constructor(id: DeviceAgent, ai: OnDevice) {
     this.id = id;
     this.ai = ai;
-    this.fs = fs;
-    this.person = person;
   }
 
   async maxInput(): Promise<number> {
@@ -72,12 +62,11 @@ export class OnDeviceAgent implements Agent {
   }
 
   async ask(turns: AgentTurns, onText: (all: string) => void, options: { short: boolean; soFar: () => string }): Promise<AgentReply> {
-    const r = await this.ai.ask(await personaTurns(this.fs, this.person(), turns), onText, options.short ? SHORT_ANSWER : undefined);
-    const answer = jobAsked(turns) ? r.text : inHerOwnWords(r.text);
+    const r = await this.ai.ask(trimHistory(turns), onText, options.short ? SHORT_ANSWER : undefined);
     return {
-      text: answer, perSecond: r.perSecond, stopped: false, error: null, done: null,
+      text: r.text, perSecond: r.perSecond, stopped: false, error: null, done: null,
       note: r.looped ? 'The answer began repeating itself, so it was stopped there.'
-        : r.cut ? 'The answer reached the length limit, so it ends part-way. Ask her to carry on, or ask for a shorter answer.' : null,
+        : r.cut ? 'The answer reached the length limit, so it ends part-way. Ask it to carry on, or ask for a shorter answer.' : null,
     };
   }
 

@@ -1,5 +1,5 @@
 // A second look at the smaller apps (October 2026 retest): the PDF reader, Terminal, Calculator, RISC-V Studio,
-// Notepad, the desktop's own "put this in the page" helper and the built-in AI's files. Each test was written to catch
+// Notepad and the desktop's own "put this in the page" helper. Each test was written to catch
 // a fault read in the code; one that fails points at that fault. No browser needed. Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +14,6 @@ import { Calculator, parseSheet, type Op } from '../src/apps/calculator/model.ts
 import { assemble, parseNumber, registerIndex } from '../src/apps/riscv/rv32i.ts';
 import { Machine as RiscMachine, TEXT_ROWS } from '../src/apps/riscv/machine.ts';
 import { detectEol, findNext, toBox, toFile } from '../src/apps/notepad/text.ts';
-import { DEFAULT_MEMORY, MEMORY_PATH, PROFILE_PATH, STORY_PATH, personaTurns } from '../src/apps/assistant/persona.ts';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 
@@ -187,29 +186,6 @@ test('a link whose scheme hides a tab or newline ("java\\tscript:") is refused l
 });
 
 // ---- The AI's files --------------------------------------------------------------------------------------------------------------
-
-test("one failed read of the AI's memory file does not replace it with the defaults", async () => {
-  const held = DEFAULT_MEMORY + '\n- their dog is called Rex\n';
-  const files = new Map<string, string>([[MEMORY_PATH, held]]);
-  let failOnce = true;
-  const fs = {
-    readText: async (p: string) => {
-      if (p === MEMORY_PATH && failOnce) {
-        failOnce = false;
-        throw new Error('Failed to fetch');
-      }
-      const t = files.get(p);
-      if (t === undefined) throw new Error('not there');
-      return t;
-    },
-    writeText: async (p: string, t: string) => void files.set(p, t),
-    ensureFolder: async () => {},
-  } as unknown as FileSystem;
-  await personaTurns(fs, 'Matt', [{ role: 'user', content: 'hi' }]).catch(() => {});
-  assert.ok((files.get(MEMORY_PATH) ?? '').includes('Rex'), 'the remembered fact is still there');
-  assert.ok(!files.has(PROFILE_PATH) || files.get(PROFILE_PATH) !== undefined, 'profile may be created afresh; that is fine');
-  void STORY_PATH;
-});
 
 test('wc counts the line ends in a file, like every wc: a last line with no line end does not add one', async () => {
   const { fs, run } = await desktop();

@@ -27,9 +27,11 @@ test('the history keeps the newest turns that fit, after the system prompt', () 
   assert.ok(kept[0].content.startsWith(SYSTEM_PROMPT));
   assert.match(systemPrompt(new Date(2026, 8, 30)), /Today is Wednesday,? 30 September 2026\.$/, 'the model is told the date');
   assert.match(systemPrompt(), /Mention the date only when asked\./, 'the date is background, not a greeting');
-  assert.match(SYSTEM_PROMPT, /say hello back/, 'a hello gets a hello back');
+  assert.match(SYSTEM_PROMPT, /^You are a helpful assistant/, 'a plain assistant');
+  assert.doesNotMatch(SYSTEM_PROMPT, /like a person|help desk|Gemma/, 'no character');
   assert.equal(kept[kept.length - 1].content.slice(0, 2), '9:');
-  assert.equal(kept.length, 1 + 3);
+  assert.equal(kept.length, 1 + 2);
+  assert.equal(kept[1].role, 'user', 'the answer left at the front by the trim is dropped: a conversation starts with the person');
   assert.equal(trimHistory([{ role: 'user', content: 'y'.repeat(50000) }], 100).length, 2, 'the newest turn is always kept');
 });
 

@@ -634,7 +634,7 @@ export function fitText(text: string, max = MAX_INPUT_CHARS): { text: string; cu
   return { text: head.slice(0, at > max * 0.7 ? at + 1 : max), cut: true };
 }
 
-export const SYSTEM_PROMPT = 'You are a friendly helper inside TOMLIN OS, a desktop in the browser. Talk like a person, not a help desk: when someone just says hello, say hello back and ask how their day is going or what they are up to, in one short line. Otherwise answer clearly and briefly in plain language. If you are not sure, say so.';
+export const SYSTEM_PROMPT = 'You are a helpful assistant inside TOMLIN OS, a desktop in the browser. Answer clearly and briefly in plain language. If you are not sure, say so.';
 
 /** The prompt for each quick button. */
 export function jobPrompt(job: 'summarise' | 'rewrite' | 'ask', text: string, question = ''): string {
@@ -649,15 +649,19 @@ export function systemPrompt(now = new Date()): string {
   return `${SYSTEM_PROMPT} Mention the date only when asked. Today is ${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}.`;
 }
 
-/** The conversation to send: the system prompt, then as many recent turns as fit. */
+/** The conversation to send: the system prompt, then as many recent turns as fit, starting with the person. */
 export function trimHistory(turns: ChatTurn[], maxChars = 10000, now = new Date()): ChatTurn[] {
   const out: ChatTurn[] = [];
   let used = 0;
-  for (let i = turns.length - 1; i >= 0; i--) {
-    used += turns[i].content.length;
+  const said = turns.filter(t => t.role !== 'system');
+  for (let i = said.length - 1; i >= 0; i--) {
+    const { role, content } = said[i];
+    used += content.length;
     if (used > maxChars && out.length) break;
     // The newest turn alone too long for the model is cut to what it can read, not sent whole.
-    out.unshift(used > maxChars ? { ...turns[i], content: fitText(turns[i].content, maxChars).text } : turns[i]);
+    out.unshift({ role, content: used > maxChars ? fitText(content, maxChars).text : content });
   }
+  // Some models (Gemma) need the conversation to start with the person, so a trimmed one never opens with an answer.
+  while (out.length > 1 && out[0].role === 'assistant') out.shift();
   return [{ role: 'system', content: systemPrompt(now) }, ...out];
 }

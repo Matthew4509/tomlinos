@@ -144,7 +144,7 @@ try {
             'stream' => true,
             // The tokens and OpenRouter's own cost in the last message, so what is booked is what was charged.
             'usage' => ['include' => true],
-            'messages' => array_merge([['role' => 'system', 'content' => 'You are the AI inside TOMLIN OS, a person\'s own web desktop. Answer plainly and helpfully, like a person would. Keep answers short unless asked for more. When asked to summarise or rewrite, reply with only the result.']], $messages),
+            'messages' => array_merge([['role' => 'system', 'content' => 'You are the AI inside TOMLIN OS, a person\'s own web desktop. Answer plainly and helpfully. Keep answers short unless asked for more. When asked to summarise or rewrite, reply with only the result.']], $messages),
         ],
         'stream' => true,
         'read_timeout' => AI_PULSE,

@@ -40,7 +40,7 @@ export function agentId(value: string | null | undefined): AgentId | null {
 
 /** What one question to an agent brought back (see Agent.ask). */
 export interface AgentReply {
-  /** The answer as it is to be kept (for the built-in AI, put in her own words unless it was a quick job). */
+  /** The answer as it is to be kept. */
   text: string;
   /** Word-pieces a second, for the line under the answer; 0 for a service. */
   perSecond: number;
@@ -54,8 +54,8 @@ export interface AgentReply {
   done: ClaudeDone | null;
 }
 
-/** A question's turns as the pane sends them: a quick job's question is marked (`job`). */
-export type AgentTurns = Array<ChatTurn & { job?: boolean }>;
+/** A question's turns as the pane sends them. */
+export type AgentTurns = ChatTurn[];
 
 /**
  * One AI the Agents tab can talk to (chat/agentkinds.ts): how a question goes to it and its answer comes back, how

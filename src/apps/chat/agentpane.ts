@@ -35,8 +35,6 @@ import { footWords, LiveChat, PIECE_HINT, writingWords, type Pending } from './l
 import { deviceAgent, deviceModel, isCloud, isDevice, serviceName, type Agent, type AgentId, type AgentTurns, type CloudAgent } from './agent.ts';
 import { OnDeviceAgent, ServiceAgent } from './agentkinds.ts';
 
-const GEMMA = 'gemma-2-2b-it-q4f32_1-MLC';
-
 /**
  * The person's answer, per thread and per service, to "Send them to <service> too?" about answers written on this
  * device: 'all' sends them, 'only' leaves them (and the questions they answered) out. Kept for the thread object and
@@ -126,7 +124,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   /** The agent behind an id (chat/agentkinds.ts), made for each question. */
   const agentFor = (id: AgentId): Agent => (isCloud(id)
     ? new ServiceAgent(id, id === 'claude' ? api : orApi)
-    : new OnDeviceAgent(id, ai, shell.fs, () => shell.account?.user().display ?? ''));
+    : new OnDeviceAgent(id, ai));
   /** A service can be connected: its key is saved (and for OpenRouter, a model chosen). */
   const cloudReady = (agent: CloudAgent): boolean => (agent === 'claude' ? !!claude?.hasKey : !!(openrouter?.hasKey && openrouter.model));
 
@@ -298,11 +296,9 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
         : h('option', { value: 'openrouter', disabled: true }, orApi ? 'OpenRouter: add your key and a model first (AI keys...)' : 'OpenRouter: needs the TOMLIN OS server'));
     if (!models.length && !claude?.hasKey && !openrouter?.hasKey) pick.prepend(h('option', { value: '', disabled: true }, 'No agent available yet'));
     const keep = [...pick.options].find(o => o.value === (connected ?? was) && !o.disabled);
-    // Nothing chosen yet: the first favourite, else Gemma, the model the built-in AI's character is written for
-    // (assistant/persona.ts).
+    // Nothing chosen yet: the first favourite, else the first in the list (the smallest built-in model).
     const favourite = [...pick.options].find(o => o.value === deviceAgent(String(prefs.favourites.find(id => models.some(m => m.id === id)))) && !o.disabled);
-    const gemma = [...pick.options].find(o => o.value === deviceAgent(GEMMA) && !o.disabled);
-    pick.value = keep ? keep.value : (favourite?.value ?? gemma?.value ?? [...pick.options].find(o => !o.disabled)?.value ?? '');
+    pick.value = keep ? keep.value : (favourite?.value ?? [...pick.options].find(o => !o.disabled)?.value ?? '');
   }
 
   async function fillRecent(): Promise<void> {
@@ -533,8 +529,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     // A Regenerate changes nothing yet, so the kept file is left as it is.
     if (!earlier) await keep(thread);
     const said = earlier ? thread.turns.slice(0, -1) : thread.turns;
-    // A quick job's question is marked, so the built-in AI never learns a "remember" from a file's text.
-    let turns: AgentTurns = (leaveOut ? withoutDevice(said) : said).map(t => ({ role: t.role, content: t.text, job: t.role === 'user' && live.labels.has(t) }));
+    let turns: AgentTurns = (leaveOut ? withoutDevice(said) : said).map(t => ({ role: t.role, content: t.text }));
     if (mode === 'short') turns = [{ role: 'user', content: `${fitText(text, Math.max(200, Math.floor((await limit()) / 2))).text}\n\nAnswer in two or three short sentences.` }];
     // The answer on screen is drawn again at most every 80 ms, not for every piece: a long answer in hundreds of pieces
     // drew its whole text each time and held the page for seconds.

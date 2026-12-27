@@ -7,8 +7,7 @@ import { readFileSync } from 'node:fs';
 import { OnDeviceAgent, ServiceAgent, SHORT_ANSWER } from '../src/apps/chat/agentkinds.ts';
 import { CLAUDE_MAX_INPUT } from '../src/apps/assistant/claude.ts';
 import type { ServiceApi } from '../src/net/service.ts';
-import type { OnDevice } from '../src/apps/assistant/engine.ts';
-import type { FileSystem } from '../src/fs/fs.ts';
+import { SYSTEM_PROMPT, type OnDevice } from '../src/apps/assistant/engine.ts';
 
 /** A stand-in for the server's streamed answer: the lines given, then the end (or a wait for Stop). */
 function service(lines: Array<Record<string, unknown>>, holdOpen = false): ServiceApi {
@@ -54,37 +53,42 @@ test('T-chat-ai-4: Stop ends a service answer, keeping what the pane showed', as
   assert.equal(r.error, null);
 });
 
-test('T-chat-ai-4: the built-in AI agent: her words for a chat, as written for a quick job, the short limit and Stop', async () => {
-  const calls: Array<{ max: number | undefined }> = [];
+test('T-chat-ai-4: the built-in AI agent: the plain prompt, the answer as written, the short limit and Stop', async () => {
+  const calls: Array<{ max: number | undefined; turns: Array<{ role: string; content: string }> }> = [];
   let stops = 0;
   const reply = { text: 'Hello!', tokens: 2, perSecond: 12, looped: false, cut: false };
   const ai = {
-    ask: async (_turns: unknown, onText: (t: string) => void, max?: number) => {
-      calls.push({ max });
+    ask: async (turns: Array<{ role: string; content: string }>, onText: (t: string) => void, max?: number) => {
+      calls.push({ max, turns });
       onText(reply.text);
       return { ...reply };
     },
     stop: () => void stops++,
   } as unknown as OnDevice;
-  const agent = new OnDeviceAgent('device:gemma', ai, null as unknown as FileSystem, () => 'Sam');
+  const agent = new OnDeviceAgent('device:gemma', ai);
   const chat = await agent.ask(question, () => undefined, { short: false, soFar: () => '' });
   assert.equal(chat.perSecond, 12);
   assert.equal(chat.note, null);
   assert.equal(calls[0].max, undefined);
-  await agent.ask([{ role: 'user', content: 'Summarise', job: true }], () => undefined, { short: true, soFar: () => '' });
+  assert.deepEqual(calls[0].turns.map(t => t.role), ['system', 'user']);
+  assert.ok(calls[0].turns[0].content.startsWith(SYSTEM_PROMPT), 'the plain helper prompt, nothing else');
+  reply.text = 'As a fake personality would say, hello.';
+  assert.equal((await agent.ask(question, () => undefined, { short: false, soFar: () => '' })).text, reply.text, 'the answer is kept as written');
+  calls.splice(1);
+  await agent.ask([{ role: 'user', content: 'Summarise' }], () => undefined, { short: true, soFar: () => '' });
   assert.equal(calls[1].max, SHORT_ANSWER);
   reply.looped = true;
   assert.match((await agent.ask(question, () => undefined, { short: false, soFar: () => '' })).note ?? '', /repeating itself/);
   reply.looped = false;
   reply.cut = true;
-  assert.match((await agent.ask(question, () => undefined, { short: false, soFar: () => '' })).note ?? '', /Ask her to carry on/);
+  assert.match((await agent.ask(question, () => undefined, { short: false, soFar: () => '' })).note ?? '', /Ask it to carry on/);
   agent.stop();
   assert.equal(stops, 1);
 });
 
 test('T-chat-ai-4: the pane asks, stops and measures through the agent, with no service or engine calls of its own', () => {
   const pane = readFileSync(new URL('../src/apps/chat/agentpane.ts', import.meta.url), 'utf8');
-  assert.doesNotMatch(pane, /askClaude|personaTurns|ai\.ask\(|CLAUDE_MAX_INPUT/);
+  assert.doesNotMatch(pane, /askClaude|trimHistory|ai\.ask\(|CLAUDE_MAX_INPUT/);
   assert.match(pane, /const r = await talker\.ask\(turns, show, \{ short: mode === 'short', soFar: \(\) => live\.pending\?\.text \?\? '' \}\);/);
   assert.match(pane, /stop: \(\) => \{\s*answering\.stopAsked = true;\s*talker\.stop\(\);\s*\}/);
 });
