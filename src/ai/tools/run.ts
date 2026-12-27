@@ -1,0 +1,272 @@
+// The tool loop: one answer, in as many turns as the model needs. Each turn the model may answer in words (the run ends)
+// or ask for tools. Look tools run at once. Change tools are put on one card per job (all the changes asked for in
+// that turn), and run only once the person presses Allow once; Not now refuses them, and every later change in the same
+// answer, without another card. The AI never presses the card itself (the pane takes only a real click; see
+// aichat/toolcard.ts).
+//
+// The rules that keep a run safe and short:
+//   - a call that cannot be read (bad JSON, a tool not offered, arguments not as its schema says) runs nothing and gets
+//     one retry, with the reason; a second in a row ends the run;
+//   - at most LIMITS.calls calls and LIMITS.rounds turns an answer; a call asked for again with the same arguments is
+//     not run again; a turn of nothing but repeats, or LIMITS.failing turns in a row where every call failed, means the
+//     work has stopped moving: the model is then asked once more, with no tools, to answer from what it has;
+//   - Stop (the signal) ends the run wherever it is: the model's turn, a card waiting, between two calls;
+//   - what came from files goes back fenced as data (fence.ts), and no more than LIMITS.resultLetters in one answer.
+import { fenced, FENCE_RULE, newMark } from './fence.ts';
+import type { Call, ReadTurn, Step } from './forms.ts';
+import { sameCallKey } from './schema.ts';
+import { ToolRefused, type CardLine, type ToolContext, type ToolDef, type ToolOutput } from './types.ts';
+
+export interface Limits {
+  /** Tool calls run in one answer. */
+  calls: number;
+  /** Model turns in one answer (the last, with no tools, included). */
+  rounds: number;
+  /** Turns in a row in which every call failed, before the run stops asking for tools. */
+  failing: number;
+  /** Letters of file data sent back in one answer. */
+  resultLetters: number;
+}
+export const LIMITS: Limits = { calls: 12, rounds: 8, failing: 3, resultLetters: 60_000 };
+
+/** One model, in its own form (drivers.ts). `tools` null: words only, for the last turn. Stop is the signal. */
+export interface ToolModel {
+  turn(system: string, steps: Step[], tools: ToolDef[] | null, onText: (shown: string) => void, signal: AbortSignal): Promise<{ read: ReadTurn; error: string | null }>;
+}
+
+/** A step of the run, for the lines under the answer. */
+export interface RunNote {
+  kind: 'look' | 'change' | 'refused' | 'failed' | 'repeat' | 'broken' | 'limit';
+  tool: string;
+  words: string;
+}
+
+/** Why the run ended. */
+export type RunEnd = 'answered' | 'stopped' | 'limit' | 'circling' | 'failing' | 'broken' | 'error';
+
+export interface RunResult {
+  text: string;
+  ended: RunEnd;
+  /** Words for the person when it did not end with an answer (null when it did, or was stopped). */
+  error: string | null;
+  /** The tools run, in order (each once per call). */
+  used: string[];
+  notes: RunNote[];
+}
+
+export interface RunOptions {
+  model: ToolModel;
+  tools: ToolDef[];
+  ctx: ToolContext;
+  /** The card: true for Allow once, false for Not now. Throws (AbortError) when Stop ends the wait. */
+  approve(lines: CardLine[], signal: AbortSignal): Promise<boolean>;
+  /** The system prompt; the harness's rules are added to it. */
+  system: string;
+  /** The conversation before this question (user and assistant turns). */
+  history: Step[];
+  question: string;
+  limits?: Partial<Limits>;
+  onText?(shown: string): void;
+  onNote?(note: RunNote): void;
+  /** The fence mark (one is made when not given). */
+  mark?: string;
+}
+
+/** The harness's rules, said to every model before its own form's instructions. */
+export const TOOL_RULES = [
+  'You can use tools to look at and change the person\'s files and apps in TOMLIN OS. Use a tool only when the question needs one; otherwise just answer.',
+  'Tools that change something ask the person first, on a card they press themselves. If a result says they chose Not now, do not try again in this answer: say what you would have done.',
+  'Paths start at the top, like /Documents/notes.txt. The person\'s folders are /Desktop, /Documents, /Pictures, /Videos and /Music.',
+  FENCE_RULE,
+  'When you have what you need, answer in plain words.',
+].join(' ');
+
+const isAbort = (e: unknown) => (e as Error)?.name === 'AbortError';
+
+/** A tool's output as the model is given it: the harness's words, then any file data in a fence. */
+function resultText(out: ToolOutput, mark: string, room: number): { text: string; letters: number } {
+  if (!out.data) return { text: out.words, letters: 0 };
+  let data = out.data.text;
+  let note = '';
+  if (data.length > room) {
+    data = data.slice(0, Math.max(0, room));
+    note = room > 0 ? ' (cut short: this answer has read as much as it may)' : '';
+    if (room <= 0) return { text: `${out.words} Not sent: this answer has already read as much file text as it may. Answer from what you have.`, letters: 0 };
+  }
+  return { text: `${out.words}${note}\n${fenced(out.data.from, data, mark)}`, letters: data.length };
+}
+
+/** Runs one tool call; any fault comes back as words, never as a thrown error (the run carries on). */
+async function runOne(tool: ToolDef, call: Call, ctx: ToolContext): Promise<ToolOutput> {
+  try {
+    return await tool.run(call.args, ctx);
+  } catch (error) {
+    if (isAbort(error)) throw error;
+    const words = error instanceof Error ? error.message : String(error);
+    return { ok: false, words: error instanceof ToolRefused ? `Refused: ${words}` : `Could not do it: ${words}` };
+  }
+}
+
+export async function runTools(o: RunOptions): Promise<RunResult> {
+  const limits = { ...LIMITS, ...o.limits };
+  const { signal } = o.ctx;
+  const mark = o.mark ?? newMark();
+  const system = `${o.system}\n\n${TOOL_RULES}`;
+  const steps: Step[] = [...o.history, { kind: 'user', text: o.question }];
+  const notes: RunNote[] = [];
+  const used: string[] = [];
+  const done = new Set<string>();
+  const note = (n: RunNote) => {
+    notes.push(n);
+    o.onNote?.(n);
+  };
+  let callsRun = 0;
+  let rounds = 0;
+  let failingRounds = 0;
+  let brokenInRow = 0;
+  let lettersSent = 0;
+  let saidNotNow = false;
+  /** Set when the work stopped moving or a limit was met: the next turn is the last, with no tools. */
+  let lastTurn: RunEnd | null = null;
+  let askedToAnswer = false;
+  let shown = '';
+  const onText = (t: string) => {
+    shown = t;
+    o.onText?.(t);
+  };
+  const stopped = (): RunResult => ({ text: shown, ended: 'stopped', error: null, used, notes });
+
+  while (true) {
+    if (signal.aborted) return stopped();
+    if (!lastTurn && rounds >= limits.rounds - 1) {
+      lastTurn = 'limit';
+      note({ kind: 'limit', tool: '', words: `One answer may take at most ${limits.rounds} steps, so the AI is asked to answer now.` });
+    }
+    if (lastTurn && !askedToAnswer) {
+      askedToAnswer = true;
+      steps.push({ kind: 'note', text: 'No more tools in this answer. Answer the person now, in plain words, from what you have.' });
+    }
+    const tools = lastTurn ? null : o.tools;
+    rounds++;
+    shown = '';
+    let turn: { read: ReadTurn; error: string | null };
+    try {
+      turn = await o.model.turn(system, steps, tools, onText, signal);
+    } catch (error) {
+      if (isAbort(error) || signal.aborted) return stopped();
+      throw error;
+    }
+    if (signal.aborted) return stopped();
+    const { read } = turn;
+    if (turn.error) return { text: read.text || shown, ended: 'error', error: turn.error, used, notes };
+    if (!tools || (!read.calls.length && !read.broken)) {
+      const ended: RunEnd = lastTurn ?? 'answered';
+      return { text: read.text, ended, error: null, used, notes };
+    }
+
+    if (read.broken) {
+      brokenInRow++;
+      note({ kind: 'broken', tool: '', words: `A tool call could not be read: ${read.broken}.` });
+      if (brokenInRow > 1) {
+        return { text: read.text, ended: 'broken', error: 'The AI asked for a tool twice in a form that could not be read, so the tool run stopped. Try asking again in other words, or use a larger model.', used, notes };
+      }
+      steps.push({ kind: 'assistant', text: read.text, raw: rawOf(read), calls: [] });
+      steps.push({ kind: 'note', text: `Your tool call could not be used: ${read.broken}. Write it again exactly in the form shown, or answer in words.` });
+      continue;
+    }
+    brokenInRow = 0;
+
+    // The turn's calls: repeats and calls past the limit are answered without running; the changes go on one card.
+    type Plan = { call: Call; tool: ToolDef; skip: string | null; line: CardLine | null };
+    const plans: Plan[] = [];
+    const keysThisTurn = new Set<string>();
+    for (const call of read.calls) {
+      const tool = o.tools.find(t => t.name === call.name)!;
+      const key = sameCallKey(call.name, call.args);
+      let skip: string | null = null;
+      if (done.has(key) || keysThisTurn.has(key)) skip = 'Already done above with the same arguments: use that result instead of asking again.';
+      else if (callsRun + plans.filter(p => !p.skip).length >= limits.calls) skip = `Not run: one answer may use at most ${limits.calls} tool calls.`;
+      else if (tool.kind === 'change' && saidNotNow) skip = 'Not done: the person chose Not now for changes in this answer. Do not ask again; say what you would have done.';
+      keysThisTurn.add(key);
+      plans.push({ call, tool, skip, line: null });
+    }
+    const fresh = plans.filter(p => !p.skip);
+    if (!fresh.length) {
+      // Nothing new to run: past the limit, only changes the person already said Not now to, or only repeats.
+      lastTurn = plans.some(p => /at most/.test(p.skip ?? '')) ? 'limit' : plans.every(p => /Not now/.test(p.skip ?? '')) ? 'answered' : 'circling';
+      if (lastTurn === 'circling') note({ kind: 'repeat', tool: '', words: 'The AI asked again for what it already had, so it is asked to answer now.' });
+    }
+
+    // The card: every change in this turn that passes its own rules, shown once.
+    const changes = fresh.filter(p => p.tool.kind === 'change');
+    for (const p of changes) {
+      try {
+        p.line = await p.tool.describe!(p.call.args, o.ctx);
+      } catch (error) {
+        if (isAbort(error)) return stopped();
+        p.skip = `Refused: ${error instanceof Error ? error.message : String(error)}`;
+        note({ kind: 'refused', tool: p.tool.name, words: p.skip });
+      }
+    }
+    const asking = changes.filter(p => p.line);
+    let allowed = false;
+    if (asking.length) {
+      if (signal.aborted) return stopped();
+      try {
+        allowed = await o.approve(asking.map(p => p.line!), signal);
+      } catch (error) {
+        if (isAbort(error) || signal.aborted) return stopped();
+        throw error;
+      }
+      if (signal.aborted) return stopped();
+      if (!allowed) {
+        saidNotNow = true;
+        for (const p of asking) p.skip = 'Not done: the person chose Not now. Do not ask again in this answer; say what you would have done.';
+        note({ kind: 'refused', tool: asking.map(p => p.tool.name).join(', '), words: 'You chose Not now.' });
+      }
+    }
+
+    const results: Array<{ id: string; name: string; content: string; isError: boolean }> = [];
+    let failures = 0;
+    let ran = 0;
+    for (const p of plans) {
+      if (signal.aborted) return stopped();
+      if (p.skip) {
+        results.push({ id: p.call.id, name: p.call.name, content: p.skip, isError: !/^Already done/.test(p.skip) });
+        if (/^Already done/.test(p.skip)) note({ kind: 'repeat', tool: p.tool.name, words: 'Asked again for the same thing; not run twice.' });
+        else if (/at most/.test(p.skip)) note({ kind: 'limit', tool: p.tool.name, words: p.skip });
+        continue;
+      }
+      const out = await runOne(p.tool, p.call, o.ctx).catch(error => {
+        if (isAbort(error)) return null;
+        throw error;
+      });
+      if (!out || signal.aborted) return stopped();
+      callsRun++;
+      ran++;
+      used.push(p.tool.name);
+      done.add(sameCallKey(p.call.name, p.call.args));
+      const r = resultText(out, mark, limits.resultLetters - lettersSent);
+      lettersSent += r.letters;
+      results.push({ id: p.call.id, name: p.call.name, content: r.text, isError: !out.ok });
+      if (!out.ok) failures++;
+      note({ kind: out.ok ? (p.tool.kind === 'change' ? 'change' : 'look') : 'failed', tool: p.tool.name, words: out.words });
+    }
+    steps.push({ kind: 'assistant', text: read.text, raw: rawOf(read), calls: read.calls });
+    steps.push({ kind: 'results', results });
+
+    failingRounds = ran > 0 && failures === ran ? failingRounds + 1 : 0;
+    if (!lastTurn && failingRounds >= limits.failing) {
+      lastTurn = 'failing';
+      note({ kind: 'limit', tool: '', words: 'The tools kept failing, so the AI is asked to answer now.' });
+    }
+    if (!lastTurn && callsRun >= limits.calls) {
+      lastTurn = 'limit';
+      note({ kind: 'limit', tool: '', words: `The ${limits.calls} tool calls one answer may use are used up.` });
+    }
+  }
+}
+
+/** The turn as the model wrote it, sent back as it was in the text and grammar routes. */
+const rawOf = (read: ReadTurn): string => read.raw ?? read.text;
+

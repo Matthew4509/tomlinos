@@ -26,9 +26,9 @@ import { writeChosen } from '../../shell/docwindow.ts';
 import { pickSave } from '../../shell/filepicker.ts';
 import type { DialogButton } from '../../shell/dialogs.ts';
 import type { AppHandle } from '../../shell/types.ts';
-import { checkDevice, fitText, isDownloadProblem, jobPrompt, modelLabel, modelName, probeSavedModel, startProblem, IN_ANOTHER_TAB, OnDevice, rememberModel, type StopReason } from '../assistant/engine.ts';
+import { checkDevice, OLD_CHIP_MAX_INPUT, fitText, isDownloadProblem, jobPrompt, modelLabel, modelName, probeSavedModel, startProblem, IN_ANOTHER_TAB, OnDevice, rememberModel, type StopReason } from '../assistant/engine.ts';
 import { listModels, withMyModels, type ModelInfo } from '../assistant/models.ts';
-import { IDLE_MINUTES, NO_PREFS, orderModels, readPrefs, withFavourite, changePrefs as changePrefsFile, type AiPrefs } from '../assistant/prefs.ts';
+import { defaultDevice, IDLE_MINUTES, NO_PREFS, orderModels, readPrefs, withFavourite, changePrefs as changePrefsFile, type AiPrefs } from '../assistant/prefs.ts';
 import { money, type ClaudeSettings } from '../assistant/claude.ts';
 import type { OpenRouterSettings } from '../assistant/openrouter.ts';
 import { runnerName, type LocalRunnerSettings } from '../assistant/runner.ts';
@@ -39,6 +39,7 @@ import { AGENT_FOLDER, listThreads, openThread, threadFromText, threadLabel, thr
 import { footWords, LiveChat, PIECE_HINT, writingWords, type Pending } from './live.ts';
 import { agentId, deviceAgent, deviceModel, isCloud, isDevice, isHome, serviceName, type Agent, type AgentId, type AgentTurns, type CloudAgent } from './agent.ts';
 import { OnDeviceAgent, ServiceAgent } from './agentkinds.ts';
+import { noteLine, toolCard, toolHost, toolsFor, ToolAgent } from './toolrun.ts';
 
 /**
  * The person's answer, per thread and per service, to "Send them to <service> too?" about answers written on this
@@ -74,6 +75,8 @@ export interface AgentPane {
   box: HTMLTextAreaElement;
   buttons: Record<'newChat' | 'stop' | 'saveAs' | 'openSaved' | 'remove' | 'disconnect' | 'keys' | 'summarise' | 'rewrite' | 'askFile', HTMLButtonElement>;
   idle: HTMLInputElement;
+  /** "Let the AI use tools": the person's files and apps, each change asked on a card first (aichat/toolrun.ts). */
+  tools: HTMLInputElement;
   /** The kept threads the Recent list holds, newest first (file names). */
   recent: () => string[];
   /** Opens a kept thread by its file name, as the Recent list does. */
@@ -125,6 +128,11 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   const keyBtn = h('button', { type: 'button', class: 'chat-code', title: 'Add or change your Claude or OpenRouter key, or the Local runner, in Settings › AI' }, 'AI keys...');
   const idleBox = h('input', { type: 'checkbox' });
   const idleLabel = h('label', { class: 'agent-idle', title: `After ${IDLE_MINUTES} minutes without a question, the built-in AI stops and frees its graphics memory. Your next message starts it again by itself.` }, idleBox, ' Disconnect when idle');
+  // Tools: the Local runner and the built-in models may look at the person's files and apps, and ask to change them.
+  const toolsBox = h('input', { type: 'checkbox', checked: true });
+  const toolsLabel = h('label', { class: 'agent-idle', title: 'The AI may look at your files and apps, and ask (on a card you press) before it changes anything. Claude and OpenRouter answer without tools for now.' }, toolsBox, ' Use tools');
+  /** A tool run's card waiting for the person, drawn at the end of the thread (aichat/toolrun.ts toolCard). */
+  let toolCardEl: HTMLElement | null = null;
   const recent = h('select', { class: 'agent-pick', 'aria-label': 'Recent threads' });
   const newBtn = h('button', { type: 'button', class: 'chat-code' }, compact ? 'New chat' : 'New thread');
   const saveBtn = h('button', { type: 'button', class: 'chat-code', title: 'Save a copy of this thread somewhere else' }, 'Save as...');
@@ -144,7 +152,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   const form = h('form', { class: 'chat-say' }, box, sendBtn, stopBtn);
   // Compact (Assistant): the rows of buttons are not shown; the menu bar and toolbar outside use them instead.
   const el = h('div', { class: compact ? 'agent-pane agent-compact' : 'agent-pane', hidden: !compact },
-    h('div', { class: 'agent-bar', hidden: compact }, pick, starBtn, connectBtn, disconnectBtn, keyBtn, idleLabel),
+    h('div', { class: 'agent-bar', hidden: compact }, pick, starBtn, connectBtn, disconnectBtn, keyBtn, idleLabel, toolsLabel),
     h('div', { class: 'agent-bar', hidden: compact }, recent, newBtn, openBtn, saveBtn, deleteBtn),
     h('div', { class: 'agent-bar', hidden: compact }, sumBtn, rewriteBtn, askFileBtn),
     note, progress, list, form);
@@ -226,17 +234,30 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   /** The answer being written (here or in another view), updated as it comes without drawing the thread again. */
   let pendingText: HTMLElement | null = null;
   let pendingStatus: HTMLElement | null = null;
+  let pendingSteps: HTMLElement | null = null;
+  /** A tool run's step lines (only while it runs); none for a plain answer. */
+  function paintSteps(): void {
+    if (!pendingSteps) return;
+    const steps = live.pending?.steps ?? [];
+    pendingSteps.hidden = !steps.length;
+    if (pendingSteps.childElementCount !== steps.length) pendingSteps.replaceChildren(...steps.map(s => h('li', {}, s)));
+  }
   function renderThread(): void {
     const thread = live.thread;
     list.replaceChildren(...thread.turns.map(t => renderTurn(t).li));
     pendingText = null;
     pendingStatus = null;
+    pendingSteps = null;
     if (live.pending) {
       const p = renderTurn({ role: 'assistant', by: live.pending.by, text: live.pending.text, at: live.pending.started }, true);
       pendingText = p.text;
       pendingStatus = p.status;
+      pendingSteps = h('ul', { class: 'tool-steps', 'aria-label': 'Tool steps' });
+      p.text.before(pendingSteps);
+      paintSteps();
       if (pendingStatus) pendingStatus.textContent = writingWords(live.pending);
       list.append(p.li);
+      if (toolCardEl) list.append(toolCardEl);
     } else if (!thread.turns.length) list.append(h('li', { class: 'chat-empty' }, connected
       ? `Ask ${agentName(connected)} something. This thread is kept in Documents › AI chats as you go.`
       : compact ? 'Type a question below and press Enter. Chats are kept in Documents › AI chats, so closing or reloading loses nothing.'
@@ -246,7 +267,8 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
 
   function renderPending(): void {
     if (!live.pending || !pendingText) return renderThread();
-    pendingText.textContent = live.pending.text || '…';
+    pendingText.textContent = live.pending.text || (live.pending.steps?.length ? '' : '…');
+    paintSteps();
     if (pendingStatus) pendingStatus.textContent = writingWords(live.pending);
     list.scrollTop = list.scrollHeight;
   }
@@ -303,6 +325,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     models = await withMyModels((await listModels(shell.account ? new ServiceApi(shell.account.api.base, 'models') : null)).models, shell.fs);
     prefs = await readPrefs(shell.fs);
     idleBox.checked = prefs.idleDisconnect;
+    toolsBox.checked = !prefs.toolsOff;
     OnDevice.idleAfter(prefs.idleDisconnect ? IDLE_MINUTES : null);
     claude = null;
     openrouter = null;
@@ -340,6 +363,8 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
       }
     }
     runner = await runnerRead;
+    // Read before the list is filled, so the list and its choice change together.
+    const device = await checkDevice().catch(() => null);
     const was = pick.value;
     // The one connected or running stays in the list even when hidden.
     const deviceNow = deviceModel(connected) ?? OnDevice.running()?.id ?? deviceModel(was);
@@ -357,9 +382,12 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
         : h('option', { value: 'localrunner', disabled: true }, !lrApi ? 'Local runner: needs the TOMLIN OS server' : runner?.owner ? 'Local runner: add its address first (AI keys...)' : 'Local runner: the owner sets it up in Settings › AI'));
     if (!models.length && !claude?.hasKey && !openrouter?.hasKey && !runner?.set) pick.prepend(h('option', { value: '', disabled: true }, 'No agent available yet'));
     const keep = [...pick.options].find(o => o.value === (connected ?? was) && !o.disabled);
-    // Nothing chosen yet: the first favourite, else the first in the list (the smallest built-in model).
+    // Nothing chosen yet: the first favourite, else the default built-in model this device can hold (Qwen 3.5 4B, then
+    // Gemma 2 2B, then Qwen 3.5 0.8B: prefs.ts defaultDevice), else the first in the list.
     const favourite = [...pick.options].find(o => o.value === deviceAgent(String(prefs.favourites.find(id => models.some(m => m.id === id)))) && !o.disabled);
-    pick.value = keep ? keep.value : (favourite?.value ?? [...pick.options].find(o => !o.disabled)?.value ?? '');
+    const usable = [...pick.options].filter(o => !o.disabled).map(o => deviceModel(o.value)).filter((id): id is string => !!id);
+    const preferred = keep || favourite ? null : defaultDevice(usable, device, OLD_CHIP_MAX_INPUT);
+    pick.value = keep ? keep.value : (favourite?.value ?? (preferred ? deviceAgent(preferred) : null) ?? [...pick.options].find(o => !o.disabled)?.value ?? '');
   }
 
   async function fillRecent(): Promise<void> {
@@ -574,7 +602,30 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
       if (!choice || busy() || live.busy || connected !== agent || live.thread !== thread) return;
       leaveOut = choice === 'only';
     }
-    const talker = agentFor(agent);
+    // With tools on, the Local runner and the built-in models answer through a tool run (not for "a shorter version").
+    // On an older graphics chip only a few sentences run at once, and the tools' instructions alone are longer: the
+    // built-in AI answers there without tools.
+    let toolKind = toolsBox.checked && mode !== 'short' ? toolsFor(agent) : null;
+    if (toolKind === 'device' && (await checkDevice()).maxInput <= OLD_CHIP_MAX_INPUT) toolKind = null;
+    const plain = agentFor(agent);
+    const talker: Agent = toolKind ? new ToolAgent(agent, toolKind, {
+      lrApi, ai, host: toolHost(shell, app), maxInput: () => plain.maxInput(),
+      view: {
+        step: n => {
+          if (live.pending !== pending) return;
+          pending.steps = [...(pending.steps ?? []), noteLine(n)];
+          live.tell('pending');
+        },
+        card: (lines, cardSignal) => toolCard(lines, cardSignal, card => {
+          toolCardEl = card;
+          if (card) {
+            job.update('Waiting for you to allow or refuse a change');
+            list.append(card);
+            list.scrollTop = list.scrollHeight;
+          } else list.querySelector('.tool-card')?.remove();
+        }, by),
+      },
+    }) : plain;
     const answering: Extract<PaneState, { k: 'answering' }> = { k: 'answering', agent: talker, stopAsked: false };
     state = answering;
     live.busy = true;
@@ -624,6 +675,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
       },
     });
     let answer = '';
+    let used: string[] = [];
     let perSecond = 0;
     let failed: string | null = null;
     let lost = false;
@@ -631,6 +683,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     try {
       const r = await talker.ask(turns, show, { short: mode === 'short', soFar: () => live.pending?.text ?? '' });
       answer = r.text;
+      used = r.used ?? [];
       perSecond = r.perSecond;
       if (r.stopped) stopped = true;
       // The month's spending after this answer: the note still showing the connected words follows it, so it does not
@@ -676,7 +729,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
       }
       const turn: AgentTurn = { role: 'assistant', by, text: answer, at: Date.now() };
       thread.turns.push(turn);
-      live.feet.set(turn, footWords(pending, turn.at, perSecond, stopped));
+      live.feet.set(turn, footWords(pending, turn.at, perSecond, stopped) + (used.length ? ` · tools used: ${[...new Set(used)].join(', ')}` : ''));
     } else {
       // An unanswered question is taken back (the next answer then follows the right question) and put back in the box.
       // (Found by itself: a message another tab kept may have been merged in after it.)
@@ -815,6 +868,11 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
       return;
     }
     OnDevice.idleAfter(want ? IDLE_MINUTES : null);
+  }, signal);
+  on(toolsBox, 'change', async () => {
+    const want = toolsBox.checked;
+    if (!(await changePrefs(p => ({ ...p, toolsOff: want ? undefined : true })))) toolsBox.checked = !want;
+    opts.changed?.();
   }, signal);
   on(connectBtn, 'click', () => void connect(), signal);
   on(disconnectBtn, 'click', async () => {
@@ -995,6 +1053,7 @@ ${text}`;
     el, shown, pick, box,
     buttons: { newChat: newBtn, stop: stopBtn, saveAs: saveBtn, openSaved: openBtn, remove: deleteBtn, disconnect: disconnectBtn, keys: keyBtn, summarise: sumBtn, rewrite: rewriteBtn, askFile: askFileBtn },
     idle: idleBox,
+    tools: toolsBox,
     recent: () => [...recent.options].map(o => o.value).filter(Boolean),
     openRecent: name => {
       if (![...recent.options].some(o => o.value === name)) return;

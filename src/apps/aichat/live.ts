@@ -21,6 +21,8 @@ export interface Pending {
   pieces: number;
   /** The built-in AI on this device (its speed is shown); false for Claude and OpenRouter. */
   device: boolean;
+  /** A tool run's steps so far ("Looked: list_files"), shown above the words (aichat/toolrun.ts). */
+  steps?: string[];
 }
 
 /** A word-piece is what the model writes one at a time: about four make three words. */

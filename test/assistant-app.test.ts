@@ -87,3 +87,19 @@ test('the Assistant styles: both looks, and no letters under 12px', () => {
   const chat = css.slice(css.indexOf('/* ---- Chat (src/apps/chat.ts)'), start);
   for (const m of chat.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)) assert.ok(Number(m[1]) >= 12, `Chat font-size ${m[1]}px`);
 });
+
+test('nothing chosen: Qwen 3.5 4B is picked first where the device can hold it, then Gemma 2 2B, then Qwen 3.5 0.8B', async () => {
+  const { defaultDevice } = await import('../src/apps/assistant/prefs.ts');
+  const all = ['Qwen3.5-0.8B-q4f32_1-MLC', 'gemma-2-2b-it-q4f32_1-MLC', 'Qwen3.5-4B-q4f32_1-MLC'];
+  const pc = { webgpu: true, phone: false, memoryGb: 8, maxInput: 9000 };
+  assert.equal(defaultDevice(all, pc), 'Qwen3.5-4B-q4f32_1-MLC');
+  assert.equal(defaultDevice(all, { ...pc, memoryGb: null }), 'Qwen3.5-4B-q4f32_1-MLC', 'memory not told: the 4B');
+  assert.equal(defaultDevice(all, { ...pc, memoryGb: 4 }), 'gemma-2-2b-it-q4f32_1-MLC', 'under 8 GB: too small for the 4B');
+  assert.equal(defaultDevice(all, { ...pc, maxInput: 600 }), 'Qwen3.5-0.8B-q4f32_1-MLC', 'an older chip');
+  assert.equal(defaultDevice(all, { ...pc, phone: true }), 'Qwen3.5-0.8B-q4f32_1-MLC', 'a phone');
+  assert.equal(defaultDevice(all.slice(0, 2), pc), 'gemma-2-2b-it-q4f32_1-MLC', 'the 4B not offered: the next');
+  assert.equal(defaultDevice(['Qwen3.5-0.8B-q4f32_1-MLC'], pc), 'Qwen3.5-0.8B-q4f32_1-MLC');
+  assert.equal(defaultDevice(['someone-added-MLC'], pc), null, 'none of the three: the list\'s first is used');
+  const pane = read('src/apps/aichat/agentpane.ts');
+  assert.match(pane, /keep \? keep\.value : \(favourite\?\.value \?\? \(preferred/, 'a chosen or starred model still comes first');
+});

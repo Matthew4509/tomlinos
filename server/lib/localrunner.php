@@ -214,10 +214,20 @@ function lr_key(string $dataDir, array $s): ?string
 
 /**
  * The HTTP client for one checked target: cURL only, pinned to the address checked, no redirects, no proxy, http or
- * https only. $extra: request options (the streamed handler, say).
+ * https only. $extra: only its 'handler' is taken, the streamed one (ai_stream_options: cURL with the pulse). Without
+ * one, streamed or not, the plain cURL handler is used: left to Guzzle, a request marked 'stream' goes to PHP's own
+ * stream reader, which knows nothing of CURLOPT_RESOLVE (the pin), CURLOPT_PROTOCOLS or the proxy switch. A PHP with
+ * no cURL is refused (LrRefused), never sent another way.
  */
 function lr_http(array $target, array $extra = [], bool $streamed = false): GuzzleHttp\Client
 {
+    if (!function_exists('curl_exec')) {
+        throw new LrRefused('This server\'s PHP has no cURL, which the Local runner link needs. Ask the host to switch on PHP\'s curl extension.');
+    }
+    $handler = $extra['handler'] ?? null;
+    if (!$handler instanceof GuzzleHttp\HandlerStack) {
+        $handler = GuzzleHttp\HandlerStack::create(new GuzzleHttp\Handler\CurlHandler());
+    }
     $curl = [
         CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
         CURLOPT_REDIR_PROTOCOLS => 0,
@@ -241,7 +251,8 @@ function lr_http(array $target, array $extra = [], bool $streamed = false): Guzz
         'proxy' => '',
         'verify' => $cafile !== '' && is_file($cafile) ? $cafile : true,
         'curl' => $curl,
-    ] + ($streamed ? [] : ['handler' => GuzzleHttp\HandlerStack::create(new GuzzleHttp\Handler\CurlHandler())]) + $extra);
+        'handler' => $handler,
+    ]);
 }
 
 /** Plain words for a refusal or fault at the runner. Never includes the key or the raw reply. */

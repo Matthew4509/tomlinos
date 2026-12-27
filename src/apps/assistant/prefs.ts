@@ -1,7 +1,7 @@
 // Each person's own choices about the AI models, kept in their files (/System/ai-prefs.json): favourites (listed first
 // in Chat › Agents, the first one chosen when nothing else is), models hidden from the list, and whether the built-in
-// AI disconnects by itself when it has not been used for a while (freeing its graphics memory), and the Assistant
-// window's look (Day or Night; with neither chosen it follows the desktop's colour scheme).
+// AI disconnects by itself when it has not been used for a while (freeing its graphics memory), whether the AI may use
+// tools (on unless turned off), and the Assistant window's look (Day or Night; with neither chosen it follows the desktop's colour scheme).
 import type { FileSystem } from '../../fs/fs.ts';
 import { jsonFile } from '../../shell/jsonfile.ts';
 
@@ -17,6 +17,8 @@ export interface AiPrefs {
   idleDisconnect: boolean;
   /** The Assistant window's look, when one was chosen; left out, it follows the desktop (the Dark scheme is Night). */
   look?: 'day' | 'night';
+  /** "Let the AI use tools" turned off (it is on unless the person turns it off). */
+  toolsOff?: boolean;
 }
 
 export const NO_PREFS: AiPrefs = { favourites: [], hidden: [], idleDisconnect: false };
@@ -31,6 +33,7 @@ export function cleanPrefs(raw: unknown): AiPrefs {
   return {
     favourites, hidden: ids(r.hidden).filter(id => !favourites.includes(id)), idleDisconnect: r.idleDisconnect === true,
     ...(r.look === 'day' || r.look === 'night' ? { look: r.look } : {}),
+    ...(r.toolsOff === true ? { toolsOff: true } : {}),
   };
 }
 
@@ -78,4 +81,24 @@ export function orderModels<T extends { id: string }>(models: T[], prefs: AiPref
   const list = shown.length ? shown : models;
   const fav = prefs.favourites.map(id => list.find(m => m.id === id)).filter((m): m is T => !!m);
   return [...fav, ...list.filter(m => !prefs.favourites.includes(m.id))];
+}
+
+/**
+ * The built-in models in the order one is chosen when nothing else is (no model chosen, running or starred): Qwen 3.5
+ * 4B first, as Tomlin's graded Help default (88.5% against Gemma 4 E2B's 80.5%), then Gemma 2 2B, then Qwen 3.5 0.8B.
+ */
+export const DEFAULT_ORDER = ['Qwen3.5-4B-q4f32_1-MLC', 'gemma-2-2b-it-q4f32_1-MLC', 'Qwen3.5-0.8B-q4f32_1-MLC'] as const;
+
+/**
+ * The model chosen when nothing else is, from those offered (`ids`), by what the device check says it can hold: the
+ * 4B needs about 4.7 GB of graphics memory, so it is passed over on a phone or tablet, a device with under 8 GB, or an
+ * older chip (no half precision, where only a few sentences run); an older chip or a phone gets the 0.8B. Null when
+ * none of the three is offered.
+ */
+export function defaultDevice(ids: readonly string[], device: { phone: boolean; memoryGb: number | null; maxInput: number; webgpu: boolean } | null, oldChipInput = 600): string | null {
+  const oldChip = !!device?.webgpu && device.maxInput <= oldChipInput;
+  const small = !!device && (device.phone || oldChip);
+  const weak = small || (device?.memoryGb !== null && device?.memoryGb !== undefined && device.memoryGb < 8);
+  const order = small ? [DEFAULT_ORDER[2], DEFAULT_ORDER[1]] : weak ? [DEFAULT_ORDER[1], DEFAULT_ORDER[2]] : [...DEFAULT_ORDER];
+  return order.find(id => ids.includes(id)) ?? DEFAULT_ORDER.find(id => ids.includes(id)) ?? null;
 }

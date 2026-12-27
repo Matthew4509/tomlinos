@@ -95,6 +95,10 @@ export const assistantApp: AppDef = {
             pane.idle.checked = !pane.idle.checked;
             pane.idle.dispatchEvent(new Event('change'));
           } },
+          { label: 'Let the AI use tools', checked: () => pane.tools.checked, action: () => {
+            pane.tools.checked = !pane.tools.checked;
+            pane.tools.dispatchEvent(new Event('change'));
+          } },
           { separator: true },
           { label: 'AI keys...', icon: 'settings', shown: () => !b.keys.hidden, action: press(b.keys) },
           { label: 'Open in Chat', shown: () => shell.hasApp('chat') && !!shell.account, action: () => void shell.openApp('chat', 'agents') },

@@ -370,6 +370,12 @@ async function stopEngine(why: StopReason): Promise<void> {
   if (forget && model) await parts.forget(model.id);
 }
 
+/** A JSON schema the answer is held to (WebLLM's response_format; the schema as JSON text). */
+export interface AnswerFormat {
+  type: 'json_object';
+  schema: string;
+}
+
 export class OnDevice {
   private done = false;
 
@@ -483,12 +489,13 @@ export class OnDevice {
 
   /**
    * Streams an answer. `onText` gets the whole answer so far (thinking removed). Returns the finished answer;
-   * `looped` when it was stopped for repeating itself. Waits while another app's answer is being written.
+   * `looped` when it was stopped for repeating itself. Waits while another app's answer is being written. `format`:
+   * the answer is held to a JSON schema by the engine's grammar (the tool harness's grammar route, ai/tools/forms.ts).
    */
-  ask(turns: ChatTurn[], onText: (text: string) => void, maxTokens = MAX_ANSWER): Promise<{ text: string; tokens: number; perSecond: number; looped: boolean; cut: boolean }> {
+  ask(turns: ChatTurn[], onText: (text: string) => void, maxTokens = MAX_ANSWER, format: AnswerFormat | null = null): Promise<{ text: string; tokens: number; perSecond: number; looped: boolean; cut: boolean }> {
     page.asking++;
     used();
-    const run = page.queue.then(() => this.write(turns, onText, maxTokens)).finally(() => {
+    const run = page.queue.then(() => this.write(turns, onText, maxTokens, format)).finally(() => {
       page.asking = Math.max(0, page.asking - 1);
       used();
     });
@@ -496,7 +503,7 @@ export class OnDevice {
     return run;
   }
 
-  private async write(turns: ChatTurn[], onText: (text: string) => void, maxTokens: number): Promise<{ text: string; tokens: number; perSecond: number; looped: boolean; cut: boolean }> {
+  private async write(turns: ChatTurn[], onText: (text: string) => void, maxTokens: number, format: AnswerFormat | null): Promise<{ text: string; tokens: number; perSecond: number; looped: boolean; cut: boolean }> {
     const engine = page.engine;
     if (!engine) throw new Error('The built-in AI is not started.');
     page.writer = this;
@@ -505,6 +512,7 @@ export class OnDevice {
       const stream = await engine.chat.completions.create({
         messages: turnsFor(turns, style), stream: true, max_tokens: maxTokens, stream_options: { include_usage: true },
         ...style.sampling,
+        ...(format ? { response_format: format } : {}),
       } as any);
       let raw = '';
       let usage: any = null;

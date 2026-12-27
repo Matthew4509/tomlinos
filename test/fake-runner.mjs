@@ -1,7 +1,8 @@
 // A stand-in for a local AI runner (Tomlin or llama-server) for the tests: the OpenAI-style doors TOMLIN OS uses
 // (GET /v1/models, POST /v1/chat/completions, streamed), on 127.0.0.1 only. No model runs: the answers are made up.
-// With tools in the request it answers with a tool call, streamed in pieces as llama-server does; after a tool result it
-// answers in words. Every request is kept in `requests`.
+// With tools in the request and a question about files or Documents, it answers with a tool call (list_files when
+// offered, else the first tool), streamed in pieces as llama-server does; after a tool result it answers in words. Any
+// other question is answered in words, tools or not, as a real model would answer "hello". Every request is kept in `requests`.
 //   import { startFakeRunner } from './fake-runner.mjs';  const runner = await startFakeRunner(0);  runner.port
 // Options: { key }: a key the runner wants (Bearer); { model }: the model it reports; runner.mode = 'ok' | 'slow' |
 // 'cut' | 'fault' | 'redirect' | 'busy' can be changed between requests.
@@ -50,9 +51,9 @@ export async function startFakeRunner(port = 0, options = {}) {
           res.write(`data: ${JSON.stringify({ error: { code: 500, message: 'C:\\secret\\path out of memory' } })}\n\n`);
           return res.end();
         }
-        // A tool call when tools were sent and the last turn is the person's: the name first, the arguments in pieces.
-        if (Array.isArray(parsed?.tools) && parsed.tools.length && last.role === 'user') {
-          const name = parsed.tools[0].function.name;
+        // A tool call when tools were sent and the person asks about files: the name first, the arguments in pieces.
+        if (Array.isArray(parsed?.tools) && parsed.tools.length && last.role === 'user' && /documents|files/i.test(String(last.content))) {
+          const name = (parsed.tools.find(t => t.function?.name === 'list_files') ?? parsed.tools[0]).function.name;
           chunk({ role: 'assistant', content: null, tool_calls: [{ index: 0, id: 'call_test1', type: 'function', function: { name, arguments: '' } }] });
           chunk({ tool_calls: [{ index: 0, function: { arguments: '{"folder":' } }] });
           chunk({ tool_calls: [{ index: 0, function: { arguments: '"/Documents"}' } }] });

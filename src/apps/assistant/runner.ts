@@ -63,6 +63,17 @@ export function joinCalls(pieces: ToolCallPiece[]): ToolCall[] {
 }
 
 /**
+ * askRunner in the form the tool harness's native driver takes (ai/tools/drivers.ts nativeModel): messages and tools
+ * in, words and put-together calls out. A refusal throws the server's words; Stop throws an AbortError.
+ */
+export function runnerToolsAsk(api: ServiceApi) {
+  return async (messages: RunnerMessage[], tools: RunnerTool[] | null, onText: (all: string) => void, signal: AbortSignal) => {
+    const r = await askRunner(api, messages, tools, { onText }, signal);
+    return { text: r.text, calls: r.calls, error: r.error };
+  };
+}
+
+/**
  * One turn with tools to the runner (for the tool harness): the words arrive in `onText`, each piece of a tool call in
  * `onCall`, as they come. Throws the server's words on refusal and a Stop as an AbortError.
  */

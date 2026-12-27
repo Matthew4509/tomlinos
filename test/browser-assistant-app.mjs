@@ -165,6 +165,8 @@ await step('a small window: one box, a model picker, a classic menu bar and smal
   ok(!(await w.getByRole('button', { name: 'Connect', exact: true }).isVisible()), 'no Connect button');
   const value = await w.locator('.agent-pick[aria-label="Agent"]').inputValue();
   ok(value === 'device:' + MODEL, 'the built-in model is chosen: ' + value);
+  // The controls are drawn once the kept chats are read too, a moment after the list fills: waited for, not read at once.
+  await w.locator('textarea.chat-box:not([disabled])').waitFor({ timeout: 5000 }).catch(() => undefined);
   ok(await box(w).isEnabled(), 'the box can be typed in before anything is connected');
 });
 

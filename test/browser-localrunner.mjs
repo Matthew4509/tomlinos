@@ -227,6 +227,22 @@ await step('a key saved for the runner reaches it, and is never sent back to the
   ok(answers.length > 3 && !answers.some(a => a.includes(RKEY)), 'no answer to the page held the key');
 });
 
+await step('with tools on (as at first), a question about files runs a native tool call through the runner and back', async () => {
+  const w = asstWin();
+  await box(w).fill('What is in my Documents?');
+  await box(w).press('Enter');
+  await w.locator('.agent-pane .chat-msg.agent .chat-text', { hasText: 'Stand-in runner the tool said' }).last().waitFor({ timeout: 20000 });
+  await waitIdle(w);
+  const chats = runner.requests.filter(r => r.path === '/v1/chat/completions');
+  const ask = chats.at(-2).body;
+  const back = chats.at(-1).body;
+  ok(ask.tools.length === 12 && ask.tools.some(t => t.function.name === 'move_to_recycle_bin'), 'the tool list went as native tools');
+  ok(/You can use tools/.test(ask.messages[0].content), 'with the harness\'s rules');
+  ok(JSON.stringify(back.messages.slice(-2).map(m => m.role)) === '["assistant","tool"]', 'the result went back as a tool message');
+  ok(/^1 item in the folder\.\n----- data [a-z2-9]{8} begins \(from list_files \/Documents\) -----\nAI chats\//.test(back.messages.at(-1).content), 'fenced: ' + back.messages.at(-1).content.slice(0, 120));
+  await w.locator('.agent-foot', { hasText: 'tools used: list_files' }).last().waitFor({ timeout: 5000 });
+});
+
 await step('no page errors in the run', async () => {
   ok(problems.length === 0, problems.join('\n'));
 });

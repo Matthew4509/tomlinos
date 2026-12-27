@@ -130,6 +130,26 @@ test('a tool\'s schema goes on with {} kept as {} and [] as [] (PHP reads them a
   ]);
 });
 
+test('the client is cURL every time: a streamed one with no pulse handler gets the plain cURL handler, never PHP\'s stream reader', { skip }, () => {
+  // ai_stream_options gives [] without a pulse or without curl_multi_exec; Guzzle's own choice would then send a request
+  // marked 'stream' to its StreamHandler, which ignores the pin (CURLOPT_RESOLVE), CURLOPT_PROTOCOLS and the proxy switch.
+  const r = php(`$t = lr_target('http://localhost:8080');
+$h = fn ($c) => get_class((new ReflectionProperty(GuzzleHttp\\HandlerStack::class, 'handler'))->getValue($c->getConfig('handler')));
+$pulsed = ai_stream_options(fn () => false);
+echo json_encode([
+  'streamedBare' => $h(lr_http($t, [], true)),
+  'streamedNoPulse' => $h(lr_http($t, ai_stream_options(null), true)),
+  'streamedPulse' => $h(lr_http($t, $pulsed, true)),
+  'plain' => $h(lr_http($t)),
+  'otherOptionsIgnored' => lr_http($t, ['proxy' => 'http://8.8.8.8:3128', 'allow_redirects' => true, 'curl' => []], true)->getConfig('proxy'),
+  'pinKept' => lr_http($t, [], true)->getConfig('curl')[CURLOPT_RESOLVE] ?? null,
+]);`);
+  for (const k of ['streamedBare', 'streamedNoPulse', 'plain']) assert.equal(r[k], 'GuzzleHttp\\Handler\\CurlHandler', k);
+  assert.equal(r.streamedPulse, 'AiPulsedCurl');
+  assert.equal(r.otherOptionsIgnored, '', 'only the handler is taken from $extra');
+  assert.deepEqual(r.pinKept, ['localhost:8080:127.0.0.1']);
+});
+
 // ---- The whole route, through a PHP test server ------------------------------------------------------------------
 
 const PASS = 'local-runner-passphrase-1';

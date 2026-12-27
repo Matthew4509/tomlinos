@@ -59,6 +59,8 @@ export interface AgentReply {
   note: string | null;
   /** A service's closing line: the cost, and the month's spending after it. Null for the built-in AI or when none came. */
   done: ClaudeDone | null;
+  /** The tools a tool run used (aichat/toolrun.ts), in order; left out for a plain answer. */
+  used?: string[];
 }
 
 /** A question's turns as the pane sends them. */
