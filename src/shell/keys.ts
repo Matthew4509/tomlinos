@@ -34,10 +34,13 @@ export const SHORTCUTS: Array<[string, Array<[string, string]>]> = [
     ['F2', 'Rename'],
     ['Enter  /  Alt+Enter', 'Open  /  Properties'],
     ['Ctrl+A', 'Select everything'],
+    ['F5', 'Refresh'],
+  ]],
+  // The desktop has no search box, address bar or folder history: these are File Explorer's alone.
+  ['File Explorer', [
     ['Ctrl+F', 'Search this folder and the folders inside it'],
     ['Ctrl+L', 'Type a folder path'],
     ['Alt+←  /  Alt+→  /  Alt+↑  /  Backspace', 'Back, forward, up one folder'],
-    ['F5', 'Refresh'],
   ]],
 ];
 
