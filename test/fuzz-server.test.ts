@@ -367,9 +367,11 @@ test('locked screen: the store is 423 and the lock cannot be skipped by a malfor
   const status = await other.auth('status');
   assert.ok(status.json?.locked === true || status.json?.signedIn === false, `after the bad unlocks: ${JSON.stringify(status.json)}`);
   if (status.json?.signedIn === false) {
-    // Too many wrong tries also put the brake on the name (429 "held") for a while: that is the brake working, not a fault.
+    // Wrong tries for the name (the bad bodies sent at prompts earlier) put the brake on it for a while: the picture
+    // check after one or more, a hold (429 "held") after five. Either is the brake working, not a fault; nothing opened.
     const again = await other.auth('login', { name: OTHER.name, password: OTHER.password });
-    assert.ok(again.status === 200 || (again.status === 429 && again.json?.held === true), JSON.stringify(again.json));
+    assert.ok(again.status === 200 || (again.status === 429 && again.json?.held === true) || (again.status >= 400 && again.json?.captcha === true), JSON.stringify(again.json));
+    assert.notEqual(again.json?.locked, false, JSON.stringify(again.json));
   } else {
     const unlock = await other.auth('unlock', { password: OTHER.password });
     assert.equal(unlock.status, 200, JSON.stringify(unlock.json));
