@@ -223,7 +223,8 @@ export const calculatorApp: AppDef = {
           else data.values[id] = input.value;
           recalc();
         }, app.signal);
-        on(input, 'focus', () => choose(id), app.signal);
+        // Tab while making a sum moves to the next cell to pick (Space picks it); it does not choose the cell.
+        on(input, 'focus', () => !building && choose(id), app.signal);
       }
       // While making a sum, a click picks the cell instead of typing in it.
       on(el, 'mousedown', (event: MouseEvent) => {
@@ -243,11 +244,16 @@ export const calculatorApp: AppDef = {
         if (!building) choose(id);
       }, app.signal);
       // The keyboard way to pick a cell while making a sum: Tab to it, then Space.
+      // The other keys are the calculator's while a sum is made (+ − × ÷, = or Enter, Backspace, Escape): none of them
+      // types into the cell, which would put "*" or "=" over the number in it.
       on(el, 'keydown', (event: KeyboardEvent) => {
-        if (building && event.key === ' ') {
+        if (!building) return;
+        if (event.key === ' ') {
           event.preventDefault();
           event.stopPropagation();
           pick(id);
+        } else if (!event.ctrlKey && !event.metaKey && !event.altKey && (event.key.length === 1 || event.key === 'Backspace' || event.key === 'Delete')) {
+          event.preventDefault();
         }
       }, app.signal);
       cells.set(id, el);
@@ -550,7 +556,8 @@ export const calculatorApp: AppDef = {
     // The sheet goes under the keypad in a narrow window, as it does on a narrow screen.
     new ResizeObserver(() => body.classList.toggle('stacked', body.clientWidth > 0 && body.clientWidth < STACK_WIDTH)).observe(body);
     on(app.root, 'keydown', (event: KeyboardEvent) => {
-      const typing = (event.target as HTMLElement).tagName === 'INPUT';
+      // While a sum is made the cells only take picks, so their keys go to the calculator.
+      const typing = (event.target as HTMLElement).tagName === 'INPUT' && !building;
       const ctrl = event.ctrlKey || event.metaKey;
       if (ctrl && event.key.toLowerCase() === 's') {
         event.preventDefault();
