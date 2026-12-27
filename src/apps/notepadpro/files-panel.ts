@@ -8,7 +8,7 @@ import { pickFolder } from '../../shell/filepicker.ts';
 import { errorWords } from '../../shell/dialogs.ts';
 import type { AppHandle } from '../../shell/types.ts';
 import type { EditorState, EditorView } from './codemirror-types.ts';
-import { findInFolder, makePattern, MAX_HITS, relocateHit, type FileHits, type FindOptions, type Hit } from './findfiles.ts';
+import { findInFolder, makePattern, MAX_HITS, relocateHit, replaceChanges, type FileHits, type FindOptions, type Hit } from './findfiles.ts';
 import type { FoundMatch } from './regexjob.ts';
 import { RegexRunner, SupersededError, TOO_SLOW, TooSlowError } from './regexguard.ts';
 
@@ -241,11 +241,12 @@ export function filesPanel<T extends OpenTab>(ctx: FilesContext<T>): FilesPanel 
       }
       total += hits.length;
       files++;
-      // One change per match, so bookmarks, folds and the caret on the lines around them stay where they were.
-      const changes = hits.map(f => {
+      // One change per match, so bookmarks, folds and the caret on the lines around them stay where they were (one
+      // change for them all when there are very many).
+      const changes = replaceChanges(text, hits.map(f => {
         const m = Object.assign([...f.parts], { index: f.index, input: text, groups: f.groups }) as unknown as RegExpMatchArray;
         return { from: f.index, to: f.index + (f.parts[0] ?? '').length, insert: options.regex ? expand(withText, m, text) : fReplace.value };
-      });
+      }));
       d.state = d.state.update({ changes }).state;
     });
     const front = ctx.active();
