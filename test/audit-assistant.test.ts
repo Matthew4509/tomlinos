@@ -7,7 +7,7 @@ import { OnDevice, repeatCut, setEngineParts, trimHistory, type ChatTurn, type L
 import { claudeTurns } from '../src/apps/assistant/claude.ts';
 import { cleanPrefs, orderModels, withFavourite, withHidden } from '../src/apps/assistant/prefs.ts';
 import { pickBuild } from '../src/apps/assistant/suggest.ts';
-import { threadFromText, threadToText } from '../src/apps/chat/agents.ts';
+import { threadFromText, threadToText } from '../src/apps/aichat/agents.ts';
 
 // ---- AST-P0-2: a question left without its answer (page closed mid-answer) makes every later cloud question fail ----
 

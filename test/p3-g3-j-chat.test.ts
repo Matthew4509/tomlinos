@@ -1,10 +1,10 @@
-// Chat's Agents tab talks to each AI through one Agent shape (chat/agent.ts, chat/agentkinds.ts): ask, stop and how much
+// Chat's Agents tab talks to each AI through one Agent shape (aichat/agent.ts, aichat/agentkinds.ts): ask, stop and how much
 // one question may carry. A service (Claude, OpenRouter) and the built-in AI each do as the pane did before.
 // Run: node --test test/p3-g3-j-chat.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { OnDeviceAgent, ServiceAgent, SHORT_ANSWER } from '../src/apps/chat/agentkinds.ts';
+import { OnDeviceAgent, ServiceAgent, SHORT_ANSWER } from '../src/apps/aichat/agentkinds.ts';
 import { CLAUDE_MAX_INPUT } from '../src/apps/assistant/claude.ts';
 import type { ServiceApi } from '../src/net/service.ts';
 import { SYSTEM_PROMPT, type OnDevice } from '../src/apps/assistant/engine.ts';
@@ -87,7 +87,7 @@ test('T-chat-ai-4: the built-in AI agent: the plain prompt, the answer as writte
 });
 
 test('T-chat-ai-4: the pane asks, stops and measures through the agent, with no service or engine calls of its own', () => {
-  const pane = readFileSync(new URL('../src/apps/chat/agentpane.ts', import.meta.url), 'utf8');
+  const pane = readFileSync(new URL('../src/apps/aichat/agentpane.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(pane, /askClaude|trimHistory|ai\.ask\(|CLAUDE_MAX_INPUT/);
   assert.match(pane, /const r = await talker\.ask\(turns, show, \{ short: mode === 'short', soFar: \(\) => live\.pending\?\.text \?\? '' \}\);/);
   assert.match(pane, /stop: \(\) => \{\s*answering\.stopAsked = true;\s*talker\.stop\(\);\s*\}/);

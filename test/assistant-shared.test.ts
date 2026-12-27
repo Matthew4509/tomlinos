@@ -5,8 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { IN_ANOTHER_TAB, OnDevice, setEngineParts, startProblem, type LoadableModel } from '../src/apps/assistant/engine.ts';
-import { LiveChat } from '../src/apps/chat/live.ts';
-import { listThreads, openThread } from '../src/apps/chat/agents.ts';
+import { LiveChat } from '../src/apps/aichat/live.ts';
+import { listThreads, openThread } from '../src/apps/aichat/agents.ts';
 import { FileSystem } from '../src/fs/fs.ts';
 import { MemoryStore } from '../src/store/memory-store.ts';
 

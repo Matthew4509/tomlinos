@@ -2,7 +2,7 @@
 // picks a new file name only the first time. Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AGENT_FOLDER, clearOldThreads, listThreads, openThread, saveThread, threadFromText, threadToText, titleFrom, type AgentThread } from '../src/apps/chat/agents.ts';
+import { AGENT_FOLDER, clearOldThreads, listThreads, openThread, saveThread, threadFromText, threadToText, titleFrom, type AgentThread } from '../src/apps/aichat/agents.ts';
 import { FileSystem } from '../src/fs/fs.ts';
 import { MemoryStore } from '../src/store/memory-store.ts';
 

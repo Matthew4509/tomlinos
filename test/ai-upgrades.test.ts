@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { OnDevice, setEngineParts, BUILT_IN_MODELS, type LoadableModel } from '../src/apps/assistant/engine.ts';
 import { cleanPrefs, orderModels, readPrefs, withFavourite, withHidden, writePrefs, NO_PREFS, PREFS_PATH } from '../src/apps/assistant/prefs.ts';
-import { footWords, writingWords, type Pending } from '../src/apps/chat/live.ts';
+import { footWords, writingWords, type Pending } from '../src/apps/aichat/live.ts';
 import { pickBuild, SUGGESTED } from '../src/apps/assistant/suggest.ts';
 import { MODEL_LIBS } from '../src/apps/assistant/modellibs.ts';
 import { FileSystem } from '../src/fs/fs.ts';

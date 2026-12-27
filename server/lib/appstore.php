@@ -35,7 +35,7 @@ const APPSTORE_KINDS = ['games', 'office', 'system'];
  * would be hidden by the desktop, so the owner could never see it to delete it: it is never listed nor put on the server.
  */
 const APPSTORE_RESERVED_IDS = ['explorer', 'editor', 'notepadpro', 'calculator', 'photoedit', 'photos', 'player', 'pdf', 'sheet',
-    'write', 'cad', 'calendar', 'projects', 'contacts', 'mail', 'mailcompose', 'chat', 'tomlin', 'panel', 'reader', 'appmanager',
+    'write', 'cad', 'calendar', 'projects', 'contacts', 'mail', 'mailcompose', 'chat', 'assistant', 'tomlin', 'panel', 'reader', 'appmanager',
     'aimodels', 'archive', 'riscv', 'planetziods', 'printer', 'terminal', 'link', 'trash', 'taskmanager', 'settings', 'account',
     'shortcuts', 'about', 'constructor'];
 

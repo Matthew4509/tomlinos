@@ -1,4 +1,4 @@
-// The two kinds of agent Chat's Agents tab talks to (the Agent interface is in chat/agent.ts): a service reached with
+// The two kinds of agent Chat's Agents tab talks to (the Agent interface is in aichat/agent.ts): a service reached with
 // the person's own key (Claude, OpenRouter; assistant/claude.ts streams both), and the built-in AI run on this device
 // (assistant/engine.ts), a plain helpful assistant.
 import type { ServiceApi } from '../../net/service.ts';

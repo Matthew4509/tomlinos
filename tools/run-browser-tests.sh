@@ -60,7 +60,7 @@ if [ "${SUITES:-}" = "all" ]; then
 fi
 ALL_SUITES=(${SUITES:-$DEFAULT_SUITES})
 # The suites that start a stand-in on a fixed port of this computer: they share one lane.
-FIXED_PORTS=" aichat apps audit-aimodels audit-assistant audit-chat audit-mail audit-panel audit3-ai audit3-calendar audit3-mail audit4-calendar-feed calendar-subs walk-round2 "
+FIXED_PORTS=" aichat apps assistant-app audit-aimodels audit-assistant audit-chat audit-mail audit-panel audit3-ai audit3-calendar audit3-mail audit4-calendar-feed calendar-subs walk-round2 "
 
 run_suite() {
   local suite=$1 port=$2
@@ -71,6 +71,7 @@ run_suite() {
   # The Mail steps talk to a stand-in mail server on 127.0.0.1 (test/fake-mail.mjs); only these two addresses, and
   # only in this test run, may be reached unencrypted. The Claude step talks to a stand-in for Anthropic
   # (test/fake-anthropic.mjs) the same way: nothing leaves this computer.
+  # The Assistant app suite uses the Claude stand-in too (port 3190).
   # The Assistant audit also has a stand-in for OpenRouter (its own, on 3192). The Calendar suite has a stand-in calendar
   # site on 3894, the one address on this computer calendar links may be fetched from in this run.
   # The Tomlin link is switched on for every suite but tomlin-off, which checks the window with it off.

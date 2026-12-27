@@ -54,7 +54,7 @@ test('L8 TM-P1-jobs: uploads, downloads, Extract all and AI answers are listed, 
   assert.match(transfer, /new Job\(this\.host, 'Preparing download', this\.shell\.jobs\)/);
   assert.match(transfer, /jobs\?\.start\(title, \{ stop: \(\) => this\.cancel\(\) \}\)/, 'the panel\'s Cancel is the Stop');
   assert.match(read('src/apps/archive.ts'), /shell\.jobs\.start\(`Extracting \$\{archiveName\}`, \{ stop: stopExtract \}\)/);
-  assert.match(read('src/apps/chat/agentpane.ts'), /shell\.jobs\.start\(`AI answer from \$\{by\}`/);
+  assert.match(read('src/apps/aichat/agentpane.ts'), /shell\.jobs\.start\(`AI answer from \$\{by\}`/);
   const tm = read('src/apps/taskmanager.ts');
   assert.match(tm, /shell\.jobs\.changed\.on\(paintJobs, app\.signal\)/);
   assert.match(tm, /shell\.jobs\.stop\(/);

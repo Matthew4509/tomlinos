@@ -1,6 +1,7 @@
 // Each person's own choices about the AI models, kept in their files (/System/ai-prefs.json): favourites (listed first
 // in Chat › Agents, the first one chosen when nothing else is), models hidden from the list, and whether the built-in
-// AI disconnects by itself when it has not been used for a while (freeing its graphics memory).
+// AI disconnects by itself when it has not been used for a while (freeing its graphics memory), and the Assistant
+// window's look (Day or Night; with neither chosen it follows the desktop's colour scheme).
 import type { FileSystem } from '../../fs/fs.ts';
 import { jsonFile } from '../../shell/jsonfile.ts';
 
@@ -14,6 +15,8 @@ export interface AiPrefs {
   /** Model ids left out of the list in Chat › Agents. */
   hidden: string[];
   idleDisconnect: boolean;
+  /** The Assistant window's look, when one was chosen; left out, it follows the desktop (the Dark scheme is Night). */
+  look?: 'day' | 'night';
 }
 
 export const NO_PREFS: AiPrefs = { favourites: [], hidden: [], idleDisconnect: false };
@@ -25,7 +28,10 @@ const ids = (raw: unknown): string[] => (Array.isArray(raw) ? [...new Set(raw.fi
 export function cleanPrefs(raw: unknown): AiPrefs {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const favourites = ids(r.favourites);
-  return { favourites, hidden: ids(r.hidden).filter(id => !favourites.includes(id)), idleDisconnect: r.idleDisconnect === true };
+  return {
+    favourites, hidden: ids(r.hidden).filter(id => !favourites.includes(id)), idleDisconnect: r.idleDisconnect === true,
+    ...(r.look === 'day' || r.look === 'night' ? { look: r.look } : {}),
+  };
 }
 
 /**

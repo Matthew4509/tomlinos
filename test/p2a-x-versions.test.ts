@@ -12,7 +12,7 @@ import { protectedReason } from '../src/shell/actions.ts';
 import type { Shell } from '../src/shell/types.ts';
 import { TerminalShell, type Machine } from '../src/apps/terminal/shell.ts';
 import { makeTrainingMachine } from '../src/apps/terminal/training.ts';
-import { AGENT_FOLDER, clearOldThreads, saveThread, type AgentThread } from '../src/apps/chat/agents.ts';
+import { AGENT_FOLDER, clearOldThreads, saveThread, type AgentThread } from '../src/apps/aichat/agents.ts';
 
 const enc = (t: string) => new TextEncoder().encode(t);
 

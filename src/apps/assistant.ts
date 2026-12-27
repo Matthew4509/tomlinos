@@ -1,0 +1,138 @@
+// Assistant: a small window to ask an AI something. One box, the answer written as it comes, Stop and New chat, a model
+// picker, and a classic menu bar for the rest. It is the same conversation and the same AI as Chat › Agents
+// (aichat/agentpane.ts in its compact form, aichat/live.ts): the built-in model runs once for the whole page, so a model
+// started here is the one Chat shows as "Already connected", and the other way round. Claude or OpenRouter answer
+// instead when the person's key is set (Settings › AI). Chats are kept in Documents › AI chats, as Chat keeps them.
+//
+// Day and Night: the window follows the desktop (the Dark scheme is Night, every other one Day) until the person
+// chooses one in View; that choice is kept with their other AI choices (assistant/prefs.ts).
+import { h, on } from '../core/dom.ts';
+import type { AppDef } from '../shell/types.ts';
+import { classicBar, type BarItem, type ClassicBar } from '../shell/menubar.ts';
+import { APPS } from './catalog.ts';
+import { helpMenu, textBoxEdits } from './classic-menus.ts';
+import { agentPane } from './aichat/agentpane.ts';
+import { threadLabel } from './aichat/agents.ts';
+import { changePrefs, readPrefs } from './assistant/prefs.ts';
+
+type Look = 'day' | 'night';
+
+/** The look the window shows: the person's choice, else the desktop's (the Dark scheme reads as Night). */
+export function lookFor(chosen: Look | undefined, desktopTheme: string | undefined): Look {
+  return chosen ?? (desktopTheme === 'dark' ? 'night' : 'day');
+}
+
+export const assistantApp: AppDef = {
+  ...APPS.assistant,
+  async launch(app) {
+    const { shell, signal, root } = app;
+    root.classList.add('chat-app', 'assistant-app');
+    let bar: ClassicBar | null = null;
+    const pane = agentPane(app, { compact: true, changed: () => bar?.refresh() });
+    const b = pane.buttons;
+    /** A control of the pane, used from the menu: only when the pane would let it be pressed. */
+    const usable = (el: HTMLButtonElement) => () => !el.hidden && !el.disabled;
+    const press = (el: HTMLButtonElement) => () => {
+      if (!el.hidden && !el.disabled) el.click();
+    };
+
+    // ---- Day and Night ----
+    let chosen: Look | undefined;
+    const paintLook = () => {
+      root.dataset.look = lookFor(chosen, document.documentElement.dataset.theme);
+    };
+    const watchTheme = new MutationObserver(paintLook);
+    watchTheme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    signal.addEventListener('abort', () => watchTheme.disconnect(), { once: true });
+    async function setLook(look: Look | undefined): Promise<void> {
+      const was = chosen;
+      chosen = look;
+      paintLook();
+      bar?.refresh();
+      try {
+        await changePrefs(shell.fs, p => ({ ...p, look }));
+      } catch (error) {
+        chosen = was;
+        paintLook();
+        await shell.report('Could not keep the look you chose', error);
+      }
+    }
+    paintLook();
+
+    const recentItems = (): BarItem[] => {
+      const names = pane.recent();
+      if (!names.length) return [{ label: 'No kept chats yet', enabled: () => false }];
+      return names.slice(0, 15).map(name => ({
+        label: threadLabel(name),
+        checked: () => pane.file() === name,
+        enabled: usable(b.newChat),
+        action: () => pane.openRecent(name),
+      }));
+    };
+
+    bar = classicBar({
+      menus: [
+        { label: 'File', items: [
+          { label: 'New chat', icon: 'new', shortcut: 'Alt+N', enabled: usable(b.newChat), action: press(b.newChat) },
+          { label: 'Open a recent chat', icon: 'open', submenu: recentItems },
+          { label: 'Open a saved chat...', enabled: usable(b.openSaved), action: press(b.openSaved) },
+          { label: 'Save a copy as...', icon: 'save-as', enabled: usable(b.saveAs), action: press(b.saveAs) },
+          { separator: true },
+          { label: 'Delete this chat', icon: 'delete', danger: true, enabled: usable(b.remove), action: press(b.remove) },
+          { separator: true },
+          { label: 'Close', icon: 'close', action: () => app.close() },
+        ] },
+        { label: 'Edit', items: textBoxEdits(() => pane.box, () => !pane.box.disabled, undefined, text => shell.toast(text)) },
+        { label: 'Ask', items: [
+          { label: 'Stop the answer', icon: 'stop', enabled: usable(b.stop), action: press(b.stop) },
+          { separator: true },
+          { label: 'Summarise', enabled: usable(b.summarise), action: press(b.summarise) },
+          { label: 'Rewrite', enabled: usable(b.rewrite), action: press(b.rewrite) },
+          { label: 'Ask about a file...', enabled: usable(b.askFile), action: press(b.askFile) },
+          { separator: true },
+          { label: 'Disconnect', enabled: usable(b.disconnect), action: press(b.disconnect) },
+          { label: 'Disconnect when idle', checked: () => pane.idle.checked, action: () => {
+            pane.idle.checked = !pane.idle.checked;
+            pane.idle.dispatchEvent(new Event('change'));
+          } },
+          { separator: true },
+          { label: 'AI keys...', icon: 'settings', shown: () => !b.keys.hidden, action: press(b.keys) },
+          { label: 'Open in Chat', shown: () => shell.hasApp('chat') && !!shell.account, action: () => void shell.openApp('chat', 'agents') },
+        ] },
+        { label: 'View', items: [
+          { label: 'Day', checked: () => chosen === 'day', action: () => void setLook('day') },
+          { label: 'Night', checked: () => chosen === 'night', action: () => void setLook('night') },
+          { label: 'Same as the desktop', checked: () => chosen === undefined, action: () => void setLook(undefined) },
+        ] },
+        helpMenu(shell),
+      ],
+      tools: [
+        { id: 'new', label: 'New chat', icon: 'new', enabled: usable(b.newChat), action: press(b.newChat) },
+        { id: 'stop', label: 'Stop the answer', icon: 'stop', enabled: usable(b.stop), action: press(b.stop) },
+        '|',
+        { widget: h('span', { class: 'assistant-model', title: 'Which AI answers' }, pane.pick) },
+      ],
+    }, { layer: shell.menus, signal, scope: root, doc: () => pane.box, label: 'Assistant menu bar' });
+    root.append(bar.el, pane.el);
+
+    // A key added in Settings › AI meanwhile shows when the person comes back to this window (not while they use the
+    // model list, whose open list would close under them).
+    let lastRead = Date.now();
+    const readAgain = (target: EventTarget | null) => {
+      if (target === pane.pick || Date.now() - lastRead < 1500) return;
+      lastRead = Date.now();
+      void pane.shown();
+    };
+    on(root, 'focusin', (e: FocusEvent) => {
+      const from = e.relatedTarget as Node | null;
+      if (!from || !root.contains(from)) readAgain(e.target);
+    }, signal);
+    on(root, 'pointerdown', (e: PointerEvent) => readAgain(e.target), signal, { capture: true });
+
+    chosen = (await readPrefs(shell.fs)).look;
+    paintLook();
+    await pane.shown();
+    bar.refresh();
+    pane.box.focus();
+  },
+};

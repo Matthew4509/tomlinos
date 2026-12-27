@@ -1,4 +1,4 @@
-// Chat's Agents tab: pick an AI, connect it, and talk; every thread is kept in Documents/AI chats (chat/agents.ts).
+// Chat's Agents tab: pick an AI, connect it, and talk; every thread is kept in Documents/AI chats (aichat/agents.ts).
 // The built-in models run on this device (assistant/engine.ts; connecting loads the model, the first time a download
 // from this TOMLIN OS). Claude answers with the person's own key (assistant/claude.ts; the key is added in the
 // Claude settings in Settings › AI). The AI can be swapped in the middle of a thread; each answer is labelled with the AI
@@ -6,13 +6,17 @@
 //
 // The built-in AI and the open thread belong to the whole desktop, not to this tab: moving from the Overview's chat to
 // another view shows "Already connected" and the chat so far. A model already running (started here or in another view) is joined without starting it again, and the thread
-// (chat/live.ts) is the same one every view shows.
+// (aichat/live.ts) is the same one every view shows.
 //
 // The person's own choices (assistant/prefs.ts): favourite models come first and the first is chosen when nothing else
 // is; hidden ones stay out of the list; "Disconnect when idle" frees the graphics memory after a while without a
 // question, and the next message starts the same model again by itself. While an answer is written, the line under it
 // says how it is going; Copy, Regenerate and Edit sit under the messages. When the built-in AI stops part-way or cannot
 // start, a short line says so, and "What happened?" opens a small box with the likely reason and the ways out.
+//
+// The Assistant app shows the same pane in its compact form (`compact`): only the thread and the box, with the model
+// picker and the other controls moved to its menu bar and toolbar. There is no Connect step: the first question starts
+// the chosen model.
 import { h, on } from '../../core/dom.ts';
 import { errorWords } from '../../shell/dialogs.ts';
 import { formatSize } from '../../core/format.ts';
@@ -32,7 +36,7 @@ import { pickFile } from '../../shell/filepicker.ts';
 import { isTextName } from '../notepadpro/findfiles.ts';
 import { AGENT_FOLDER, listThreads, openThread, threadFromText, threadLabel, threadToText, titleFrom, type AgentThread, type AgentTurn } from './agents.ts';
 import { footWords, LiveChat, PIECE_HINT, writingWords, type Pending } from './live.ts';
-import { deviceAgent, deviceModel, isCloud, isDevice, serviceName, type Agent, type AgentId, type AgentTurns, type CloudAgent } from './agent.ts';
+import { agentId, deviceAgent, deviceModel, isCloud, isDevice, serviceName, type Agent, type AgentId, type AgentTurns, type CloudAgent } from './agent.ts';
 import { OnDeviceAgent, ServiceAgent } from './agentkinds.ts';
 
 /**
@@ -54,8 +58,32 @@ interface Trouble {
   agent: AgentId | null;
 }
 
-export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: CloudAgent) => Promise<void> } {
+export interface PaneOptions {
+  /** The Assistant's form: no rows of buttons and no Connect step (the first question starts the chosen model). */
+  compact?: boolean;
+  /** Called after the controls are drawn again, so a menu bar or toolbar outside the pane can follow them. */
+  changed?: () => void;
+}
+
+/** The pane, and its controls for a menu bar outside it (each control's own `disabled` says whether it can be used). */
+export interface AgentPane {
+  el: HTMLElement;
+  shown: (want?: CloudAgent) => Promise<void>;
+  pick: HTMLSelectElement;
+  box: HTMLTextAreaElement;
+  buttons: Record<'newChat' | 'stop' | 'saveAs' | 'openSaved' | 'remove' | 'disconnect' | 'keys' | 'summarise' | 'rewrite' | 'askFile', HTMLButtonElement>;
+  idle: HTMLInputElement;
+  /** The kept threads the Recent list holds, newest first (file names). */
+  recent: () => string[];
+  /** Opens a kept thread by its file name, as the Recent list does. */
+  openRecent: (name: string) => void;
+  /** The thread open now is kept in this file (null until first kept). */
+  file: () => string | null;
+}
+
+export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   const { shell, signal } = app;
+  const compact = !!opts.compact;
   const api = shell.account ? new ServiceApi(shell.account.api.base, 'ai') : null;
   const orApi = shell.account ? new ServiceApi(shell.account.api.base, 'openrouter') : null;
   const ai = new OnDevice();
@@ -66,7 +94,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   let prefs: AiPrefs = { ...NO_PREFS, favourites: [], hidden: [] };
   let claude: ClaudeSettings | null = null;
   let openrouter: OpenRouterSettings | null = null;
-  /** The agent that answers (chat/agent.ts); null until connected. */
+  /** The agent that answers (aichat/agent.ts); null until connected. */
   let connected: AgentId | null = null;
   /**
    * What this pane is doing: nothing, asking the "earlier messages" question (nothing else is sent meanwhile), starting
@@ -95,7 +123,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   const idleBox = h('input', { type: 'checkbox' });
   const idleLabel = h('label', { class: 'agent-idle', title: `After ${IDLE_MINUTES} minutes without a question, the built-in AI stops and frees its graphics memory. Your next message starts it again by itself.` }, idleBox, ' Disconnect when idle');
   const recent = h('select', { class: 'agent-pick', 'aria-label': 'Recent threads' });
-  const newBtn = h('button', { type: 'button', class: 'chat-code' }, 'New thread');
+  const newBtn = h('button', { type: 'button', class: 'chat-code' }, compact ? 'New chat' : 'New thread');
   const saveBtn = h('button', { type: 'button', class: 'chat-code', title: 'Save a copy of this thread somewhere else' }, 'Save as...');
   const openBtn = h('button', { type: 'button', class: 'chat-code', title: 'Open a thread saved with Save as... as a new thread' }, 'Open a saved thread...');
   const deleteBtn = h('button', { type: 'button', class: 'chat-code', title: 'Move this thread to the Recycle Bin' }, 'Delete');
@@ -111,17 +139,18 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   const sendBtn = h('button', { type: 'submit', class: 'chat-send' }, 'Send');
   const stopBtn = h('button', { type: 'button', class: 'chat-code', hidden: true }, 'Stop');
   const form = h('form', { class: 'chat-say' }, box, sendBtn, stopBtn);
-  const el = h('div', { class: 'agent-pane', hidden: true },
-    h('div', { class: 'agent-bar' }, pick, starBtn, connectBtn, disconnectBtn, keyBtn, idleLabel),
-    h('div', { class: 'agent-bar' }, recent, newBtn, openBtn, saveBtn, deleteBtn),
-    h('div', { class: 'agent-bar' }, sumBtn, rewriteBtn, askFileBtn),
+  // Compact (Assistant): the rows of buttons are not shown; the menu bar and toolbar outside use them instead.
+  const el = h('div', { class: compact ? 'agent-pane agent-compact' : 'agent-pane', hidden: !compact },
+    h('div', { class: 'agent-bar', hidden: compact }, pick, starBtn, connectBtn, disconnectBtn, keyBtn, idleLabel),
+    h('div', { class: 'agent-bar', hidden: compact }, recent, newBtn, openBtn, saveBtn, deleteBtn),
+    h('div', { class: 'agent-bar', hidden: compact }, sumBtn, rewriteBtn, askFileBtn),
     note, progress, list, form);
 
   const agentName = (agent: AgentId | null): string =>
     agent === 'claude' ? (claude?.models.find(m => m.id === claude?.model)?.name ?? 'Claude')
       : agent === 'openrouter' ? (openrouter?.modelName || 'OpenRouter')
         : agent ? modelName(deviceModel(agent) ?? '') : '';
-  /** The agent behind an id (chat/agentkinds.ts), made for each question. */
+  /** The agent behind an id (aichat/agentkinds.ts), made for each question. */
   const agentFor = (id: AgentId): Agent => (isCloud(id)
     ? new ServiceAgent(id, id === 'claude' ? api : orApi)
     : new OnDeviceAgent(id, ai));
@@ -206,7 +235,8 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
       list.append(p.li);
     } else if (!thread.turns.length) list.append(h('li', { class: 'chat-empty' }, connected
       ? `Ask ${agentName(connected)} something. This thread is kept in Documents › AI chats as you go.`
-      : 'Choose an agent above and press Connect. Threads are kept in Documents › AI chats, so closing or reloading loses nothing.'));
+      : compact ? 'Type a question below and press Enter. Chats are kept in Documents › AI chats, so closing or reloading loses nothing.'
+        : 'Choose an agent above and press Connect. Threads are kept in Documents › AI chats, so closing or reloading loses nothing.'));
     list.scrollTop = list.scrollHeight;
   }
 
@@ -223,7 +253,9 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     return !connected && !OnDevice.running() && OnDevice.lastStop() === 'idle' && !!last
       && [...pick.options].some(o => o.value === deviceAgent(last.id) && !o.disabled);
   }
-  const canSend = (): boolean => !busy() && !live.busy && (!!connected || resumable());
+  /** Compact: a model is chosen that the next question can start (no Connect step there). */
+  const startable = (): boolean => compact && !!pick.value && !pick.selectedOptions[0]?.disabled && (!isCloud(pick.value) || cloudReady(pick.value));
+  const canSend = (): boolean => !busy() && !live.busy && (!!connected || resumable() || startable());
 
   function paintStar(): void {
     const id = deviceModel(pick.value);
@@ -247,9 +279,10 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     starBtn.disabled = busy();
     idleLabel.hidden = !models.length;
     sendBtn.disabled = !canSend();
-    box.disabled = !connected && !again;
+    box.disabled = !connected && !again && !startable();
     box.placeholder = again ? `Ask ${modelName(OnDevice.lastModel()?.id ?? '')}: it starts again by itself.`
-      : !connected ? 'Connect an agent, then ask.'
+      : !connected && startable() ? `Ask ${agentName(agentId(pick.value))}: it starts when you send. Enter sends.`
+      : !connected ? (compact ? 'Choose a model in the list above, then ask.' : 'Connect an agent, then ask.')
         : waiting ? 'The AI is answering in another window; ask when it has finished.'
           : `Ask ${agentName(connected)}. Enter sends; Shift+Enter starts a new line.`;
     stopBtn.hidden = !busy();
@@ -258,6 +291,7 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
     newBtn.disabled = openBtn.disabled = busy() || live.busy;
     recent.disabled = busy() || live.busy;
     paintStar();
+    opts.changed?.();
   }
 
   async function fillAgents(): Promise<void> {
@@ -491,7 +525,12 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
    */
   async function send(text: string, shown = text, mode: SendMode = 'new'): Promise<void> {
     if (state.k !== 'idle' || live.busy || !text.trim()) return;
-    if (!connected && !(await resume())) return;
+    if (!connected && !(await resume())) {
+      // Compact: the chosen model starts now, then the question goes.
+      if (!startable()) return;
+      await connect();
+      if (!connected || state.k !== 'idle' || live.busy) return;
+    }
     const agent = connected!;
     const device = isDevice(agent);
     const by = agentName(agent);
@@ -717,7 +756,14 @@ export function agentPane(app: AppHandle): { el: HTMLElement; shown: (want?: Clo
   on(pick, 'change', () => {
     const chosen = pick.value;
     if (isCloud(chosen) && cloudReady(chosen)) void connect();
-    else if (chosen && chosen !== connected) {
+    else if (compact && chosen && chosen !== connected) {
+      // No Connect step here: one already running is used at once, any other starts with the next question.
+      if (ai.ready && `device:${ai.model?.id}` === chosen) void connect();
+      else {
+        if (!busy()) connected = null;
+        setNote(`${modelName(deviceModel(chosen) ?? '')} starts when you send your question (the first time, it is copied into this browser from ${models.find(m => deviceAgent(m.id) === chosen)?.saved === false ? 'Hugging Face' : 'this TOMLIN OS'}).${ai.ready ? ` It replaces ${modelName(ai.model?.id ?? '')}, for the whole desktop.` : ''}`);
+      }
+    } else if (chosen && chosen !== connected) {
       setNote(ai.ready && `device:${ai.model?.id}` === chosen
         ? 'Already running on this device: press Connect to use it.'
         : `Press Connect to start it (the first time, the model is copied into this browser from ${models.find(m => deviceAgent(m.id) === chosen)?.saved === false ? 'Hugging Face' : 'this TOMLIN OS'}).${ai.ready ? ` It replaces ${modelName(ai.model?.id ?? '')}, for the whole desktop.` : ''}`);
@@ -916,5 +962,16 @@ ${text}`;
     renderControls();
   }
   renderControls();
-  return { el, shown };
+  return {
+    el, shown, pick, box,
+    buttons: { newChat: newBtn, stop: stopBtn, saveAs: saveBtn, openSaved: openBtn, remove: deleteBtn, disconnect: disconnectBtn, keys: keyBtn, summarise: sumBtn, rewrite: rewriteBtn, askFile: askFileBtn },
+    idle: idleBox,
+    recent: () => [...recent.options].map(o => o.value).filter(Boolean),
+    openRecent: name => {
+      if (![...recent.options].some(o => o.value === name)) return;
+      recent.value = name;
+      recent.dispatchEvent(new Event('change'));
+    },
+    file: () => live.file,
+  };
 }

@@ -1,4 +1,4 @@
-// Who answers in Chat's Agents tab (chat/agentpane.ts). An agent is named by a short id, kept in the pick list's
+// Who answers in Chat's Agents tab (aichat/agentpane.ts). An agent is named by a short id, kept in the pick list's
 // values, in what the pane is connected to and in the "What happened?" record: "device:<model id>" for a model run on
 // this device, or the service reached with the person's own key ("claude", "openrouter"). These functions are the only
 // ones that read or write one, so the pane never takes an id apart by hand.
@@ -58,7 +58,7 @@ export interface AgentReply {
 export type AgentTurns = ChatTurn[];
 
 /**
- * One AI the Agents tab can talk to (chat/agentkinds.ts): how a question goes to it and its answer comes back, how
+ * One AI the Agents tab can talk to (aichat/agentkinds.ts): how a question goes to it and its answer comes back, how
  * that answer is stopped, and how much one question may carry. The thread, the question kept, Regenerate and the
  * "What happened?" record stay with the pane.
  */

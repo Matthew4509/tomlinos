@@ -2320,6 +2320,25 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .chat-act:disabled { opacity: .5; cursor: default; }
 .chat-say .chat-code { margin-left: 0; }
 
+/* ---- Assistant (src/apps/assistant.ts): Chat's Agents pane in its compact form, in Day or Night (data-look) ------- */
+.assistant-app .agent-compact { flex: 1; min-height: 0; }
+.assistant-app .chat-say { padding: 8px 10px; }
+.assistant-app .chat-msgs { padding: 8px 10px; }
+.assistant-model { display: inline-flex; align-items: center; margin-left: 4px; }
+.assistant-model .agent-pick { flex: none; width: 230px; max-width: 46vw; }
+/* Night: the dark colours Chat uses, the menu bar and toolbar too. */
+.assistant-app[data-look="night"] .cbar { --face: #1b222b; --face-hi: #243140; --ink: #d5dbe1; --ink-soft: #8b96a3; --line: #2a3340; --sel-soft: rgba(79, 143, 216, .28); }
+/* Day: light paper, dark letters. */
+.assistant-app[data-look="day"] { --c-bg: #ffffff; --c-head: #f3f4f6; --c-line: #c4cad3; --c-text: #1d2430; --c-dim: #4f5a68; --c-blue: #245edb; --c-good: #1d7f35; --c-warn: #8a5a00; }
+.assistant-app[data-look="day"] .chat-box, .assistant-app[data-look="day"] .agent-pick { background: #ffffff; }
+.assistant-app[data-look="day"] .chat-send { color: #ffffff; }
+.assistant-app[data-look="day"] .chat-who time { color: #5b6573; }
+.assistant-app[data-look="day"] .chat-code:hover, .assistant-app[data-look="day"] .chat-act:hover, .assistant-app[data-look="day"] .chat-act:focus-visible { color: #10161f; }
+.assistant-app[data-look="day"] .agent-error { color: #8a4b00; }
+.assistant-app[data-look="day"] .agent-help { border-color: #c89b3c; background: #fff6dd; color: #6b4a00; }
+.assistant-app[data-look="day"] .agent-help:hover, .assistant-app[data-look="day"] .agent-help:focus-visible { border-color: #8a5a00; color: #3d2a00; }
+.assistant-app[data-look="day"] .agent-help-mark { background: #8a5a00; color: #ffffff; }
+
 /* ---- Mail, ticket layout (inside the Panel; src/apps/mail.ts) ------------------------------------------------------
    A help-desk shape in the Panel's colours: folder tabs over the list, the open message under it, Contacts and Sent
    on the right. The message itself (and a message being written) stays on white paper: emails are made to be read on

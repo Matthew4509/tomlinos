@@ -31,7 +31,7 @@ import { clearingNow, purgeCutoff, RecycleBin, TRASH_DIR } from './trash.ts';
 import { serverDate } from '../net/fetchjson.ts';
 import type { Account, AppDef, AppHandle, Clipboard, Shell } from './types.ts';
 import { WindowManager, type CloseAnswer } from './windows.ts';
-import { clearOldThreads } from '../apps/chat/agents.ts';
+import { clearOldThreads } from '../apps/aichat/agents.ts';
 
 const PICTURE_MIME: Record<string, string> = {
   png: 'image/png',
@@ -572,8 +572,8 @@ export async function startDesktop(root: HTMLElement, store: Store, account: Acc
   startReminders(shell, signal);
   startPrinterMessages(shell, signal);
 
-  // The desktop's own icons: the Desktop folder plus four shortcuts that are not files (Panel, the control panel, is
-  // here for everyone, so nobody has to find it in the Start menu; the printer is the game).
+  // The desktop's own icons: the Desktop folder plus five shortcuts that are not files (Panel, the control panel, is
+  // here for everyone, so nobody has to find it in the Start menu; Assistant is the AI to ask; the printer is the game).
   let binFull = false;
   layers.desktop.setAttribute('data-drop-path', '/Desktop');
   const desktopView = createFolderView({
@@ -587,6 +587,7 @@ export async function startDesktop(root: HTMLElement, store: Store, account: Acc
     virtual: [
       { key: 'v-files', name: 'My Files', icon: () => 'files', open: () => void shell.openApp('explorer', '/') },
       { key: 'v-panel', name: APPS.panel.title, icon: () => 'panel', open: () => void shell.openApp('panel') },
+      ...(shell.hasApp('assistant') ? [{ key: 'v-assistant', name: APPS.assistant.title, icon: () => 'assistant' as const, open: () => void shell.openApp('assistant') }] : []),
       ...(shell.hasApp('printer') ? [{ key: 'v-printer', name: APPS.printer.title, icon: () => 'printer' as const, open: () => void shell.openApp('printer') }] : []),
       {
         key: 'v-trash',

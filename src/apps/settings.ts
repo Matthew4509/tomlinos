@@ -13,7 +13,7 @@ import { saverControls } from '../shell/saverform.ts';
 import { aiSettings } from './assistant/aisettings.ts';
 import { APPS } from './catalog.ts';
 import { ServiceApi } from '../net/service.ts';
-import { clearOldThreads } from './chat/agents.ts';
+import { clearOldThreads } from './aichat/agents.ts';
 
 export const PICTURE_TYPES = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp'];
 

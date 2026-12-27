@@ -1,7 +1,7 @@
 // An app does not reach into another app's files: code two apps share lives in src/core/ (or another shared folder),
 // not inside one app's folder, where a change made for that app breaks the other without a word. A few modules in
 // src/apps/ are shared on purpose (the app list, the classic menus, media types, the file viewer, the calendar's
-// sources and its words); every other import of one app's files from another app is listed below, as debt still to move, so a new one
+// sources and its words, and aichat/, the AI conversation Chat › Agents and Assistant both show); every other import of one app's files from another app is listed below, as debt still to move, so a new one
 // fails here and a moved one must come off the list.
 // Run: node --test test/apps-import-apps.test.ts
 import { test } from 'node:test';
@@ -12,21 +12,22 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 const APPS = join(import.meta.dirname, '..', 'src', 'apps');
 
 /** Modules in src/apps/ any app may use. The app list (catalog) also imports every app: that is its job. */
-const SHARED = new Set(['catalog', 'classic-menus', 'viewer', 'calendar-sources', 'calendar-words']);
+const SHARED = new Set(['catalog', 'classic-menus', 'viewer', 'calendar-sources', 'calendar-words', 'aichat']);
 
 /** Imports still to move, as "importing app -> imported file" (debt: move the file to src/core/ or a shared folder). */
 const DEBT = [
+  // The shared AI conversation still uses the built-in AI and the key services in the Assistant's own folder.
+  'aichat -> assistant/claude.ts', 'aichat -> assistant/engine.ts', 'aichat -> assistant/models.ts', 'aichat -> assistant/openrouter.ts', 'aichat -> assistant/prefs.ts',
+  'aichat -> notepadpro/findfiles.ts',
   'aimodels -> assistant/hfsearch.ts', 'aimodels -> assistant/suggest.ts',
   'appmanager -> storeapp.ts',
-  'chat -> assistant/claude.ts', 'chat -> assistant/engine.ts', 'chat -> assistant/models.ts', 'chat -> assistant/openrouter.ts', 'chat -> assistant/prefs.ts',
-  'chat -> notepadpro/findfiles.ts',
   'editor -> notepad/history.ts', 'editor -> notepad/recovery.ts', 'editor -> notepad/text.ts',
   'mail -> contacts.ts',
   'notepadpro -> notepad/recovery.ts', 'notepadpro -> notepad/text.ts',
   'panel -> chat/session.ts', 'panel -> projects/data.ts',
   'projects -> contacts.ts',
   'reader -> reader-epub.ts',
-  'settings -> assistant/aisettings.ts', 'settings -> chat/agents.ts',
+  'settings -> assistant/aisettings.ts',
   // Inserting a table from a spreadsheet file reads it with Spreadsheet's own reader (loaded only then).
   'write -> link.ts', 'write -> sheet/workbook.ts', 'write -> sheet/xlsx.ts',
 ];

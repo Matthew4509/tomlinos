@@ -57,7 +57,7 @@ test('PHO4-P0-2: Photo Editor Save as keeps the id pickSave gave and writes with
 });
 
 test('siblings: Mail, the AI chat, the DWG output and the Calendar export write a Replace through writeChosen', () => {
-  for (const file of ['apps/mail.ts', 'apps/chat/agentpane.ts', 'apps/cad/dwg/app.ts', 'apps/calendar.ts']) {
+  for (const file of ['apps/mail.ts', 'apps/aichat/agentpane.ts', 'apps/cad/dwg/app.ts', 'apps/calendar.ts']) {
     const s = src(file);
     assert.match(s, /writeChosen\(shell, /, `${file} does not use writeChosen`);
     assert.doesNotMatch(s, /writeFile\([^;]*replac\w* \? \{\} : \{ mustBeNew: true \}\)/, `${file} still replaces whatever is there`);

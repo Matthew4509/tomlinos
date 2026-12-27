@@ -2,7 +2,7 @@
 // layout is a staff chat (General | Direct, a dot for who is online, the thread with a box under it). Messages
 // are encrypted in this browser before they leave it (chat/crypto.ts); the line under the tabs says whether a
 // conversation is end to end or not, and why. Nothing here reaches anyone outside this TOMLIN OS.
-// Agents (chat/agentpane.ts) is the third tab: an AI to talk to, the built-in one or Claude with the person's own key,
+// Agents (aichat/agentpane.ts) is the third tab: an AI to talk to, the built-in one or Claude with the person's own key,
 // its threads kept in Documents › AI chats. (Only a conversation with Claude leaves the TOMLIN OS: it goes to Anthropic.)
 import { h, on } from '../core/dom.ts';
 import { errorWords } from '../shell/dialogs.ts';
@@ -10,8 +10,8 @@ import { icon } from '../shell/icons.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { ChatSession, MAX_TEXT, dmId, type Message } from './chat/session.ts';
-import { agentPane } from './chat/agentpane.ts';
-import type { CloudAgent } from './chat/agent.ts';
+import { agentPane } from './aichat/agentpane.ts';
+import type { CloudAgent } from './aichat/agent.ts';
 
 type View = 'general' | 'people' | 'agents' | string;
 
