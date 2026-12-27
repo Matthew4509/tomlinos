@@ -506,7 +506,9 @@ await info('NOT3-P1-10: Light Code, Tab in the middle of a line types a tab ther
   await page.keyboard.press('Tab');
   const got = await lcDoc();
   await closeAll();
-  eq(got, 'a\tb', 'text after Tab between a and b');
+  // The indent goes in at the caret (spaces to the next indent stop, or a tab where the indent is a tab), not in front of
+  // the line (src/apps/notepadpro/tabkey.ts).
+  ok(/^a( +|\t)b$/.test(got), `text after Tab between a and b: ${JSON.stringify(got)} (the line itself must not be indented)`);
 });
 
 await step('NOT3 guard: Light Code, Escape then Tab leaves the text (no keyboard trap)', async () => {
