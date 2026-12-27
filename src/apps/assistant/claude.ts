@@ -79,13 +79,13 @@ export function claudeTurns(turns: ChatTurn[], maxChars = CLAUDE_MAX_INPUT, maxT
  * dropped, or the server hit a fault part-way) comes back with what came and words saying it was cut off, never as a
  * whole answer; the connection failing before any words throws as before.
  */
-export async function askClaude(api: ServiceApi, turns: ChatTurn[], onText: (all: string) => void, signal: AbortSignal): Promise<{ text: string; done: ClaudeDone | null; error: string | null }> {
+export async function askClaude(api: ServiceApi, turns: ChatTurn[], onText: (all: string) => void, signal: AbortSignal, maxChars = CLAUDE_MAX_INPUT): Promise<{ text: string; done: ClaudeDone | null; error: string | null }> {
   let text = '';
   let done: ClaudeDone | null = null;
   let error: string | null = null;
   let unreadable = 0;
   try {
-    ({ unreadable } = await api.stream('chat', { messages: claudeTurns(turns) }, line => {
+    ({ unreadable } = await api.stream('chat', { messages: claudeTurns(turns, maxChars) }, line => {
       if (typeof line.t === 'string') {
         text += line.t;
         onText(text);

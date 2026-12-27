@@ -18,6 +18,7 @@ const SHARED = new Set(['catalog', 'classic-menus', 'viewer', 'calendar-sources'
 const DEBT = [
   // The shared AI conversation still uses the built-in AI and the key services in the Assistant's own folder.
   'aichat -> assistant/claude.ts', 'aichat -> assistant/engine.ts', 'aichat -> assistant/models.ts', 'aichat -> assistant/openrouter.ts', 'aichat -> assistant/prefs.ts',
+  'aichat -> assistant/runner.ts',
   'aichat -> notepadpro/findfiles.ts',
   'aimodels -> assistant/hfsearch.ts', 'aimodels -> assistant/suggest.ts',
   'appmanager -> storeapp.ts',

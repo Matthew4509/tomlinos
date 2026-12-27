@@ -2124,6 +2124,8 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .ai-tile-mark { fill: #fff; }
 .ai-tile-openrouter .ai-tile-fill { fill: #4b6bd6; }
 .ai-tile-line { fill: none; stroke: #4b6bd6; stroke-width: 2.5; }
+.ai-tile-localrunner .ai-tile-fill { fill: #2f7d5b; }
+.ai-tile-localrunner .ai-tile-line { stroke: #2f7d5b; stroke-width: 3; }
 .ai-tile-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ai-tile-title { font-weight: 700; font-size: 13px; }
 .ai-tile-state { font-size: 12px; font-weight: 700; color: var(--ink-soft); }

@@ -31,12 +31,13 @@ import { listModels, withMyModels, type ModelInfo } from '../assistant/models.ts
 import { IDLE_MINUTES, NO_PREFS, orderModels, readPrefs, withFavourite, changePrefs as changePrefsFile, type AiPrefs } from '../assistant/prefs.ts';
 import { money, type ClaudeSettings } from '../assistant/claude.ts';
 import type { OpenRouterSettings } from '../assistant/openrouter.ts';
+import { runnerName, type LocalRunnerSettings } from '../assistant/runner.ts';
 import { baseName } from '../../fs/names.ts';
 import { pickFile } from '../../shell/filepicker.ts';
 import { isTextName } from '../notepadpro/findfiles.ts';
 import { AGENT_FOLDER, listThreads, openThread, threadFromText, threadLabel, threadToText, titleFrom, type AgentThread, type AgentTurn } from './agents.ts';
 import { footWords, LiveChat, PIECE_HINT, writingWords, type Pending } from './live.ts';
-import { agentId, deviceAgent, deviceModel, isCloud, isDevice, serviceName, type Agent, type AgentId, type AgentTurns, type CloudAgent } from './agent.ts';
+import { agentId, deviceAgent, deviceModel, isCloud, isDevice, isHome, serviceName, type Agent, type AgentId, type AgentTurns, type CloudAgent } from './agent.ts';
 import { OnDeviceAgent, ServiceAgent } from './agentkinds.ts';
 
 /**
@@ -86,6 +87,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   const compact = !!opts.compact;
   const api = shell.account ? new ServiceApi(shell.account.api.base, 'ai') : null;
   const orApi = shell.account ? new ServiceApi(shell.account.api.base, 'openrouter') : null;
+  const lrApi = shell.account ? new ServiceApi(shell.account.api.base, 'localrunner') : null;
   const ai = new OnDevice();
   signal.addEventListener('abort', () => void ai.unload(), { once: true });
   const live = LiveChat.for(shell);
@@ -94,6 +96,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   let prefs: AiPrefs = { ...NO_PREFS, favourites: [], hidden: [] };
   let claude: ClaudeSettings | null = null;
   let openrouter: OpenRouterSettings | null = null;
+  let runner: LocalRunnerSettings | null = null;
   /** The agent that answers (aichat/agent.ts); null until connected. */
   let connected: AgentId | null = null;
   /**
@@ -119,7 +122,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   // Disconnect: for the built-in AI it stops the model for the whole
   // desktop (every view too) and frees its graphics memory; the thread stays.
   const disconnectBtn = h('button', { type: 'button', class: 'chat-code', hidden: true, title: 'Stop the AI. The thread stays; for the built-in AI its graphics memory is freed.' }, 'Disconnect');
-  const keyBtn = h('button', { type: 'button', class: 'chat-code', title: 'Add or change your Claude or OpenRouter key in Settings › AI' }, 'AI keys...');
+  const keyBtn = h('button', { type: 'button', class: 'chat-code', title: 'Add or change your Claude or OpenRouter key, or the Local runner, in Settings › AI' }, 'AI keys...');
   const idleBox = h('input', { type: 'checkbox' });
   const idleLabel = h('label', { class: 'agent-idle', title: `After ${IDLE_MINUTES} minutes without a question, the built-in AI stops and frees its graphics memory. Your next message starts it again by itself.` }, idleBox, ' Disconnect when idle');
   const recent = h('select', { class: 'agent-pick', 'aria-label': 'Recent threads' });
@@ -149,13 +152,14 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   const agentName = (agent: AgentId | null): string =>
     agent === 'claude' ? (claude?.models.find(m => m.id === claude?.model)?.name ?? 'Claude')
       : agent === 'openrouter' ? (openrouter?.modelName || 'OpenRouter')
+        : agent === 'localrunner' ? runnerName(runner)
         : agent ? modelName(deviceModel(agent) ?? '') : '';
   /** The agent behind an id (aichat/agentkinds.ts), made for each question. */
   const agentFor = (id: AgentId): Agent => (isCloud(id)
-    ? new ServiceAgent(id, id === 'claude' ? api : orApi)
+    ? new ServiceAgent(id, id === 'claude' ? api : id === 'openrouter' ? orApi : lrApi)
     : new OnDeviceAgent(id, ai));
-  /** A service can be connected: its key is saved (and for OpenRouter, a model chosen). */
-  const cloudReady = (agent: CloudAgent): boolean => (agent === 'claude' ? !!claude?.hasKey : !!(openrouter?.hasKey && openrouter.model));
+  /** A service can be connected: its key is saved (and for OpenRouter, a model chosen); the Local runner: set up by the owner. */
+  const cloudReady = (agent: CloudAgent): boolean => (agent === 'claude' ? !!claude?.hasKey : agent === 'localrunner' ? !!runner?.set : !!(openrouter?.hasKey && openrouter.model));
 
   /** "What happened?": a button that opens the small box explaining the last stop. */
   const helpButton = (): HTMLButtonElement => {
@@ -302,6 +306,25 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     OnDevice.idleAfter(prefs.idleDisconnect ? IDLE_MINUTES : null);
     claude = null;
     openrouter = null;
+    // The Local runner's settings are read beside the keys; when it is set, the model it has loaded now is asked for
+    // too (a few seconds at most, so a runner switched off never holds the list up).
+    const readRunner = async (): Promise<LocalRunnerSettings | null> => {
+      if (!lrApi) return null;
+      try {
+        const s = await lrApi.call<LocalRunnerSettings>('settings');
+        if (s.set) {
+          try {
+            s.model = (await lrApi.call<{ model: string }>('models', { signal: AbortSignal.timeout(4000) })).model || s.model;
+          } catch {
+            // Not answering just now: the name last seen stays.
+          }
+        }
+        return s;
+      } catch {
+        return null;
+      }
+    };
+    const runnerRead = readRunner();
     if (api) {
       try {
         claude = await api.call<ClaudeSettings>('settings');
@@ -316,6 +339,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
         openrouter = null;
       }
     }
+    runner = await runnerRead;
     const was = pick.value;
     // The one connected or running stays in the list even when hidden.
     const deviceNow = deviceModel(connected) ?? OnDevice.running()?.id ?? deviceModel(was);
@@ -327,8 +351,11 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
         : h('option', { value: 'claude', disabled: true }, api ? 'Claude: add your key first (AI keys...)' : 'Claude: needs the TOMLIN OS server'),
       openrouter?.hasKey && openrouter.model
         ? h('option', { value: 'openrouter' }, `${agentName('openrouter')} (OpenRouter, your key)`)
-        : h('option', { value: 'openrouter', disabled: true }, orApi ? 'OpenRouter: add your key and a model first (AI keys...)' : 'OpenRouter: needs the TOMLIN OS server'));
-    if (!models.length && !claude?.hasKey && !openrouter?.hasKey) pick.prepend(h('option', { value: '', disabled: true }, 'No agent available yet'));
+        : h('option', { value: 'openrouter', disabled: true }, orApi ? 'OpenRouter: add your key and a model first (AI keys...)' : 'OpenRouter: needs the TOMLIN OS server'),
+      runner?.set
+        ? h('option', { value: 'localrunner' }, `${runnerName(runner)} (this PC or your home network)`)
+        : h('option', { value: 'localrunner', disabled: true }, !lrApi ? 'Local runner: needs the TOMLIN OS server' : runner?.owner ? 'Local runner: add its address first (AI keys...)' : 'Local runner: the owner sets it up in Settings › AI'));
+    if (!models.length && !claude?.hasKey && !openrouter?.hasKey && !runner?.set) pick.prepend(h('option', { value: '', disabled: true }, 'No agent available yet'));
     const keep = [...pick.options].find(o => o.value === (connected ?? was) && !o.disabled);
     // Nothing chosen yet: the first favourite, else the first in the list (the smallest built-in model).
     const favourite = [...pick.options].find(o => o.value === deviceAgent(String(prefs.favourites.find(id => models.some(m => m.id === id)))) && !o.disabled);
@@ -362,7 +389,9 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
         : why === 'idle' ? `Disconnected after ${IDLE_MINUTES} minutes without a question, to free graphics memory. Your next message starts it again by itself.`
           : 'The built-in AI stopped. Press Connect to start it again.';
   /** The note for a paid service once connected: what it costs, with the month's spending as last heard. */
-  const paidWords = (service: CloudAgent): string => service === 'claude'
+  const paidWords = (service: CloudAgent): string => service === 'localrunner'
+    ? `Connected: ${agentName('localrunner')}. What you send goes to the runner on this PC or your home network, not to the internet, and it is free.`
+    : service === 'claude'
     ? `Connected: ${agentName('claude')}, with your API key. What you send goes to Anthropic and is paid by your account (${money(claude!.spent)} of your ${money(claude!.cap)} limit used this month).`
     : `Connected: ${agentName('openrouter')}, with your OpenRouter key. What you send goes to OpenRouter and the model's maker, paid from your credit (${money(openrouter!.spent)} of your ${money(openrouter!.cap)} limit used this month).`;
   const connectedWords = (id: string, already: boolean) =>
@@ -537,7 +566,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     const thread = live.thread;
     // Answers written on this device go to Claude or OpenRouter only when the person says so (asked once a thread).
     let leaveOut = false;
-    if (isCloud(agent) && mode !== 'short') {
+    if (isCloud(agent) && !isHome(agent) && mode !== 'short') {
       state = { k: 'asking' };
       const choice = await earlierChoice(thread, agent).finally(() => {
         if (state.k === 'asking') state = { k: 'idle' };

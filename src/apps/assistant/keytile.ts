@@ -28,9 +28,21 @@ interface OverReply {
   most: number;
 }
 
-/** A small drawn picture for each tile: a speech bubble with a spark (Claude), a hub with routes (OpenRouter). */
-function tileIcon(kind: 'claude' | 'openrouter'): SVGElement {
-  const parts = kind === 'claude'
+/** Which tile: each has its own small picture. */
+export type TileKind = 'claude' | 'openrouter' | 'localrunner';
+
+/**
+ * A small drawn picture for each tile: a speech bubble with a spark (Claude), a hub with routes (OpenRouter), a screen on
+ * a stand (the Local runner, a PC at home).
+ */
+function tileIcon(kind: TileKind): SVGElement {
+  const parts = kind === 'localrunner'
+    ? [
+      svg('rect', { x: 3, y: 5, width: 30, height: 20, rx: 2.5, class: 'ai-tile-fill' }),
+      svg('rect', { x: 7, y: 9, width: 22, height: 12, rx: 1, class: 'ai-tile-mark' }),
+      svg('path', { d: 'M18 25v5M11 31h14', class: 'ai-tile-line' }),
+    ]
+    : kind === 'claude'
     ? [
       svg('path', { d: 'M5 6h26a3 3 0 0 1 3 3v15a3 3 0 0 1-3 3H15l-7 6v-6H5a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3z', class: 'ai-tile-fill' }),
       svg('path', { d: 'M18 9.5l1.6 4.4 4.4 1.6-4.4 1.6-1.6 4.4-1.6-4.4-4.4-1.6 4.4-1.6z', class: 'ai-tile-mark' }),
@@ -53,7 +65,7 @@ export interface KeyTile {
 }
 
 /** The tile: picture, "Connect ..." and whether a key is set. The whole tile is the button that opens the pop-up. */
-export function keyTile(kind: 'claude' | 'openrouter', title: string, enabled: boolean): KeyTile {
+export function keyTile(kind: TileKind, title: string, enabled: boolean): KeyTile {
   const state = h('span', { class: 'ai-tile-state' });
   const detail = h('span', { class: 'ai-tile-detail' });
   const el = h('button', { type: 'button', class: 'ai-tile', disabled: !enabled, 'aria-haspopup': 'dialog' },

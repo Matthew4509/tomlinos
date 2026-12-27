@@ -1,0 +1,90 @@
+// The Local runner's talking half, with no screen parts (server/api/localrunner.php; the Settings tile is in
+// localrunner.ts): its settings as the server gives them, its name in the pickers, and one turn with OpenAI-form tools,
+// the tool calls arriving piece by piece as the runner writes them. Chat › Agents and Assistant reach it through
+// aichat/agentkinds.ts (plain chat); the tool harness uses askRunner.
+import type { ServiceApi } from '../../net/service.ts';
+
+export interface LocalRunnerSettings {
+  /** An address is saved. */
+  set: boolean;
+  owner: boolean;
+  /** The model the runner last named ('' before it was first read). */
+  model: string;
+  defaultUrl: string;
+  /** The owner only. */
+  url?: string;
+  hasKey?: boolean;
+  hint?: string;
+}
+
+/** The most letters one question to the runner carries: a home model's context is far shorter than a cloud one's. */
+export const RUNNER_MAX_INPUT = 48_000;
+
+/** The picker's name for the runner: "Local runner: <model>". */
+export const runnerName = (s: Pick<LocalRunnerSettings, 'model'> | null): string => `Local runner: ${s?.model || 'model not read yet'}`;
+
+/** One piece of a tool call as the server passes it on ({"tc": ...}). */
+export interface ToolCallPiece {
+  i: number;
+  id?: string;
+  name?: string;
+  args?: string;
+}
+/** A tool call put together. */
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+/** An OpenAI-form message, as the runner takes them. */
+export type RunnerMessage =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> }
+  | { role: 'tool'; tool_call_id: string; content: string };
+/** An OpenAI-form tool. */
+export interface RunnerTool {
+  type: 'function';
+  function: { name: string; description?: string; parameters?: Record<string, unknown> };
+}
+
+/**
+ * Puts the streamed pieces of tool calls together, by index: the id and name as they first come, the arguments joined.
+ */
+export function joinCalls(pieces: ToolCallPiece[]): ToolCall[] {
+  const calls: ToolCall[] = [];
+  for (const p of pieces) {
+    if (!Number.isInteger(p.i) || p.i < 0 || p.i > 31) continue;
+    const c = (calls[p.i] ??= { id: '', name: '', arguments: '' });
+    if (p.id && !c.id) c.id = p.id;
+    if (p.name && !c.name) c.name = p.name;
+    if (p.args) c.arguments += p.args;
+  }
+  return calls.filter(Boolean);
+}
+
+/**
+ * One turn with tools to the runner (for the tool harness): the words arrive in `onText`, each piece of a tool call in
+ * `onCall`, as they come. Throws the server's words on refusal and a Stop as an AbortError.
+ */
+export async function askRunner(api: ServiceApi, messages: RunnerMessage[], tools: RunnerTool[] | null, handlers: { onText?: (all: string) => void; onCall?: (piece: ToolCallPiece) => void }, signal: AbortSignal): Promise<{ text: string; calls: ToolCall[]; stop: string; error: string | null }> {
+  let text = '';
+  let stop = '';
+  let error: string | null = null;
+  let done = false;
+  const pieces: ToolCallPiece[] = [];
+  await api.stream('chat', { messages, ...(tools?.length ? { tools } : {}) }, line => {
+    if (typeof line.t === 'string') {
+      text += line.t;
+      handlers.onText?.(text);
+    } else if (line.tc && typeof line.tc === 'object') {
+      const piece = line.tc as ToolCallPiece;
+      pieces.push(piece);
+      handlers.onCall?.(piece);
+    } else if (line.done) {
+      done = true;
+      stop = typeof line.stop === 'string' ? line.stop : '';
+    } else if (typeof line.error === 'string') error = line.error;
+  }, signal);
+  if (!done && !error) error = 'The answer broke off before it finished: the connection to the server ended early.';
+  return { text, calls: joinCalls(pieces), stop, error };
+}

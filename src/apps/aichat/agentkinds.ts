@@ -3,13 +3,17 @@
 // (assistant/engine.ts), a plain helpful assistant.
 import type { ServiceApi } from '../../net/service.ts';
 import { askClaude, CLAUDE_MAX_INPUT } from '../assistant/claude.ts';
+import { RUNNER_MAX_INPUT } from '../assistant/runner.ts';
 import { checkDevice, trimHistory, type OnDevice } from '../assistant/engine.ts';
 import type { Agent, AgentReply, AgentTurns, CloudAgent, DeviceAgent } from './agent.ts';
 
 /** "Try a shorter version": the longest answer asked for, in word-pieces (about 150 words). */
 export const SHORT_ANSWER = 200;
 
-/** Claude or OpenRouter, through the desktop's server (server/api/ai.php, openrouter.php): Stop ends the request. */
+/**
+ * Claude, OpenRouter or the Local runner, through the desktop's server (server/api/ai.php, openrouter.php,
+ * localrunner.php): Stop ends the request.
+ */
 export class ServiceAgent implements Agent {
   readonly id: CloudAgent;
   private readonly api: ServiceApi | null;
@@ -21,14 +25,15 @@ export class ServiceAgent implements Agent {
   }
 
   async maxInput(): Promise<number> {
-    return CLAUDE_MAX_INPUT;
+    return this.id === 'localrunner' ? RUNNER_MAX_INPUT : CLAUDE_MAX_INPUT;
   }
 
   async ask(turns: AgentTurns, onText: (all: string) => void, options: { short: boolean; soFar: () => string }): Promise<AgentReply> {
     const stop = (this.stopping = new AbortController());
     let stopped = false;
-    // OpenRouter's server half streams the same way as Claude's (server/api/openrouter.php).
-    const r = await askClaude(this.api!, turns, onText, stop.signal).catch(error => {
+    // OpenRouter's and the Local runner's server halves stream the same way as Claude's (server/api/openrouter.php,
+    // localrunner.php).
+    const r = await askClaude(this.api!, turns, onText, stop.signal, await this.maxInput()).catch(error => {
       if ((error as Error).name === 'AbortError') {
         stopped = true;
         return { text: options.soFar(), done: null, error: null };

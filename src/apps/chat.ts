@@ -89,9 +89,9 @@ export const chatApp: AppDef = {
      */
     const onScreen = () => !document.hidden && app.root.isConnected && app.root.getClientRects().length > 0;
     // Opened with "agents" (Settings › AI, the Panel's AI link) it starts on the Agents tab; "agents:claude" or
-    // "agents:openrouter" (Settings › AI's "Use Claude", "Use OpenRouter") also picks that AI when it is ready to use.
+    // "agents:openrouter" or "agents:localrunner" (Settings › AI's "Use ..." buttons) also picks that AI when it is ready to use.
     const agentsArg = (a: string | undefined): { want?: CloudAgent } | null => {
-      const m = /^agents(?::(claude|openrouter))?$/.exec(a ?? '');
+      const m = /^agents(?::(claude|openrouter|localrunner))?$/.exec(a ?? '');
       return m ? { want: m[1] as CloudAgent | undefined } : null;
     };
     let view: View = agentsArg(arg) ? 'agents' : 'general';

@@ -6,6 +6,7 @@
 //   "Disconnect when idle" (assistant/prefs.ts).
 //   Claude: the person's own Anthropic key, model and monthly limit (claude.ts).
 //   OpenRouter: the person's own OpenRouter key, for hundreds of models from many makers (openrouter.ts).
+//   Local runner: a model in Tomlin or llama-server on this PC or the home network, set by the owner (localrunner.ts).
 import { askIdentity } from '../../auth/identity.ts';
 import { errorWords } from '../../shell/dialogs.ts';
 import { h, on } from '../../core/dom.ts';
@@ -16,6 +17,7 @@ import { infoTip } from '../../shell/infotip.ts';
 import { BUILT_IN_MODELS, checkDevice, modelLabel, OnDevice } from './engine.ts';
 import { claudeSection } from './claude.ts';
 import { openRouterSection } from './openrouter.ts';
+import { localRunnerSection } from './localrunner.ts';
 import { listModels, removeModel, saveModel, sourceWords, withMyModels, type ModelInfo } from './models.ts';
 import { IDLE_MINUTES, orderModels, readPrefs, withFavourite, withHidden, changePrefs as changePrefsFile, type AiPrefs } from './prefs.ts';
 
@@ -177,6 +179,8 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
   // OpenRouter") goes to where the talking is, with that AI chosen there.
   const cloud = claudeSection(service, shell.dialogs, signal, () => void shell.openApp('chat', 'agents:claude'));
   const router = openRouterSection(shell.account ? new ServiceApi(shell.account.api.base, 'openrouter') : null, shell.dialogs, signal, () => void shell.openApp('chat', 'agents:openrouter'));
+  // The Local runner: a model in Tomlin or llama-server at home. The owner sets it; it is not a key of one's own.
+  const runner = localRunnerSection(shell.account ? new ServiceApi(shell.account.api.base, 'localrunner') : null, shell, signal, () => void shell.openApp('chat', 'agents:localrunner'));
 
   const el = h('div', { class: 'set-ai' },
     h('h3', { class: 'set-sub' }, 'Built-in AI ', infoTip('the built-in AI', 'It downloads once and runs as fast as your graphics chip allows. You talk to it in Chat › Agents and on the Panel.')),
@@ -189,8 +193,8 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
     myList,
     h('div', { class: 'bin-line' }, h('label', { class: 'check-row' }, idleBox, ' Disconnect when idle'),
       infoTip('disconnecting when idle', `After ${IDLE_MINUTES} minutes without a question the built-in AI stops and frees its graphics memory. Your next message starts it again.`)),
-    h('h3', { class: 'set-sub ai-keys-head' }, 'Your own AI keys'),
-    h('div', { class: 'ai-keys' }, cloud.el, router.el));
+    h('h3', { class: 'set-sub ai-keys-head' }, 'Your own AI keys and the Local runner'),
+    h('div', { class: 'ai-keys' }, cloud.el, router.el, runner.el));
 
   void (async () => {
     try {
@@ -201,6 +205,7 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
     }
     void cloud.refresh();
     void router.refresh();
+    void runner.refresh();
   })();
   return el;
 }

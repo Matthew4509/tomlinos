@@ -1,24 +1,31 @@
 // Who answers in Chat's Agents tab (aichat/agentpane.ts). An agent is named by a short id, kept in the pick list's
 // values, in what the pane is connected to and in the "What happened?" record: "device:<model id>" for a model run on
-// this device, or the service reached with the person's own key ("claude", "openrouter"). These functions are the only
-// ones that read or write one, so the pane never takes an id apart by hand.
+// this device, or an AI reached through the desktop's server: a service with the person's own key ("claude",
+// "openrouter") or the Local runner at home ("localrunner"). These functions are the only ones that read or write one,
+// so the pane never takes an id apart by hand.
 import type { ClaudeDone } from '../assistant/claude.ts';
 import type { ChatTurn } from '../assistant/engine.ts';
 
-/** An AI reached with the person's own key, which Chat can be opened on ("agents:claude"). */
-export type CloudAgent = 'claude' | 'openrouter';
+/**
+ * An AI reached through the desktop's server, which Chat can be opened on ("agents:claude"): Claude or OpenRouter with
+ * the person's own key, or the Local runner (a model in Tomlin or llama-server at home, set by the owner).
+ */
+export type CloudAgent = 'claude' | 'openrouter' | 'localrunner';
 /** A model run on this device, by its id. */
 export type DeviceAgent = `device:${string}`;
 export type AgentId = DeviceAgent | CloudAgent;
 
-export const CLOUD_AGENTS: readonly CloudAgent[] = ['claude', 'openrouter'];
+export const CLOUD_AGENTS: readonly CloudAgent[] = ['claude', 'openrouter', 'localrunner'];
 
 /** The service's own name, for what the pane says ("Send them to Claude too?"). */
-export const serviceName = (agent: CloudAgent): string => (agent === 'claude' ? 'Claude' : 'OpenRouter');
+export const serviceName = (agent: CloudAgent): string => (agent === 'claude' ? 'Claude' : agent === 'openrouter' ? 'OpenRouter' : 'the Local runner');
 
 export function isCloud(id: string | null | undefined): id is CloudAgent {
-  return id === 'claude' || id === 'openrouter';
+  return id === 'claude' || id === 'openrouter' || id === 'localrunner';
 }
+
+/** The Local runner: at home, free, nothing leaves the home network (no cost, no "send earlier messages?" question). */
+export const isHome = (id: string | null | undefined): id is 'localrunner' => id === 'localrunner';
 
 export function isDevice(id: string | null | undefined): id is DeviceAgent {
   return !!id && id.startsWith('device:');
