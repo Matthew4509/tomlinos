@@ -6,7 +6,9 @@
 // Each tab with unsaved text keeps a recovery copy (as Write does), offered back by the next window if the page stops.
 import { h, on } from '../core/dom.ts';
 import { formatSize, plural } from '../core/format.ts';
-import { baseName, parentPath } from '../fs/names.ts';
+import { baseName, nameKey, parentPath } from '../fs/names.ts';
+import { offerDocument } from '../ai/tools/surfaces.ts';
+import { plainSurface } from '../ai/tools/textjobs.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { cannotHold, strayNote, ENCODING_NAMES, EOL_NAMES, EOL_SHORT, GoneError, MAX_TEXT_BYTES, type Encoding, type Eol } from './notepad/text.ts';
@@ -685,6 +687,24 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   function save(): Promise<boolean> {
     return active ? active.file.save() : Promise.resolve(false);
   }
+  // The AI's document tools reach the tab in front (or bring another tab of the window to the front first). Each job is
+  // one editor change of its own (userEvent "input.ai" never joins the typing before it), so one Ctrl+Z takes it back.
+  const tabWith = (key: string) => docs.find(d => d.path !== null && nameKey(d.path) === key);
+  offerDocument(app, plainSurface({
+    app: 'notepadpro',
+    name: () => active?.name ?? 'Light Code',
+    path: () => active?.path ?? null,
+    text: () => view.state.doc.toString(),
+    put: (_before, _after, span) => {
+      view.dispatch({ changes: { from: span.start, to: span.start + span.removed.length, insert: span.inserted }, userEvent: 'input.ai', scrollIntoView: true });
+    },
+    usable: () => active !== null,
+    holds: key => !!tabWith(key),
+    choose: key => {
+      const d = tabWith(key);
+      if (d && d !== active) activate(d);
+    },
+  }));
   // Save on closing the window: every tab with changes, each shown as it is saved; one not saved keeps the window open.
   app.onSave?.(async () => {
     for (const d of docs.filter(isDirty)) {

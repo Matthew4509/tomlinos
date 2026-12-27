@@ -15,7 +15,8 @@ import { pathParts } from '../../ai/tools/paths.ts';
 import { browserRoute } from '../../ai/tools/forms.ts';
 import { deviceModel, nativeModel } from '../../ai/tools/drivers.ts';
 import { runTools, type Limits, type RunNote, type ToolModel } from '../../ai/tools/run.ts';
-import { toolList } from '../../ai/tools/registry.ts';
+import { offeredTools } from '../../ai/tools/registry.ts';
+import { openSurface, type DocSurface } from '../../ai/tools/surfaces.ts';
 import type { Step } from '../../ai/tools/forms.ts';
 import type { CardLine, ToolHost } from '../../ai/tools/types.ts';
 import { isDevice, type Agent, type AgentId, type AgentReply, type AgentTurns } from './agent.ts';
@@ -48,6 +49,11 @@ export function toolHost(shell: Shell, own: AppHandle, openedFrom: () => string 
     openedFrom,
     openApp: (id, path) => shell.openApp(id, path),
     recycle: async paths => (await shell.bin.put(paths)).failures.map(f => f.reason),
+    // The documents of the open windows (each app offers its own: ai/tools/surfaces.ts), front first, minimised last.
+    documents: () => {
+      const wins = shell.windows.stack().reverse().filter(w => w.id !== own.id);
+      return [...wins.filter(w => w.state !== 'min'), ...wins.filter(w => w.state === 'min')].map(w => openSurface(w.id)).filter((s): s is DocSurface => !!s);
+    },
   };
 }
 
@@ -114,7 +120,7 @@ export class ToolAgent implements Agent {
     const history: Step[] = said.map(t => (t.role === 'user' ? { kind: 'user', text: t.content } : { kind: 'assistant', text: t.content, raw: '', calls: [] }));
     const r = await runTools({
       model: this.model(),
-      tools: toolList(),
+      tools: offeredTools(this.parts.host, this.kind),
       ctx: { host: this.parts.host, signal: stop.signal, readLimit: room.readLimit },
       approve: (lines, signal) => this.parts.view.card(lines, signal),
       system: systemPrompt(),

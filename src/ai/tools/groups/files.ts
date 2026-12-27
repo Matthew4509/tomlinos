@@ -104,20 +104,26 @@ const readFile: ToolDef = {
     if (entry!.size > READ_MAX_BYTES) throw new ToolRefused(`It is too big to read here (${formatSize(entry!.size)}; ${formatSize(READ_MAX_BYTES)} at most). Open it in an app instead.`);
     const bytes = await ctx.host.fs.readFile(path);
     if (!type.searchText && !looksLikeText(bytes)) throw new ToolRefused(`It is a ${type.label.toLowerCase()}, not plain text: read_file reads text files only.`);
-    const lines = new TextDecoder('utf-8', { fatal: false }).decode(bytes).split(/\r?\n/);
-    const first = Math.min(Number(args.first_line ?? 1), Math.max(1, lines.length));
-    let text = '';
-    let last = first - 1;
-    while (last < lines.length && text.length + lines[last].length + 1 <= ctx.readLimit) text += (last >= first ? '\n' : '') + lines[last++];
-    if (last === first - 1 && last < lines.length) {
-      // One line longer than the limit: its start is given.
-      text = lines[last].slice(0, ctx.readLimit);
-      last++;
-    }
-    const rest = last < lines.length ? ` There is more: ask again with first_line ${last + 1}.` : ' That is the end of the file.';
-    return { ok: true, words: `Lines ${first} to ${last} of ${lines.length}.${rest}`, data: { from: `read_file ${path}`, text } };
+    const part = linesFrom(new TextDecoder('utf-8', { fatal: false }).decode(bytes), Number(args.first_line ?? 1), ctx.readLimit);
+    const rest = part.last < part.total ? ` There is more: ask again with first_line ${part.last + 1}.` : ' That is the end of the file.';
+    return { ok: true, words: `Lines ${part.first} to ${part.last} of ${part.total}.${rest}`, data: { from: `read_file ${path}`, text: part.text } };
   },
 };
+
+/** The lines of a text from line `first` on, as many as fit in `limit` letters (read_file, read_document). */
+export function linesFrom(all: string, firstAsked: number, limit: number): { text: string; first: number; last: number; total: number } {
+  const lines = all.split(/\r?\n/);
+  const first = Math.min(firstAsked, Math.max(1, lines.length));
+  let text = '';
+  let last = first - 1;
+  while (last < lines.length && text.length + lines[last].length + 1 <= limit) text += (last >= first ? '\n' : '') + lines[last++];
+  if (last === first - 1 && last < lines.length) {
+    // One line longer than the limit: its start is given.
+    text = lines[last].slice(0, limit);
+    last++;
+  }
+  return { text, first, last, total: lines.length };
+}
 
 const createFile: ToolDef = {
   name: 'create_file', group: 'Files', kind: 'change',

@@ -14,6 +14,7 @@ import { printPages } from '../shell/print.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { openableViewer } from './viewer.ts';
+import { around, offerDocument } from '../ai/tools/surfaces.ts';
 
 const MAX_PDF_BYTES = 60 * 1024 * 1024;
 const MAX_CANVAS_PIXELS = 16_000_000;
@@ -268,6 +269,27 @@ async function showPdf(app: AppHandle, arg: string | undefined, acts: PdfActions
     if (alive()) texts[i] = text;
     return text;
   }
+
+  // The AI's PDF tools read pages and find words through the viewer's own reading (textOf) and search (findIn); look only.
+  offerDocument(app, {
+    kind: 'pages', app: 'pdf', unit: 'page',
+    name: () => baseName(arg),
+    path: () => arg,
+    pages: async () => doc.pages.length,
+    pageText: (n, signal) => textOf(n - 1, () => !signal.aborted && !app.signal.aborted),
+    async find(words, signal) {
+      const out: Array<{ page: number; text: string }> = [];
+      for (let i = 0; i < doc.pages.length && out.length < 50; i++) {
+        if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
+        const text = await textOf(i, () => !signal.aborted && !app.signal.aborted);
+        for (const [start, end] of findIn(text, words)) {
+          out.push({ page: i + 1, text: around(text, start, end) });
+          if (out.length >= 50) break;
+        }
+      }
+      return out;
+    },
+  });
 
   async function find(back = false): Promise<void> {
     if (findBar.hidden) openFind();

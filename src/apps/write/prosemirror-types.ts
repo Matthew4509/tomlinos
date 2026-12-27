@@ -219,6 +219,8 @@ export interface Transaction {
   delete(from: number, to: number): this;
   split(pos: number, depth?: number): this;
   addMark(from: number, to: number, mark: Mark): this;
+  /** Adds a step made elsewhere (on a state with the same document). */
+  step(step: Step): this;
   removeMark(from: number, to: number, mark?: Mark | MarkType | null): this;
   scrollIntoView(): this;
   /** Sets the time the history plugin groups steps by. */

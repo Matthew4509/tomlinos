@@ -48,8 +48,8 @@ export function chartIcon(type: ChartType): SVGElement {
 }
 
 export interface ChartLayer {
-  /** A new chart of the selected cells. */
-  insert(type: ChartType): void;
+  /** A new chart of the selected cells (or of `range`, with `title`: the AI's add_chart), as one Undo step. */
+  insert(type: ChartType, range?: Range, title?: string | null): void;
   /** The selected chart's number, if one is selected. */
   selected(): number | null;
   deselect(): void;
@@ -450,11 +450,12 @@ export function mountCharts(ctx: SheetContext): ChartLayer {
     }
   }
 
-  function insert(type: ChartType): void {
+  function insert(type: ChartType, range: Range = grid.sel(), title?: string | null): void {
     if (!grid.commit()) return;
     let made;
     try {
-      made = chartFromRange(wb, wb.active, grid.sel(), type);
+      made = chartFromRange(wb, wb.active, range, type);
+      if (title !== undefined) made = { ...made, title };
     } catch (error) {
       void ctx.report(error);
       return;

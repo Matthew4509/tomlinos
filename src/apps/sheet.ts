@@ -21,6 +21,8 @@ import { colOfKey, cutInWords, decodeText, keyOf, MAX_FILE_BYTES, rowOfKey, shee
 import { openXlsx, saveOverLosses, saveXlsx, type XlsxReport } from './sheet/xlsx.ts';
 import { CHART_LABEL, CHART_TYPES } from './sheet/chart.ts';
 import { chartIcon, mountCharts } from './sheet/charts-ui.ts';
+import { sheetSurface } from './sheet/ai-surface.ts';
+import { offerDocument } from '../ai/tools/surfaces.ts';
 import { MARGINS, pageOf, PAPERS, planPages, type Paper } from './sheet/print.ts';
 import { downloadPdf, marginName, pageSetupDialog, printPreview, savePdfAsFile, setPage, type PrintContext } from './sheet/print-ui.ts';
 import { conditionalMenu, validationDialog } from './sheet/rules-ui.ts';
@@ -2010,6 +2012,20 @@ export const sheetApp: AppDef = {
       // On the desktop the close question offers Save too (a cell being typed is put in first, as Save does).
       app.onSave?.(save);
     }
+    // The AI's Sheet tools type in and add charts only through the workbook's own code (sheet/ai-surface.ts): one Undo a job.
+    offerDocument(app, sheetSurface({
+      wb,
+      name: () => label,
+      path: () => path,
+      commit: () => grid.commit(),
+      changed: () => onChange(),
+      show: s => grid.setActiveSheet(s),
+      addChart: (type, range, title) => charts.insert(type, range, title),
+      selected: () => {
+        const r = grid.sel();
+        return r.c0 === r.c1 && r.r0 === r.r1 ? addressOf(r.c0, r.r0) : `${addressOf(r.c0, r.r0)}:${addressOf(r.c1, r.r1)}`;
+      },
+    }));
     void addressOf;
     grid.focus();
   },

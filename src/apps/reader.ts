@@ -12,6 +12,26 @@ import { jsonFile, UNCHANGED } from '../shell/jsonfile.ts';
 import { serialQueue } from '../core/serial.ts';
 import { decodeFile } from '../core/textfile.ts';
 import { APPS } from './catalog.ts';
+import { around, offerDocument } from '../ai/tools/surfaces.ts';
+
+/** About how many letters one part of a book is, for the AI's tools (cut at a line break). */
+export const PART_LETTERS = 3000;
+
+/** A book's text in parts of about PART_LETTERS letters, each cut at a line break where one is near. */
+export function inParts(text: string): string[] {
+  const parts: string[] = [];
+  let at = 0;
+  while (at < text.length) {
+    let end = Math.min(text.length, at + PART_LETTERS);
+    if (end < text.length) {
+      const nl = text.lastIndexOf('\n', end);
+      if (nl > at + PART_LETTERS / 2) end = nl + 1;
+    }
+    parts.push(text.slice(at, end));
+    at = end;
+  }
+  return parts.length ? parts : [''];
+}
 
 export const BOOKS_FOLDER = '/Documents/Books';
 export const SHELF_PATH = '/System/reader-books.json';
@@ -276,6 +296,34 @@ export const readerApp: AppDef = {
       const text = bookText(await fs.readFile(path));
       return cut > 0 ? { title: title.slice(0, cut), author: title.slice(cut + 3), text, key } : { title, author: '', text, key };
     }
+
+    // The AI's PDF and Reader tools read a book opened from the files, as the Reader is handed it (readBookFile), in
+    // parts of about PART_LETTERS letters; look only. A library book is not in the files, so they say so.
+    let book: { path: string; parts: string[] } | null = null;
+    const partsOf = async (): Promise<string[]> => {
+      const path = filePath;
+      if (!path) throw new Error('This book is from the library, not from your files: the AI can read only books opened from your files.');
+      if (book?.path !== path) book = { path, parts: inParts((await readBookFile()).text) };
+      return book.parts;
+    };
+    offerDocument(app, {
+      kind: 'pages', app: 'reader', unit: 'part',
+      name: () => (filePath ? baseName(filePath) : 'Reader'),
+      path: () => filePath,
+      pages: async () => (await partsOf()).length,
+      pageText: async n => (await partsOf())[n - 1] ?? '',
+      async find(words, signal) {
+        const out: Array<{ page: number; text: string }> = [];
+        const needle = words.trim().toLowerCase();
+        if (!needle) return out;
+        for (const [i, part] of (await partsOf()).entries()) {
+          if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
+          const hay = part.toLowerCase();
+          for (let at = hay.indexOf(needle); at >= 0 && out.length < 50; at = hay.indexOf(needle, at + needle.length)) out.push({ page: i + 1, text: around(part, at, at + needle.length) });
+        }
+        return out;
+      },
+    });
 
     /** Books whose kept place could not be read when they were last opened in this window. */
     const placeUnread = new Set<string>();

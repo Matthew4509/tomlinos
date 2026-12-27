@@ -7,6 +7,7 @@
 // Nothing here touches the page: the host (ToolHost) is what a tool may reach, given by whoever runs the tools (the AI
 // conversation pane), so every rule is tested in Node with a stand-in host.
 import type { FileSystem } from '../../fs/fs.ts';
+import type { DocSurface } from './surfaces.ts';
 
 /** The part of JSON Schema the tools' arguments are written in (and checked against by schema.ts). */
 export type ArgSchema =
@@ -57,6 +58,11 @@ export interface ToolHost {
   openApp(id: string, path?: string): Promise<void>;
   /** Moves items to the Recycle Bin (it can put them back). Throws, or returns the reasons any could not go. */
   recycle(paths: string[]): Promise<string[]>;
+  /**
+   * The documents open in the desktop's windows (surfaces.ts), the front window's first; the AI's own window is never
+   * one. Optional: a host with no document apps leaves it out, and the document tools then say nothing is open.
+   */
+  documents?(): DocSurface[];
 }
 
 /** What a tool run gives each tool. */
@@ -88,6 +94,11 @@ export interface ToolDef {
 export interface ToolGroup {
   name: string;
   tools: ToolDef[];
+  /**
+   * Whether a browser model (whose room is short) is offered the group in this run: the document groups only while such
+   * a document is open. Left out: always offered. The Local runner is always offered every group.
+   */
+  offered?(host: ToolHost): boolean;
 }
 
 /** A tool refused what it was asked, in words for the model (and the person). */

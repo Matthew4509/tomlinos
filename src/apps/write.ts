@@ -23,6 +23,9 @@ import { fieldsIn, mergeAll, TEMPLATES, type MergeList } from './write/merge.ts'
 import { mailMerge } from './write/mailmerge.ts';
 import { pageAt } from './write/layout.ts';
 import { findPlugin } from './write/find.ts';
+import { paraCmd as paraCmdOf, selectedParagraphs as selectedParagraphsOf, tableNode, toggleListCmd } from './write/commands.ts';
+import { writeSurface } from './write/ai-jobs.ts';
+import { offerDocument } from '../ai/tools/surfaces.ts';
 import { findBar } from './write/find-bar.ts';
 import { ribbonParts } from './write/ribbon-parts.ts';
 import { statusBar } from './write/status-bar.ts';
@@ -973,30 +976,9 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
 
   // ---- Commands --------------------------------------------------------------------------------------------------------
 
-  /** The paragraphs the selection touches, with their positions. */
-  const selectedParagraphs = (st: EditorState): Array<{ node: PMNode; pos: number }> => {
-    const out: Array<{ node: PMNode; pos: number }> = [];
-    const { from, to } = st.selection;
-    st.doc.nodesBetween(from, to, (node, pos) => {
-      if (node.type === nodes.paragraph) out.push({ node, pos });
-      return true;
-    });
-    if (!out.length) {
-      const $f = st.selection.$from;
-      for (let d = $f.depth; d > 0; d--) if ($f.node(d).type === nodes.paragraph) out.push({ node: $f.node(d), pos: $f.before(d) });
-    }
-    return out;
-  };
-  const paraCmd = (patch: Record<string, unknown>): Command => (st, dispatch) => {
-    const paras = selectedParagraphs(st);
-    if (!paras.length) return false;
-    if (dispatch) {
-      const tr = st.tr;
-      for (const p of paras) tr.setNodeMarkup(p.pos, undefined, { ...p.node.attrs, ...patch });
-      dispatch(tr.scrollIntoView());
-    }
-    return true;
-  };
+  /** The paragraphs the selection touches, with their positions (write/commands.ts, shared with the AI's tools). */
+  const selectedParagraphs = (st: EditorState): Array<{ node: PMNode; pos: number }> => selectedParagraphsOf(schema, st);
+  const paraCmd = (patch: Record<string, unknown>): Command => paraCmdOf(schema, patch);
   const styleCmd = (style: StyleId) => paraCmd({ style, word: null });
   const exec = (cmd: Command) => {
     cmd(view.state, view.dispatch);
@@ -1075,18 +1057,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   };
 
   /** Lists: the same kind again takes the paragraphs out of the list; the other kind changes it. */
-  const toggleList = (type: NodeType): Command => (st, dispatch) => {
-    const $f = st.selection.$from;
-    for (let d = $f.depth; d > 0; d--) {
-      const n = $f.node(d);
-      if (n.type === nodes.bullet_list || n.type === nodes.ordered_list) {
-        if (n.type === type) return pm.liftListItem(nodes.list_item)(st, dispatch);
-        if (dispatch) dispatch(st.tr.setNodeMarkup($f.before(d), type, type === nodes.ordered_list ? { order: 1 } : null));
-        return true;
-      }
-    }
-    return pm.wrapInList(type, type === nodes.ordered_list ? { order: 1 } : null)(st, dispatch);
-  };
+  const toggleList = (type: NodeType): Command => toggleListCmd(pm, schema, type);
 
   function insertPageBreak(st: EditorState, dispatch?: (tr: Transaction) => void): boolean {
     if (pm.isInTable(st)) return false;
@@ -1199,8 +1170,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
       return;
     }
     const w = Math.floor(bodyWidth() / size.cols);
-    const row = () => nodes.table_row.create(null, Array.from({ length: size.cols }, () => nodes.table_cell.create({ colwidth: [w] }, nodes.paragraph.create())));
-    const table = nodes.table.create({ borders: true }, Array.from({ length: size.rows }, row));
+    const table = tableNode(schema, Array.from({ length: size.rows }, () => Array<string>(size.cols).fill('')), w);
     const st = view.state;
     const tr = st.tr.replaceSelectionWith(table);
     // The cursor goes into the first cell; a paragraph after the table lets typing carry on below it.
@@ -1499,6 +1469,15 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   };
   const saveAs = (): Promise<boolean> => file.saveAs();
   app.onSave?.(save);
+  // The AI's document tools reach this document only through Write's own code (write/ai-jobs.ts); each job is one Undo.
+  offerDocument(app, writeSurface({
+    pm, schema,
+    state: () => view.state,
+    dispatch: tr => view.dispatch(tr),
+    name: () => label,
+    path: () => path,
+    colWidth: cols => Math.floor(bodyWidth() / cols),
+  }));
 
 
   async function openFromDesktop(): Promise<void> {

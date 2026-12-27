@@ -22,6 +22,8 @@ import { helpMenu, textBoxEdits } from './classic-menus.ts';
 import { lineBreaks, spanOf, TextHistory } from './notepad/history.ts';
 import { NOTES_COPIES } from './notepad/recovery.ts';
 import { createRecovery } from '../shell/recovery.ts';
+import { offerDocument } from '../ai/tools/surfaces.ts';
+import { plainSurface } from '../ai/tools/textjobs.ts';
 
 /** Up to this many lines, a Replace all goes through the browser's own undo (fast enough, and it keeps the typing undone before it). */
 const NATIVE_UNDO_LINES = 200;
@@ -489,26 +491,41 @@ export const editorApp: AppDef = {
       if (selectionMatches()) typeOver(area.selectionStart, area.selectionEnd, replaceInput.value);
       find();
     };
+    /**
+     * Puts a whole new text in as one Undo step (Replace all, and the AI's document jobs). Only the part from the first
+     * change to the last is put in. Over a few lines the browser's own undo holds it; over many, the browser would take
+     * it in line by line (a 100 KB note froze for most of a minute), so it goes in at once and Light Notes' own undo
+     * holds it. `own`: always Light Notes' own undo (the AI's jobs, made while the person is in another window): the
+     * browser keeps one undo list for the whole page, so its Ctrl+Z here would first take back what was typed since in
+     * another window (the next question to Assistant).
+     */
+    const putChange = (before: string, text: string, own = false) => {
+      const span = spanOf(before, text);
+      const end = span.start + span.removed.length;
+      if (!own && lineBreaks(span.removed) + lineBreaks(span.inserted) <= NATIVE_UNDO_LINES) typeOver(span.start, end, span.inserted);
+      else {
+        const selBefore: [number, number] = [area.selectionStart, area.selectionEnd];
+        if (!own) area.focus();
+        area.setRangeText(span.inserted, span.start, end, 'end');
+        history.record(text, span, selBefore, [area.selectionStart, area.selectionEnd]);
+        refresh();
+      }
+    };
     const replaceEvery = () => {
       const before = area.value;
       const { text, count } = replaceAll(before, findInput.value, replaceInput.value, caseBox.checked);
-      if (count > 0) {
-        // Only the part from the first match to the last is put in. Over a few lines the browser's own undo holds it;
-        // over many, the browser would take it in line by line (a 100 KB note froze for most of a minute), so it goes
-        // in at once and Light Notes' own undo holds it.
-        const span = spanOf(before, text);
-        const end = span.start + span.removed.length;
-        if (lineBreaks(span.removed) + lineBreaks(span.inserted) <= NATIVE_UNDO_LINES) typeOver(span.start, end, span.inserted);
-        else {
-          const selBefore: [number, number] = [area.selectionStart, area.selectionEnd];
-          area.focus();
-          area.setRangeText(span.inserted, span.start, end, 'end');
-          history.record(text, span, selBefore, [area.selectionStart, area.selectionEnd]);
-          refresh();
-        }
-      }
+      if (count > 0) putChange(before, text);
       findNote.textContent = count ? `Replaced ${count} match${count === 1 ? '' : 'es'}. Ctrl+Z undoes it.` : `Cannot find “${findInput.value}”.`;
     };
+    // The AI's document tools change the text only through putChange, on Light Notes' own undo: each job is one Ctrl+Z.
+    offerDocument(app, plainSurface({
+      app: 'editor',
+      name: () => (path ? baseName(path) : label ?? 'Untitled'),
+      path: () => path,
+      text: () => area.value,
+      put: (before, after) => putChange(before, after, true),
+      usable: () => usable,
+    }));
 
     async function goToLine() {
       const lines = area.value.split('\n').length;

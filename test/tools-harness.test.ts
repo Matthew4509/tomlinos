@@ -54,7 +54,7 @@ async function desktop() {
 // ---- The tool list ----------------------------------------------------------------------------------------------
 
 test('the first tools: the Apps and Files groups, looks without a card and changes with one, as PLAN.md lists them', () => {
-  assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files']);
+  assert.deepEqual(GROUPS.map(g => g.name).slice(0, 2), ['Apps', 'Files']);
   const by = (kind: string, group: string) => TOOLS.filter(t => t.kind === kind && t.group === group).map(t => t.name);
   assert.deepEqual(by('look', 'Apps'), ['list_apps', 'which_app_is_open']);
   assert.deepEqual(by('change', 'Apps'), ['open_app', 'open_file_in']);

@@ -2,7 +2,7 @@
 // it is made, so a group added later that breaks a rule fails its first test, not a person's question: names unique and
 // in the form every provider takes, a change tool always with its card line, every required argument described.
 import { GROUPS } from './groups.ts';
-import type { ToolDef, ToolGroup } from './types.ts';
+import type { ToolDef, ToolGroup, ToolHost } from './types.ts';
 
 const NAME = /^[a-z][a-z0-9_]{1,62}$/;
 
@@ -22,6 +22,18 @@ export function toolList(groups: readonly ToolGroup[] = GROUPS): ToolDef[] {
     }
   }
   return out;
+}
+
+/**
+ * The tools offered in one run: every group for a model with room (the Local runner); for a browser model, only the
+ * groups that say they are of use now (a document group while such a document is open), so its short room is not
+ * taken by tools it cannot use.
+ */
+export function offeredTools(host: ToolHost, room: 'runner' | 'device', groups: readonly ToolGroup[] = GROUPS): ToolDef[] {
+  const all = toolList(groups);
+  if (room === 'runner') return all;
+  const off = new Set(groups.filter(g => g.offered && !g.offered(host)).map(g => g.name));
+  return all.filter(t => !off.has(t.group));
 }
 
 /** The tools of the named groups only (all of them when none are named). */
