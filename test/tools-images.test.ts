@@ -53,6 +53,7 @@ function picture(opts: { name?: string; path?: string | null; editable?: boolean
     kind: 'image', app: opts.app ?? 'photoedit', editable: opts.editable ?? true,
     name: () => opts.name ?? 'Untitled.png', path: () => (opts.path === undefined ? null : opts.path),
     info: async () => info,
+    picture: async () => ({ mime: 'image/png' as const, base64: 'iVBORw0KGgo=', width: 1024, height: Math.round((1024 * info.height) / info.width) }),
     plan(job): JobResult {
       planned.push(job);
       if (opts.refuse) return { ok: false, why: opts.refuse };
@@ -103,10 +104,9 @@ async function change(name: string, args: Record<string, string | number | boole
 test('the groups: New picture (new_canvas) and Images after the document groups, Help still last; descriptions short', () => {
   assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'Help']);
   const by = (kind: string, group: string) => TOOLS.filter(t => t.kind === kind && t.group === group).map(t => t.name);
-  assert.deepEqual(by('look', 'Images'), ['image_info']);
+  assert.deepEqual(by('look', 'Images'), ['image_info', 'view_image']);
   assert.deepEqual(by('change', 'Images'), ['draw_shape', 'draw_text', 'fill_area', 'crop', 'resize', 'rotate', 'adjust', 'apply_filter', 'add_layer']);
   assert.deepEqual(by('change', 'New picture'), ['new_canvas']);
-  assert.ok(!TOOLS.some(t => t.name === 'view_image'), 'view_image is phase 9');
   for (const t of TOOLS) assert.ok(t.description.length <= 200, `${t.name}'s description is short (${t.description.length})`);
   // The browser models' line for draw_shape names the kinds and says the places are percent.
   const line = toolLines([tool('draw_shape')]);

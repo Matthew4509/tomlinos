@@ -5,6 +5,8 @@
 // asked, and what it reports back) stays in each script; the money itself is in lib/aibook.php.
 declare(strict_types=1);
 
+require_once __DIR__ . '/aipicture.php';
+
 /**
  * The front door of an AI key script, after api_headers() (which every door calls itself): the guard, a damaged cost
  * book answered in words, and the signed-in person. @return array{0: string, 1: string} the data folder and the
@@ -75,10 +77,15 @@ function ai_log_answer(array $ledger, int $capCents, callable $modelName): never
 
 /**
  * The conversation of a turn, checked: turns alternate, starting and ending with the person, at most 80, none empty,
- * about 400,000 letters in all. @return array{0: list<array{role: string, content: string}>, 1: int} the messages and
- * their size in bytes (for the cost reserve: Chinese, Japanese or Korean run to a token a letter or more, 3 bytes each)
+ * about 400,000 letters in all. @return array{0: list<array{role: string, content: string|list<array>}>, 1: int} the
+ * messages and their size in bytes (for the cost reserve: Chinese, Japanese or Korean run to a token a letter or more,
+ * 3 bytes each; a picture as the tokens Claude counts for it, 2 bytes a token as ai_worst_micro reads them).
+ *
+ * $pictures: a person's turn may also be a list of Claude-form blocks, words and pictures (ai_turn_blocks). Ready for
+ * view_image on Claude, but no caller passes true yet: Claude and OpenRouter have no tools until the owner decides
+ * (each step of a tool run is a paid request).
  */
-function ai_turn_messages(array $body): array
+function ai_turn_messages(array $body, bool $pictures = false): array
 {
     if (!is_array($body['messages'] ?? null)) {
         api_fail(400, 'The desktop sent a request the server could not read. Reload the page and try again.');
@@ -86,8 +93,20 @@ function ai_turn_messages(array $body): array
     $messages = [];
     $chars = 0;
     $bytes = 0;
+    $shown = 0;
     foreach (array_values($body['messages']) as $i => $m) {
         $role = is_array($m) ? body_str($m, 'role') : '';
+        if ($pictures && $role === 'user' && $i % 2 === 0 && is_array($m['content'] ?? null)) {
+            [$blocks, $letters, $size, $seen] = ai_turn_blocks($m['content']);
+            $chars += $letters;
+            $bytes += $size;
+            $shown += $seen;
+            if ($shown > AI_PICTURES_PER_TURN) {
+                api_fail(413, 'That is more pictures than one question may carry (' . AI_PICTURES_PER_TURN . ').');
+            }
+            $messages[] = ['role' => 'user', 'content' => $blocks];
+            continue;
+        }
         $content = is_array($m) ? body_str($m, 'content') : '';
         if ($role !== ($i % 2 === 0 ? 'user' : 'assistant') || $content === '') {
             api_fail(400, 'The conversation was not in the expected order. Start a new chat and try again.');
@@ -104,6 +123,44 @@ function ai_turn_messages(array $body): array
     }
 
     return [$messages, $bytes];
+}
+
+/**
+ * A person's turn as Claude-form blocks, rebuilt field by field: {type: text, text} and {type: image, source: {type:
+ * base64, media_type, data}} (ai_picture; a url source is refused, so nothing is fetched). 1 to 8 blocks.
+ * @return array{0: list<array>, 1: int, 2: int, 3: int} the blocks, their letters, their bytes, the pictures
+ */
+function ai_turn_blocks(array $blocks): array
+{
+    $bad = 'The conversation was not in the expected order. Start a new chat and try again.';
+    if (!$blocks || !array_is_list($blocks) || count($blocks) > 8) {
+        api_fail(400, $bad);
+    }
+    $out = [];
+    $letters = 0;
+    $bytes = 0;
+    $pictures = 0;
+    foreach ($blocks as $b) {
+        $type = is_array($b) ? ($b['type'] ?? null) : null;
+        if ($type === 'text' && is_string($b['text'] ?? null) && $b['text'] !== '') {
+            $out[] = ['type' => 'text', 'text' => $b['text']];
+            $letters += ai_letters($b['text']);
+            $bytes += strlen($b['text']);
+        } elseif ($type === 'image') {
+            $src = is_array($b['source'] ?? null) ? $b['source'] : [];
+            $pic = ($src['type'] ?? null) === 'base64' ? ai_picture($src['media_type'] ?? null, $src['data'] ?? null) : null;
+            if ($pic === null) {
+                api_fail(400, AI_PICTURE_REFUSED);
+            }
+            $out[] = ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $pic['mime'], 'data' => $pic['base64']]];
+            $bytes += 2 * ai_picture_tokens($pic);
+            $pictures++;
+        } else {
+            api_fail(400, $bad);
+        }
+    }
+
+    return [$out, $letters, $bytes, $pictures];
 }
 
 /**

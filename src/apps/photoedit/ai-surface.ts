@@ -7,6 +7,7 @@
 // then painted on) is squashed into one, so Ctrl+Z always takes back the whole job and only it. Nothing is saved.
 import { plural } from '../../core/format.ts';
 import { countColours, COUNT_SIDE } from '../../ai/tools/colours.ts';
+import { canvasPicture } from '../../ai/tools/picture.ts';
 import type { ImageInfo, ImageJob, ImageSurface, JobResult } from '../../ai/tools/surfaces.ts';
 import { makeCanvas, makeLayer, paintText, type Doc, type Layer } from './doc.ts';
 import { clipRect, unionRect, type Rect } from './history.ts';
@@ -290,6 +291,11 @@ export function pictureSurface(doc: Doc, hooks: PictureHooks): ImageSurface {
         saved: hooks.saved(),
         undo: doc.history.undoList.length,
       };
+    },
+    async picture() {
+      // The whole flat picture, from the layers (as a save writes it), made small: never the full-size photo. Nothing
+      // is settled first (a look changes nothing): a stroke still under way is not in it yet.
+      return canvasPicture(doc.flatten(), W(), H());
     },
     plan,
     async apply(job, signal) {

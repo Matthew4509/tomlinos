@@ -5,6 +5,7 @@
 // An app offers its surface with offerDocument(app, surface) when its window has a document; it goes when the window
 // closes. The tool host (aichat/toolrun.ts) lists the surfaces of the open windows, front first (openSurface below).
 // Nothing here saves a file: a changed document shows as unsaved in its window, and the person saves it.
+import type { Picture } from './picture.ts';
 
 /** A job on a text document (Write, Light Notes, Light Code). */
 export type TextJob =
@@ -160,6 +161,11 @@ export interface ImageSurface extends SurfaceBase {
   readonly kind: 'image';
   readonly editable: boolean;
   info(): Promise<ImageInfo>;
+  /**
+   * The picture as it shows, flattened and made small (ai/tools/picture.ts canvasPicture), for view_image; null when
+   * nothing shows or the browser will not read it back.
+   */
+  picture(): Promise<Picture | null>;
   /** What the job would do, changing nothing (places: how many things it draws). */
   plan(job: ImageJob): JobResult;
   /** Does the job as one step on Photo Editor's Undo. */

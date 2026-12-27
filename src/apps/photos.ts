@@ -16,6 +16,7 @@ import { openableViewer } from './viewer.ts';
 import { printPicture } from '../shell/print-picture.ts';
 import { offerDocument } from '../ai/tools/surfaces.ts';
 import { countColours, COUNT_SIDE } from '../ai/tools/colours.ts';
+import { canvasPicture } from '../ai/tools/picture.ts';
 
 const MAX_IMAGE_BYTES = 60 * 1024 * 1024;
 /** Why the AI's change tools leave a picture in Pictures alone (it is a viewer: changes are made in Photo Editor). */
@@ -344,6 +345,8 @@ export async function showPictures(app: AppHandle, arg: string | undefined, setD
         colours, bytes: shown?.bytes.length ?? null, saved: true, undo: 0,
       };
     },
+    // The picture showing, made small (view_image); null while none shows.
+    picture: async () => (shown && img.naturalWidth > 0 ? canvasPicture(img, img.naturalWidth, img.naturalHeight) : null),
     plan: () => ({ ok: false, why: VIEW_ONLY }),
     apply: async () => ({ ok: false, why: VIEW_ONLY }),
   });

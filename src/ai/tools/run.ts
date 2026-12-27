@@ -11,7 +11,8 @@
 //     not run again; a turn of nothing but repeats, or LIMITS.failing turns in a row where every call failed, means the
 //     work has stopped moving: the model is then asked once more, with no tools, to answer from what it has;
 //   - Stop (the signal) ends the run wherever it is: the model's turn, a card waiting, between two calls;
-//   - what came from files goes back fenced as data (fence.ts), and no more than LIMITS.resultLetters in one answer.
+//   - what came from files goes back fenced as data (fence.ts), and no more than LIMITS.resultLetters in one answer;
+//     a picture (view_image) goes labelled as data (forms.ts pictureLabel), at most LIMITS.pictures in one answer.
 import { fenced, FENCE_RULE, newMark } from './fence.ts';
 import type { Call, ReadTurn, Step } from './forms.ts';
 import { sameCallKey } from './schema.ts';
@@ -26,8 +27,10 @@ export interface Limits {
   failing: number;
   /** Letters of file data sent back in one answer. */
   resultLetters: number;
+  /** Pictures sent in one answer (view_image), one a call; the server takes no more in one turn (AI_PICTURES_PER_TURN). */
+  pictures: number;
 }
-export const LIMITS: Limits = { calls: 12, rounds: 8, failing: 3, resultLetters: 60_000 };
+export const LIMITS: Limits = { calls: 12, rounds: 8, failing: 3, resultLetters: 60_000, pictures: 2 };
 
 /** One model, in its own form (drivers.ts). `tools` null: words only, for the last turn. Stop is the signal. */
 export interface ToolModel {
@@ -130,6 +133,7 @@ export async function runTools(o: RunOptions): Promise<RunResult> {
   let failingRounds = 0;
   let brokenInRow = 0;
   let lettersSent = 0;
+  let picturesSent = 0;
   let saidNotNow = false;
   let offered = o.tools;
   /** Set when the work stopped moving or a limit was met: the next turn is the last, with no tools. */
@@ -233,7 +237,7 @@ export async function runTools(o: RunOptions): Promise<RunResult> {
       }
     }
 
-    const results: Array<{ id: string; name: string; content: string; isError: boolean }> = [];
+    const results: Array<{ id: string; name: string; content: string; isError: boolean; picture?: ToolOutput['picture'] }> = [];
     let failures = 0;
     let ran = 0;
     for (const p of plans) {
@@ -255,7 +259,15 @@ export async function runTools(o: RunOptions): Promise<RunResult> {
       done.add(sameCallKey(p.call.name, p.call.args));
       const r = resultText(out, mark, limits.resultLetters - lettersSent);
       lettersSent += r.letters;
-      results.push({ id: p.call.id, name: p.call.name, content: r.text, isError: !out.ok });
+      let text = r.text;
+      let picture: ToolOutput['picture'];
+      if (out.picture) {
+        if (picturesSent < limits.pictures) {
+          picture = out.picture;
+          picturesSent++;
+        } else text += ` Not sent: one answer may show at most ${limits.pictures} pictures. Answer from what you saw, or use image_info.`;
+      }
+      results.push({ id: p.call.id, name: p.call.name, content: text, isError: !out.ok, ...(picture ? { picture } : {}) });
       if (!out.ok) failures++;
       note({ kind: out.ok ? (p.tool.kind === 'change' ? 'change' : 'look') : 'failed', tool: p.tool.name, words: out.words });
     }

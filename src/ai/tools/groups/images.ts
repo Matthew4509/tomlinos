@@ -1,4 +1,5 @@
-// The Images group: a picture open in Photo Editor (or, to look at only, in Pictures). Look: image_info. Change (a card
+// The Images group: a picture open in Photo Editor (or, to look at only, in Pictures). Look: image_info (every model)
+// and view_image (the picture itself, only to a model that reads pictures). Change (a card
 // first): draw_shape, draw_text, fill_area, crop, resize, rotate, adjust, apply_filter, add_layer. Every job goes
 // through Photo Editor's own code by its surface (apps/photoedit/ai-surface.ts) and is ONE step on its Undo; nothing
 // is saved: the person saves. And the New picture group: new_canvas, which opens a new blank picture in Photo Editor,
@@ -189,6 +190,30 @@ const imageInfo: ToolDef = {
   },
 };
 
+/** Said by view_image to a model that cannot read pictures (it is not offered one, but a call may still come). */
+export const CANNOT_SEE = 'This model cannot look at pictures here (only a Local runner started with the model\'s picture file can). Use image_info instead: it says the size, layers and main colours by name.';
+
+const viewImage: ToolDef = {
+  name: 'view_image', group: 'Images', kind: 'look', needsPictures: true,
+  description: 'Shows you the open picture itself (made smaller), to look at what it shows. One picture a call; use image_info for sizes and layers.',
+  parameters: { type: 'object', properties: { path: PATH } },
+  async run(args, ctx) {
+    if (!ctx.host.seesPictures?.()) return { ok: false, words: CANNOT_SEE };
+    if (!openOf(ctx.host, 'image').length && !(args.path !== undefined && String(args.path).trim())) throw new ToolRefused(NO_PICTURE);
+    const doc = await documentFor(args, ctx, 'image');
+    const info = await doc.info();
+    const pic = await doc.picture();
+    if (!pic) return { ok: false, words: `${named(doc)} is not showing, or the browser will not let it be read. Use image_info instead.` };
+    const file = doc.path();
+    const smaller = info.width && (pic.width < info.width || pic.height < info.height) ? `, made smaller from ${info.width} × ${info.height}` : '';
+    return {
+      ok: true,
+      words: `${named(doc)} in ${appTitle(doc, ctx)}, as it shows (every layer together${smaller}). Look at it below; places are percent of the picture, 0 0 top left.`,
+      picture: { ...pic, from: `view_image ${file ?? doc.name()}` },
+    };
+  },
+};
+
 const drawShape = changeTool({
   name: 'draw_shape',
   description: 'Draws shapes, one a line: rect|ellipse x1 y1 x2 y2, circle x y r, line|curve x1 y1 x2 y2, triangle x1 y1 x2 y2 x3 y3, star x y r, then fill=red outline=black. Numbers: % from top left.',
@@ -318,7 +343,7 @@ function canvasOf(args: Args, ctx: ToolContext): { w: number; h: number; bg: str
 
 export const imagesGroup: ToolGroup = {
   name: 'Images',
-  tools: [imageInfo, drawShape, drawText, fillArea, crop, resize, rotate, adjust, applyFilter, addLayer],
+  tools: [imageInfo, viewImage, drawShape, drawText, fillArea, crop, resize, rotate, adjust, applyFilter, addLayer],
   offered: host => openOf(host, 'image').length > 0,
 };
 

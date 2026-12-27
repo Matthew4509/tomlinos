@@ -38,13 +38,37 @@ export interface ToolCall {
 }
 /** An OpenAI-form message, as the runner takes them. */
 export type RunnerMessage =
-  | { role: 'system' | 'user'; content: string }
+  | { role: 'system'; content: string }
+  /** A person's turn: words, or words and a picture (view_image) as data: image_url parts, which the server checks. */
+  | { role: 'user'; content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }> }
   | { role: 'assistant'; content: string | null; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> }
   | { role: 'tool'; tool_call_id: string; content: string };
 /** An OpenAI-form tool. */
 export interface RunnerTool {
   type: 'function';
   function: { name: string; description?: string; parameters?: Record<string, unknown> };
+}
+
+/**
+ * The runner's loaded model, read now (op=models), with whether it reads pictures (llama-server started with the
+ * model's picture file says so in /props; not said is false).
+ */
+export async function readRunnerModel(api: ServiceApi, signal: AbortSignal = AbortSignal.timeout(4000)): Promise<{ model: string; pictures: boolean }> {
+  const r = await api.call<{ model: string; pictures?: boolean | null }>('models', { signal });
+  return { model: r.model, pictures: r.pictures === true };
+}
+
+/**
+ * Whether the runner reads pictures now, asked at the start of each answer (a few seconds at most; the runner is at
+ * home, so it is quick), never kept: a runner started again with or without its picture file is seen at the next
+ * answer. Not known (no answer, or a runner that does not say) is false: view_image is then not offered.
+ */
+export async function runnerSeesPictures(api: ServiceApi): Promise<boolean> {
+  try {
+    return (await readRunnerModel(api)).pictures;
+  } catch {
+    return false;
+  }
 }
 
 /**

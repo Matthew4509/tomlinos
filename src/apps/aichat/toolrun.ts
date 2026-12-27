@@ -4,10 +4,12 @@
 //   - a model in its own form: the Local runner with native OpenAI-form tools (assistant/runner.ts askRunner), the
 //     built-in browser model by the route the switch picks (ai/tools/forms.ts browserRoute). Claude and OpenRouter answer
 //     without tools until their server routes take tools (see toolsFor);
+//   - pictures (view_image): offered only to a Local runner that says it reads pictures (runner.ts runnerSeesPictures);
+//     the browser models cannot, and keep image_info;
 //   - the card: one per job, "Allow once" or "Not now", pressed by the person. A click a script makes (isTrusted false)
 //     is not taken, so nothing on the page can press it for them; Stop ends the wait.
 import { h, on } from '../../core/dom.ts';
-import { runnerToolsAsk } from '../assistant/runner.ts';
+import { runnerSeesPictures, runnerToolsAsk } from '../assistant/runner.ts';
 import { systemPrompt, trimHistory, type AnswerFormat, type ChatTurn, type OnDevice } from '../assistant/engine.ts';
 import type { ServiceApi } from '../../net/service.ts';
 import type { AppHandle, Shell } from '../../shell/types.ts';
@@ -137,15 +139,18 @@ export class ToolAgent implements Agent {
     const room = ROOM[this.kind];
     const said = trimHistory(turns, room.history + (turns.at(-1)?.content.length ?? 0)).filter(t => t.role !== 'system');
     const question = said.at(-1)?.role === 'user' ? said.pop()!.content : turns.at(-1)?.content ?? '';
+    // Asked once an answer: whether this run's model reads pictures (only a runner can say yes).
+    const sees = this.kind === 'runner' && this.parts.lrApi ? await runnerSeesPictures(this.parts.lrApi) : false;
+    const host: ToolHost = { ...this.parts.host, seesPictures: () => sees };
     const history: Step[] = said.map(t => (t.role === 'user' ? { kind: 'user', text: t.content } : { kind: 'assistant', text: t.content, raw: '', calls: [] }));
     const r = await runTools({
       model: this.model(),
-      tools: offeredTools(this.parts.host, this.kind),
+      tools: offeredTools(host, this.kind),
       // Asked again each turn: a document opened by a call brings its tools into the same answer.
-      offer: () => offeredTools(this.parts.host, this.kind),
-      ctx: { host: this.parts.host, signal: stop.signal, readLimit: room.readLimit },
+      offer: () => offeredTools(host, this.kind),
+      ctx: { host, signal: stop.signal, readLimit: room.readLimit },
       approve: (lines, signal) => this.parts.view.card(lines, signal),
-      system: `${systemPrompt()}${askedFrom(this.parts.host)}`,
+      system: `${systemPrompt()}${askedFrom(host)}`,
       history,
       question,
       limits: room.limits,

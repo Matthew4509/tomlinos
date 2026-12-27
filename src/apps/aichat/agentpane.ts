@@ -31,7 +31,7 @@ import { listModels, withMyModels, type ModelInfo } from '../assistant/models.ts
 import { defaultDevice, IDLE_MINUTES, NO_PREFS, orderModels, readPrefs, withFavourite, changePrefs as changePrefsFile, type AiPrefs } from '../assistant/prefs.ts';
 import { money, type ClaudeSettings } from '../assistant/claude.ts';
 import type { OpenRouterSettings } from '../assistant/openrouter.ts';
-import { runnerName, type LocalRunnerSettings } from '../assistant/runner.ts';
+import { readRunnerModel, runnerName, type LocalRunnerSettings } from '../assistant/runner.ts';
 import { baseName } from '../../fs/names.ts';
 import { pickFile } from '../../shell/filepicker.ts';
 import { isTextName } from '../notepadpro/findfiles.ts';
@@ -343,7 +343,8 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
         const s = await lrApi.call<LocalRunnerSettings>('settings');
         if (s.set) {
           try {
-            s.model = (await lrApi.call<{ model: string }>('models', { signal: AbortSignal.timeout(4000) })).model || s.model;
+            // Also notes whether it reads pictures, for view_image (runner.ts runnerSeesPictures).
+            s.model = (await readRunnerModel(lrApi)).model || s.model;
           } catch {
             // Not answering just now: the name last seen stays.
           }

@@ -19,6 +19,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/aibook.php';
 require_once __DIR__ . '/aistream.php';
+require_once __DIR__ . '/aipicture.php';
 
 const LR_DEFAULT_URL = 'http://127.0.0.1:8080';
 /** The longest answer asked for (tokens). */
@@ -270,10 +271,10 @@ function lr_error_words(int $status): array
 }
 
 /**
- * The models the runner offers (GET /v1/models): their ids, the loaded one first. Throws LrRefused with words.
- * @return list<string>
+ * The models the runner offers (GET /v1/models): their ids, the loaded one first ($raw: the answer as read, for
+ * lr_reads_pictures). Throws LrRefused with words. @return list<string>
  */
-function lr_models(array $target, ?string $key): array
+function lr_models(array $target, ?string $key, ?string &$raw = null): array
 {
     try {
         $res = lr_http($target)->get('v1/models', ['headers' => ['Accept' => 'application/json'] + ($key !== null ? ['Authorization' => 'Bearer ' . $key] : [])]);
@@ -285,6 +286,7 @@ function lr_models(array $target, ?string $key): array
     if ($status !== 200) {
         throw new LrRefused(lr_error_words($status)[1]);
     }
+    $raw = $body;
     $data = json_decode($body, true);
     if (!is_array($data['data'] ?? null)) {
         throw new LrRefused('Something answers at that address, but not as an AI runner does. Check the address and port.');
@@ -358,9 +360,73 @@ function lr_schema(mixed $v, int $depth = 0, string $as = 'schema'): mixed
 }
 
 /**
+ * A user turn's parts in OpenAI form, rebuilt field by field: {type: text, text} and {type: image_url, image_url: {url}}
+ * with the url a data: picture only (ai_picture_url: a web address is refused, so the runner never fetches anything).
+ * 1 to 8 parts. @return array{0: list<array>, 1: int, 2: int} the parts, their letters, the pictures among them
+ */
+function lr_parts(array $parts, string $bad): array
+{
+    if (!$parts || !array_is_list($parts) || count($parts) > 8) {
+        api_fail(400, $bad);
+    }
+    $out = [];
+    $letters = 0;
+    $pictures = 0;
+    foreach ($parts as $p) {
+        $type = is_array($p) ? ($p['type'] ?? null) : null;
+        if ($type === 'text' && is_string($p['text'] ?? null) && $p['text'] !== '') {
+            $out[] = ['type' => 'text', 'text' => $p['text']];
+            $letters += ai_letters($p['text']);
+        } elseif ($type === 'image_url' && is_array($p['image_url'] ?? null)) {
+            $pic = ai_picture_url($p['image_url']['url'] ?? null);
+            if ($pic === null) {
+                api_fail(400, AI_PICTURE_REFUSED);
+            }
+            $out[] = ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $pic['mime'] . ';base64,' . $pic['base64']]];
+            $pictures++;
+        } else {
+            api_fail(400, $bad);
+        }
+    }
+
+    return [$out, $letters, $pictures];
+}
+
+/**
+ * Whether the runner reads pictures, as it says itself: llama-server's GET /props has modalities.vision (true when it
+ * was started with the model's picture file, --mmproj); a runner whose /v1/models lists "multimodal" or "vision" in a
+ * model's capabilities says so there. Null when it says neither (another runner, or an older llama-server): view_image
+ * is then not offered, since a runner that drops a picture quietly would leave the model making up what it saw.
+ */
+function lr_reads_pictures(array $target, ?string $key, string $modelsBody = ''): ?bool
+{
+    $data = json_decode($modelsBody, true);
+    foreach (['data', 'models'] as $list) {
+        foreach (is_array($data) && is_array($data[$list] ?? null) ? $data[$list] : [] as $m) {
+            $caps = is_array($m) && is_array($m['capabilities'] ?? null) ? array_filter($m['capabilities'], 'is_string') : [];
+            if (array_intersect(['multimodal', 'vision'], $caps)) {
+                return true;
+            }
+        }
+    }
+    try {
+        $res = lr_http($target)->get('props', ['headers' => ['Accept' => 'application/json'] + ($key !== null ? ['Authorization' => 'Bearer ' . $key] : [])]);
+        if ($res->getStatusCode() !== 200) {
+            return null;
+        }
+        $props = json_decode((string) $res->getBody()->read(LR_MODELS_MAX_BYTES), true);
+    } catch (Throwable) {
+        return null;
+    }
+    $vision = is_array($props) && is_array($props['modalities'] ?? null) ? ($props['modalities']['vision'] ?? null) : null;
+
+    return is_bool($vision) ? $vision : null;
+}
+
+/**
  * The conversation and tools of a turn, checked and rebuilt field by field (nothing the page sent beyond these goes on).
- * Messages in OpenAI form: system, user, assistant (text, or tool calls) and tool (a call's result). The last is the
- * person's or a tool's result. @return array{0: list<array>, 1: list<object>|null, 2: ?string}
+ * Messages in OpenAI form: system, user (words, or words and a picture: lr_parts), assistant (text, or tool calls) and
+ * tool (a call's result). The last is the person's or a tool's result. @return array{0: list<array>, 1: list<object>|null, 2: ?string}
  */
 function lr_turn(array $body): array
 {
@@ -370,12 +436,24 @@ function lr_turn(array $body): array
     }
     $messages = [];
     $chars = 0;
+    $pictures = 0;
     foreach ($body['messages'] as $m) {
         if (!is_array($m)) {
             api_fail(400, $bad);
         }
         $role = $m['role'] ?? null;
         $content = $m['content'] ?? null;
+        if ($role === 'user' && is_array($content)) {
+            // The person's turn with a picture (view_image): text and image_url parts, each rebuilt (lr_parts).
+            [$parts, $letters, $seen] = lr_parts($content, $bad);
+            $chars += $letters;
+            $pictures += $seen;
+            if ($pictures > AI_PICTURES_PER_TURN) {
+                api_fail(413, 'That is more pictures than one question may carry (' . AI_PICTURES_PER_TURN . ').');
+            }
+            $messages[] = ['role' => 'user', 'content' => $parts];
+            continue;
+        }
         if (!in_array($role, ['system', 'user', 'assistant', 'tool'], true) || !(is_string($content) || ($content === null && $role === 'assistant'))) {
             api_fail(400, $bad);
         }

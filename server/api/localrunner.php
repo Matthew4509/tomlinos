@@ -2,12 +2,14 @@
 // The Local runner: an AI model running in Tomlin or llama-server on this PC or the home network (lib/localrunner.php
 // for the address rules). The owner sets it; everyone signed in to this TOMLIN OS can then talk to it.
 //   GET  op=settings  {set, owner, model, defaultUrl} and, for the owner only, {url, hasKey, hint}
-//   GET  op=models    the runner's models, read now (the loaded one first); keeps the name for the picker
+//   GET  op=models    the runner's models, read now (the loaded one first); keeps the name for the picker; and
+//                     pictures: true, false or null (not said), whether it reads pictures (lr_reads_pictures)
 //   POST op=test      the owner: {url?, key?}  asks the runner for its models, without saving anything
 //   POST op=save      the owner: {url, key?, clearKey?, password, code?}  a new address clears a saved key unless a
 //                     new key is typed with it, so a key never goes to an address it was not saved for
 //   POST op=forget    the owner: removes the address and key
-//   POST op=chat      {messages, tools?, tool_choice?}  OpenAI-form messages and tools, passed on to the runner; the
+//   POST op=chat      {messages, tools?, tool_choice?}  OpenAI-form messages and tools (a person's turn may carry up to
+//                     AI_PICTURES_PER_TURN pictures as data: image_url parts, lib/aipicture.php), passed on to the runner; the
 //                     answer streams back as lines of JSON: {"t": "text"} while it writes, {"tc": {i, id?, name?, args?}}
 //                     for each piece of a tool call, then {"done": true, model, in, out, stop, calls} or {"error": "..."}
 declare(strict_types=1);
@@ -82,13 +84,18 @@ switch ("$method $op") {
         ai_brake($root, $uid, 'lr-models', 600, 'That is 600 checks of the runner in an hour. Wait a few minutes.');
         $s = lr_settings($root);
         $t = $target($s);
+        $key = $openKey($s);
+        $raw = '';
         try {
-            $models = lr_models($t, $openKey($s));
+            $models = lr_models($t, $key, $raw);
         } catch (LrRefused $e) {
             api_fail(502, $e->getMessage());
         }
+        // Whether it reads pictures (view_image): as the runner says itself; null when it does not say.
+        $pictures = lr_reads_pictures($t, $key, $raw);
+        unset($key);
         $keepModel($s, $models[0] ?? '');
-        api_json(['model' => $models[0] ?? '', 'models' => $models]);
+        api_json(['model' => $models[0] ?? '', 'models' => $models, 'pictures' => $pictures]);
     }
 
     case 'POST test': {
@@ -178,7 +185,7 @@ switch ("$method $op") {
 }
 
 // ---- A conversation turn, streamed ----
-$body = api_body_limited(AI_MAX_INPUT_CHARS * 4 + 262144, 'That is more text than one request may carry (about 400,000 letters). Send a shorter part.');
+$body = api_body_limited(AI_MAX_INPUT_CHARS * 4 + 262144 + AI_PICTURES_PER_TURN * (AI_PICTURE_MAX_BASE64 + 64), 'That is more text than one request may carry (about 400,000 letters). Send a shorter part.');
 [$messages, $tools, $toolChoice] = lr_turn($body);
 unset($body);
 ai_brake($root, $uid, 'lr-chat', 600, 'That is 600 questions in an hour. Wait a few minutes, then carry on.');

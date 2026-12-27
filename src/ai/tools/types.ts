@@ -31,11 +31,26 @@ export interface CardLine {
   where: string;
 }
 
+/**
+ * A picture a look tool sends (view_image): PNG or JPEG, already made small (at most PICTURE_SIDE a side), as base64.
+ * It goes to the model as data, labelled with where it came from (forms.ts), one a call.
+ */
+export interface ToolPicture {
+  mime: 'image/png' | 'image/jpeg';
+  base64: string;
+  width: number;
+  height: number;
+  /** What it is, for the label: "view_image /Pictures/house.png". */
+  from: string;
+}
+
 /** What a tool gives back. `words` are the harness's own; `data` came from the person's files or apps and is fenced. */
 export interface ToolOutput {
   ok: boolean;
   words: string;
   data?: { from: string; text: string };
+  /** A picture to look at (view_image only), sent to a model that reads pictures. */
+  picture?: ToolPicture;
 }
 
 /** The window in front, other than the AI's own. */
@@ -71,6 +86,11 @@ export interface ToolHost {
    * or opens anything. `app`: the app's id (null: the app Help was asked from, else the one in front).
    */
   showMe?(place: string, app: string | null): { ok: boolean; words: string };
+  /**
+   * Whether the model of this run reads pictures (a Local runner started with the model's picture file, as it says
+   * itself). Left out or false: view_image is not offered, and image_info is the way to look.
+   */
+  seesPictures?(): boolean;
 }
 
 /** What a tool run gives each tool. */
@@ -91,6 +111,8 @@ export interface ToolDef {
   /** For the model: one short sentence. */
   description: string;
   parameters: ObjectSchema;
+  /** Offered only to a model that reads pictures (ToolHost.seesPictures). */
+  needsPictures?: boolean;
   /**
    * A change tool's card line, with every rule the run itself checks (a path outside the person's files is refused
    * here, before any card). Throws ToolRefused with words for the model.
