@@ -278,6 +278,34 @@ await step('in a narrow window the buttons show on the chosen "=" cell, and stil
   eq(await sumOf('R2'), '42', '=2 in a narrow window');
 });
 
+// W29-P1-1: making a sum from the keyboard alone. Tab to a cell and Space picks it; × and = then belonged to the cell
+// (it held text), so they were typed over its number ("*", "=") and the sum could not be finished.
+await step('W29-P1-1: keyboard only: = on a "=" cell, Shift+Tab and Space pick cells, × and Enter make the sum; no cell is typed over', async () => {
+  await freshSheet();
+  await type('A1', '2.5');
+  await type('B1', '4');
+  await cellOf('R1').focus();
+  await page.keyboard.press('=');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Shift+Tab');
+  eq(await page.evaluate(() => document.activeElement?.closest('[data-id]')?.dataset.id), 'A1', 'Shift+Tab twice from =1');
+  await page.keyboard.press(' ');
+  await page.keyboard.press('*');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press(' ');
+  await page.keyboard.press('a');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter');
+  eq(await cellOf('A1').locator('input').inputValue(), '2.5', 'A1 after the sum');
+  eq(await cellOf('B1').locator('input').inputValue(), '4', 'B1 after the sum');
+  eq(await sumOf('R1'), '10', '=1 = A1 × B1');
+  ok(/Saved =1 = A1 × B1/.test(await note()), `the note: ${await note()}`);
+  // Typing in a cell works again once the sum is saved.
+  await cellOf('A1').locator('input').press('End');
+  await page.keyboard.type('0');
+  eq(await cellOf('A1').locator('input').inputValue(), '2.50', 'typing in A1 after the sum');
+});
+
 await closeAll().catch(() => {});
 await browser.close();
 console.log(`\n${passed} passed, ${failures.length} failed${problems.length ? '\npage errors:\n  ' + problems.join('\n  ') : ''}`);
