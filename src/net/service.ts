@@ -1,7 +1,7 @@
 // The page's side of the desktop's smaller server APIs (mail.php, models.php and the like), which sit beside auth.php. The same
 // rules as the accounts API: this site only, the desktop's own header, the session cookie (HttpOnly; no script sees
 // it), and the server's words when it refuses; all of it in fetchjson.ts.
-import { desktopFetch, fetchJson, refusalOf } from './fetchjson.ts';
+import { desktopFetch, fetchJson, refusalOf, sendBytesJson } from './fetchjson.ts';
 
 export class ServiceApi {
   private base: string;
@@ -15,6 +15,11 @@ export class ServiceApi {
   call<T>(op: string, options: { query?: Record<string, string>; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
     const q = new URLSearchParams({ op, ...(options.query ?? {}) });
     return fetchJson<T>(`${this.base}?${q}`, { body: options.body, signal: options.signal });
+  }
+
+  /** A POST of raw bytes (a piece of a file), with its details in the address; the answer is JSON as for `call`. */
+  sendBytes<T>(op: string, query: Record<string, string>, bytes: Blob, signal?: AbortSignal): Promise<T> {
+    return sendBytesJson<T>(`${this.base}?${new URLSearchParams({ op, ...query })}`, bytes, signal);
   }
 
   /**

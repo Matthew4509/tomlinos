@@ -9,6 +9,11 @@
 //                   (confirm_identity); the pieces after it do not, because a two-step code works only once
 //   POST op=remove  {id, password, code}  the owner: delete a saved model (and a save in progress) to free the space;
 //                   also a retired one (MODEL_RETIRED) still saved here. It can be saved again a day later
+//   GET  op=files   {id}  the pinned files of a built-in model (kind, path, size, SHA-256), for checking a copy on a drive
+//   POST op=drivestart  {id, password, code}  the owner: copy a model from a drive onto this TOMLIN OS (the same plan
+//                   and checks as op=piece; the password only to start). Answers the files and how much of each is held
+//   POST op=driveput    ?id&kind&path&at  raw bytes, 4 MB at most: the owner: the next piece of one planned file; each
+//                   finished file is checked against its pin, and the model listed once all are there
 // Signed-in people only; saving and removing are the owner's.
 declare(strict_types=1);
 
@@ -289,6 +294,149 @@ switch ("$method $op") {
         }
         auth_history_add($root, (string) $user['id'], 'Removed the AI model ' . $name . ' from this TOMLIN OS');
         api_json(['ok' => true]);
+    }
+
+    case 'GET files': {
+        // The pinned files of one built-in model, for checking a copy on a drive (Load model from a drive...). The pins
+        // ship with TOMLIN OS; this only reads them.
+        $id = query_str('id');
+        if (!isset(MODEL_CATALOG[$id])) {
+            api_fail(400, 'That is not one of the built-in models.');
+        }
+        try {
+            $plan = models_make_plan($id);
+        } catch (RuntimeException) {
+            api_json(['files' => null]);
+        }
+        api_json(['files' => array_map(static fn ($f) => ['kind' => $f['kind'], 'path' => $f['path'], 'size' => (int) $f['size'], 'sha256' => $f['sha256']], $plan['files'])]);
+    }
+
+    case 'POST drivestart': {
+        // The owner copies a model from a drive onto this TOMLIN OS: the same save plan as Save (the pinned files, the
+        // owner's password to start, the room checked first), filled from the drive (op=driveput) instead of Hugging
+        // Face. Answers which files the server still needs, and how much of each it holds.
+        require_admin($user);
+        $body = api_body_limited(API_SMALL_BODY, API_SMALL_TOO_BIG);
+        $id = $idFrom($body);
+        if (!is_dir($root . '/models') && !mkdir($root . '/models', 0700, true) && !is_dir($root . '/models')) {
+            api_fail(500, 'The server could not make its working folder for model saves.');
+        }
+        $lock = fopen($root . '/models/' . $id . '.lock', 'c');
+        if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+            api_fail(409, 'This model is already being saved (in another window?). Wait for that to finish.');
+        }
+        try {
+            $kept = array_values(array_filter(models_index_read($dir)['models'], static fn ($m) => ($m['id'] ?? '') === $id))[0] ?? null;
+            if ($kept !== null && $wholeOnDisk($id, $kept)) {
+                api_json(['saved' => true]);
+            }
+            if ($kept !== null) {
+                models_index_change($dir, static function (array $index) use ($id): array {
+                    $index['models'] = array_values(array_filter($index['models'], static fn ($m) => ($m['id'] ?? '') !== $id));
+
+                    return $index;
+                });
+            }
+            $plan = $planOf($id);
+            if ($plan === null) {
+                // No day's wait here (it keeps gigabytes from being pulled from Hugging Face again and again; a drive
+                // pulls nothing). The owner's own password (and code) first, as for Save.
+                $proof = confirm_identity($root, $user, $body, false);
+                $plan = models_make_plan($id);
+                $need = array_sum(array_map(static fn ($f) => (int) ($f['size'] ?? 0), $plan['files']));
+                $free = @disk_free_space(is_dir($dir) ? $dir : dirname($dir));
+                if ($free !== false && $free < $need + 50 * 1024 * 1024) {
+                    api_fail(507, sprintf('This server has %s free, and this model needs %s (and a little room to spare). Free some space first.', round($free / 1048576) . ' MB', round($need / 1048576) . ' MB'));
+                }
+                auth_proof_use_or_fail($root, $user, $proof);
+                $plan['drive'] = true;
+                models_write_atomic(models_plan_path($root, $id), json_encode($plan));
+                auth_history_add($root, (string) $user['id'], 'Started copying the AI model ' . MODEL_CATALOG[$id]['name'] . ' onto this TOMLIN OS from a drive');
+            }
+            api_json(['saved' => false, 'files' => array_map(static fn ($f) => [
+                'kind' => $f['kind'], 'path' => $f['path'], 'size' => (int) $f['size'],
+                'have' => models_finished($dir, $id, $f, $plan) ? (int) $f['size'] : min(models_have(models_target($dir, $id, $f)), (int) $f['size']),
+            ], $plan['files'])]);
+        } catch (RuntimeException $e) {
+            api_fail(502, $e->getMessage());
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    case 'POST driveput': {
+        // One piece (4 MB at most) of one planned file, from the drive. Which file and where it goes are the plan's
+        // (the pins), never a path from the request: kind and path only pick a line of the plan. Each finished file is
+        // checked against its pin before it is kept.
+        require_admin($user);
+        $id = query_str('id');
+        if (!isset(MODEL_CATALOG[$id])) {
+            api_fail(400, 'That is not one of the built-in models.');
+        }
+        $kind = query_str('kind');
+        $path = query_str('path');
+        $atText = query_str('at');
+        if (!preg_match('/^\d{1,12}$/D', $atText)) {
+            api_fail(400, 'The desktop sent a request the server could not read. Reload the page and try again.');
+        }
+        $length = (int) ($_SERVER['CONTENT_LENGTH'] ?? -1);
+        if ($length < 0 || $length > MODEL_DRIVE_PIECE_BYTES) {
+            api_fail(413, 'That piece is bigger than the server takes (4 MB). Nothing was changed.');
+        }
+        if (!is_dir($root . '/models')) {
+            api_fail(409, 'There is no copy of this model under way. Start it again from Load model from a drive...');
+        }
+        $lock = fopen($root . '/models/' . $id . '.lock', 'c');
+        if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+            api_fail(409, 'This model is being saved in another window. Wait for that to finish.');
+        }
+        try {
+            $plan = $planOf($id);
+            if ($plan === null) {
+                api_fail(409, 'There is no copy of this model under way. Start it again from Load model from a drive...');
+            }
+            $index = null;
+            foreach ($plan['files'] as $i => $f) {
+                if (($f['kind'] ?? '') === $kind && ($f['path'] ?? '') === $path) {
+                    $index = $i;
+                }
+            }
+            if ($index === null) {
+                api_fail(400, 'That is not one of this model\'s pinned files.');
+            }
+            $f = $plan['files'][$index];
+            if (!models_finished($dir, $id, $f, $plan)) {
+                $bytes = read_request_body(MODEL_DRIVE_PIECE_BYTES + 1);
+                if (strlen($bytes) > MODEL_DRIVE_PIECE_BYTES) {
+                    api_fail(413, 'That piece is bigger than the server takes (4 MB). Nothing was changed.');
+                }
+                try {
+                    $r = models_put_piece($dir, $id, $f, (int) $atText, $bytes);
+                } catch (ModelSourceGone $e) {
+                    api_fail(409, 'That piece is not where the server\'s copy of the file ends.', ['have' => (int) $e->getMessage()]);
+                }
+                unset($bytes);
+                if (!$r['done']) {
+                    api_json(['saved' => false, 'have' => $r['have']]);
+                }
+                $plan['files'][$index]['checked'] = models_file_stamp(models_target($dir, $id, $f));
+                models_write_atomic(models_plan_path($root, $id), json_encode($plan));
+            }
+            if (array_filter($plan['files'], static fn ($g) => !models_finished($dir, $id, $g, $plan))) {
+                api_json(['saved' => false, 'have' => (int) $f['size']]);
+            }
+            models_ensure_htaccess($dir);
+            models_index_add($dir, $id, $plan);
+            @unlink(models_plan_path($root, $id));
+            auth_history_add($root, (string) $user['id'], 'Copied the AI model ' . MODEL_CATALOG[$id]['name'] . ' onto this TOMLIN OS from a drive');
+            api_json(['saved' => true, 'have' => (int) $f['size']]);
+        } catch (RuntimeException $e) {
+            api_fail(422, $e->getMessage());
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
     }
 
     default:

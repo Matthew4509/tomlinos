@@ -1,5 +1,7 @@
 // Moving files between the computer and the desktop: upload (files, or whole folders by drop or pick) and download
-// (a file as it is, folders and several items as one zip). Both show a progress panel with a Cancel button.
+// (a file as it is, folders and several items as one zip); and Files' Copy to a drive... / Copy from a drive... (a
+// folder the person picks on a USB stick or another disk; shell/drive.ts), where nothing on the drive is replaced
+// without asking. Both show a progress panel with a Cancel button.
 // Nothing is ever replaced: a taken name gets " (2)". Files are held in memory while they move, so there is a
 // size limit that says why, instead of the page running out of memory on a small device.
 import { h, on } from '../core/dom.ts';
@@ -7,6 +9,7 @@ import { formatSize, plural } from '../core/format.ts';
 import { checkZipName, zipBlob, ZipLimitError, type ZipEntry } from '../core/zip.ts';
 import { cleanName, joinPath, nameKey, splitPath, uniqueNameAmong } from '../fs/names.ts';
 import { destinationReason } from './actions.ts';
+import { driveNameProblem, hasFolderPicker, NO_FOLDER_PICKER, pickDriveFolder, type DriveFolder } from './drive.ts';
 import { describeError } from './dialogs.ts';
 import type { JobHandle, JobList } from './jobs.ts';
 import type { Failure } from './trash.ts';
@@ -396,6 +399,169 @@ export class Transfers {
     }
     job.progress(splitPath(path).pop() ?? '', 0);
     return this.shell.fs.readFile(path);
+  }
+
+  /**
+   * Files › Copy from a drive...: a folder the person picks on a drive is copied into `dest`, as Upload a folder does
+   * (the same names rule: nothing here is replaced; a taken name gets " (2)"). Without the folder picker (Firefox,
+   * Safari), the plain words, then the folder upload.
+   */
+  async copyFromDrive(dest: string): Promise<void> {
+    const refused = destinationReason(dest);
+    if (refused) {
+      await this.shell.dialogs.alert('Cannot copy here', refused);
+      return;
+    }
+    if (!hasFolderPicker()) {
+      await this.shell.dialogs.alert('Copy from a drive', `${NO_FOLDER_PICKER} Pick the folder in the next window instead: it is uploaded into this folder.`);
+      this.choose('folder', dest);
+      return;
+    }
+    let folder: DriveFolder | null;
+    try {
+      folder = await pickDriveFolder('read', 'tomlinos-files-drive');
+    } catch (error) {
+      await this.shell.report('Could not open the drive', error);
+      return;
+    }
+    if (!folder) return;
+    const picked: Picked[] = [];
+    const problems: Failure[] = [];
+    const top = driveNameProblem(folder.name) ? 'From the drive' : folder.name;
+    const walk = async (dir: DriveFolder, parts: string[], depth: number): Promise<void> => {
+      picked.push({ kind: 'dir', parts });
+      for (const e of await dir.entries()) {
+        if (picked.length >= MAX_ITEMS) return;
+        if (driveNameProblem(e.name)) continue;
+        if (e.kind === 'file') {
+          const file = await dir.file(e.name);
+          if (file) picked.push({ kind: 'file', parts: [...parts, e.name], file });
+        } else if (depth >= MAX_DEPTH) {
+          problems.push({ name: [...parts, e.name].join('/'), reason: `Folders inside folders more than ${MAX_DEPTH} deep are not copied.` });
+        } else {
+          const sub = await dir.folder(e.name);
+          if (sub) await walk(sub, [...parts, e.name], depth + 1);
+        }
+      }
+    };
+    try {
+      await walk(folder, [top], 1);
+    } catch (error) {
+      await this.shell.report('Could not read the drive', error);
+      return;
+    }
+    if (picked.length >= MAX_ITEMS) problems.push({ name: 'Too many items', reason: `Only the first ${MAX_ITEMS} items were taken. Copy the rest in a second go.` });
+    await this.upload(picked, dest, problems);
+  }
+
+  /**
+   * Files › Copy to a drive...: the chosen files and folders (never the System folder) are written into a folder the
+   * person picks on a drive. A file already there of the same name is replaced only when the person says so; a folder
+   * there is added to. Without the folder picker (Firefox, Safari), the plain words, then a download.
+   */
+  async copyToDrive(paths: string[]): Promise<void> {
+    const fs = this.shell.fs;
+    const usable = paths.filter(p => splitPath(p).length > 0 && nameKey(splitPath(p)[0]) !== 'system');
+    if (!usable.length) {
+      await this.shell.dialogs.alert('Nothing to copy', 'Choose your own files or folders first. The desktop\'s own System folder, and the top folder itself, are not copied to a drive.');
+      return;
+    }
+    if (!hasFolderPicker()) {
+      await this.shell.dialogs.alert('Copy to a drive', `${NO_FOLDER_PICKER} They are downloaded instead: then copy them from the Downloads folder onto the drive.`);
+      await this.download(usable);
+      return;
+    }
+    let folder: DriveFolder | null;
+    try {
+      folder = await pickDriveFolder('readwrite', 'tomlinos-files-drive');
+    } catch (error) {
+      await this.shell.report('Could not open the drive', error);
+      return;
+    }
+    if (!folder) return;
+    const job = new Job(this.host, 'Copying to a drive', this.shell.jobs);
+    const failures: Failure[] = [];
+    let copied = 0;
+    let kept = 0;
+    let replaceRest: boolean | null = null;
+    try {
+      const total = (await Promise.all(usable.map(p => this.shell.actions.treeSize(p)))).reduce((a, b) => a + b, 0) || 1;
+      let done = 0;
+      const put = async (path: string, into: DriveFolder, name: string, kind: 'file' | 'folder', size: number, depth: number): Promise<void> => {
+        if (job.signal.aborted) return;
+        const why = driveNameProblem(name);
+        if (why) {
+          failures.push({ name, reason: `A drive cannot take this name: ${why}.` });
+          return;
+        }
+        if (kind === 'folder') {
+          if (depth > MAX_DEPTH) {
+            failures.push({ name, reason: `Folders inside folders more than ${MAX_DEPTH} deep are not copied.` });
+            return;
+          }
+          const sub = await into.folder(name, true);
+          if (!sub) return;
+          for (const child of await fs.list(path, true)) await put(joinPath(path, child.name), sub, child.name, child.kind, child.size, depth + 1);
+          return;
+        }
+        job.progress(name, done / total);
+        if (await into.file(name)) {
+          const answer: 'one' | 'all' | 'skip' | 'none' = replaceRest === true ? 'one' : replaceRest === false ? 'skip' : await this.shell.dialogs.ask<'one' | 'all' | 'skip' | 'none'>({
+            title: 'Replace the file on the drive?',
+            text: `The drive already has a file “${name}” there. Replace it with the one from TOMLIN OS?`,
+            buttons: [
+              { label: 'Replace', value: 'one', danger: true },
+              { label: 'Replace all', value: 'all' },
+              { label: 'Keep it', value: 'skip', primary: true },
+              { label: 'Keep all', value: 'none' },
+            ],
+            cancel: 'skip',
+          });
+          if (answer === 'all') replaceRest = true;
+          if (answer === 'none') replaceRest = false;
+          if (answer === 'skip' || answer === 'none') {
+            kept++;
+            done += size;
+            return;
+          }
+        }
+        if (job.signal.aborted || !into.write) return;
+        const bytes = await fs.readFile(path);
+        const out = await into.write(name);
+        try {
+          await out.write(bytes);
+          await out.close();
+        } catch (error) {
+          await out.abort().catch(() => undefined);
+          throw error;
+        }
+        done += size;
+        copied++;
+        job.progress(name, done / total);
+      };
+      const entries = await Promise.all(usable.map(p => fs.stat(p)));
+      for (let i = 0; i < usable.length; i++) {
+        const e = entries[i];
+        if (!e || job.signal.aborted) continue;
+        try {
+          await put(usable[i], folder, e.name, e.kind, e.size, 1);
+        } catch (error) {
+          failures.push({ name: e.name, reason: describeError(error, { oneFileCall: true }) });
+        }
+      }
+      const keptWords = kept ? ` ${plural(kept, 'file')} already there ${kept === 1 ? 'was' : 'were'} kept.` : '';
+      if (job.signal.aborted) this.shell.toast(copied ? `Stopped. ${plural(copied, 'file')} copied to the drive before that.` : 'Stopped. Nothing was copied to the drive.');
+      else if (copied || kept) this.shell.toast(`Copied ${plural(copied, 'file')} to the drive.${keptWords}`);
+    } catch (error) {
+      failures.push({ name: 'Copy to a drive', reason: describeError(error) });
+    } finally {
+      job.end();
+    }
+    if (failures.length) {
+      const shown = failures.slice(0, 5).map(f => `“${f.name}”: ${f.reason}`);
+      if (failures.length > 5) shown.push(`...and ${failures.length - 5} more.`);
+      await this.shell.dialogs.alert('Some things could not be copied to the drive', shown.join('\n'), copied ? `${plural(copied, 'file')} were copied.` : 'Nothing was copied.');
+    }
   }
 
   /** Hands bytes to the browser as a download. Always typed as raw bytes, so nothing is ever shown or run as a page. */

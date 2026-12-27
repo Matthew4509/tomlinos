@@ -95,6 +95,8 @@ run_suite() {
     tomlin|tomlin-off|vault-state) script=test/browser-$suite.mjs; extra=("$DATA") ;;
     # The AI models audit needs the server's models folder and starts the Hugging Face stand-in itself on 3191.
     audit-aimodels) script=test/browser-audit-aimodels.mjs; extra=("$DATA-models" 3191) ;;
+    # The drive suite (a stand-in folder for USB and hard disks) checks the owner's copy in the server's models folder.
+    drive) script=test/browser-drive.mjs; extra=("$DATA-models") ;;
     # These two need no server: they serve out/ to the browser themselves and take a folder for their pictures.
     menubar|toolbars) script=test/browser-$suite.mjs; extra=() ;;
     # These take a scratch folder for the files they make (and the media ones the server's data folder too).

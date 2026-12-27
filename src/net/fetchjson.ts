@@ -124,6 +124,19 @@ export function answerUser<U extends { id: string }>(user: U | null | undefined)
   return user;
 }
 
+/** A POST of raw bytes to this site's API (the desktop's own header, octet-stream); the answer is read as fetchJson's. */
+export async function sendBytesJson<T>(url: string, bytes: Blob, signal?: AbortSignal): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: { ...desktopHeaders(), 'Content-Type': 'application/octet-stream' }, body: bytes, signal });
+  } catch (error) {
+    if ((error as Error).name === 'AbortError') throw error;
+    throw new AuthFailure(0, UNREACHABLE, {});
+  }
+  noticeOtherPerson(res);
+  return answerOf<T>(res);
+}
+
 export async function fetchJson<T>(url: string, options: FetchJsonOptions = {}): Promise<T> {
   return answerOf<T>(await desktopFetch(url, options));
 }

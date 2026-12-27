@@ -331,6 +331,59 @@ function models_fetch_piece(string $modelsDir, string $id, array $file): array
     return ['have' => (int) filesize($target), 'done' => true];
 }
 
+/** One request's share of a file the owner sends from a drive (api/models.php op=driveput): a host's post_max_size is often 8 MB. */
+const MODEL_DRIVE_PIECE_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Takes the next piece of one planned file the owner sends from a drive, appended to <target>.part from byte $at. The
+ * file and where it goes come from the plan (the pins), never from the request; $at must be where the part file ends,
+ * and nothing past the pinned size is taken. When the file is complete its size and SHA-256 are checked against the pin
+ * and it takes its real name; other bytes are thrown away. Returns the bytes now held and whether the file is done.
+ * Throws ModelSourceGone (with the bytes held) when $at is not where the file ends, RuntimeException for other bytes.
+ */
+function models_put_piece(string $modelsDir, string $id, array $file, int $at, string $bytes): array
+{
+    $target = models_target($modelsDir, $id, $file);
+    $size = (int) $file['size'];
+    if (is_file($target)) {
+        if ((int) filesize($target) === $size && hash_equals((string) $file['sha256'], (string) hash_file('sha256', $target))) {
+            return ['have' => $size, 'done' => true];
+        }
+        if (!@unlink($target)) {
+            throw new RuntimeException('A model file that is not the pinned version (' . $file['path'] . ') could not be deleted. Check that the server may change the models folder.');
+        }
+    }
+    if (!is_dir(dirname($target)) && !mkdir(dirname($target), 0775, true) && !is_dir(dirname($target))) {
+        throw new RuntimeException('The folder for the model files could not be made. Check that the server may write to it.');
+    }
+    $part = $target . '.part';
+    $have = models_have($target);
+    if ($at !== $have) {
+        throw new ModelSourceGone((string) $have);
+    }
+    if (strlen($bytes) > MODEL_DRIVE_PIECE_BYTES || $have + strlen($bytes) > $size) {
+        throw new RuntimeException('That piece of ' . $file['path'] . ' goes past the end of the pinned file, so it was not kept.');
+    }
+    if ($bytes !== '' || !is_file($part)) {
+        if (@file_put_contents($part, $bytes, FILE_APPEND | LOCK_EX) === false) {
+            throw new RuntimeException('A piece of the model could not be written. The server may be out of space.');
+        }
+    }
+    $have = models_have($target);
+    if ($have < $size) {
+        return ['have' => $have, 'done' => false];
+    }
+    if ($have !== $size || !hash_equals((string) $file['sha256'], (string) hash_file('sha256', $part))) {
+        @unlink($part);
+        throw new RuntimeException('The drive\'s ' . $file['path'] . ' is not the pinned version, so it was thrown away. Nothing of it was kept.');
+    }
+    if (!rename($part, $target)) {
+        throw new RuntimeException('A finished model file could not be given its name. The server may be out of space.');
+    }
+
+    return ['have' => $size, 'done' => true];
+}
+
 /**
  * One request's share of a save: fetches the next piece, or several small files, and says whether the model is
  * complete. A file Hugging Face or GitHub refuses stops the save at once; one that arrived as other bytes than the

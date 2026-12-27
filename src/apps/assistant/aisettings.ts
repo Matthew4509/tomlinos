@@ -2,6 +2,7 @@
 // Agents (and the Panel's chat); this part only chooses and keeps things.
 //   Built-in AI: which models there are and where each comes from; the owner can save a model's files on this TOMLIN OS
 //   (so browsers fetch it from here, not Hugging Face) or remove them; Find AI models adds more.
+//   On a drive: Save model to a drive... and Load model from a drive... (drivemodel.ts), with a progress bar and Stop.
 //   Your model list: each person's favourites (listed first in Chat › Agents), models hidden from that list, and
 //   "Disconnect when idle" (assistant/prefs.ts).
 //   Claude: the person's own Anthropic key, model and monthly limit (claude.ts).
@@ -18,6 +19,8 @@ import { BUILT_IN_MODELS, checkDevice, modelLabel, OnDevice } from './engine.ts'
 import { claudeSection } from './claude.ts';
 import { openRouterSection } from './openrouter.ts';
 import { localRunnerSection } from './localrunner.ts';
+import { hasFolderPicker, NO_FOLDER_PICKER, pickDriveFolder, pickUploadFolder } from '../../shell/drive.ts';
+import { copyToServer, DriveRefused, downloadModel, filesFromPins, loadModelFromDrive, moveInBrowser, saveModelToDrive, type ModelFile } from './drivemodel.ts';
 import { listModels, removeModel, saveModel, sourceWords, withMyModels, type ModelInfo } from './models.ts';
 import { IDLE_MINUTES, orderModels, readPrefs, withFavourite, withHidden, changePrefs as changePrefsFile, type AiPrefs } from './prefs.ts';
 
@@ -43,6 +46,18 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
     h('p', { class: 'hint' }, 'As the owner you can save this model on your server, so browsers fetch it from here, not Hugging Face.'),
     h('div', { class: 'row-buttons' }, saveBtn, stopSaveBtn, removeBtn), waitLine, saveBar, saveText);
   const findBtn = h('button', { type: 'button', class: 'btn' }, 'Find AI models...');
+  // ---- On a drive (a USB stick, another disk) ----
+  const driveSaveBtn = h('button', { type: 'button', class: 'btn' }, 'Save model to a drive...');
+  const driveLoadBtn = h('button', { type: 'button', class: 'btn' }, 'Load model from a drive...');
+  const driveStopBtn = h('button', { type: 'button', class: 'btn', hidden: true }, 'Stop');
+  const driveServer = h('input', { type: 'checkbox' });
+  const driveServerRow = h('label', { class: 'check-row', hidden: true }, driveServer, ' When loading, also copy it onto this TOMLIN OS (the owner only), so browsers get it from here');
+  const driveBar = h('progress', { class: 'ai-progress', max: 1, value: 0, hidden: true, 'aria-label': 'Drive progress' });
+  const driveText = h('p', { class: 'hint', role: 'status' });
+  const driveBox = h('div', { class: 'ai-drive' },
+    h('p', { class: 'hint' }, 'Put a model on a USB stick or another drive, or load one from it: it then starts with no download. Every file is checked against its checksum.'),
+    h('div', { class: 'row-buttons' }, driveSaveBtn, driveLoadBtn, driveStopBtn), driveServerRow, driveBar, driveText);
+  let driveJob: AbortController | null = null;
   const myList = h('div', { class: 'ai-mylist', role: 'list', 'aria-label': 'Your model list' });
   const idleBox = h('input', { type: 'checkbox' });
   const chatBtn = h('button', { type: 'button', class: 'btn primary' }, 'Open Chat › Agents');
@@ -68,7 +83,11 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
     }
     stopSaveBtn.hidden = !saving;
     removeBtn.hidden = !m || (!m.saved && !m.saving) || saving;
-    pick.disabled = saving;
+    pick.disabled = saving || !!driveJob;
+    driveSaveBtn.hidden = !m || !!driveJob;
+    driveLoadBtn.hidden = !!driveJob;
+    driveStopBtn.hidden = !driveJob;
+    driveServerRow.hidden = !owner || !!driveJob;
   }
 
   async function fill(): Promise<void> {
@@ -167,6 +186,106 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
     }
     await fill();
   }, signal);
+  // ---- Save model to a drive... / Load model from a drive... ----
+  const pinsFor = async (id: string): Promise<ModelFile[] | null> => {
+    if (!modelsApi || !BUILT_IN_MODELS.some(b => b.id === id)) return null;
+    try {
+      const r = await modelsApi.call<{ files: Array<{ kind: string; path: string; size: number; sha256: string }> | null }>('files', { query: { id } });
+      return r.files ? filesFromPins(r.files) : null;
+    } catch {
+      return null;
+    }
+  };
+  const driveProgress = (done: number, total: number, words: string) => {
+    driveBar.value = total ? Math.min(1, done / total) : 0;
+    driveText.textContent = total ? `${words}: ${formatSize(done)} of ${formatSize(total)}.` : `${words}...`;
+  };
+  const driveRun = async (work: (stop: AbortSignal) => Promise<void>) => {
+    if (driveJob || savingId) return;
+    driveJob = new AbortController();
+    const stop = driveJob.signal;
+    signal.addEventListener('abort', () => driveJob?.abort(), { once: true });
+    paint();
+    driveBar.hidden = false;
+    driveBar.value = 0;
+    try {
+      await work(stop);
+    } catch (error) {
+      driveText.textContent = error instanceof DriveRefused
+        ? `Not loaded: the drive's copy ${error.message}. Nothing was put in this browser.`
+        : errorWords(error, 'It stopped.');
+    } finally {
+      driveJob = null;
+      driveBar.hidden = true;
+      paint();
+    }
+  };
+  // A link to a file: the browser downloads it to disk as it arrives (a model file can be hundreds of MB).
+  const downloadLink = (name: string, url: string) => {
+    const a = h('a', { href: url, download: name, class: 'visually-hidden' });
+    document.body.append(a);
+    a.click();
+    a.remove();
+  };
+  on(driveSaveBtn, 'click', async () => {
+    const m = chosen();
+    if (!m) return;
+    if (!hasFolderPicker()) {
+      const go = await shell.dialogs.confirm({ title: 'Save model to a drive', text: `${NO_FOLDER_PICKER} ${m.name}'s files are downloaded instead, one by one, with its checksum list (tomlinos-model.json). Put them all in one folder on the drive; Load model from a drive... reads that folder.`, ok: 'Download' });
+      if (!go) return;
+      await driveRun(async stop => {
+        driveText.textContent = `Downloading ${m.name}'s files...`;
+        const done = await downloadModel(m, await pinsFor(m.id), (name, data) => (typeof data === 'string' ? downloadLink(name, data) : shell.transfers.save(name, data)), stop);
+        driveText.textContent = done ? `${m.name}'s files are downloading (see the browser's downloads). Copy them all, with tomlinos-model.json, into one folder on the drive.` : 'Stopped.';
+      });
+      return;
+    }
+    const folder = await pickDriveFolder('readwrite', 'tomlinos-model-drive');
+    if (!folder) return;
+    await driveRun(async stop => {
+      const r = await saveModelToDrive({
+        model: m, folder, pins: await pinsFor(m.id), signal: stop, onProgress: driveProgress,
+        replace: names => shell.dialogs.confirm({ title: 'Replace the files on the drive?', text: `The folder ${m.id} on the drive already has ${names.length === 1 ? 'a file' : `${names.length} files`} of this name (${names.slice(0, 3).join(', ')}${names.length > 3 ? ', ...' : ''}). Replace ${names.length === 1 ? 'it' : 'them'}?`, ok: 'Replace', danger: true, cancel: 'Keep them' }),
+      });
+      driveText.textContent = r === 'saved' ? `${m.name} is saved on the drive, in the folder ${m.id}, with its checksum list.`
+        : r === 'kept' ? 'Nothing was changed on the drive.'
+          : 'Stopped. The drive has no checksum list for this copy, so it is not loaded from until it is saved again.';
+    });
+  }, signal);
+  on(driveLoadBtn, 'click', async () => {
+    let folder;
+    if (hasFolderPicker()) folder = await pickDriveFolder('read', 'tomlinos-model-drive');
+    else {
+      const go = await shell.dialogs.confirm({ title: 'Load model from a drive', text: `${NO_FOLDER_PICKER} Pick the model's folder on the drive in the next window instead: its files are read (never changed) and checked, then kept in this browser.`, ok: 'Pick the folder' });
+      folder = go ? await pickUploadFolder() : null;
+    }
+    if (!folder) return;
+    const toServer = owner && driveServer.checked && !!modelsApi;
+    const who = toServer ? await askIdentity(shell, { title: 'Copy the model onto this TOMLIN OS too?', text: 'After it is checked and loaded here, its files are copied onto the server, and browsers then get it from here. The server checks each file against its pinned version.', ok: 'Copy', signal }) : null;
+    if (toServer && !who) return;
+    await driveRun(async stop => {
+      const loaded = await loadModelFromDrive({ folder, known: models, pinsFor, signal: stop, onProgress: driveProgress });
+      if (loaded === 'stopped') {
+        driveText.textContent = 'Stopped. Nothing was put in this browser.';
+        return;
+      }
+      const name = loaded.model.name;
+      driveText.textContent = `${name} is loaded from the drive: every file matched its checksum. It starts in Chat › Agents with no download.`;
+      if (!toServer || !modelsApi || !BUILT_IN_MODELS.some(b => b.id === loaded.model.id) || loaded.model.saved) return;
+      const done = await copyToServer(modelsApi, loaded, who, driveProgress, stop);
+      if (done) {
+        await moveInBrowser(loaded.model, { ...loaded.model, saved: true }, loaded.manifest);
+        driveText.textContent = `${name} is loaded from the drive and copied onto this TOMLIN OS: browsers now get it from here.`;
+      } else {
+        driveText.textContent = `${name} is loaded in this browser. The copy onto this TOMLIN OS was stopped part-way; loading again carries it on.`;
+      }
+      await fill();
+    });
+  }, signal);
+  on(driveStopBtn, 'click', () => {
+    driveJob?.abort();
+    driveText.textContent = 'Stopping...';
+  }, signal);
   on(findBtn, 'click', () => void shell.openApp('aimodels'), signal);
   on(idleBox, 'change', async () => {
     const want = idleBox.checked;
@@ -187,7 +306,7 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
     h('p', {}, 'An AI that runs on this device: free and private.'),
     deviceLine,
     h('label', { class: 'bin-set' }, 'Model ', pick),
-    modelNote, sourceLine, ownerBox, retiredBox,
+    modelNote, sourceLine, ownerBox, retiredBox, driveBox,
     h('div', { class: 'row-buttons' }, chatBtn, findBtn),
     h('h4', { class: 'ai-mylist-head' }, 'Your model list ', infoTip('your model list', 'Favourites (★) come first in Chat › Agents, and the first is chosen when Chat opens. Untick "Show in Chat" to leave a model out; it stays here, so you can bring it back.')),
     myList,

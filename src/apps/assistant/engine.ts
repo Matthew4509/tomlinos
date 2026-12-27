@@ -221,6 +221,26 @@ export function startProblem(words: string, button: string, fromServer: boolean,
   return `It could not start: ${words}. This device may not have enough graphics memory for it: close other tabs and programs, then try again.`;
 }
 
+/**
+ * Where WebLLM fetches a model's files and its program: this TOMLIN OS when the model is saved here, else where its makers
+ * publish it (Hugging Face at the pinned commit, the program from GitHub). WebLLM keeps each file it fetched in Cache
+ * Storage under that same address, so a model put there under these addresses (Load model from a drive...,
+ * assistant/drivemodel.ts) starts with no download.
+ */
+export function modelUrls(model: Pick<LoadableModel, 'id' | 'lib' | 'saved' | 'from'>, origin: string): { model: string; lib: string } {
+  const away = model.saved === false && model.from ? model.from : null;
+  return away ? { model: away.model, lib: away.lib } : { model: `${origin}/models/${model.id}/`, lib: `${origin}/models/libs/${model.lib}` };
+}
+
+/**
+ * One of a model's files, fetched from where WebLLM fetches it (modelUrls), for Save model to a drive... when this
+ * browser does not hold that file (assistant/drivemodel.ts). The address is this TOMLIN OS's models/ or the pinned
+ * Hugging Face or GitHub address the server listed, as for WebLLM itself (allowed in connect-src).
+ */
+export function fetchModelFile(url: string, signal?: AbortSignal): Promise<Response> {
+  return fetch(url, { credentials: 'same-origin', signal });
+}
+
 /** WebLLM keeps each model's program in this cache under its address, and runs a copy found there without fetching. */
 const LIB_CACHE = 'webllm/wasm';
 export const LIB_MISMATCH = 'the model\'s program did not match its pinned checksum, so it was not run (it may have been changed where it is published)';
@@ -254,12 +274,12 @@ const webllmParts: EngineParts = {
     const origin = location.origin;
     const overrides = { ...model.overrides, ...(await chunkOverride()) };
     const away = model.saved === false && model.from ? model.from : null;
-    const libUrl = away ? away.lib : `${origin}/models/libs/${model.lib}`;
+    const { model: modelUrl, lib: libUrl } = modelUrls(model, origin);
     // From outside, only a program with a checksum runs; from this TOMLIN OS, the server's own checksum is used when given.
     if (model.libSha256) await checkedLib(libUrl, model.libSha256);
     else if (away) throw new Error(NO_CHECKSUM);
     const appConfig = {
-      model_list: [{ model: away ? away.model : `${origin}/models/${model.id}/`, model_id: model.id, model_lib: libUrl, overrides }],
+      model_list: [{ model: modelUrl, model_id: model.id, model_lib: libUrl, overrides }],
     };
     return lib.CreateMLCEngine(model.id, { appConfig, initProgressCallback: (r: { progress: number; text: string }) => onProgress(r.progress, r.text) }, overrides);
   },
