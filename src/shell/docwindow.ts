@@ -14,6 +14,7 @@ import type { Entry } from '../fs/fs.ts';
 import { baseName, joinPath, nameKey, parentPath } from '../fs/names.ts';
 import { errorWords } from './dialogs.ts';
 import { askReplace, saveOver, type AskReplace } from './savefile.ts';
+import { newKey } from '../store/store.ts';
 import type { Shell } from './types.ts';
 
 /** What a save writes, taken when the save starts (so a change made while it is on its way stays unsaved). */
@@ -37,8 +38,24 @@ export interface DocTarget {
  * that was there when they confirmed it, asking before it writes over a save made since. Null: they chose not to.
  */
 export async function writeChosen(shell: Shell, chosen: DocTarget, bytes: Uint8Array, ask: AskReplace = askReplace(shell)): Promise<Entry | null> {
-  if (!chosen.replace) return shell.fs.writeFile(chosen.path, bytes, { mustBeNew: true });
+  if (!chosen.replace) return writeNew(shell, chosen.path, bytes);
   return saveOver(shell, chosen.path, bytes, chosen.id ?? '', ask);
+}
+
+/**
+ * Writes a new file at `path` (its name must still be free). A failure whose answer never came (the server may have
+ * taken the save) is checked: when the file is there with the id this write gave it, the save landed and it is
+ * returned, so trying again does not make a second copy. Any other failure is thrown as it is.
+ */
+export async function writeNew(shell: Pick<Shell, 'fs'>, path: string, bytes: Uint8Array): Promise<Entry> {
+  const id = newKey();
+  try {
+    return await shell.fs.writeFile(path, bytes, { mustBeNew: true, id });
+  } catch (error) {
+    const there = await shell.fs.stat(path).catch(() => null);
+    if (there && there.kind === 'file' && there.id === id) return there;
+    throw error;
+  }
 }
 
 export interface DocWindowOptions<S extends DocSnapshot> {

@@ -68,7 +68,7 @@ const CELL_STYLES: Array<{ label: string; look: CellStyle }> = [
   { label: '20% Accent 2 (pale orange)', look: { fill: '#fce4d6' } },
   { label: '20% Accent 6 (pale green)', look: { fill: '#e2efda' } },
 ];
-import { createDocWindow } from '../shell/docwindow.ts';
+import { createDocWindow, writeNew } from '../shell/docwindow.ts';
 import { createRecovery } from '../shell/recovery.ts';
 import { pickFile, pickSave, writeChosen, type FileTypeChoice } from '../shell/filepicker.ts';
 
@@ -1288,7 +1288,8 @@ export const sheetApp: AppDef = {
           } catch {
             // Writing says so if Documents is not there.
           }
-          const entry = await shell.fs.writeFile(joinPath('/Documents', uniqueName(file.name, taken)), new Uint8Array(await file.arrayBuffer()), { mustBeNew: true });
+          // Checked after a lost answer, so a copy that landed is not made twice.
+          const entry = await writeNew(shell, joinPath('/Documents', uniqueName(file.name, taken)), new Uint8Array(await file.arrayBuffer()));
           shell.toast(`Copied “${file.name}” into Documents as “${entry.name}” and opened it.`);
           await shell.openPath(joinPath('/Documents', entry.name));
         } catch (error) {
