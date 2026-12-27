@@ -66,7 +66,7 @@ function ai_picture_url(mixed $url): ?array
     return ai_picture($m[1], $m[2]);
 }
 
-/** The tokens Claude counts for a picture (about width × height / 750, and Claude makes a bigger one smaller first). */
+/** The tokens Claude counts for a picture (about width x height / 750, and Claude makes a bigger one smaller first). */
 function ai_picture_tokens(array $p): int
 {
     return min(1600, (int) ceil($p['width'] * $p['height'] / 750));

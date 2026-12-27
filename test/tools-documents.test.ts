@@ -67,7 +67,7 @@ const refused = async (p: Promise<unknown>, words: RegExp) => assert.rejects(p, 
 // ---- The groups ---------------------------------------------------------------------------------------------------
 
 test('the groups: Documents, Sheet, PDF and Reader after Apps and Files, looks and changes as PLAN.md lists them', () => {
-  assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'Help']);
+  assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'CAD', 'Help']);
   const by = (kind: string, group: string) => TOOLS.filter(t => t.kind === kind && t.group === group).map(t => t.name);
   assert.deepEqual(by('look', 'Documents'), ['read_document', 'find_in_document', 'document_outline']);
   assert.deepEqual(by('change', 'Documents'), ['insert_text', 'replace_text', 'format_text', 'insert_table']);
@@ -82,7 +82,7 @@ test('a browser model is offered a document group only while such a document is 
   const none = await desktop();
   const names = (tools: ToolDef[]) => [...new Set(tools.map(t => t.group))];
   assert.deepEqual(names(offeredTools(none.host, 'device')), ['Apps', 'Files', 'New picture', 'Help']);
-  assert.deepEqual(names(offeredTools(none.host, 'runner')), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'Help']);
+  assert.deepEqual(names(offeredTools(none.host, 'runner')), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'CAD', 'Help']);
   const withText = await desktop([plainDoc('a').surface]);
   assert.deepEqual(names(offeredTools(withText.host, 'device')), ['Apps', 'Files', 'Documents', 'New picture', 'Help']);
   const withPdf = await desktop([pages(['x'])]);

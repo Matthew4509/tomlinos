@@ -47,6 +47,8 @@ import { CAD_PAPERS, DEFAULT_SETUP, type CadPaper, type PrintSetup } from './cad
 import { isDwgFile, outputDwgFile, readDwg } from './cad/dwg/app.ts';
 import { cadDialogs } from './cad/dialogs.ts';
 import { cadPrinting, jpegUrl } from './cad/print-ui.ts';
+import { cadSurface } from './cad/ai-jobs.ts';
+import { offerDocument } from '../ai/tools/surfaces.ts';
 
 const SETTINGS = '/System/cad.json';
 /** The kinds Save as offers: the drawing itself, or a copy for another program. */
@@ -342,9 +344,12 @@ export const cadApp: AppDef = {
     const snap = (): Snapshot => ({ ents: drawing.ents, layers: drawing.layers.map(l => ({ ...l })), current: drawing.current, photo: drawing.photo, units: drawing.units, style: drawing.style, workpiece: drawing.workpiece, version, view: { ...view } });
     /** What Undo leaves as it is: layers shown and locked, the layer drawn on, how the photo shows. */
     const lookOf = (layers: Layer[], current: string, photo: Photo | null) => JSON.stringify([layers.map(l => [l.name, l.on, l.locked]), current, photo ? [photo.on, photo.opacity] : null]);
-    function commit(apply: () => void): void {
-      undoStack.push(snap());
-      trimUndo(undoStack);
+    /** One step on Undo. `join`: part of the step just made (the AI's jobs of one card), so no new step is pushed. */
+    function commit(apply: () => void, join = false): void {
+      if (!join || !undoStack.length) {
+        undoStack.push(snap());
+        trimUndo(undoStack);
+      }
       redoStack = [];
       apply();
       version = ++stamp;
@@ -2904,6 +2909,43 @@ export const cadApp: AppDef = {
       if (!leftOutOnOpen) void shell.dialogs.alert(`Opened ${label}`, renamedOnOpen.join('\n\n'));
     }
     if (switchedForLayers) say('This drawing has layers, switching to advanced layout.');
+
+    // ---- The AI's CAD tools (ai/tools/groups/cad.ts) ---------------------------------------------------------------
+    // The drawing, offered while the window is open. Every job is made by cad/ai-jobs.ts from the model's own shapes and
+    // goes in through commit(); the jobs the person allowed on one card join into ONE Undo step (aiStep: the card that
+    // made the step on top, and the version it left; anything done in between starts a new step).
+    let aiStep: { card: object; version: number } | null = null;
+    offerDocument(app, cadSurface({
+      name: () => label,
+      path: () => path,
+      saved: () => version === savedVersion,
+      undoSteps: () => undoStack.length,
+      drawing: () => drawing,
+      change(edit, card, step, said) {
+        const joinable = aiStep !== null && aiStep.card === card && aiStep.version === version;
+        const apply = () => {
+          if (edit.layers) drawing.layers = edit.layers;
+          if (edit.current) drawing.current = edit.current;
+          if (edit.add.length) drawing.ents = [...drawing.ents, ...edit.add.map(a => ({ ...a.shape, id: nextId++, layer: a.layer }) as Ent)];
+        };
+        if (!step) {
+          // Only the layer new shapes go on: not an Undo step, as choosing it in the Layer menu is not.
+          apply();
+          touched();
+          if (joinable) aiStep!.version = version;
+        } else {
+          commit(apply, joinable);
+          aiStep = { card, version };
+        }
+        say(said);
+        if (!edit.add.length) return;
+        hiddenLayerNote(edit.add[0].layer);
+        // What was drawn off the part of the drawing showing: show all of it.
+        const b = boxOfShapes(edit.add.map(a => a.shape));
+        const v = viewBox();
+        if (b && (b.x0 < v.x0 || b.y0 < v.y0 || b.x1 > v.x1 || b.y1 > v.y1)) zoomFit();
+      },
+    }));
     canvas.focus({ preventScroll: true });
     paint();
     if (!recovered) void offerRecovery(false);

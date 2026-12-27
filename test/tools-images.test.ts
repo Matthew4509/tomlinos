@@ -102,7 +102,7 @@ async function change(name: string, args: Record<string, string | number | boole
 // ---- The groups ---------------------------------------------------------------------------------------------------
 
 test('the groups: New picture (new_canvas) and Images after the document groups, Help still last; descriptions short', () => {
-  assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'Help']);
+  assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'CAD', 'Help']);
   const by = (kind: string, group: string) => TOOLS.filter(t => t.kind === kind && t.group === group).map(t => t.name);
   assert.deepEqual(by('look', 'Images'), ['image_info', 'view_image']);
   assert.deepEqual(by('change', 'Images'), ['draw_shape', 'draw_text', 'fill_area', 'crop', 'resize', 'rotate', 'adjust', 'apply_filter', 'add_layer']);

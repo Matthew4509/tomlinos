@@ -15,7 +15,7 @@ type Kind = DocSurface['kind'];
 type Of<K extends Kind> = Extract<DocSurface, { kind: K }>;
 
 /** The apps of each kind, as the words say them. */
-const APPS_OF: Record<Kind, string> = { text: 'Write, Light Notes or Light Code', sheet: 'Spreadsheet', pages: 'PDF Viewer or Reader', image: 'Photo Editor or Pictures' };
+const APPS_OF: Record<Kind, string> = { text: 'Write, Light Notes or Light Code', sheet: 'Spreadsheet', pages: 'PDF Viewer or Reader', image: 'Photo Editor or Pictures', cad: 'CAD Draft' };
 
 /** The card's choice, kept for the run (the same arguments object goes to both). */
 const chosen = new WeakMap<Args, DocSurface>();

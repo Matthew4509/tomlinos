@@ -1,4 +1,4 @@
-// What a document app offers the AI's tools (the Documents, Sheet, PDF and Images groups): a small surface over the document
+// What a document app offers the AI's tools (the Documents, Sheet, PDF, Images and CAD groups): a small surface over the document
 // open in one of its windows. The app makes it from its own code (its own find, its own commands, its own Undo), so the
 // tools hold no second copy of any app's logic, and every change a surface makes is one step on that app's Undo.
 //
@@ -172,7 +172,78 @@ export interface ImageSurface extends SurfaceBase {
   apply(job: ImageJob, signal: AbortSignal): Promise<JobResult>;
 }
 
-export type DocSurface = TextSurface | SheetSurface | PageSurface | ImageSurface;
+/**
+ * A dimension for cad_dimension, in the drawing's units. Linear ones measure from x1 y1 to x2 y2, their line `offset`
+ * away on `side` (aligned: left or right walking from the first point to the second); radius and diameter ones measure
+ * the circle round x y, their number put out along `angle` (degrees). `text`: '' for the measured size, else the words
+ * shown (<> stands for the size).
+ */
+export type CadDim =
+  | { kind: 'horizontal' | 'vertical' | 'aligned'; x1: number; y1: number; x2: number; y2: number; side: CadSide; offset: number; text: string }
+  | { kind: 'radius' | 'diameter'; x: number; y: number; r: number; angle: number; text: string };
+export type CadSide = 'above' | 'below' | 'left' | 'right';
+
+/**
+ * A job on a drawing open in CAD Draft. Every number is in the drawing's own units (millimetres or inches, as it is
+ * set), from its 0,0: x across to the right, y UP (as on paper, not down as in a picture); angles in degrees,
+ * anticlockwise from pointing right.
+ */
+export type CadJob =
+  /** Lines joining the points in turn (back to the first when closed), as separate lines or one polyline. */
+  | { op: 'lines'; points: Array<[number, number]>; closed: boolean; polyline: boolean }
+  /** A rectangle (one closed polyline) from x0 y0 to x1 y1, its corners rounded by r (0: square). */
+  | { op: 'rect'; x0: number; y0: number; x1: number; y1: number; r: number }
+  /** Circles (one, or a pattern of holes). */
+  | { op: 'circles'; circles: Array<{ x: number; y: number; r: number }> }
+  /** An arc round x y, from `start` anticlockwise to `end` (degrees). */
+  | { op: 'arc'; x: number; y: number; r: number; start: number; end: number }
+  | { op: 'dims'; dims: CadDim[] }
+  /** Words whose foot is at x y (left end, middle or right end by `align`); h null: the drawing's text height. */
+  | { op: 'text'; text: string; x: number; y: number; h: number | null; angle: number; align: 'left' | 'centre' | 'right' }
+  /** The layer new shapes go on: made when there is none of that name; colour (by name) and line type set when given. */
+  | { op: 'layer'; name: string; colour: string | null; lineType: string | null };
+
+export interface CadInfo {
+  units: 'mm' | 'inch';
+  /** Colours by name; items: how many are on it. */
+  layers: Array<{ name: string; colour: string; lineType: string; on: boolean; locked: boolean; items: number }>;
+  /** The layer new shapes go on. */
+  current: string;
+  /** How many items of each kind, by the names Utils › List gives them. */
+  counts: Array<{ type: string; n: number }>;
+  items: number;
+  /** The box round every item, or null. */
+  extent: { x0: number; y0: number; x1: number; y1: number } | null;
+  workpiece: { w: number; h: number } | null;
+  /** Items reaching outside the workpiece. */
+  outside: number;
+  textH: number;
+  dimH: number;
+  dp: number;
+  saved: boolean;
+  undo: number;
+}
+
+/** A drawing open in CAD Draft. */
+export interface CadSurface extends SurfaceBase {
+  readonly kind: 'cad';
+  info(): CadInfo;
+  /** One line a drawing item, oldest first, as Utils › List says them (the layer named only: null for all). */
+  list(layer: string | null): string[];
+  /** The newest rectangle in the drawing (a closed polyline whose corners are square to the axes), or null. */
+  lastRect(): { x0: number; y0: number; x1: number; y1: number } | null;
+  /** The newest circle in the drawing, or null. */
+  lastCircle(): { x: number; y: number; r: number } | null;
+  /** What the job would do, changing nothing (places: how many items it adds). */
+  plan(job: CadJob): JobResult;
+  /**
+   * Does the job through CAD Draft's own model code. Every job of one card (`card`) is ONE step on CAD Draft's Undo,
+   * so one Ctrl+Z takes back all the person allowed at once, and only that.
+   */
+  apply(job: CadJob, card: object): JobResult;
+}
+
+export type DocSurface = TextSurface | SheetSurface | PageSurface | ImageSurface | CadSurface;
 
 /** The surfaces of the open windows, by window id. */
 const offered = new Map<string, DocSurface>();
