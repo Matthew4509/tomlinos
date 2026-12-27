@@ -75,11 +75,21 @@ $planOf = static function (string $id) use ($root, $dir): ?array {
 
     return $plan;
 };
-/** The saved program's checksum (kept in the index; worked out once for a model saved before it was kept). */
+/**
+ * The saved program's checksum, as kept in the index. A model saved before it was kept gets its pinned checksum, never
+ * one worked out from the file on disk: a program changed by hand would then be vouched for, and run in browsers. The
+ * pin is written to the index only when the file on disk matches it; when not, browsers refuse that file, and fetch
+ * the program again.
+ */
 $savedLibSha = static function (array $saved) use ($dir): string {
     $sha = (string) ($saved['libSha256'] ?? '');
-    if ($sha === '' && is_file($dir . '/libs/' . basename((string) ($saved['lib'] ?? '')))) {
-        $sha = (string) hash_file('sha256', $dir . '/libs/' . basename((string) $saved['lib']));
+    $file = $dir . '/libs/' . basename((string) ($saved['lib'] ?? ''));
+    $pin = models_lib_sha((string) ($saved['lib'] ?? ''));
+    if ($sha === '' && $pin !== '') {
+        if (!is_file($file) || !hash_equals($pin, (string) hash_file('sha256', $file))) {
+            return $pin;
+        }
+        $sha = $pin;
         // Under models.lock, as every change to the index is: a model finishing its save meanwhile keeps its line.
         try {
             models_index_change($dir, static function (array $index) use ($saved, $sha): array {
@@ -98,6 +108,30 @@ $savedLibSha = static function (array $saved) use ($dir): string {
     }
 
     return $sha;
+};
+/**
+ * Whether a saved model's files are all still on disk, each at its pinned size, and its program too. A file deleted by
+ * hand would otherwise leave the model listed as saved, and browsers would fail on it. A model saved at another pinned
+ * version (before a System update) is checked for its program only, as its own file list is not kept.
+ */
+$wholeOnDisk = static function (string $id, array $saved) use ($dir): bool {
+    clearstatcache();
+    if (!is_file($dir . '/libs/' . basename((string) ($saved['lib'] ?? '')))) {
+        return false;
+    }
+    $pin = models_pins()['models'][$id] ?? null;
+    if (!is_array($pin) || !is_array($pin['files'] ?? null) || (string) ($pin['rev'] ?? '') !== (string) ($saved['rev'] ?? '')) {
+        return true;
+    }
+    foreach ($pin['files'] as $f) {
+        $path = (string) ($f['path'] ?? '');
+        $target = models_target($dir, $id, ['kind' => 'model', 'path' => $path]);
+        if (!models_safe_path($path) || !is_file($target) || filesize($target) !== (int) ($f['size'] ?? -1)) {
+            return false;
+        }
+    }
+
+    return true;
 };
 /** Bytes held and bytes in all, for a plan. */
 $progress = static function (string $id, array $plan) use ($dir): array {
@@ -125,6 +159,12 @@ switch ("$method $op") {
         $saved = [];
         foreach (models_index_read($dir)['models'] as $m) {
             $saved[(string) ($m['id'] ?? '')] = $m;
+        }
+        // A built-in model with a file missing is listed as not saved (Save then fetches what is missing).
+        foreach (array_keys($saved) as $id) {
+            if (isset(MODEL_CATALOG[$id]) && !$wholeOnDisk($id, $saved[$id])) {
+                unset($saved[$id]);
+            }
         }
         $out = [];
         foreach (MODEL_CATALOG as $id => $c) {
@@ -162,8 +202,18 @@ switch ("$method $op") {
         }
         @set_time_limit(180);
         try {
-            if (in_array($id, array_column(models_index_read($dir)['models'], 'id'), true)) {
-                api_json(['saved' => true]);
+            $kept = array_values(array_filter(models_index_read($dir)['models'], static fn ($m) => ($m['id'] ?? '') === $id))[0] ?? null;
+            if ($kept !== null) {
+                if ($wholeOnDisk($id, $kept)) {
+                    api_json(['saved' => true]);
+                }
+                // Listed as saved, but a file is missing: taken off the list, and saved again below. The files still
+                // there are kept, and each is checked against its pin before it is used.
+                models_index_change($dir, static function (array $index) use ($id): array {
+                    $index['models'] = array_values(array_filter($index['models'], static fn ($m) => ($m['id'] ?? '') !== $id));
+
+                    return $index;
+                });
             }
             $plan = $planOf($id);
             if ($plan === null) {
@@ -221,13 +271,16 @@ switch ("$method $op") {
             api_fail(409, 'This model is being saved right now. Stop the save first, then remove it.');
         }
         auth_proof_use_or_fail($root, $user, $proof);
+        // Only removing a whole saved model starts the day's wait before saving it again. A save that was part-way is
+        // removed to start it afresh, as the words for a bad piece advise, so it can be saved again at once.
+        $wasSaved = in_array($id, array_column(models_index_read($dir)['models'], 'id'), true);
         try {
             models_remove($dir, $id);
         } catch (Throwable) {
             api_fail(500, 'Some of the model\'s files could not be deleted. Try again; if it keeps failing, delete the folder models/' . $id . ' in the host\'s file manager.');
         }
         @unlink(models_plan_path($root, $id));
-        if (isset(MODEL_CATALOG[$id])) {
+        if (isset(MODEL_CATALOG[$id]) && $wasSaved) {
             try {
                 models_note_removed($root, $id);
             } catch (RuntimeException) {

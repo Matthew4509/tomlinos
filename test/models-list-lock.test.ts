@@ -22,6 +22,10 @@ const ID = 'Qwen3.5-0.8B-q4f32_1-MLC';
 const OTHER = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
 const LIB = 'Qwen3.5-0.8B-q4f32_1_cs1k-webgpu.wasm';
 const program = Buffer.from('\0asm-stand-in-program');
+// The list gives a model saved before the index kept its checksum the PINNED checksum (never one worked out from the
+// file on disk), and writes it only when the file matches. So this test pins the stand-in program, in a pins file of
+// its own (read only with a stand-in address set; nothing is fetched from it here).
+const pins = join(data, 'model-pins.json');
 let php: ChildProcess;
 let cookie = '';
 
@@ -38,7 +42,10 @@ async function call(path: string, body?: unknown): Promise<{ status: number; jso
 
 before(async () => {
   if (noPhp) return;
-  ({ proc: php, base: BASE } = await startPhp({ args: [...extFlags('openssl', 'mbstring', 'curl'), '-d', 'display_errors=0'], env: { DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: models, DESKTOP_TEST_CAPTCHA: '1' } }));
+  const real = JSON.parse(readFileSync('server/lib/model-pins.json', 'utf8'));
+  real.libs[LIB] = { ...real.libs[LIB], sha256: createHash('sha256').update(program).digest('hex'), size: program.length };
+  writeFileSync(pins, JSON.stringify(real));
+  ({ proc: php, base: BASE } = await startPhp({ args: [...extFlags('openssl', 'mbstring', 'curl'), '-d', 'display_errors=0'], env: { DESKTOP_DATA_DIR: data, DESKTOP_MODELS_DIR: models, DESKTOP_TEST_CAPTCHA: '1', DESKTOP_MODELS_TEST_URL: 'http://127.0.0.1:19', DESKTOP_MODELS_TEST_PINS: pins } }));
   assert.equal((await call('auth.php?op=setup', { name: 'robin', password: PASS })).status, 200);
 });
 
@@ -68,4 +75,14 @@ echo "held\\n"; sleep(2); $i['models'][] = ['id' => '${OTHER}', 'lib' => 'x.wasm
   const index = JSON.parse(readFileSync(join(models, 'models.json'), 'utf8')) as { models: { id: string; libSha256?: string }[] };
   assert.deepEqual(index.models.map(m => m.id), [ID, OTHER], 'the model saved meanwhile keeps its line');
   assert.equal(index.models[0].libSha256, sha, 'and the checksum worked out by the list is kept');
+});
+
+test('a program changed by hand is never vouched for: the list gives the pin, and does not write it into the index', { skip: noPhp }, async () => {
+  writeFileSync(join(models, 'libs', LIB), Buffer.from('\0asm a different program'));
+  writeFileSync(join(models, 'models.json'), JSON.stringify({ models: [{ id: ID, lib: LIB, bytes: 1 }] }));
+  const list = await call('models.php?op=list');
+  assert.equal(list.status, 200, JSON.stringify(list.json));
+  assert.equal(list.json.models.find((m: { id: string }) => m.id === ID).libSha256, createHash('sha256').update(program).digest('hex'));
+  const index = JSON.parse(readFileSync(join(models, 'models.json'), 'utf8')) as { models: { id: string; libSha256?: string }[] };
+  assert.equal(index.models[0].libSha256, undefined, 'nothing is written for a program that does not match its pin');
 });

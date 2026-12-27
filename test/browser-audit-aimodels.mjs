@@ -236,7 +236,7 @@ await step('a part file damaged on disk mid-save (a piece killed half way and wr
   ok(readFileSync(join(MODELS, Q4, 'resolve', 'main', 'params_shard_0.bin')).equals(Buffer.alloc(SHARD_BYTES, 3)), 'the right bytes');
 });
 
-await step('P1 removing a save that is part-way blocks saving it afresh for a day, though the error for a bad piece says to remove it and save it afresh', async () => {
+await step('removing a save that is part-way lets it be saved afresh at once, as the error for a bad piece advises (only a whole saved model waits a day)', async () => {
   // Gemma is part-way: remove it to start afresh, as the error text advises, then try to save it again.
   ok((await list()).models.find(m => m.id === GEMMA).saving, 'Gemma part-way');
   const rm = await api('remove', { id: GEMMA, password: PASS });
@@ -253,7 +253,7 @@ await step('removing frees the space: the model folder and its program are gone,
   ok(!(await list()).models.find(m => m.id === Q4).saved);
 });
 
-await step('P1 a saved model whose file was deleted by hand is still listed as saved (browsers then fail on a 404)', async () => {
+await step('a saved model whose file was deleted by hand is listed as not saved (browsers would fail on a 404)', async () => {
   const shard = join(MODELS, Q08, 'resolve', 'main', 'params_shard_0.bin');
   const keep = readFileSync(shard);
   writeFileSync(shard + '.aside', keep);
@@ -267,7 +267,7 @@ await step('P1 a saved model whose file was deleted by hand is still listed as s
   }
 });
 
-await step('P1 a program changed by hand is never vouched for: with no libSha256 kept, the list does not work one out from the file on disk', async () => {
+await step('a program changed by hand is never vouched for: with no libSha256 kept, the list gives the pin, not a checksum worked out from the file on disk', async () => {
   const idx = join(MODELS, 'models.json');
   const lib = join(MODELS, 'libs', 'Qwen3.5-0.8B-q4f32_1_cs1k-webgpu.wasm');
   const index = readFileSync(idx, 'utf8');
