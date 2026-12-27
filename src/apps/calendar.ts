@@ -242,7 +242,7 @@ export const calendarApp: AppDef = {
           ...calendarTicks(),
           ...(settings.subscriptions.length ? [{ separator: true }, { label: 'Calendar settings', submenu: () => settings.subscriptions.map(s => ({ label: `${s.name}...`, action: () => void subscriptionSettings(s.id) })) }] : []),
         ] },
-        helpMenu(shell, [{ label: 'Finding a calendar’s link', icon: 'help', action: () => void linkHelp() }]),
+        helpMenu(shell, [{ label: 'Finding a calendar’s link', icon: 'help', action: () => void linkHelp() }], app),
       ],
       tools: [
         { id: 'new', label: 'New event', icon: 'new', action: () => void leaveForm().then(ok => ok && edit(null)) },

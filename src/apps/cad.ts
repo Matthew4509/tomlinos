@@ -17,7 +17,7 @@ import { createDocWindow } from '../shell/docwindow.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
 import { classicBar, type BarMenu, type ClassicBar, type ToolButton, type ToolEntry } from '../shell/menubar.ts';
-import { fromMenuItems } from './classic-menus.ts';
+import { askItem, fromMenuItems } from './classic-menus.ts';
 import { toolIcon } from '../shell/toolicons.ts';
 import { boxOfShapes, chainFrom, distToShape, inWindow, itemsNear, moveShape, toUnits, touchesBox, unitPlaces } from './cad/edit.ts';
 import { P, add, dist, mul, sub, unit, type Box, type Pt } from './cad/geom.ts';
@@ -2634,7 +2634,9 @@ export const cadApp: AppDef = {
       ]),
       { label: 'Units...', action: () => void unitsDialog() },
     ];
+    const ask = askItem(shell, app);
     const helpMenu = (): MenuItem[] => [
+      ...(ask.shown() ? [ask, { separator: true }] : []),
       { label: 'What CAD Draft does', action: showHelp },
       { label: 'Keys', action: showKeys },
       ...(shell.native ? [{ separator: true } as MenuItem, ...shell.native.help().flatMap(g => g.items.map(i => ({ label: i.label, action: i.run })))] : []),

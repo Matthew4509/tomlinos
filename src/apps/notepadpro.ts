@@ -281,7 +281,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
         { label: 'Language', enabled: has, submenu: () => LANGS.map(l => ({ label: l.label, checked: () => active?.lang === l.id, action: () => setLang(l.id) })) },
         { label: 'Line endings when saving', enabled: has, submenu: () => EOLS.map(e => ({ label: `${EOL_NAMES[e]} (${EOL_SHORT[e]})`, checked: () => !active?.mixed && active?.eol === e, action: () => setEol(e) })) },
       ] },
-      helpMenu(shell),
+      helpMenu(shell, [], app),
     ],
     tools: [
       { label: 'New tab', icon: 'new', shortcut: 'Alt+N', action: () => newTab() },

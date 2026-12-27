@@ -1,9 +1,10 @@
-// The Help menu every app's classic menu bar ends with. It reaches only what the desktop already has: the Keyboard
-// shortcuts window and About; a program running on its own (outside the desktop) shows its own help instead.
+// The Help menu every app's classic menu bar ends with. It reaches only what the desktop already has: Ask... (Assistant,
+// told which app it was opened from, answers from that app's own words: ai/help/), the Keyboard shortcuts window and
+// About; a program running on its own (outside the desktop) shows its own help instead.
 // Also the plain text-box commands (Undo, Cut, Copy...) the Edit menus of the text apps share.
 import type { MenuItem } from '../shell/menu.ts';
 import type { BarItem, BarMenu } from '../shell/menubar.ts';
-import type { Shell } from '../shell/types.ts';
+import type { AppHandle, Shell } from '../shell/types.ts';
 
 /** A right-click or ribbon menu's items (made fresh each time it opens) as menu bar items. */
 export function fromMenuItems(items: MenuItem[]): BarItem[] {
@@ -23,13 +24,34 @@ export function fromMenuItems(items: MenuItem[]): BarItem[] {
         });
 }
 
-export function helpMenu(shell: Shell, first: BarItem[] = []): BarMenu {
+/** The app whose window `app` is (the front window's when none is given): what Ask... tells Assistant. */
+function appOf(shell: Shell, app?: AppHandle): string | null {
+  const wins = shell.windows.stack();
+  return (app ? wins.find(w => w.id === app.id) : wins.filter(w => w.state !== 'min').at(-1))?.appId ?? null;
+}
+
+/** Help › Ask...: opens Assistant on the app it was chosen in (Assistant's own Help menu leaves it out). */
+export function askItem(shell: Shell, app?: AppHandle): { label: string; icon: 'help'; shown: () => boolean; action: () => void } {
+  return {
+    label: 'Ask...',
+    icon: 'help',
+    shown: () => shell.hasApp('assistant') && appOf(shell, app) !== 'assistant',
+    action: () => {
+      const from = appOf(shell, app);
+      void shell.openApp('assistant', `ask:${from ?? ''}`);
+    },
+  };
+}
+
+export function helpMenu(shell: Shell, first: BarItem[] = [], app?: AppHandle): BarMenu {
   return {
     label: 'Help',
     items: () => {
       const own: BarItem[] = shell.native
         ? shell.native.help().flatMap(g => [{ separator: true }, ...g.items.map(i => ({ label: i.label, action: i.run }))])
         : [
+            askItem(shell, app),
+            { separator: true },
             { label: 'Keyboard shortcuts', shown: () => shell.hasApp('shortcuts'), action: () => void shell.openApp('shortcuts') },
             { separator: true },
             { label: 'About TOMLIN OS', icon: 'help', shown: () => shell.hasApp('about'), action: () => void shell.openApp('about') },

@@ -212,7 +212,7 @@ export const projectsApp: AppDef = {
       close: () => app.close(),
     });
     const finishedTool = parts.tools.find((t): t is ToolButton => typeof t === 'object' && 'id' in t && t.id === 'finished')!;
-    const bar = classicBar({ menus: [...parts.menus, helpMenu(shell)], tools: parts.tools }, {
+    const bar = classicBar({ menus: [...parts.menus, helpMenu(shell, [], app)], tools: parts.tools }, {
       layer: shell.menus,
       signal,
       scope: app.root,

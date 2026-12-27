@@ -77,9 +77,10 @@ export interface Agent {
   maxInput(): Promise<number>;
   /**
    * Asks; the answer so far goes to `onText` as it is written. `short`: a short answer is asked for. `soFar`: what the
-   * pane has shown, kept as the answer when Stop ends it. Throws what went wrong before an answer could come.
+   * pane has shown, kept as the answer when Stop ends it. `system`: more for the system prompt (the help passages a
+   * built-in model is sent with); an agent that takes none leaves it out. Throws what went wrong before an answer could come.
    */
-  ask(turns: AgentTurns, onText: (all: string) => void, options: { short: boolean; soFar: () => string }): Promise<AgentReply>;
+  ask(turns: AgentTurns, onText: (all: string) => void, options: { short: boolean; soFar: () => string; system?: string }): Promise<AgentReply>;
   /** Stops the answer under way, if any. */
   stop(): void;
 }

@@ -1672,7 +1672,7 @@ export const sheetApp: AppDef = {
         const pv = activePivot(ctx);
         return pv ? fromMenuItems(pivotMenu(ctx, pv, () => pivotPane.toggle())) : [];
       }, shown: () => !!activePivot(ctx) },
-      helpMenu(shell),
+      helpMenu(shell, [], app),
     ];
     /** The shared menu bar, made while the Classic look is shown (so its Alt and F10 keys are heard only then). */
     let bar: ClassicBar | null = null;

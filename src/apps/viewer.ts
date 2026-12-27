@@ -69,7 +69,7 @@ export function openableViewer(app: AppHandle, arg: string | undefined, spec: Vi
       ] },
       ...(spec.editItems ? [{ label: 'Edit', items: spec.editItems }] : []),
       ...(spec.menus ?? []),
-      helpMenu(shell),
+      helpMenu(shell, [], app),
     ],
     ...(spec.tools ? { tools: spec.tools } : {}),
   }, { layer: shell.menus, signal: app.signal, scope: app.root, label: `${spec.name} menu bar`, bindShortcuts: true });

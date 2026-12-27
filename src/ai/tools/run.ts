@@ -57,6 +57,11 @@ export interface RunResult {
 export interface RunOptions {
   model: ToolModel;
   tools: ToolDef[];
+  /**
+   * The tools offered, asked again before each turn after the first: a call that opened a document brings that
+   * document's tools into the same answer ("open the report and make its title a heading"). Left out: `tools` throughout.
+   */
+  offer?: () => ToolDef[];
   ctx: ToolContext;
   /** The card: true for Allow once, false for Not now. Throws (AbortError) when Stop ends the wait. */
   approve(lines: CardLine[], signal: AbortSignal): Promise<boolean>;
@@ -126,6 +131,7 @@ export async function runTools(o: RunOptions): Promise<RunResult> {
   let brokenInRow = 0;
   let lettersSent = 0;
   let saidNotNow = false;
+  let offered = o.tools;
   /** Set when the work stopped moving or a limit was met: the next turn is the last, with no tools. */
   let lastTurn: RunEnd | null = null;
   let askedToAnswer = false;
@@ -146,7 +152,8 @@ export async function runTools(o: RunOptions): Promise<RunResult> {
       askedToAnswer = true;
       steps.push({ kind: 'note', text: 'No more tools in this answer. Answer the person now, in plain words, from what you have.' });
     }
-    const tools = lastTurn ? null : o.tools;
+    if (rounds > 0 && o.offer) offered = o.offer();
+    const tools = lastTurn ? null : offered;
     rounds++;
     shown = '';
     let turn: { read: ReadTurn; error: string | null };
@@ -181,7 +188,7 @@ export async function runTools(o: RunOptions): Promise<RunResult> {
     const plans: Plan[] = [];
     const keysThisTurn = new Set<string>();
     for (const call of read.calls) {
-      const tool = o.tools.find(t => t.name === call.name)!;
+      const tool = offered.find(t => t.name === call.name)!;
       const key = sameCallKey(call.name, call.args);
       let skip: string | null = null;
       if (done.has(key) || keysThisTurn.has(key)) skip = 'Already done above with the same arguments: use that result instead of asking again.';

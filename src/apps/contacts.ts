@@ -290,7 +290,7 @@ export const contactsApp: AppDef = {
             { label: 'Company', checked: () => sortBy === 'company', action: () => setSort('company') },
           ] },
         ] },
-        helpMenu(shell),
+        helpMenu(shell, [], app),
       ],
       tools: [
         { id: 'new', label: 'New contact', icon: 'person-add', shortcut: 'Alt+N', enabled: () => !saving, action: () => void startNew() },

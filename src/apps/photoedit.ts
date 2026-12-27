@@ -22,6 +22,7 @@ import { toolIcon, type ToolIconId } from '../shell/toolicons.ts';
 import { mediaTypeOf } from '../core/media.ts';
 import { MAX_PICTURE_PIXELS, pictureTooBig } from '../core/imagesize.ts';
 import { APPS } from './catalog.ts';
+import { askItem } from './classic-menus.ts';
 import { createDocWindow, type DocSnapshot, type DocTarget } from '../shell/docwindow.ts';
 import { createRecovery } from '../shell/recovery.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
@@ -2531,7 +2532,9 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     { label: 'Find edges...', action: () => void runFilter('edges') },
     { label: 'Vignette...', action: () => void runFilter('vignette') },
   ];
+  const ask = askItem(shell, app);
   const helpMenu = (): MenuItem[] => [
+    ...(ask.shown() ? [ask, { separator: true }] : []),
     { label: 'What Photo Editor does and leaves out', action: () => void showHelp() },
     { label: 'Keys', action: () => void showKeys() },
   ];

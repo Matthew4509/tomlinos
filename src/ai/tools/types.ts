@@ -8,6 +8,7 @@
 // conversation pane), so every rule is tested in Node with a stand-in host.
 import type { FileSystem } from '../../fs/fs.ts';
 import type { DocSurface } from './surfaces.ts';
+import type { HelpSearch } from '../help/search.ts';
 
 /** The part of JSON Schema the tools' arguments are written in (and checked against by schema.ts). */
 export type ArgSchema =
@@ -63,6 +64,13 @@ export interface ToolHost {
    * one. Optional: a host with no document apps leaves it out, and the document tools then say nothing is open.
    */
   documents?(): DocSurface[];
+  /** The help index (ai/help/search.ts), fetched the first time; null when this copy has none. Optional, as documents. */
+  help?(): Promise<HelpSearch | null>;
+  /**
+   * Lights a menu or button in an app's window for a few seconds so the person can see where it is; it never clicks
+   * or opens anything. `app`: the app's id (null: the app Help was asked from, else the one in front).
+   */
+  showMe?(place: string, app: string | null): { ok: boolean; words: string };
 }
 
 /** What a tool run gives each tool. */

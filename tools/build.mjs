@@ -10,6 +10,7 @@ import { checkFolder } from './check-owner-quotes.mjs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cspValue, outsideSources, why } from './headers.mjs';
+import { buildHelpIndex } from './help-index.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = outFolder(process.argv.slice(2));
@@ -79,6 +80,10 @@ writeFileSync(indexPath, page.replace('content="__CSP__"', `content="${cspValue(
 writeFileSync(join(out, 'storage.json'), JSON.stringify({ backend: 'browser' }) + '\n');
 // The version About shows (and an update check can compare against), from package.json.
 writeFileSync(join(out, 'version.json'), JSON.stringify({ version: JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version }) + '\n');
+// Assistant's Help answers from the apps' own words: their menus, buttons, Keys lists, dialogs, CAD Draft's help and
+// the README, read from the source now (tools/help-index.mjs), so each build's help names that build's places.
+const help = buildHelpIndex(root);
+writeFileSync(join(out, 'app', 'help-index.json'), JSON.stringify(help));
 // Comments ship as written, so none may quote or cite the person who asked for the code (tools/check-owner-quotes.mjs).
 const quotes = [...checkFolder(out, { release: true }), ...checkFolder(join(root, 'server')).map(q => ({ ...q, file: `server/${q.file}` }))];
 if (quotes.length) {
@@ -86,4 +91,4 @@ if (quotes.length) {
   console.error(`\nBuild stopped: ${quotes.length} comment(s) quote or cite the owner. Rewrite each as the reason for the code.`);
   process.exit(1);
 }
-console.log(`Built ${count} files into ${relative(process.cwd(), out) || 'out'}`);
+console.log(`Built ${count} files into ${relative(process.cwd(), out) || 'out'} (help index: ${help.passages.length} passages)`);

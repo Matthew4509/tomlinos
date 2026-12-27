@@ -66,8 +66,10 @@ export class OnDeviceAgent implements Agent {
     return (await checkDevice()).maxInput;
   }
 
-  async ask(turns: AgentTurns, onText: (all: string) => void, options: { short: boolean; soFar: () => string }): Promise<AgentReply> {
-    const r = await this.ai.ask(trimHistory(turns), onText, options.short ? SHORT_ANSWER : undefined);
+  async ask(turns: AgentTurns, onText: (all: string) => void, options: { short: boolean; soFar: () => string; system?: string }): Promise<AgentReply> {
+    // The help passages take their room from the recent turns, not on top of them.
+    const extra = options.system ?? '';
+    const r = await this.ai.ask(trimHistory(turns, 10000 - extra.length, undefined, extra), onText, options.short ? SHORT_ANSWER : undefined);
     return {
       text: r.text, perSecond: r.perSecond, stopped: false, error: null, done: null,
       note: r.looped ? 'The answer began repeating itself, so it was stopped there.'

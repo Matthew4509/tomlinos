@@ -2878,3 +2878,9 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .tomlin-compose { display: flex; gap: 8px; align-items: flex-end; padding: 8px 12px; border-top: 1px solid var(--line); }
 .tomlin-text { flex: 1; min-width: 0; resize: vertical; font: inherit; font-size: 14px; }
 .tomlin-sendrow { display: grid; gap: 6px; }
+
+/* Help's show_me (src/shell/showme.ts): a menu title or button lit for a few seconds, with a note naming the item. */
+.help-lit { outline: 3px solid var(--accent); outline-offset: 1px; animation: help-lit 1s ease-in-out 3; }
+@keyframes help-lit { 50% { outline-color: transparent; } }
+.help-lit-note { position: fixed; z-index: 6500; max-width: 250px; padding: 4px 8px; border: 1px solid var(--accent); border-radius: 3px; background: var(--accent); color: var(--accent-ink); font-size: 12px; line-height: 16px; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .help-lit { animation: none; } }

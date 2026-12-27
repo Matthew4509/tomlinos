@@ -2262,7 +2262,7 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
           { label: 'Letters as a PDF', action: () => void makeLetters(true) },
         ] },
       ] },
-      helpMenu(shell, [{ label: 'What Write opens, saves and does', icon: 'help', action: helpText }]),
+      helpMenu(shell, [{ label: 'What Write opens, saves and does', icon: 'help', action: helpText }], app),
     ],
     tools: [
       { label: 'New', icon: 'new', action: () => void shell.openApp('write') },

@@ -4,6 +4,9 @@
 // started here is the one Chat shows as "Already connected", and the other way round. Claude or OpenRouter answer
 // instead when the person's key is set (Settings › AI). Chats are kept in Documents › AI chats, as Chat keeps them.
 //
+// Help › Ask... in any app opens it with "ask:<app id>" (classic-menus.ts askItem): the title says which app it helps
+// with, and the AI is told (help passages and search_help favour that app's own words: ai/help/).
+//
 // Day and Night: the window follows the desktop (the Dark scheme is Night, every other one Day) until the person
 // chooses one in View; that choice is kept with their other AI choices (assistant/prefs.ts).
 import { h, on } from '../core/dom.ts';
@@ -14,6 +17,7 @@ import { helpMenu, textBoxEdits } from './classic-menus.ts';
 import { agentPane } from './aichat/agentpane.ts';
 import { threadLabel } from './aichat/agents.ts';
 import { changePrefs, readPrefs } from './assistant/prefs.ts';
+import { askedApp } from './aichat/helprule.ts';
 
 type Look = 'day' | 'night';
 
@@ -24,11 +28,24 @@ export function lookFor(chosen: Look | undefined, desktopTheme: string | undefin
 
 export const assistantApp: AppDef = {
   ...APPS.assistant,
-  async launch(app) {
+  async launch(app, arg) {
     const { shell, signal, root } = app;
     root.classList.add('chat-app', 'assistant-app');
     let bar: ClassicBar | null = null;
-    const pane = agentPane(app, { compact: true, changed: () => bar?.refresh() });
+    // The app whose Help › Ask... opened this window (a later Ask... from another app changes it).
+    let from = askedApp(arg) ?? null;
+    const paintTitle = () => {
+      const title = from ? shell.apps().find(a => a.id === from)?.title : null;
+      app.setTitle(title ? `Assistant: help with ${title}` : APPS.assistant.title);
+    };
+    app.onReopen(again => {
+      const asked = askedApp(again);
+      if (asked === undefined) return;
+      from = asked;
+      paintTitle();
+    });
+    paintTitle();
+    const pane = agentPane(app, { compact: true, changed: () => bar?.refresh(), openedFrom: () => from });
     const b = pane.buttons;
     /** A control of the pane, used from the menu: only when the pane would let it be pressed. */
     const usable = (el: HTMLButtonElement) => () => !el.hidden && !el.disabled;
@@ -108,7 +125,7 @@ export const assistantApp: AppDef = {
           { label: 'Night', checked: () => chosen === 'night', action: () => void setLook('night') },
           { label: 'Same as the desktop', checked: () => chosen === undefined, action: () => void setLook(undefined) },
         ] },
-        helpMenu(shell),
+        helpMenu(shell, [], app),
       ],
       tools: [
         { id: 'new', label: 'New chat', icon: 'new', enabled: usable(b.newChat), action: press(b.newChat) },

@@ -40,6 +40,9 @@ import { footWords, LiveChat, PIECE_HINT, writingWords, type Pending } from './l
 import { agentId, deviceAgent, deviceModel, isCloud, isDevice, isHome, serviceName, type Agent, type AgentId, type AgentTurns, type CloudAgent } from './agent.ts';
 import { OnDeviceAgent, ServiceAgent } from './agentkinds.ts';
 import { noteLine, toolCard, toolHost, toolsFor, ToolAgent } from './toolrun.ts';
+import { loadHelp } from '../../ai/help/load.ts';
+import { asksForHelp, DEVICE_HELP_LETTERS, helpPrompt } from '../../ai/help/search.ts';
+import { startHelpWith } from './helprule.ts';
 
 /**
  * The person's answer, per thread and per service, to "Send them to <service> too?" about answers written on this
@@ -65,6 +68,8 @@ export interface PaneOptions {
   compact?: boolean;
   /** Called after the controls are drawn again, so a menu bar or toolbar outside the pane can follow them. */
   changed?: () => void;
+  /** The app whose Help › Ask... opened it (its id), null when none: help questions are then about that app. */
+  openedFrom?: () => string | null;
 }
 
 /** The pane, and its controls for a menu bar outside it (each control's own `disabled` says whether it can be used). */
@@ -180,6 +185,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   function setNote(text: string, help = false): void {
     noteText.textContent = text;
     note.querySelector('.agent-help')?.remove();
+    note.querySelector('.agent-start-help')?.remove();
     if (help) note.append(' ', helpButton());
     note.hidden = !text && !help;
   }
@@ -580,8 +586,57 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
    * `short`: only this question, cut to half of what the device takes, with a short answer asked for (after the
    * graphics chip stopped).
    */
+  /** The built-in models this pane's list offers (ids). */
+  const offeredModels = (): string[] => [...pick.options].filter(o => !o.disabled).map(o => deviceModel(o.value)).filter((id): id is string => !!id);
+
+  /**
+   * Help › Ask... with Qwen 3.5 0.8B chosen: it is too small for help, so the question is not answered with it.
+   * "Start help with" and the help models offered here; pressing one starts it and sends the question still in the box.
+   */
+  function offerHelpModels(ids: string[], small: string): void {
+    if (!ids.length) {
+      setNote(`${modelName(small)} is too small to answer help questions well, and neither Gemma 2 2B nor Qwen 3.5 4B is offered here. Choose another AI in the list.`);
+      return;
+    }
+    setNote(`${modelName(small)} is too small to answer help questions well. Start help with:`);
+    const row = h('span', { class: 'agent-start-help' }, ...ids.map(id => {
+      const b = h('button', { type: 'button', class: 'chat-code' }, modelName(id));
+      on(b, 'click', () => void startHelp(id), signal);
+      return b;
+    }));
+    note.append(' ', row);
+  }
+  async function startHelp(id: string): Promise<void> {
+    if (busy() || live.busy) return;
+    pick.value = deviceAgent(id);
+    pick.dispatchEvent(new Event('change'));
+    await connect();
+    if (connected === deviceAgent(id) && box.value.trim()) await send(box.value);
+  }
+
+  /** The help passages a plain question to a built-in model is sent with ('' when it is not a help question, or none match). */
+  async function helpFor(question: string): Promise<string> {
+    const from = opts.openedFrom?.() ?? null;
+    const help = await loadHelp();
+    if (!help || !asksForHelp(question, help, from)) return '';
+    const room = Math.min(DEVICE_HELP_LETTERS, Math.floor((await checkDevice()).maxInput / 4));
+    if (room < 400) return '';
+    const title = from ? shell.apps().find(a => a.id === from)?.title ?? null : null;
+    return helpPrompt(help.find(question, { app: from, letters: room }), title);
+  }
+
   async function send(text: string, shown = text, mode: SendMode = 'new'): Promise<void> {
     if (state.k !== 'idle' || live.busy || !text.trim()) return;
+    // The Help model rule: a question typed after Help › Ask... is not answered by a built-in model too small for it.
+    if (opts.openedFrom?.() && mode === 'new' && shown === text) {
+      const target = connected ?? (resumable() ? deviceAgent(OnDevice.lastModel()!.id) : pick.value);
+      const small = deviceModel(target);
+      const instead = startHelpWith(small, offeredModels(), await checkDevice().catch(() => null));
+      if (instead && small) {
+        offerHelpModels(instead, small);
+        return;
+      }
+    }
     if (!connected && !(await resume())) {
       // Compact: the chosen model starts now, then the question goes.
       if (!startable()) return;
@@ -609,7 +664,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     if (toolKind === 'device' && (await checkDevice()).maxInput <= OLD_CHIP_MAX_INPUT) toolKind = null;
     const plain = agentFor(agent);
     const talker: Agent = toolKind ? new ToolAgent(agent, toolKind, {
-      lrApi, ai, host: toolHost(shell, app), maxInput: () => plain.maxInput(),
+      lrApi, ai, host: toolHost(shell, app, () => opts.openedFrom?.() ?? null), maxInput: () => plain.maxInput(),
       view: {
         step: n => {
           if (live.pending !== pending) return;
@@ -640,6 +695,9 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
       thread.turns.push(question);
       box.value = '';
     }
+    // A built-in model answering without tools is sent the help passages that match a help question (with tools on,
+    // it asks for them with search_help).
+    const helpWords = !toolKind && device && mode !== 'short' && shown === text ? await helpFor(text).catch(() => '') : '';
     const pending: Pending = { by, text: '', started: Date.now(), first: null, pieces: 0, device };
     live.pending = pending;
     live.tell('thread');
@@ -681,7 +739,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     let lost = false;
     let stopped = false;
     try {
-      const r = await talker.ask(turns, show, { short: mode === 'short', soFar: () => live.pending?.text ?? '' });
+      const r = await talker.ask(turns, show, { short: mode === 'short', soFar: () => live.pending?.text ?? '', system: helpWords || undefined });
       answer = r.text;
       used = r.used ?? [];
       perSecond = r.perSecond;

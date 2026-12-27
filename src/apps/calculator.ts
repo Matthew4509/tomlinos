@@ -612,7 +612,7 @@ export const calculatorApp: AppDef = {
         { label: 'View', items: [
           { label: 'Extended', checked: () => open, action: () => setOpen(!open) },
         ] },
-        helpMenu(shell),
+        helpMenu(shell, [], app),
       ],
     }, { layer: shell.menus, signal: app.signal, scope: app.root, doc: () => pad, label: 'Calculator menu bar' });
     app.root.append(bar.el, body);

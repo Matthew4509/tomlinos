@@ -273,7 +273,7 @@ export const terminalApp: AppDef = {
         ] },
         helpMenu(shell, [
           { label: 'Terminal commands', icon: 'help', enabled: () => !busy, action: () => void submit('help') },
-        ]),
+        ], app),
       ],
     }, { layer: shell.menus, signal: app.signal, scope: app.root, doc: () => input, label: 'Terminal menu bar' });
     app.root.append(bar.el, screen);

@@ -53,7 +53,7 @@ test('the compact pane has no Connect step: the first question starts the chosen
 test('Assistant has a classic menu bar with small toolbar icons: New chat and Stop', () => {
   const src = read('src/apps/assistant.ts');
   assert.match(src, /classicBar\(\{/);
-  for (const m of ["label: 'File'", "label: 'Edit'", "label: 'Ask'", "label: 'View'", 'helpMenu(shell)']) assert.ok(src.includes(m), m);
+  for (const m of ["label: 'File'", "label: 'Edit'", "label: 'Ask'", "label: 'View'", 'helpMenu(shell, [], app)']) assert.ok(src.includes(m), m);
   assert.match(src, /\{ id: 'new', label: 'New chat', icon: 'new'/);
   assert.match(src, /\{ id: 'stop', label: 'Stop the answer', icon: 'stop'/);
   assert.doesNotMatch(src, /ribbon/i);

@@ -171,7 +171,7 @@ export const explorerApp: AppDef = {
           { label: 'This desktop', action: () => go('/') },
           { label: 'Recycle Bin', shown: () => shell.hasApp('trash'), action: () => void shell.openApp('trash') },
         ] },
-        helpMenu(shell),
+        helpMenu(shell, [], app),
       ],
       tools: [
         tool(act.back), tool(act.forward), tool(act.up, 'up'),

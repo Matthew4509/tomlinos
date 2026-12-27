@@ -17,6 +17,8 @@ import { deviceModel, nativeModel } from '../../ai/tools/drivers.ts';
 import { runTools, type Limits, type RunNote, type ToolModel } from '../../ai/tools/run.ts';
 import { offeredTools } from '../../ai/tools/registry.ts';
 import { openSurface, type DocSurface } from '../../ai/tools/surfaces.ts';
+import { loadHelp } from '../../ai/help/load.ts';
+import { showPlace } from '../../shell/showme.ts';
 import type { Step } from '../../ai/tools/forms.ts';
 import type { CardLine, ToolHost } from '../../ai/tools/types.ts';
 import { isDevice, type Agent, type AgentId, type AgentReply, type AgentTurns } from './agent.ts';
@@ -54,7 +56,25 @@ export function toolHost(shell: Shell, own: AppHandle, openedFrom: () => string 
       const wins = shell.windows.stack().reverse().filter(w => w.id !== own.id);
       return [...wins.filter(w => w.state !== 'min'), ...wins.filter(w => w.state === 'min')].map(w => openSurface(w.id)).filter((s): s is DocSurface => !!s);
     },
+    help: loadHelp,
+    // The app's window nearest the front (the app Help was asked from when none is named, else the one in front); a
+    // minimised one is not lit (the person could not see it), and the AI's own window never is.
+    showMe: (place, app) => {
+      const id = app ?? openedFrom() ?? null;
+      const wins = shell.windows.stack().reverse().filter(w => w.id !== own.id && w.state !== 'min');
+      const win = id ? wins.find(w => w.appId === id) : wins[0];
+      const title = shell.apps().find(a => a.id === (id ?? win?.appId))?.title ?? id ?? 'that app';
+      if (!win) return { ok: false, words: `${title} is not open in a window, so nothing can be lit. Say where it is in words, or offer to open it with open_app.` };
+      return showPlace(win.body, place, title, own.signal);
+    },
   };
+}
+
+/** The line that tells the model which app's Help menu it was asked from (Help › Ask...); '' when none. */
+export function askedFrom(host: ToolHost): string {
+  const id = host.openedFrom();
+  const title = id ? host.apps().find(a => a.id === id)?.title ?? null : null;
+  return title ? ` The person opened you from ${title}'s Help menu, so a question is most likely about ${title}: use search_help for questions about using it.` : '';
 }
 
 /**
@@ -121,9 +141,11 @@ export class ToolAgent implements Agent {
     const r = await runTools({
       model: this.model(),
       tools: offeredTools(this.parts.host, this.kind),
+      // Asked again each turn: a document opened by a call brings its tools into the same answer.
+      offer: () => offeredTools(this.parts.host, this.kind),
       ctx: { host: this.parts.host, signal: stop.signal, readLimit: room.readLimit },
       approve: (lines, signal) => this.parts.view.card(lines, signal),
-      system: systemPrompt(),
+      system: `${systemPrompt()}${askedFrom(this.parts.host)}`,
       history,
       question,
       limits: room.limits,

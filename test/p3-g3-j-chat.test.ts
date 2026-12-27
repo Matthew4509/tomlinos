@@ -89,6 +89,7 @@ test('T-chat-ai-4: the built-in AI agent: the plain prompt, the answer as writte
 test('T-chat-ai-4: the pane asks, stops and measures through the agent, with no service or engine calls of its own', () => {
   const pane = readFileSync(new URL('../src/apps/aichat/agentpane.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(pane, /askClaude|trimHistory|ai\.ask\(|CLAUDE_MAX_INPUT/);
-  assert.match(pane, /const r = await talker\.ask\(turns, show, \{ short: mode === 'short', soFar: \(\) => live\.pending\?\.text \?\? '' \}\);/);
+  // `system`: the help passages a built-in model's plain answer is sent with (ai/help/), worked out by the pane, asked by the agent.
+  assert.match(pane, /const r = await talker\.ask\(turns, show, \{ short: mode === 'short', soFar: \(\) => live\.pending\?\.text \?\? '', system: helpWords \|\| undefined \}\);/);
   assert.match(pane, /stop: \(\) => \{\s*answering\.stopAsked = true;\s*talker\.stop\(\);\s*\}/);
 });

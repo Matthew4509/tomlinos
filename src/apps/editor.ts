@@ -136,7 +136,7 @@ export const editorApp: AppDef = {
           { separator: true },
           { label: 'Line endings when saving', enabled: can, submenu: () => EOLS.map(e => ({ label: `${EOL_NAMES[e]} (${EOL_SHORT[e]})`, checked: () => !mixed && eol === e, action: () => setEol(e) })) },
         ] },
-        helpMenu(shell),
+        helpMenu(shell, [], app),
       ],
     }, { layer: shell.menus, signal: app.signal, scope: app.root, doc: () => (findBar.contains(document.activeElement) ? null : area), label: 'Light Notes menu bar' });
     app.root.append(bar.el, findBar, area, status);

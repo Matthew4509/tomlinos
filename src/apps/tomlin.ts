@@ -157,7 +157,7 @@ export const tomlinApp: AppDef = {
           { separator: true },
           { label: 'Remove link...', icon: 'delete', danger: true, enabled: () => link.linked && !busy, action: () => void removeLink() },
         ] },
-        helpMenu(shell, [{ label: 'What you need and how to connect', icon: 'help', action: () => void showGuide() }]),
+        helpMenu(shell, [{ label: 'What you need and how to connect', icon: 'help', action: () => void showGuide() }], app),
       ],
       tools: [
         { id: 'new', label: 'New chat', icon: 'new', enabled: () => view === 'open' && !answering, action: () => newChat() },

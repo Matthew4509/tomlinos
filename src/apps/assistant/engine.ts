@@ -657,8 +657,8 @@ export function systemPrompt(now = new Date()): string {
   return `${SYSTEM_PROMPT} Mention the date only when asked. Today is ${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}.`;
 }
 
-/** The conversation to send: the system prompt, then as many recent turns as fit, starting with the person. */
-export function trimHistory(turns: ChatTurn[], maxChars = 10000, now = new Date()): ChatTurn[] {
+/** The conversation to send: the system prompt (and `extra` after it), then as many recent turns as fit, starting with the person. */
+export function trimHistory(turns: ChatTurn[], maxChars = 10000, now = new Date(), extra = ''): ChatTurn[] {
   const out: ChatTurn[] = [];
   let used = 0;
   const said = turns.filter(t => t.role !== 'system');
@@ -671,5 +671,5 @@ export function trimHistory(turns: ChatTurn[], maxChars = 10000, now = new Date(
   }
   // Some models (Gemma) need the conversation to start with the person, so a trimmed one never opens with an answer.
   while (out.length > 1 && out[0].role === 'assistant') out.shift();
-  return [{ role: 'system', content: systemPrompt(now) }, ...out];
+  return [{ role: 'system', content: extra ? `${systemPrompt(now)}\n\n${extra}` : systemPrompt(now) }, ...out];
 }
