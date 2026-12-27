@@ -1104,6 +1104,27 @@ await step('Spreadsheet: a CSV longer than a sheet says how many rows did not fi
   if (await close.count()) await close.getByRole('button', { name: 'Close without saving' }).click();
 });
 
+await step('Spreadsheet: a CSV with 007 and a card number asks first, and Keep as text keeps them exactly as written', async () => {
+  const csv = join(appDir, 'ids.csv');
+  writeFileSync(csv, 'id,card,amount\r\n007,4111111111111111,12.5\r\n');
+  const w = explorerWin();
+  const chooser = page.waitForEvent('filechooser');
+  await w.getByRole('button', { name: 'Upload' }).click();
+  (await chooser).setFiles([csv]);
+  await w.locator('.item', { hasText: 'ids' }).first().waitFor({ timeout: 10000 });
+  await w.locator('.item', { hasText: 'ids' }).first().dblclick();
+  const dlg = page.locator('.dialog', { hasText: 'Keep these values as text?' });
+  await dlg.waitFor({ timeout: 30000 });
+  ok((await dlg.innerText()).includes('2 values such as “007”'), 'the question: ' + (await dlg.innerText()));
+  await dlg.getByRole('button', { name: 'Keep as text' }).click();
+  eq(await cell('A2'), '007', 'the leading zeros are kept');
+  eq(await cell('B2'), '4111111111111111', 'every digit of the card number is kept');
+  eq(await cell('C2'), '12.5', 'an ordinary number is still a number');
+  await page.locator('.win', { has: page.locator('.sheet') }).getByRole('button', { name: 'Close' }).click();
+  const close = page.locator('.dialog');
+  if (await close.count()) await close.getByRole('button', { name: 'Close without saving' }).click();
+});
+
 await step('Spreadsheet: unsaved work is kept as a recovery copy; after the page stops, the next spreadsheet offers it back', async () => {
   await closeAll();
   const openSheet = async () => {

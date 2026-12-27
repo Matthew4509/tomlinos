@@ -208,6 +208,14 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   const xfApply = tool$('Apply', 'Apply the move (Enter)');
   const xfCancel = tool$('Cancel', 'Put it back (Escape)');
   const xfBar = h('span', { class: 'pe-opt pe-cropbar', hidden: true }, xfApply, xfCancel);
+  /**
+   * Apply and Cancel show while the Move tool is chosen (greyed until a move is under way), so they do not appear at the
+   * press: the bar growing then moved the picture under the pointer, and the drag landed short of where it was let go.
+   */
+  const syncXfBar = () => {
+    xfBar.hidden = !xf && tool !== 'move';
+    xfApply.disabled = xfCancel.disabled = !xf;
+  };
   // The Text tool's outline, for the next words written (a text layer's own is in its Change the text window).
   const outlineOn = h('input', { type: 'checkbox', 'aria-label': 'Outline round the letters' });
   const outlineCol = h('input', { type: 'color', value: '#000000', 'aria-label': 'Outline colour', title: 'Outline colour' });
@@ -391,7 +399,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
       // Anything drawn over the picture belonged to the old size (a crop box, a lasso): gone, before the redraw.
       cropBox = null;
       cropBar.hidden = true;
-      if (!xf) xfBar.hidden = true;
+      syncXfBar();
       lasso = null;
       selBox = null;
       preview = (tool === 'clone' || tool === 'heal') && cloneSrc ? cloneMarker : null;
@@ -852,6 +860,8 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
   // The picture's file, and Save and Save as one at a time (shell/docwindow.ts): a second Save while one is on its way
   // waits its turn, and a picture replaced meanwhile (New, Open, a paste as a new picture) keeps its own name and mark.
   const file = createDocWindow<PictureSnapshot>(shell, {
+    // A save that fails after the window was ended (End now) says its changes are gone, not "try again" (W21-P1-4).
+    signal: app.signal,
     async prepare(asNew) {
       settle();
       if (asNew || file.path === null) return true;
@@ -941,6 +951,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     tool = t;
     bar?.refresh();
     stage.dataset.tool = t;
+    syncXfBar();
     const show = (el: HTMLElement, yes: boolean) => (el.hidden = !yes);
     const brushy = PAINT_TOOLS.includes(t);
     show(size.wrap, brushy || SHAPES.includes(t));
@@ -1316,7 +1327,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     } else {
       xf = { layer, orig, base, content, box0: { cx: r.x + r.w / 2, cy: r.y + r.h / 2, w: r.w, h: r.h, angle: 0 }, box: { cx: r.x + r.w / 2, cy: r.y + r.h / 2, w: r.w, h: r.h, angle: 0 }, from: r, sel: doc.selection, drag: null };
     }
-    xfBar.hidden = false;
+    syncXfBar();
     showTransform();
     refresh();
     return true;
@@ -1365,7 +1376,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     const x = xf;
     if (!x) return;
     xf = null;
-    xfBar.hidden = true;
+    syncXfBar();
     preview = null;
     if (isIdentity(x.box, x.box0)) {
       // Nothing moved: put the exact pixels back (drawing at the same place could still smooth them).
@@ -1407,7 +1418,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     const x = xf;
     if (!x) return;
     xf = null;
-    xfBar.hidden = true;
+    syncXfBar();
     preview = null;
     where.textContent = '';
     const c = x.layer.ctx;

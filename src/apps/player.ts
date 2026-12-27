@@ -17,9 +17,35 @@ export const playerApp: AppDef = {
   ...APPS.player,
   launch(app, arg) {
     app.root.classList.add('player');
-    return openableViewer(app, arg, { name: 'Player', openTitle: 'Open music or video', folder: '/Music', types: MEDIA_TYPES, load: play });
+    // The playlist playing in this window, if one is, for Previous and Next.
+    const tracks: Tracks = { list: null, changed: () => {} };
+    const has = () => !!tracks.list;
+    return openableViewer(app, arg, {
+      name: 'Player', openTitle: 'Open music or video', folder: '/Music', types: MEDIA_TYPES,
+      load: (view, path) => {
+        tracks.list = null;
+        tracks.changed();
+        return play(view, path, tracks);
+      },
+      // Shown only while a playlist plays.
+      menus: [{ label: 'Play', shown: has, items: [
+        { label: 'Previous', icon: 'back', shortcut: 'Ctrl+B', enabled: () => !!tracks.list?.canPrevious(), action: () => tracks.list?.previous() },
+        { label: 'Next', icon: 'forward', shortcut: 'Ctrl+F', enabled: () => !!tracks.list?.canNext(), action: () => tracks.list?.next() },
+      ] }],
+      tools: [
+        { id: 'previous', label: 'Previous', icon: 'back', shortcut: 'Ctrl+B', shown: has, enabled: () => !!tracks.list?.canPrevious(), action: () => tracks.list?.previous() },
+        { id: 'next', label: 'Next', icon: 'forward', shortcut: 'Ctrl+F', shown: has, enabled: () => !!tracks.list?.canNext(), action: () => tracks.list?.next() },
+      ],
+      onBar: bar => (tracks.changed = () => bar.refresh()),
+    });
   },
 };
+
+/** The window's playlist, while one plays, and what to tell when the item playing changes. */
+interface Tracks {
+  list: PlaylistRun | null;
+  changed: () => void;
+}
 
 const VIDEO = ['mp4', 'webm', 'm4v', 'mov', 'ogv', 'mkv'];
 const MUSIC = ['mp3', 'wav', 'ogg', 'oga', 'm4a', 'flac', 'aac', 'opus', 'weba', 'mka'];
@@ -68,8 +94,15 @@ export interface PlaylistLines {
   paths: string[];
   /** Web addresses (and file: addresses), which the Player cannot follow. */
   web: number;
-  /** Windows paths ("C:\Music\song.mp3"), as Windows Media Player, Winamp and VLC save them. */
+  /** Windows paths ("C:\Music\song.mp3"), as Windows Media Player, Winamp and VLC save them, not found beside the playlist. */
   windows: number;
+  /** Windows paths found beside the playlist by the end of their path (readPlaylist looks). */
+  followed: number;
+  /**
+   * Each Windows path line: where it goes among `paths` (before paths[at]), and the places beside the playlist it may
+   * be, longest end of its path first ("Album/a.mp3", then "a.mp3").
+   */
+  windowsAt: Array<{ at: number; tails: string[] }>;
   /** Paths that climb out above the top of the person's files. */
   climbing: number;
   /** Files named after the first MAX_PLAYLIST_ITEMS, which are not played. */
@@ -81,7 +114,8 @@ export interface PlaylistLines {
  * CR LF, LF or a lone CR (as old Mac programs wrote them).
  */
 export function playlistLines(text: string, folder: string): PlaylistLines {
-  const out: PlaylistLines = { paths: [], web: 0, windows: 0, climbing: 0, more: 0 };
+  const out: PlaylistLines = { paths: [], web: 0, windows: 0, followed: 0, windowsAt: [], climbing: 0, more: 0 };
+  const base = folder.split('/').filter(Boolean);
   const all = text.replace(/^\uFEFF/, '');
   // One line at a time, so a long playlist is not split past the items kept.
   const ends = /\r\n?|\n/g;
@@ -91,11 +125,22 @@ export function playlistLines(text: string, folder: string): PlaylistLines {
     start = end ? ends.lastIndex : all.length + 1;
     const line = raw.trim().replace(/\\/g, '/');
     if (!line || line.startsWith('#')) continue;
-    if (out.paths.length >= MAX_PLAYLIST_ITEMS) {
+    if (out.paths.length + out.windowsAt.length >= MAX_PLAYLIST_ITEMS) {
       out.more++;
       continue;
     }
-    if (/^[a-z]:\//i.test(line)) { out.windows++; continue; }
+    if (/^[a-z]:\//i.test(line)) {
+      // Looked for only inside the playlist's own folder: an end of the path with ".." in it is never tried.
+      const names = line.slice(3).split('/').filter(part => part !== '' && part !== '.');
+      const tails: string[] = [];
+      for (let i = 0; i < names.length; i++) {
+        const tail = names.slice(i);
+        if (!tail.includes('..')) tails.push('/' + [...base, ...tail].join('/'));
+      }
+      out.windows++;
+      out.windowsAt.push({ at: out.paths.length, tails });
+      continue;
+    }
     if (/^[a-z][a-z0-9+.-]*:/i.test(line)) { out.web++; continue; }
     const parts: string[] = line.startsWith('/') ? [] : folder.split('/').filter(Boolean);
     let ok = true;
@@ -117,6 +162,7 @@ export function playlistPaths(text: string, folder: string): string[] {
 /** The lines a playlist left out, in words for the person (null when none were), counting `other` lines that name files that are not music or video. */
 export function leftOutWords(name: string, lines: PlaylistLines, other: number): string | null {
   const parts: string[] = [];
+  const found = lines.followed ? `${plural(lines.followed, 'Windows path')} (such as C:\\Music\\song.mp3) ${lines.followed === 1 ? 'was' : 'were'} found beside the playlist, by the end of the path.` : null;
   if (lines.windows) parts.push(`${plural(lines.windows, 'is a Windows path', 'are Windows paths')} (such as C:\\Music\\song.mp3)`);
   if (lines.web) parts.push(plural(lines.web, 'is a web address', 'are web addresses'));
   if (lines.climbing) parts.push(`${plural(lines.climbing, 'points', 'point')} above the top of your files`);
@@ -127,6 +173,7 @@ export function leftOutWords(name: string, lines: PlaylistLines, other: number):
     const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
     words.push(`${plural(left, 'line')} of ${name} ${left === 1 ? 'was' : 'were'} left out: ${list}. The Player plays only music and video in your files.`);
   }
+  if (found) words.push(found);
   if (lines.more) words.push(`Only the first ${MAX_PLAYLIST_ITEMS.toLocaleString('en-GB')} of the ${(MAX_PLAYLIST_ITEMS + lines.more).toLocaleString('en-GB')} files it names are played.`);
   return words.length ? words.join(' ') : null;
 }
@@ -149,7 +196,27 @@ export async function readPlaylist(fs: Pick<AppHandle['shell']['fs'], 'stat' | '
   const entry = await fs.stat(path);
   if (!entry || entry.kind !== 'file') return 'This playlist is not there any more.';
   if (entry.size > MAX_PLAYLIST_BYTES) return `This playlist is ${sizeOver(entry.size, MAX_PLAYLIST_BYTES)}. The Player opens playlists up to 1 MB.`;
-  return playlistLines(listText(await fs.readFile(path), extensionOf(path) === 'm3u8'), parentPath(path));
+  const lines = playlistLines(listText(await fs.readFile(path), extensionOf(path) === 'm3u8'), parentPath(path));
+  if (!lines.windowsAt.length) return lines;
+  // Windows paths: each is looked for beside the playlist, longest end of its path first, and put in its place.
+  const paths: string[] = [];
+  let from = 0;
+  for (const { at, tails } of lines.windowsAt) {
+    paths.push(...lines.paths.slice(from, at));
+    from = at;
+    for (const tail of tails) {
+      // A look that fails is taken as "not here": the line stays left out, and said.
+      const entry = await fs.stat(tail).catch(() => null);
+      if (entry?.kind === 'file') {
+        paths.push(tail);
+        lines.followed++;
+        lines.windows--;
+        break;
+      }
+    }
+  }
+  paths.push(...lines.paths.slice(from));
+  return { ...lines, paths };
 }
 
 /** SubRip (.srt) subtitles in the WebVTT form the browser shows: a header line and dots for the commas in times. */
@@ -194,17 +261,17 @@ function sizeOver(size: number, most: number): string {
   return shown === formatSize(most) ? `${size.toLocaleString('en-GB')} bytes` : shown;
 }
 
-async function play(app: AppHandle, arg: string | undefined): Promise<void> {
+async function play(app: AppHandle, arg: string | undefined, tracks?: Tracks): Promise<void> {
   const message = (text: string) => app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
   if (!arg) {
     app.setTitle(APPS.player.title);
     return message('Use File > Open to choose music or a video.');
   }
-  if (PLAYLISTS.includes(extensionOf(arg))) return playList(app, arg);
+  if (PLAYLISTS.includes(extensionOf(arg))) return playList(app, arg, tracks);
   return playOne(app, arg);
 }
 
-async function playList(app: AppHandle, path: string): Promise<void> {
+async function playList(app: AppHandle, path: string, tracks?: Tracks): Promise<void> {
   // Once the window has moved on to another file (or closed), this playlist's words are not shown over it.
   const message = (text: string) => {
     if (!app.signal.aborted) app.root.replaceChildren(h('p', { class: 'app-message', role: 'alert' }, text));
@@ -229,9 +296,11 @@ async function playList(app: AppHandle, path: string): Promise<void> {
   if (leftOut) app.shell.toast(leftOut);
   let track: AbortController | null = null;
   let skips = 0;
-  runPlaylist(items.length, (index, done) => {
+  const list = runPlaylist(items.length, (index, done) => {
     track?.abort();
     if (app.signal.aborted) return;
+    // Previous and Next are greyed out at the ends (after this item is the one playing).
+    queueMicrotask(() => tracks?.changed());
     track = new AbortController();
     const signal = AbortSignal.any([app.signal, track.signal]);
     void playOne(app, items[index], { signal, onEnded: done.ended, onFailed: done.failed, place: `${index + 1} of ${items.length} in ${baseName(path)}` });
@@ -242,18 +311,32 @@ async function playList(app: AppHandle, path: string): Promise<void> {
     // Not one could be played: the window says so, not only the last item's own words.
     if (last && skips === items.length) message(`Nothing in ${baseName(path)} could be played: ${items.length === 1 ? 'the one file it names' : `none of the ${items.length.toLocaleString('en-GB')} files it names`} could be opened.`);
   });
+  if (tracks && !app.signal.aborted) {
+    tracks.list = list;
+    tracks.changed();
+  }
+}
+
+/** A playlist as it plays: Previous and Next, and where it is. */
+export interface PlaylistRun {
+  index(): number;
+  canPrevious(): boolean;
+  canNext(): boolean;
+  previous(): void;
+  next(): void;
 }
 
 /**
  * Plays items 0 to count-1 one after another: each plays when the one before ends. An item that cannot be played (not
  * there, too big, damaged) is skipped: `skipped` is told which and why, and the next one plays. A word from an item
- * that is no longer the one playing (a late error, a second "ended") changes nothing.
+ * that is no longer the one playing (a late error, a second "ended") changes nothing. Previous and Next play the item
+ * before or after the one playing; at the first or the last they do nothing.
  */
 export function runPlaylist(
   count: number,
   playItem: (index: number, done: { ended: () => void; failed: (why: string) => void }) => void,
   skipped: (index: number, why: string, last: boolean) => void,
-): void {
+): PlaylistRun {
   let current = -1;
   const start = (index: number): void => {
     current = index;
@@ -269,6 +352,16 @@ export function runPlaylist(
     });
   };
   start(0);
+  // After the last item has ended, Previous plays the last one again.
+  const canPrevious = () => current > 0;
+  const canNext = () => current < count - 1;
+  return {
+    index: () => current,
+    canPrevious,
+    canNext,
+    previous: () => { if (canPrevious()) start(Math.min(current, count) - 1); },
+    next: () => { if (canNext()) start(current + 1); },
+  };
 }
 
 interface TrackOptions { signal: AbortSignal; onEnded: () => void; onFailed: (why: string) => void; place: string }

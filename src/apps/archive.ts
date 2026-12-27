@@ -178,7 +178,7 @@ async function showArchive(app: AppHandle, arg: string | undefined): Promise<voi
         title: row.folder ? 'Double-click or press Enter to look inside' : locked ? 'Locked with a password: it cannot be opened or extracted here' : leftOut ?? 'Double-click or press Enter to open',
       },
         tick, icon(row.folder ? 'folder' : fileTypeOf(row.name).icon, 20), h('span', { class: 'archive-name' }, row.name),
-        h('span', { class: 'archive-size' }, row.folder ? '' : locked ? 'Locked' : cut ? 'Cut short' : leftOut ? 'Not a file' : formatSize(row.size)));
+        h('span', { class: 'archive-size' }, row.folder ? '' : locked ? 'Locked' : cut ? 'Cut short' : row.entry?.shared ? 'Left out' : leftOut ? 'Not a file' : formatSize(row.size)));
       on(tick, 'change', () => {
         if (tick.checked) chosen.add(key);
         else chosen.delete(key);

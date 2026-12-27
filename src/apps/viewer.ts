@@ -4,7 +4,7 @@
 import { h } from '../core/dom.ts';
 import { parentPath } from '../fs/names.ts';
 import { pickFile, type FileTypeChoice } from '../shell/filepicker.ts';
-import { classicBar, type BarItem } from '../shell/menubar.ts';
+import { classicBar, type BarItem, type BarMenu, type ToolEntry } from '../shell/menubar.ts';
 import type { AppHandle } from '../shell/types.ts';
 import { helpMenu } from './classic-menus.ts';
 
@@ -22,6 +22,12 @@ export interface ViewerSpec {
   fileItems?: BarItem[];
   /** An Edit menu, for a viewer that has one (the PDF Viewer's Find). */
   editItems?: BarItem[];
+  /** More menus, after Edit (the Player's Play menu). */
+  menus?: BarMenu[];
+  /** Toolbar buttons under the menu bar, if the viewer has any. */
+  tools?: ToolEntry[];
+  /** Given the menu bar once it is made, so the viewer can refresh what is greyed out. */
+  onBar?: (bar: { refresh(): void }) => void;
 }
 
 export function openableViewer(app: AppHandle, arg: string | undefined, spec: ViewerSpec): Promise<void> {
@@ -62,10 +68,13 @@ export function openableViewer(app: AppHandle, arg: string | undefined, spec: Vi
         { label: 'Close', icon: 'close', action: () => app.close() },
       ] },
       ...(spec.editItems ? [{ label: 'Edit', items: spec.editItems }] : []),
+      ...(spec.menus ?? []),
       helpMenu(shell),
     ],
+    ...(spec.tools ? { tools: spec.tools } : {}),
   }, { layer: shell.menus, signal: app.signal, scope: app.root, label: `${spec.name} menu bar`, bindShortcuts: true });
   app.root.replaceChildren(bar.el, body);
+  spec.onBar?.(bar);
   // The keyboard stays in the window: opened with it on the window's frame, or when what had it is taken off (a file
   // shown in place of its loading bar, Cancel pressed, a file chosen in the Open window, whose old control is gone),
   // the work area takes it, so Ctrl+O, Alt+F and F10 still reach the menu bar. Elsewhere (another window, a dialog,

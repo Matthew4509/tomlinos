@@ -4,7 +4,7 @@
 
 import type { Encoding } from '../../core/textfile.ts';
 // Moved to src/core/textfile.ts (the Reader reads text files too); named here as well, for Light Notes and Notepad Pro.
-export { decodeFile, ENCODING_NAMES, hasBom, hasControlBytes, mostlyControl, utf16WithoutMark, type DecodedFile, type Encoding } from '../../core/textfile.ts';
+export { decodeFile, ENCODING_NAMES, hasBom, hasControlBytes, mostlyControl, mostlyUtf8, strayNote, utf16WithoutMark, type DecodedFile, type Encoding } from '../../core/textfile.ts';
 
 export type Eol = '\r\n' | '\n' | '\r';
 

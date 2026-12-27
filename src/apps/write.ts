@@ -12,7 +12,7 @@ import { pictureTooBig } from '../core/imagesize.ts';
 import { baseName, joinPath, parentPath, splitExtension, uniqueName } from '../fs/names.ts';
 import type { MenuItem } from '../shell/menu.ts';
 import { pickFile, pickSave, savePdfAs, type FileTypeChoice } from '../shell/filepicker.ts';
-import { createDocWindow, writeChosen } from '../shell/docwindow.ts';
+import { createDocWindow, writeChosen, writeNew } from '../shell/docwindow.ts';
 import { createRecovery } from '../shell/recovery.ts';
 import { settingsFile } from '../shell/jsonfile.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
@@ -1397,6 +1397,8 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   // The document's file, and one Save at a time (shell/docwindow.ts): an older, slower Save must not finish after (and
   // overwrite) a newer one, and a Save as waits for a Save on its way.
   const file = createDocWindow<{ bytes: Uint8Array; doc: typeof savedDoc; page: string; as: 'docx' | 'txt' | 'md' }>(shell, {
+    // A save that fails after the window was ended (End now) says its changes are gone, not "try again" (W21-P1-4).
+    signal: app.signal,
     prepare: async asNew => {
       if (asNew) return true;
       writeAs = kind;
@@ -1534,7 +1536,8 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
         } catch {
           // Writing says so if Documents is not there.
         }
-        const entry = await shell.fs.writeFile(joinPath('/Documents', uniqueName(file.name, taken)), bytes, { mustBeNew: true });
+        // Checked after a lost answer, so a copy that landed is not made twice.
+        const entry = await writeNew(shell, joinPath('/Documents', uniqueName(file.name, taken)), bytes);
         shell.toast(`Copied “${file.name}” into Documents as “${entry.name}” and opened it.`);
         await shell.openApp('write', joinPath('/Documents', entry.name));
       } catch (error) {

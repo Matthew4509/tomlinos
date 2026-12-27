@@ -86,3 +86,19 @@ test('a new big change ends the redo, and only the last few are kept', () => {
   h.record('b', spanOf('a1', 'b'), [0, 0], [0, 0]);
   assert.equal(h.redo(() => 'b'), null);
 });
+
+test('NOT4-P0-6: ready says whether Ctrl+Z (or Ctrl+Y) would give a patch, and takes nothing off the list', () => {
+  const before = 'beta\n'.repeat(300);
+  const after = before.replaceAll('beta', 'B');
+  const h = new TextHistory();
+  h.record(after, spanOf(before, after), [0, 0], [0, 0]);
+  const size = spanOf(before, after).removed.length + spanOf(before, after).inserted.length;
+  assert.equal(h.ready('undo', after), size);
+  assert.equal(h.ready('undo', after + 'typed'), 0);
+  assert.equal(h.ready('redo', after), 0);
+  assert.equal(h.ready('undo', after), size, 'still there');
+  const p = h.undo(() => after);
+  assert.ok(p);
+  assert.equal(h.ready('redo', apply(after, p)), size);
+  assert.equal(h.ready('undo', apply(after, p)), 0);
+});

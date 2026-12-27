@@ -9,7 +9,7 @@ import { formatSize, plural } from '../core/format.ts';
 import { baseName, parentPath } from '../fs/names.ts';
 import { pickFile, pickSave, type FileTypeChoice } from '../shell/filepicker.ts';
 import type { AppDef, AppHandle } from '../shell/types.ts';
-import { cannotHold, ENCODING_NAMES, EOL_NAMES, EOL_SHORT, GoneError, MAX_TEXT_BYTES, type Encoding, type Eol } from './notepad/text.ts';
+import { cannotHold, strayNote, ENCODING_NAMES, EOL_NAMES, EOL_SHORT, GoneError, MAX_TEXT_BYTES, type Encoding, type Eol } from './notepad/text.ts';
 import { codeFileBytes, codeFileSize, encodingLabel, readCodeFile, savedEndings, writtenEncoding, type CodeFile, type Mixed } from './notepadpro/filetext.ts';
 import { findPanelGuard } from './notepadpro/find-panel.ts';
 import { filesPanel } from './notepadpro/files-panel.ts';
@@ -548,6 +548,8 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       const spare = docs.length === 1 && !docs[0].path && !isDirty(docs[0]) && view.state.doc.length === 0 ? docs[0] : null;
       addDoc(file, path, entry.name, entry.id);
       if (spare) removeDoc(spare);
+      const strays = strayNote(file);
+      if (strays) shell.toast(`“${entry.name}”: ${strays}`);
     } catch (error) {
       await shell.dialogs.alert('Could not open that', error instanceof NotText
         ? `“${baseName(path)}” does not look like text, so it was not opened. It is safe where it is.`

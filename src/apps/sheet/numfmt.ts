@@ -202,6 +202,30 @@ export function formatGeneral(n: number): string {
   return s.includes('e') ? c.toFixed(10).replace(/\.?0+$/, '') : s;
 }
 
+/**
+ * A General number as it is shown in a column too narrow for it, as a spreadsheet shows it: with fewer decimals
+ * (123456789.1), or else in E notation (1.2E+11), whichever fits first; null when nothing fits (it shows #####).
+ */
+export function generalToFit(n: number, fits: (text: string) => boolean): string | null {
+  const full = formatGeneral(n);
+  if (fits(full)) return full;
+  if (!Number.isFinite(n)) return null;
+  const c = clean(n);
+  const abs = Math.abs(c);
+  if (abs >= 1e-9 && abs < 1e11) {
+    for (let p = 10; p >= 1; p--) {
+      const t = String(parseFloat(c.toPrecision(p)));
+      if (!t.includes('e') && t.length < full.length && fits(t)) return t;
+    }
+  }
+  for (let k = 5; k >= 0; k--) {
+    const [m, e] = c.toExponential(k).split('e');
+    const t = `${m.includes('.') ? m.replace(/\.?0+$/, '') : m}E${Number(e) < 0 ? '-' : '+'}${String(Math.abs(Number(e))).padStart(2, '0')}`;
+    if (fits(t)) return t;
+  }
+  return null;
+}
+
 /** Writes `digits` into the integer placeholders, right to left: extra digits go in front of the leftmost one. */
 function fillInteger(toks: Tok[], digits: string): string {
   const out: string[] = [];

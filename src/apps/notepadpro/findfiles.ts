@@ -29,6 +29,25 @@ export interface FileHits {
 }
 
 export const MAX_FILE = 2 * 1024 * 1024;
+
+/** Over this many matches in one tab, Replace in open files puts them in as one change (see replaceChanges). */
+export const ONE_CHANGE_MATCHES = 5000;
+
+/**
+ * The changes a Replace in open files makes in one tab: one per match, so bookmarks, folds and the caret on the lines
+ * between stay where they were; but over ONE_CHANGE_MATCHES, one change from the first match to the last, as a
+ * million changes froze the page for seconds (and their Undo for longer). `hits` are in order and do not overlap.
+ */
+export function replaceChanges(text: string, hits: Array<{ from: number; to: number; insert: string }>): Array<{ from: number; to: number; insert: string }> {
+  if (hits.length <= ONE_CHANGE_MATCHES) return hits;
+  const parts: string[] = [];
+  let at = hits[0].from;
+  for (const hit of hits) {
+    parts.push(text.slice(at, hit.from), hit.insert);
+    at = hit.to;
+  }
+  return [{ from: hits[0].from, to: at, insert: parts.join('') }];
+}
 export const MAX_FILES = 2000;
 export const MAX_HITS = 1000;
 

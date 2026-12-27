@@ -150,6 +150,57 @@ await step('Replace in open files keeps the bookmarks of the tabs it changes', a
   await w.locator('.npp-files button[aria-label="Close find in files"]').click();
 });
 
+await step('W12-P1-3: Replace in open files with a million matches answers within 2 s, and so does its Ctrl+Z', async () => {
+  await closeAll();
+  // A 2 MB tab of "a" lines: a million matches.
+  writeFileSync(join(dir, 'many-a.txt'), 'a\n'.repeat(1_000_000));
+  await page.keyboard.press('Control+Alt+e');
+  const e = front();
+  await e.locator('.item', { hasText: 'Documents' }).first().dblclick();
+  const chooser = page.waitForEvent('filechooser');
+  await e.getByRole('button', { name: 'Upload' }).click();
+  (await chooser).setFiles([join(dir, 'many-a.txt')]);
+  await e.locator('.item', { hasText: 'many-a' }).first().waitFor({ timeout: 30000 });
+  await closeAll();
+  await openInPro('many-a.txt');
+  const w = npp();
+  await page.keyboard.press('Control+Shift+F');
+  await w.locator('input[aria-label="Find in files"]').fill('a');
+  await w.locator('input[aria-label="Replace with"]').fill('b');
+  await w.getByRole('button', { name: 'Replace in open files' }).click();
+  // The longest the page stands still, watched from inside it.
+  await page.evaluate(() => {
+    window.__gap = 0;
+    let last = performance.now();
+    clearInterval(window.__watch);
+    window.__watch = setInterval(() => {
+      const now = performance.now();
+      window.__gap = Math.max(window.__gap, now - last - 50);
+      last = now;
+    }, 50);
+  });
+  await page.locator('.dialog').getByRole('button', { name: 'Replace all' }).click();
+  await w.locator('.npp-found-note', { hasText: 'Replaced 1000000 matches' }).waitFor({ timeout: 60000 });
+  await page.waitForTimeout(300);
+  const replaceGap = await page.evaluate(() => Math.round(window.__gap));
+  await w.locator('.npp-files button[aria-label="Close find in files"]').click();
+  await w.locator('.cm-content').click();
+  await page.evaluate(() => (window.__gap = 0));
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(500);
+  const undoGap = await page.evaluate(() => Math.round(window.__gap));
+  const doc = await page.evaluate(async () => {
+    const cm = await import('/vendor/codemirror.js');
+    const els = document.querySelectorAll('.npp .cm-editor');
+    const text = cm.EditorView.findFromDOM(els[els.length - 1]).state.doc.toString();
+    return { length: text.length, b: text.includes('b') };
+  });
+  console.log(`       Replace in open files: page still for ${replaceGap} ms at most; Ctrl+Z ${undoGap} ms`);
+  ok(doc.length === 2_000_000 && !doc.b, 'one Ctrl+Z did not give the "a" lines back: ' + JSON.stringify(doc));
+  ok(replaceGap < 2000 && undoGap < 2000, `the page stood still for ${replaceGap} ms (Replace) and ${undoGap} ms (Ctrl+Z)`);
+  await closeAll();
+});
+
 await step('the status bar size of a Windows (CRLF) file is its size in bytes', async () => {
   await closeAll();
   await openInPro('crlf.txt');

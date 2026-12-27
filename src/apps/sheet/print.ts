@@ -9,6 +9,7 @@ import { pdfCannotShow } from '../../core/pdf.ts';
 import { fontKind } from '../../core/fonts.ts';
 import { colName, MAX_COLS, MAX_ROWS } from './refs.ts';
 import { CellError, type CellStyle, type Line } from './values.ts';
+import { generalToFit } from './numfmt.ts';
 import type { Range, Workbook } from './workbook.ts';
 import { PAPERS, type Paper } from '../../core/paper.ts';
 
@@ -441,7 +442,12 @@ export function drawPage(p: Painter, wb: Workbook, s: number, plan: PrintPlan, i
     let room = bw;
     const tw = textWidth(text, fsize, bold, kind);
     if (tw > bw - pad * 2 - indent) {
-      if (isNum && st?.fmt !== 'text') text = '#'.repeat(Math.max(1, Math.floor((bw - pad * 2 - indent) / textWidth('#', fsize, false, kind))));
+      if (isNum && st?.fmt !== 'text') {
+        // As on screen: a General number with fewer decimals (or in E notation) to fit, ##### only when nothing does.
+        const roomFor = bw - pad * 2 - indent;
+        const fitted = !st?.fmt ? generalToFit(v as number, t => textWidth(t, fsize, bold, kind) <= roomFor) : null;
+        text = fitted ?? '#'.repeat(Math.max(1, Math.floor(roomFor / textWidth('#', fsize, false, kind))));
+      }
       else if (align === 'l' && !merged) {
         // Text runs on into empty cells to its right, on this page.
         const i = cols.indexOf(c);
