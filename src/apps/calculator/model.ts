@@ -61,8 +61,20 @@ export function apply(a: number, op: Op, b: number): number {
     case '×': return notLost(decimal(a * b, places(a) + places(b)), a, b);
     case '÷':
       if (b === 0) throw new CalcError(DIV_ZERO);
-      return notLost(a / b, a, b);
+      return notLost(quotient(a, b), a, b);
   }
+}
+
+/**
+ * a ÷ b, with the binary rounding noise taken off when the exact answer is a short decimal: 0.3 ÷ 0.1 is 3, not
+ * 2.9999999999999996, as Windows Calculator gives. The answer rounded to 15 significant digits is taken only when it,
+ * times b, gives a back exactly; otherwise (a third, a seventh) the whole value stays, so 1 ÷ 3 × 3 is still 1.
+ */
+function quotient(a: number, b: number): number {
+  const q = a / b;
+  if (!Number.isFinite(q)) return q;
+  const near = Number(q.toPrecision(15));
+  return near !== q && decimal(near * b, places(near) + places(b)) === a ? near : q;
 }
 
 /** × and ÷ before + and −: 2 + 3 × 4 = 14. Otherwise left to right. */
