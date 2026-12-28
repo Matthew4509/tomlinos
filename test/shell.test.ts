@@ -202,7 +202,8 @@ test('auto-clear cutoffs: N days back, start of today, or never', () => {
 
 test('purgeBefore deletes only items deleted before the cutoff', async () => {
   const fs = new FileSystem(new MemoryStore());
-  const bin = new RecycleBin(fs);
+  // The server's time (read from its Date header in the browser) is this test's clock.
+  const bin = new RecycleBin(fs, { serverNow: async () => Date.now() });
   await fs.writeText('/Documents/old.txt', 'o');
   await bin.put(['/Documents/old.txt']);
   const after = Date.now() + 1000;

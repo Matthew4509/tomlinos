@@ -5,7 +5,7 @@ import { Bus } from '../core/bus.ts';
 import type { EncryptedStore } from '../store/encrypted-store.ts';
 import { AuthFailure, type AuthApi, type PublicUser, type WrapBody } from './api.ts';
 import {
-  forgetKeyOf, forgetKeys, keepKey, keyId, lockDown, markTurningOff, newFileKey, newRecoveryKey, recoveryParts, restoreKey, turningOffHere, unwrapWithPassword,
+  forgetKeyOf, keepKey, keyId, lockDown, markTurningOff, newFileKey, newRecoveryKey, recoveryParts, restoreKey, turningOffHere, unwrapWithPassword,
   unwrapWithRecovery, wrapWithPassword, wrapWithRecovery, type VaultKeys,
 } from './vault.ts';
 
@@ -167,8 +167,9 @@ export class FilesVault {
     try {
       r = await this.api.vault('migrating-on', { password, code, ...wrap, wrapRk, rkAuth: parts.auth, keyId: await keyId(fileKey) });
     } catch (error) {
+      // Only this person's key, kept just above, goes: other people's kept keys and waiting locks in this browser stay.
       this.store.fileKey = null;
-      await forgetKeys();
+      await forgetKeyOf(this.user().id);
       throw error;
     }
     // Encrypting again: a turn-off made here earlier is over, so a later one said by the server alone is asked about.
@@ -261,6 +262,7 @@ export class FilesVault {
     const r = await this.api.vaultAbandon(password, code, this.keys?.keyId);
     this.setUser(r.user);
     this.apply(null);
-    await forgetKeys();
+    // Only this person's key: other people's kept keys and waiting locks in this browser stay.
+    await forgetKeyOf(this.user().id);
   }
 }
