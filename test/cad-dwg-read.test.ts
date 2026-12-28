@@ -308,6 +308,14 @@ test('a section that says it is huge, or has millions of pages, is refused witho
   assert.match(clean(() => readDwg(many)), /more pages than it holds/);
 });
 
+test('a section that says it holds far more than its pages can (under the 256 MB cap) is refused before it is held (CA126)', () => {
+  const claimed = withSectionMap(written(), (sm, raw) => {
+    const d = descriptions(sm, raw).find(x => x.name === 'AcDb:AcDbObjects')!;
+    sm.setBigUint64(d.at, 200n * 1024n * 1024n, true);
+  });
+  assert.match(clean(() => readDwg(claimed)), /section says it holds more than its pages do/);
+});
+
 test('pages of no size that all point at the place of one real page are refused, quickly, not read again and again (2004 to 2018)', () => {
   // A crafted file: the page map lists thousands of page numbers of size 0 just before the objects' real page, so all of
   // them sit at its place, and the objects section lists every one of them, each at a place of its own in the section
@@ -340,8 +348,9 @@ test('pages of no size that all point at the place of one real page are refused,
     const i = list.findIndex(([n]) => n === real);
     return [...list.slice(0, i), ...Array.from({ length: N }, (_, k): [number, number] => [2000 + k, 0]), ...list.slice(i)];
   });
-  // A page of size 0 has no room for its data, so the first one is refused.
-  assert.match(clean(() => readParts(hostile), 1000), /a page of its AcDbObjects section is bigger than its place in the file/);
+  // A page of size 0 has no room for its data, so the first one is refused; pages of 8 bytes cannot hold the section
+  // either, and that is now found before any page is read (CA126).
+  assert.match(clean(() => readParts(hostile), 1000), /a page of its AcDbObjects section is bigger than its place in the file|AcDbObjects section says it holds more than its pages do/);
 });
 
 test('pages of a section that overlap each other are refused, and so is a page bigger than its own place in the file', () => {
