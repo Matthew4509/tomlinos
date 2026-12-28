@@ -20,6 +20,7 @@ import { iconDefs } from './icons.ts';
 import { changeInstalled, readInstalled } from './installed.ts';
 import { bindDesktopKeys } from './keys.ts';
 import { NoticeCentre } from './notices.ts';
+import { dailyUpdateCheck } from './updatecheck.ts';
 import { startReminders } from './reminders.ts';
 import { MenuLayer } from './menu.ts';
 import { DEFAULT_COLOUR, Session, THEMES, type Theme, type Wallpaper } from './session.ts';
@@ -334,9 +335,9 @@ export class DesktopShell implements Shell {
     window.setTimeout(() => el.remove(), action ? 10000 : 5000);
   }
 
-  notify(title: string, text: string, action?: { label: string; run: () => void }): void {
-    this.toast(text ? `${title}: ${text}` : title, action);
-    this.notices?.add(title, text, action);
+  notify(title: string, text: string, action?: { label: string; run: () => void }, optOut?: { label: string; run: (on: boolean) => void }, quiet = false): void {
+    if (!quiet || !this.notices) this.toast(text ? `${title}: ${text}` : title, action);
+    this.notices?.add(title, text, action, optOut);
   }
 
   setTheme(theme: Theme): void {
@@ -571,6 +572,8 @@ export async function startDesktop(root: HTMLElement, store: Store, account: Acc
   bindDesktopKeys(shell, signal, () => shell.notices?.toggle());
   startReminders(shell, signal);
   startPrinterMessages(shell, signal);
+  // Once a day, the owner hears of a new TOMLIN OS in the notices (shell/updatecheck.ts).
+  void dailyUpdateCheck(shell, signal);
 
   // The desktop's own icons: the Desktop folder plus five shortcuts that are not files (Panel, the control panel, is
   // here for everyone, so nobody has to find it in the Start menu; Assistant is the AI to ask; the printer is the game).

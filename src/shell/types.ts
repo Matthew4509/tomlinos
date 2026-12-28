@@ -135,7 +135,8 @@ export interface Shell {
   openPath(path: string): Promise<void>;
   toast(message: string, action?: { label: string; run: () => void }): void;
   /** A toast that is also kept in the notification centre, for things worth finding again (calendar reminders). */
-  notify(title: string, text: string, action?: { label: string; run: () => void }): void;
+  /** `quiet`: only the bell's count shows it (lower right), no toast. */
+  notify(title: string, text: string, action?: { label: string; run: () => void }, optOut?: { label: string; run: (on: boolean) => void }, quiet?: boolean): void;
   /** Changes the colour scheme of the title bars, taskbar and windows, and remembers it. */
   setTheme(theme: import('./session.ts').Theme): void;
   report(title: string, error: unknown): Promise<void>;

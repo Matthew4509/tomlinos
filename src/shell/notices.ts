@@ -10,6 +10,8 @@ export interface Notice {
   at: number;
   read: boolean;
   action?: { label: string; run: () => void };
+  /** A box under the notice ("Don't remind me"); run with whether it is ticked. */
+  optOut?: { label: string; run: (on: boolean) => void; on?: boolean };
 }
 
 const MAX_NOTICES = 50;
@@ -32,8 +34,8 @@ export class NoticeCentre {
     this.paint();
   }
 
-  add(title: string, text: string, action?: Notice['action']): void {
-    this.list.unshift({ id: this.next++, title, text, at: Date.now(), read: false, action });
+  add(title: string, text: string, action?: Notice['action'], optOut?: Notice['optOut']): void {
+    this.list.unshift({ id: this.next++, title, text, at: Date.now(), read: false, action, optOut });
     this.list.length = Math.min(this.list.length, MAX_NOTICES);
     this.paint();
     if (this.panel) this.drawPanel();
@@ -106,6 +108,16 @@ export class NoticeCentre {
           run();
         }, { signal: this.panel!.abort.signal });
         row.append(b);
+      }
+      if (n.optOut) {
+        const opt = n.optOut;
+        const box = h('input', { type: 'checkbox' });
+        box.checked = !!opt.on;
+        box.addEventListener('change', () => {
+          opt.on = box.checked;
+          opt.run(box.checked);
+        }, { signal: this.panel!.abort.signal });
+        row.append(h('label', { class: 'check-row notice-opt' }, box, ` ${opt.label}`));
       }
       return row;
     });

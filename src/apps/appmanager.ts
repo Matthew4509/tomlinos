@@ -16,6 +16,7 @@ import { HIDDEN_APPS } from '../release.ts';
 import { icon, isIconName, type IconName } from '../shell/icons.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
+import { readReminder, setReminderOff } from '../shell/updatecheck.ts';
 import { sayStoreAppsChanged, STORE_APPS_CHANNEL, type StoreApp } from './storeapp.ts';
 
 type Kind = NonNullable<AppDef['shelf']>;
@@ -367,6 +368,13 @@ export const appManagerApp: AppDef = {
       const stale = !!own && !!served && own !== served;
       const unread = typeof c.unread === 'string' ? c.unread : '';
       const rows: Array<HTMLElement | null> = [h('p', {}, unread || `This TOMLIN OS is version ${c.current}.`)];
+      // The owner's daily reminder of a new version (shell/updatecheck.ts): on unless "Don't remind me" was ticked.
+      if (c.owner) {
+        const remind = h('input', { type: 'checkbox' });
+        rows.push(h('label', { class: 'check-row ast-remind' }, remind, ' Remind me once a day, when I sign in, if a new version is out'));
+        void readReminder(shell.fs).then(r => (remind.checked = !r.off), () => (remind.checked = true));
+        on(remind, 'change', () => void setReminderOff(shell.fs, !remind.checked).catch(error => shell.report('Could not keep your choice', error)), signal);
+      }
       if (stale) {
         const reload = h('button', { type: 'button', class: 'btn primary ast-reload' }, 'Reload');
         on(reload, 'click', () => location.reload(), signal);
