@@ -85,6 +85,8 @@ export interface Cell {
 
 /** The longest note kept, as Excel's limit for a note's text. */
 export const MAX_NOTE = 32_000;
+/** The most merged blocks one sheet keeps: Merge refuses more, so what is saved reopens whole. */
+const MAX_MERGES = 20_000;
 
 /** True when a cell holds nothing at all: no value, formula, look or note (so it is not kept). */
 const bare = (c: Cell): boolean => c.v === undefined && c.f === undefined && !c.s && c.n === undefined;
@@ -2253,10 +2255,13 @@ export class Workbook {
     const range = this.growToMerges(s, r);
     if (range.c0 === range.c1 && range.r0 === range.r1) return;
     if ((range.c1 - range.c0 + 1) * (range.r1 - range.r0 + 1) > MAX_CHANGES_PER_EDIT) throw new SyntaxProblem('That is too many cells to merge at once.');
+    const blocks = this.mergeBlocks(range, how === 'across').filter(b => b.c0 !== b.c1 || b.r0 !== b.r1);
+    if (sheet.merges.filter(m => !overlaps(m, range)).length + blocks.length > MAX_MERGES) {
+      throw new SyntaxProblem(`A sheet can hold up to ${MAX_MERGES.toLocaleString()} merged blocks. Merge fewer rows at a time.`);
+    }
     this.snapshotChange(() => {
       sheet.merges = sheet.merges.filter(m => !overlaps(m, range));
-      for (const b of this.mergeBlocks(range, how === 'across')) {
-        if (b.c0 === b.c1 && b.r0 === b.r1) continue;
+      for (const b of blocks) {
         for (const [k, cell] of [...sheet.cells]) {
           const col = colOfKey(k);
           const row = rowOfKey(k);
@@ -2951,7 +2956,7 @@ export class Workbook {
         return c0 >= 0 && r0 >= 0 && c1 >= c0 && r1 >= r0 && c1 < MAX_COLS && r1 < MAX_ROWS ? { c0, r0, c1, r1 } : null;
       };
       if (Array.isArray(rs.merges)) {
-        for (const raw of rs.merges.slice(0, 20000)) {
+        for (const raw of rs.merges.slice(0, MAX_MERGES)) {
           const m = range(raw);
           if (m && (m.c1 > m.c0 || m.r1 > m.r0) && !sheet.merges.some(x => overlaps(x, m))) sheet.merges.push(m);
         }
@@ -2976,7 +2981,7 @@ export class Workbook {
           for (const [k, keep] of Object.entries(rf!.cols as Record<string, unknown>).slice(0, MAX_COLS)) {
             const c = Number(k);
             if (!Number.isInteger(c) || c < fr.c0 || c > fr.c1 || !Array.isArray(keep)) continue;
-            cols.set(c, keep.slice(0, 20000).filter((x): x is string => typeof x === 'string' && x.length <= MAX_TEXT));
+            cols.set(c, keep.slice(0, MAX_ROWS).filter((x): x is string => typeof x === 'string' && x.length <= MAX_TEXT));
           }
         }
         const rules = new Map<number, FilterRule>();
