@@ -8,6 +8,7 @@ import { baseName, cleanName, joinPath, splitExtension, uniqueName } from '../fs
 import { extensionOf } from '../shell/filetypes.ts';
 import type { AppDef } from '../shell/types.ts';
 import type { FileSystem } from '../fs/fs.ts';
+import { FileChanged, FsError } from '../fs/errors.ts';
 import { jsonFile, UNCHANGED } from '../shell/jsonfile.ts';
 import { serialQueue } from '../core/serial.ts';
 import { decodeFile } from '../core/textfile.ts';
@@ -54,6 +55,8 @@ export interface SavedBook {
   saved: number;
   /** The book's text file in Documents › Books. */
   path: string;
+  /** The id of the copy the Reader wrote there: a file with another id was changed since (edited by the person). */
+  fileId?: string;
 }
 
 /** A file name for a book: its title and author, without characters a file name cannot hold, at most 100 letters. */
@@ -80,8 +83,56 @@ export function cleanShelf(raw: unknown): SavedBook[] {
     const id = Number(r?.id);
     const path = String(r?.path ?? '');
     if (!Number.isInteger(id) || id < 1 || !r?.title || !path.startsWith(`${BOOKS_FOLDER}/`)) return [];
-    return [{ id, title: String(r.title).slice(0, 300), author: String(r.author ?? '').slice(0, 200), years: String(r.years ?? '').slice(0, 40), genres: Array.isArray(r.genres) ? r.genres.map(String).slice(0, 8) : [], saved: Number(r.saved) || 0, path }];
+    return [{ id, title: String(r.title).slice(0, 300), author: String(r.author ?? '').slice(0, 200), years: String(r.years ?? '').slice(0, 40), genres: Array.isArray(r.genres) ? r.genres.map(String).slice(0, 8) : [], saved: Number(r.saved) || 0, path, ...(typeof r.fileId === 'string' && r.fileId ? { fileId: r.fileId.slice(0, 64) } : {}) }];
   });
+}
+
+/**
+ * Save on a library book: its text goes to its file in Documents › Books and its row onto My books. Saved again, the
+ * file is replaced only while it is still the copy the Reader wrote; one the person has changed since (or an older
+ * row's file whose text differs) is left as it is, and the book is written under a free name beside it.
+ */
+export async function saveShelfBook(book: Record<string, unknown>, o: {
+  fs: Pick<FileSystem, 'ensureFolder' | 'list' | 'stat' | 'readText' | 'writeText'>;
+  readShelf(): Promise<SavedBook[]>;
+  changeShelf(apply: (list: SavedBook[]) => SavedBook[]): Promise<unknown>;
+}): Promise<void> {
+  const { fs } = o;
+  const id = Number(book.id);
+  const text = typeof book.text === 'string' ? book.text : '';
+  if (!Number.isInteger(id) || id < 1 || !text) throw new Error('that book did not arrive whole');
+  const list = await o.readShelf();
+  const had = list.find(b => b.id === id);
+  await fs.ensureFolder('/Documents');
+  await fs.ensureFolder(BOOKS_FOLDER);
+  const freePath = async () => {
+    // The folder's names and the index's own (a book whose file is not there just now still has its name).
+    const names = [...(await fs.list(BOOKS_FOLDER, true)).map(e => e.name), ...list.map(b => b.path.slice(BOOKS_FOLDER.length + 1))];
+    return joinPath(BOOKS_FOLDER, uniqueName(bookFileName(String(book.title ?? ''), String(book.author ?? '')), names));
+  };
+  // The row is checked before the file is written: one the shelf would drop (no title) leaves no file behind.
+  const rowFor = (path: string, fileId?: string) => cleanShelf([{ ...book, id, saved: Date.now(), path, ...(fileId ? { fileId } : {}) }])[0] as SavedBook | undefined;
+  if (!rowFor(had?.path ?? `${BOOKS_FOLDER}/x.txt`)) throw new Error('that book did not arrive whole');
+  let path = had?.path;
+  let options: { replacing?: string; mustBeNew?: boolean } = { mustBeNew: true };
+  if (path) {
+    const there = await fs.stat(path);
+    if (there && had?.fileId && there.id === had.fileId) options = { replacing: there.id };
+    else if (there && !had?.fileId && (await fs.readText(path)) === text) options = { replacing: there.id };
+    else if (there) path = undefined;
+  }
+  path ??= await freePath();
+  let entry;
+  try {
+    entry = await fs.writeText(path, text, options);
+  } catch (error) {
+    // Changed, or a file put there, while this was saving: that one is kept too.
+    if (!(error instanceof FileChanged) && !(error instanceof FsError && options.mustBeNew)) throw error;
+    path = await freePath();
+    entry = await fs.writeText(path, text, { mustBeNew: true });
+  }
+  const row = rowFor(path, entry.id)!;
+  await o.changeShelf(now => [...now.filter(b => b.id !== id), row]);
 }
 
 /**
@@ -396,26 +447,7 @@ export const readerApp: AppDef = {
       if (unkept.size) void retryPlaces(true);
     }, { once: true });
 
-    async function save(book: Record<string, unknown>): Promise<void> {
-      const id = Number(book.id);
-      const text = typeof book.text === 'string' ? book.text : '';
-      if (!Number.isInteger(id) || id < 1 || !text) throw new Error('that book did not arrive whole');
-      const list = await readShelf();
-      const had = list.find(b => b.id === id);
-      await fs.ensureFolder('/Documents');
-      await fs.ensureFolder(BOOKS_FOLDER);
-      let path = had?.path;
-      if (!path) {
-        // The folder's names and the index's own (a book whose file is not there just now still has its name).
-        const names = [...(await fs.list(BOOKS_FOLDER, true)).map(e => e.name), ...list.map(b => b.path.slice(BOOKS_FOLDER.length + 1))];
-        path = joinPath(BOOKS_FOLDER, uniqueName(bookFileName(String(book.title ?? ''), String(book.author ?? '')), names));
-      }
-      // The row is checked before the file is written: one the shelf would drop (no title) leaves no file behind.
-      const row: SavedBook | undefined = cleanShelf([{ ...book, id, saved: Date.now(), path }])[0];
-      if (!row) throw new Error('that book did not arrive whole');
-      await fs.writeText(path, text);
-      await changeShelf(now => [...now.filter(b => b.id !== id), row]);
-    }
+    const save = (book: Record<string, unknown>): Promise<void> => saveShelfBook(book, { fs, readShelf, changeShelf });
 
     on(window, 'message', (e: MessageEvent) => {
       if (e.source !== frame.contentWindow || e.origin !== location.origin) return;
@@ -432,7 +464,7 @@ export const readerApp: AppDef = {
       } else if (d.type === 'reader-save') {
         inTurn(() => save((d.book ?? {}) as Record<string, unknown>)).then(() => reply({ ok: true }), fail);
       } else if (d.type === 'reader-shelf') {
-        readShelf().then(books => reply({ books: books.map(({ path, ...rest }) => rest) }), fail);
+        readShelf().then(books => reply({ books: books.map(({ path, fileId, ...rest }) => rest) }), fail);
       } else if (d.type === 'reader-file') {
         readBookFile().then(book => reply({ book }), fail);
       } else if (d.type === 'reader-load') {
