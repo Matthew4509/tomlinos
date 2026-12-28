@@ -89,6 +89,15 @@ const listNumber = (value: string | number | undefined, fallback: number): numbe
 const MAX_TABLE_ROWS = 2000;
 const MAX_TABLE_CELLS = 40000;
 const MAX_TABLE_COLUMNS = 63;
+/** Cells in all the file's tables together, copies of repeated cells and rows (with the tables inside them) included:
+ * a limit per table alone lets a tiny file of repeats inside repeats build billions. */
+const MAX_FILE_CELLS = 200000;
+/** The cells inside these blocks (tables inside a cell's text). */
+const cellsIn = (nodes: NodeJSON[] | undefined): number => {
+  let count = 0;
+  for (const k of nodes ?? []) count += (k.type === 'table_cell' ? 1 : 0) + cellsIn(k.content);
+  return count;
+};
 /** Parts that hold blocks as the body does: their blocks are read in place (a section, a contents page or other index,
  * its body and its title). An index's -source part is its template, not text, so it is not among them. */
 const BLOCK_HOLDERS = new Set(['section', 'table-of-content', 'alphabetical-index', 'illustration-index', 'user-index', 'table-index', 'object-index', 'bibliography', 'index-body', 'index-title']);
@@ -143,6 +152,8 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
   if (!content) throw new OdtProblem('This is not an OpenDocument text file (it has no content.xml).');
   const stylesPart = await readXml('styles.xml');
   const dropped = new Set<string>();
+  let fileCellsLeft = MAX_FILE_CELLS;
+  const FILE_CELLS_NOTE = `table cells past the ${MAX_FILE_CELLS.toLocaleString('en-GB')}-cell limit for one file`;
 
   // Styles: the file's named styles (styles.xml) and the ones written for the text (content.xml).
   const styles = new Map<string, Style>();
@@ -501,12 +512,14 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
     let budget = MAX_TABLE_CELLS;
     let rowsLeft = MAX_TABLE_ROWS;
     for (const tr of trs) {
-      if (rowsLeft <= 0 || budget <= 0) {
+      if (rowsLeft <= 0 || budget <= 0 || fileCellsLeft <= 0) {
         dropped.add(`table rows past the ${MAX_TABLE_ROWS.toLocaleString('en-GB')}-row / ${MAX_TABLE_CELLS.toLocaleString('en-GB')}-cell limit`);
         break;
       }
       const cells: NodeJSON[] = [];
       let col = 0;
+      /** The cells one copy of this row holds, its tables' cells included. */
+      let rowCost = 0;
       for (const tc of tr.kids) {
         if (tc.name === 'covered-table-cell') {
           col += Math.min(MAX_TABLE_COLUMNS, repeats(tc, 'table:number-columns-repeated'));
@@ -519,7 +532,16 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
         const again = Math.min(wanted, Math.max(1, MAX_TABLE_COLUMNS - cells.length));
         if (again < wanted) dropped.add(`table columns past the ${MAX_TABLE_COLUMNS}th`);
         const blocks = await body(tc, depth + 1);
+        // The cells of tables inside this one were counted as they were read; each further copy counts them again.
+        const inner = cellsIn(blocks);
         for (let n = 0; n < again; n++) {
+          const cost = 1 + (n ? inner : 0);
+          if (fileCellsLeft < cost) {
+            dropped.add(FILE_CELLS_NOTE);
+            break;
+          }
+          fileCellsLeft -= cost;
+          rowCost += 1 + inner;
           const w = widths.slice(col, col + span);
           cells.push({
             type: 'table_cell',
@@ -531,8 +553,12 @@ export async function readOdt(bytes: Uint8Array): Promise<OdtRead> {
       }
       if (!cells.length) continue;
       const wantedRows = repeats(tr, 'table:number-rows-repeated');
-      const copies = Math.min(wantedRows, rowsLeft, Math.max(1, Math.floor(budget / cells.length)));
-      if (copies < wantedRows) dropped.add(`table rows past the ${MAX_TABLE_ROWS.toLocaleString('en-GB')}-row / ${MAX_TABLE_CELLS.toLocaleString('en-GB')}-cell limit`);
+      const fits = Math.min(wantedRows, rowsLeft, Math.max(1, Math.floor(budget / cells.length)));
+      if (fits < wantedRows) dropped.add(`table rows past the ${MAX_TABLE_ROWS.toLocaleString('en-GB')}-row / ${MAX_TABLE_CELLS.toLocaleString('en-GB')}-cell limit`);
+      // The first copy is counted above; each further one counts the whole row again.
+      const copies = Math.min(fits, 1 + Math.floor(fileCellsLeft / Math.max(1, rowCost)));
+      if (copies < fits) dropped.add(FILE_CELLS_NOTE);
+      fileCellsLeft -= (copies - 1) * rowCost;
       for (let n = 0; n < copies; n++) rows.push({ type: 'table_row', content: n ? structuredClone(cells) : cells });
       rowsLeft -= copies;
       budget -= copies * cells.length;
