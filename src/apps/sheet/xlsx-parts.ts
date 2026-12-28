@@ -463,6 +463,14 @@ export function readChartPart(xml: XmlEl, theme: string[], report: PartsReport):
     report.chartsOther.push('a chart with no series this spreadsheet can read');
     return null;
   }
+  // What this spreadsheet's charts do not have, said once a chart, so saving over the file asks first.
+  const sers = groups.filter(g => GROUPS[g.name]).flatMap(g => children(g, 'ser'));
+  if (sers.some(s => child(s, 'trendline'))) report.chartsOther.push('a trendline on a chart');
+  if (sers.some(s => child(s, 'errBars'))) report.chartsOther.push('error bars on a chart');
+  const axes = plot.kids.filter(k => k.name === 'catAx' || k.name === 'valAx' || k.name === 'dateAx');
+  if (axes.some(ax => child(child(ax, 'scaling'), 'min') || child(child(ax, 'scaling'), 'max'))) report.chartsOther.push('a chart axis with its own lowest or highest value (worked out from the figures here)');
+  if (axes.some(ax => { const f = child(ax, 'numFmt'); return f && !on(f.attrs.sourceLinked) && f.attrs.formatCode !== (group === 'percent' ? '0%' : 'General'); })) report.chartsOther.push('a chart axis with its own number format');
+  if (axes.length > 2) report.chartsOther.push('a chart with a second axis, shown on one');
   // The title: its own text; none when Excel's automatic title was deleted; else automatic (the series name).
   const titleEl = child(chartEl, 'title');
   const deleted = on(child(chartEl, 'autoTitleDeleted')?.attrs.val);

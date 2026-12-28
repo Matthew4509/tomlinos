@@ -127,3 +127,69 @@ test('a PivotTable too big to lay out says so at once, before working out every 
   const took = performance.now() - start;
   assert.ok(took < 600, `took ${Math.round(took)} ms`);
 });
+
+test('colour scales and data bars with their own end points (numbers, percents) are counted for the save-over question (CB126)', async () => {
+  const { parseXml } = await import('../src/core/xml.ts');
+  const { newPartsReport, readCf } = await import('../src/apps/sheet/xlsx-parts.ts');
+  const ws = (rules: string) => parseXml(`<worksheet><conditionalFormatting sqref="A1:A10">${rules}</conditionalFormatting></worksheet>`);
+  const scale = (points: string, colours = 3) => `<cfRule type="colorScale" priority="1"><colorScale>${points}${'<color rgb="FFFF0000"/>'.repeat(colours)}</colorScale></cfRule>`;
+  const bar = (points: string) => `<cfRule type="dataBar" priority="1"><dataBar>${points}<color rgb="FF638EC6"/></dataBar></cfRule>`;
+  const plain = [
+    scale('<cfvo type="min"/><cfvo type="percentile" val="50"/><cfvo type="max"/>'),
+    scale('<cfvo type="min"/><cfvo type="max"/>', 2),
+    bar('<cfvo type="min"/><cfvo type="max"/>'),
+    bar('<cfvo type="num" val="0"/><cfvo type="max"/>'),
+  ];
+  for (const rule of plain) {
+    const report = newPartsReport();
+    assert.equal(readCf(ws(rule), [], [], report).length, 1);
+    assert.equal(report.cfPoints, 0, rule);
+  }
+  const own = [
+    scale('<cfvo type="num" val="0"/><cfvo type="num" val="50"/><cfvo type="num" val="100"/>'),
+    scale('<cfvo type="min"/><cfvo type="percent" val="80"/>', 2),
+    bar('<cfvo type="percentile" val="10"/><cfvo type="max"/>'),
+  ];
+  for (const rule of own) {
+    const report = newPartsReport();
+    assert.equal(readCf(ws(rule), [], [], report).length, 1);
+    assert.equal(report.cfPoints, 1, rule);
+  }
+});
+
+test('chart axis limits and number formats, trendlines, error bars and a second axis are said, not dropped quietly (CB127)', async () => {
+  const { parseXml } = await import('../src/core/xml.ts');
+  const { newPartsReport, readChartPart } = await import('../src/apps/sheet/xlsx-parts.ts');
+  const ser = (extra = '') => `<c:ser><c:idx val="0"/><c:val><c:numRef><c:f>Sheet1!$B$1:$B$3</c:f></c:numRef></c:val>${extra}</c:ser>`;
+  const ax = (name: string, id: number, extra = '') => `<c:${name}><c:axId val="${id}"/><c:scaling><c:orientation val="minMax"/>${extra}</c:scaling><c:axPos val="l"/></c:${name}>`;
+  const chart = (serXml: string, axes: string) => parseXml(`<c:chartSpace xmlns:c="c"><c:chart><c:plotArea><c:lineChart><c:grouping val="standard"/>${serXml}</c:lineChart>${axes}</c:plotArea></c:chart></c:chartSpace>`);
+  const said = (xml: ReturnType<typeof parseXml>) => {
+    const report = newPartsReport();
+    assert.ok(readChartPart(xml, [], report));
+    return report.chartsOther;
+  };
+  assert.deepEqual(said(chart(ser(), ax('catAx', 1) + ax('valAx', 2))), []);
+  assert.deepEqual(said(chart(ser('<c:trendline><c:trendlineType val="linear"/></c:trendline>'), ax('catAx', 1) + ax('valAx', 2))).length, 1);
+  assert.deepEqual(said(chart(ser('<c:errBars><c:errValType val="stdErr"/></c:errBars>'), ax('catAx', 1) + ax('valAx', 2))).length, 1);
+  assert.deepEqual(said(chart(ser(), ax('catAx', 1) + ax('valAx', 2, '<c:max val="100"/><c:min val="0"/>'))).length, 1);
+  const fmt = `<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:numFmt formatCode="0%" sourceLinked="0"/></c:valAx>`;
+  assert.deepEqual(said(chart(ser(), ax('catAx', 1) + fmt)).length, 1);
+  assert.deepEqual(said(chart(ser(), ax('catAx', 1) + ax('valAx', 2) + ax('catAx', 3) + ax('valAx', 4))).length, 1);
+});
+
+test('charts and colour scales saved here reopen with nothing said lost (CB126, CB127)', async () => {
+  const { chartFromRange } = await import('../src/apps/sheet/chart.ts');
+  const { openXlsx, saveXlsx } = await import('../src/apps/sheet/xlsx.ts');
+  const wb = new Workbook();
+  put(wb, { A1: 'Name', B1: 'One', C1: 'Two', A2: 'a', B2: '1', C2: '2', A3: 'b', B3: '3', C3: '4' });
+  const R = { c0: 0, r0: 0, c1: 2, r1: 2 };
+  const at = { at: { col: 4, row: 0, dx: 0, dy: 0 }, w: 300, h: 200 };
+  for (const type of ['column', 'bar', 'line', 'scatter', 'pie', 'area'] as const) wb.addChart(0, { ...chartFromRange(wb, 0, R, type), ...at });
+  wb.addChart(0, { ...chartFromRange(wb, 0, R, 'column'), group: 'percent', ...at });
+  wb.addCf(0, { ranges: [{ c0: 1, r0: 1, c1: 1, r1: 2 }], rule: { t: 'scale', colours: ['#ff0000', '#ffff00', '#00ff00'] } });
+  wb.addCf(0, { ranges: [{ c0: 2, r0: 1, c1: 2, r1: 2 }], rule: { t: 'bar', colour: '#638ec6' } });
+  const back = new Workbook();
+  const report = await openXlsx(back, await saveXlsx(wb));
+  assert.equal(back.sheets[0].charts.length, 7);
+  assert.deepEqual(report.dropped, []);
+});
