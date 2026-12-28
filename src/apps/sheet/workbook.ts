@@ -243,6 +243,8 @@ export interface FindOptions {
   /** 'values': what the cells show; 'formulas': what is typed in them (a formula's text). */
   lookIn?: 'values' | 'formulas';
   allSheets?: boolean;
+  /** Leave out cells in hidden rows and columns (hidden by hand or by the filter), as Find next does. */
+  inView?: boolean;
 }
 
 export interface Found {
@@ -2560,6 +2562,7 @@ export class Workbook {
       for (const k of [...keys].sort((a, b) => a - b)) {
         const col = colOfKey(k);
         const row = rowOfKey(k);
+        if (opts.inView && (sheet.hiddenRows.has(row) || sheet.hiddenCols.has(col))) continue;
         const text = opts.lookIn === 'formulas' ? this.editText(s, col, row) : this.display(s, col, row);
         if (text === '') continue;
         if (re.test(text)) out.push({ s, col, row });
