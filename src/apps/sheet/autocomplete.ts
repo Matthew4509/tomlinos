@@ -3,6 +3,7 @@
 // function the caret is inside and what goes in its brackets, the part being typed in bold.
 import { css, h, on } from '../../core/dom.ts';
 import { helpFor } from './fn-help.ts';
+import { NAME_AT_END } from './refs.ts';
 
 const MOST = 12;
 
@@ -20,7 +21,7 @@ function wordAt(text: string, caret: number): { word: string; start: number } | 
   if (!before.startsWith('=')) return null;
   // Inside quotes: text, not a function.
   if ((before.match(/"/g)?.length ?? 0) % 2) return null;
-  const m = /([A-Za-z_][A-Za-z0-9_.]*)$/.exec(before);
+  const m = NAME_AT_END.exec(before);
   if (!m) return null;
   const start = before.length - m[1].length;
   const prev = before[start - 1];
@@ -43,7 +44,7 @@ function callAt(text: string, caret: number): { name: string; arg: number } | nu
     if (c === '{') braces++;
     else if (c === '}') braces = Math.max(0, braces - 1);
     else if (c === '(') {
-      const m = /([A-Za-z_][A-Za-z0-9_.]*)\s*$/.exec(before.slice(0, i));
+      const m = NAME_AT_END.exec(before.slice(0, i).trimEnd());
       stack.push({ name: m ? m[1].toUpperCase() : '', arg: 0 });
     } else if (c === ')') stack.pop();
     else if (c === ',' && !braces && stack.length) stack[stack.length - 1].arg++;

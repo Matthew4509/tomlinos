@@ -8,7 +8,7 @@ import { daysInMonth, localeDateOrder, MAX_SERIAL, partsOf, readDateTime, serial
 import { evaluateCell, givesList, leadingFunction, MAX_FORMULA_LENGTH, parseFormula, text as valueToText, type Grid, type Node } from './formula.ts';
 import { codeProblem, formatCode, isDateCode, type Formatted } from './numfmt.ts';
 import { formatSize, plural } from '../../core/format.ts';
-import { colName, MAX_COLS, MAX_ROWS, mapRefs, parseCellRef, renameSheetInFormula, shiftFormula, SyntaxProblem, tokenize, type Ref } from './refs.ts';
+import { colName, isNameText, MAX_COLS, MAX_ROWS, mapRefs, parseCellRef, quoteSheet, renameSheetInFormula, shiftFormula, SyntaxProblem, tokenize, type Ref } from './refs.ts';
 import { CellError, clean, E, formatValue, type CellStyle, type Value } from './values.ts';
 import { wildSpans, wildTest } from './wild.ts';
 import { cleanChart, mapChartRefs, MAX_CHARTS, type Chart } from './chart.ts';
@@ -156,8 +156,8 @@ export function nameRuleProblem(name: string): string | null {
   if (!name) return 'A name needs at least one letter.';
   if (name.length > 255) return 'A name can be up to 255 characters long.';
   if (/\s/.test(name)) return 'A name cannot contain spaces. Use an underscore (Sales_tax) or capitals (SalesTax) instead.';
-  if (!/^[A-Za-z_]/.test(name)) return 'A name must start with a letter or an underscore (_).';
-  if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)) return 'A name can only hold letters, numbers, underscores (_) and full stops (.).';
+  if (!/^[\p{L}_]/u.test(name)) return 'A name must start with a letter or an underscore (_).';
+  if (!isNameText(name)) return 'A name can only hold letters, numbers, underscores (_) and full stops (.).';
   if (/^(TRUE|FALSE)$/i.test(name)) return 'TRUE and FALSE cannot be names.';
   if (parseCellRef(name) || /^[A-Za-z]{1,3}\d+$/.test(name) || /^(R|C|R\d+|C\d+|R\d+C\d+)$/i.test(name)) return `"${name}" is a cell address, so it cannot be a name. Try "${name}_" or "My${name}".`;
   return null;
@@ -3367,7 +3367,7 @@ function structsToRefs(formula: string, tables: Array<{ s: number; t: Table }>, 
     const abs = !part.thisRow;
     const a = `${abs ? '$' : ''}${colLabel(box.c0)}${abs ? '$' : ''}${box.r0 + 1}`;
     const b = `${abs ? '$' : ''}${colLabel(box.c1)}${abs ? '$' : ''}${box.r1 + 1}`;
-    const prefix = box.s !== formulaSheet ? `${/^[A-Za-z_][A-Za-z0-9_]*$/.test(sheetNames[box.s]) ? sheetNames[box.s] : `'${sheetNames[box.s].replace(/'/g, "''")}'`}!` : '';
+    const prefix = box.s !== formulaSheet ? `${quoteSheet(sheetNames[box.s])}!` : '';
     out = out.slice(0, tk.start) + prefix + (a === b ? a : `${a}:${b}`) + out.slice(tk.end);
   }
   return out;

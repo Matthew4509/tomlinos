@@ -188,9 +188,9 @@ export async function nameManager(ctx: SheetContext): Promise<void> {
 
 /** A label from a cell as a name Excel would make of it: spaces and other characters become _, a digit start gets _. */
 export function labelName(label: string): string | null {
-  let n = label.trim().replace(/[^A-Za-z0-9_.]+/g, '_').replace(/^_+|_+$/g, '');
+  let n = label.trim().replace(/[^\p{L}\p{M}\p{N}_.]+/gu, '_').replace(/^_+|_+$/g, '');
   if (!n) return null;
-  if (!/^[A-Za-z_]/.test(n)) n = `_${n}`;
+  if (!/^[\p{L}_]/u.test(n)) n = `_${n}`;
   if (nameRuleProblem(n)) n = `${n}_`;
   return nameRuleProblem(n) ? null : n.slice(0, 255);
 }

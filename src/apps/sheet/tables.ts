@@ -3,7 +3,7 @@
 // [@Amount] for the same row). The workbook keeps the tables (workbook.ts); this file has their rules: where a table
 // is, what part of it a reference means, and how each of Excel's table styles colours a cell.
 import { mixColour } from '../../core/paint.ts';
-import { MAX_COLS, MAX_ROWS, type TablePart } from './refs.ts';
+import { isNameText, MAX_COLS, MAX_ROWS, type TablePart } from './refs.ts';
 import { CellError, E, type CellStyle, type Line } from './values.ts';
 
 export interface Range {
@@ -332,7 +332,7 @@ export function cleanTable(raw: unknown, range: (raw: unknown) => Range | null):
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   const where = range(r.range);
-  if (!where || typeof r.name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_.]{0,254}$/.test(r.name) || !Number.isInteger(r.id) || (r.id as number) < 1) return null;
+  if (!where || typeof r.name !== 'string' || r.name.length > 255 || !isNameText(r.name) || !Number.isInteger(r.id) || (r.id as number) < 1) return null;
   if (!Array.isArray(r.columns) || r.columns.length !== where.c1 - where.c0 + 1) return null;
   const columns: TableColumn[] = [];
   for (const c of r.columns) {

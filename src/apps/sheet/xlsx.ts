@@ -12,7 +12,7 @@ import { ArchiveError, readZip } from '../../core/unzip.ts';
 import { serialOf, setDateBase, shortDateCode, type DateOrder } from './dates.ts';
 import { FUNCTION_NAMES, parseFormula, worksOnLists } from './formula.ts';
 import { codeProblem, isDateCode } from './numfmt.ts';
-import { addressOf, colName, MAX_COLS, MAX_ROWS, parseCellRef, shiftFormula, SyntaxProblem, tokenize, type Tok } from './refs.ts';
+import { addressOf, colName, isNameText, MAX_COLS, MAX_ROWS, parseCellRef, quoteSheet, shiftFormula, SyntaxProblem, tokenize, type Tok } from './refs.ts';
 import { CellError, type CellStyle, type Line, type Value } from './values.ts';
 import { cleanFilterRule, colOfKey, FILE_FORMAT, keyOf, MAX_CELLS, rowOfKey, type Filter, type FilterRule, type Range, type Workbook } from './workbook.ts';
 import { allText, child, children, depthOf, escapeXml, parseXml, tag, XML_HEAD, XmlProblem, type XmlEl } from '../../core/xml.ts';
@@ -529,7 +529,7 @@ export async function openXlsx(wb: Workbook, bytes: Uint8Array): Promise<XlsxRep
     const xml = target ? await readXml(target) : null;
     const ws = child(child(xml ?? undefined, 'cacheSource'), 'worksheetSource');
     if (!xml || !ws) continue;
-    const quoted = (n: string) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(n) ? n : `'${n.replace(/'/g, "''")}'`);
+    const quoted = quoteSheet;
     // A table's data (worksheetSource name="Table1") is its whole block, header row first; a defined name as it is.
     const named = ws.attrs.name;
     const definedHere = children(child(book, 'definedNames'), 'definedName').some(d => (d.attrs.name ?? '').toLowerCase() === (named ?? '').toLowerCase());
@@ -866,7 +866,7 @@ export async function openXlsx(wb: Workbook, bytes: Uint8Array): Promise<XlsxRep
       const where = xml.attrs.ref ? parseRange(xml.attrs.ref) : null;
       const cols = children(child(xml, 'tableColumns'), 'tableColumn');
       const name = xml.attrs.displayName ?? xml.attrs.name ?? '';
-      if (!where || where.r1 >= MAX_ROWS || where.c1 >= MAX_COLS || cols.length !== where.c1 - where.c0 + 1 || !/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)) {
+      if (!where || where.r1 >= MAX_ROWS || where.c1 >= MAX_COLS || cols.length !== where.c1 - where.c0 + 1 || !isNameText(name)) {
         tablesLost++;
         continue;
       }

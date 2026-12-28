@@ -11,7 +11,7 @@ import type { NativeHost } from '../../src/shell/native.ts';
 import type { AppHandle, Shell } from '../../src/shell/types.ts';
 import { fromWindows, NativeFiles, toWindows } from './files.ts';
 import { tauri, invoke, type FileFilter } from './tauri.ts';
-import { checkForUpdates, startupUpdateCheck, unsavedElsewhere } from './updates.ts';
+import { checkForUpdates, exitProgram, startupUpdateCheck, unsavedElsewhere } from './updates.ts';
 import { PRODUCT, showAbout } from './about.ts';
 import { showLicences } from './licences.ts';
 import { readList, readValue, writeList, writeValue } from './prefs.ts';
@@ -162,12 +162,13 @@ if (tauri) {
       void win?.unminimize().then(() => win?.setFocus());
     }
   });
+  // Answered saved or not, so the window asking can tell a clean window from one too busy to answer.
   void tauri.event.listen<{ nonce: string }>('sheets-who-is-dirty', e => {
-    if (dirty) void tauri!.event.emit('sheets-dirty', { nonce: e.payload.nonce, name: title, label: win?.label ?? '' });
+    void tauri!.event.emit('sheets-dirty', { nonce: e.payload.nonce, name: title, label: win?.label ?? '', dirty });
   });
 }
 
-/** The names of other windows with unsaved changes (before an update closes the program). */
+/** The names of other windows with unsaved changes (before an update or Exit closes the program). */
 function otherUnsaved(): Promise<string[]> {
   return unsavedElsewhere(win?.label ?? '');
 }
@@ -256,8 +257,9 @@ async function openRecent(path: string): Promise<void> {
   await openPath(path);
 }
 
-async function exit(): Promise<void> {
-  if (await runGuards()) await tauri?.process.exit(0);
+/** Exit ends every window, so the other windows are asked first. */
+function exit(): Promise<void> {
+  return exitProgram(updateContext);
 }
 
 const native: NativeHost = {

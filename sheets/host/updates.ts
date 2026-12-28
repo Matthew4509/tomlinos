@@ -103,7 +103,7 @@ async function offer(ctx: UpdateContext, manifest: UpdateInfo): Promise<void> {
  * can take minutes, and anything changed meanwhile must not be lost. If anything is unsaved, the program stays open.
  */
 export async function installUpdate(ctx: UpdateContext, version: string): Promise<void> {
-  const unsavedWords = (names: string[]) => `These windows have changes that are not saved: ${names.join(', ')}. Save or close them, then install the update again from File > Check for updates.`;
+  const unsavedWords = (names: string[]) => unsavedText(names, 'install the update again from File > Check for updates');
   const before = await ctx.otherUnsaved();
   if (before.length) {
     await ctx.dialogs.alert('Save your other work first', unsavedWords(before));
@@ -133,16 +133,70 @@ export async function installUpdate(ctx: UpdateContext, version: string): Promis
   }
 }
 
-/** The names of other windows with unsaved changes, told apart from this one by window label (titles can repeat). */
+/** How a window that is open but gave no answer in time is listed: it may be busy with unsaved work. */
+export const NO_ANSWER = 'a window that did not answer';
+
+/** "These windows have changes that are not saved: ..." and the way out; `then` is what to do again afterwards. */
+function unsavedText(names: string[], then: string): string {
+  const busy = names.includes(NO_ANSWER) ? ' A window that did not answer may be busy, so its work is treated as not saved.' : '';
+  return `These windows have changes that are not saved: ${names.join(', ')}.${busy} Save or close them, then ${then}.`;
+}
+
+/** The labels of the program's other windows, as the program lists them; null when it cannot say. */
+function otherLabels(ownLabel: string): string[] | null {
+  try {
+    const all = tauri?.window?.getAll?.();
+    return all ? all.map(w => w.label).filter(label => label !== ownLabel) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The names of other windows with unsaved changes, told apart from this one by window label (titles can repeat).
+ * Every window answers, saved or not, so one that is open but has not answered within the wait (its page busy, or
+ * still starting) is counted as unsaved and listed as NO_ANSWER: a late answer must never let the program close over
+ * unsaved work. The wait ends early once every open window has answered.
+ */
 export async function unsavedElsewhere(ownLabel: string, waitMs = 300): Promise<string[]> {
   if (!tauri) return [];
   const nonce = crypto.randomUUID();
   const names: string[] = [];
-  const stop = await tauri.event.listen<{ nonce: string; name: string; label?: string }>('sheets-dirty', e => {
-    if (e.payload.nonce === nonce && e.payload.label !== ownLabel) names.push(e.payload.name);
+  const answered = new Set<string>();
+  const known = otherLabels(ownLabel);
+  let allAnswered: () => void = () => undefined;
+  const done = new Promise<void>(resolve => { allAnswered = resolve; });
+  const stop = await tauri.event.listen<{ nonce: string; name: string; label?: string; dirty?: boolean }>('sheets-dirty', e => {
+    if (e.payload.nonce !== nonce || e.payload.label === ownLabel) return;
+    if (e.payload.label !== undefined) answered.add(e.payload.label);
+    // An answer without "dirty" comes from a window that answers only when it has changes.
+    if (e.payload.dirty !== false) names.push(e.payload.name);
+    if (known && known.every(label => answered.has(label))) allAnswered();
   });
-  await tauri.event.emit('sheets-who-is-dirty', { nonce });
-  await new Promise(r => setTimeout(r, waitMs));
-  stop();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await tauri.event.emit('sheets-who-is-dirty', { nonce });
+    if (known && !known.length) allAnswered();
+    await Promise.race([done, new Promise<void>(r => { timer = setTimeout(r, waitMs); })]);
+  } finally {
+    clearTimeout(timer);
+    stop();
+  }
+  for (const label of known ?? []) if (!answered.has(label)) names.push(NO_ANSWER);
   return names;
+}
+
+/**
+ * File > Exit: ending the program closes every window at once, so the other windows are asked first, as an update
+ * does. While any has unsaved work (or does not answer) the program stays open and says which. Then this window's
+ * own "save changes?", then the others once more, as that question can stay on screen for a while.
+ */
+export async function exitProgram(ctx: Pick<UpdateContext, 'dialogs' | 'otherUnsaved' | 'runGuards'>): Promise<void> {
+  const refuse = (names: string[]) => ctx.dialogs.alert('Save your other work first', unsavedText(names, `exit ${PRODUCT} again`));
+  const before = await ctx.otherUnsaved();
+  if (before.length) return refuse(before);
+  if (!(await ctx.runGuards())) return;
+  const after = await ctx.otherUnsaved();
+  if (after.length) return refuse(after);
+  await tauri?.process.exit(0);
 }

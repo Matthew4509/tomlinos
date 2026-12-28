@@ -88,6 +88,33 @@ export function addressOf(col: number, row: number): string {
   return `${colName(col)}${row + 1}`;
 }
 
+// ---- Names ---------------------------------------------------------------------------------------------------------
+
+// Names, table names and plain sheet names follow one rule, as Excel's do: a letter of any alphabet or an underscore
+// first, then letters, digits, underscores and full stops ("Umsätze", "Ventes_2026", "売上"). A mark that joins a
+// letter (an accent kept as a character of its own) counts with it. Cell addresses stay A-Z only (CELL above), so
+// AB12 is still a cell and never a name.
+
+/** The whole of a name: Umsätze, Sales_tax, Q1.Total. */
+export const NAME_TEXT = /^[\p{L}_][\p{L}\p{M}\p{N}_.]*$/u;
+/** The name a piece of text ends with (a function or a name being typed). */
+export const NAME_AT_END = /([\p{L}_][\p{L}\p{M}\p{N}_.]*)$/u;
+/** A sheet name that needs no quotes in a formula: a name without full stops. */
+const SHEET_TEXT = /^[\p{L}_][\p{L}\p{M}\p{N}_]*$/u;
+/** A name, a cell address or a function's name where the tokenizer stands; $ fixes a row or a column. */
+const IDENT_AT = /[\p{L}_$][\p{L}\p{M}\p{N}_.$]*/uy;
+
+/** True when the text has the shape of a name (whether it is free to be one is nameRuleProblem's question). */
+export function isNameText(text: string): boolean {
+  return NAME_TEXT.test(text);
+}
+
+/** How long the name (or address, or function name) starting at `i` is; 0 when none starts there. */
+function identAt(src: string, i: number): number {
+  IDENT_AT.lastIndex = i;
+  return IDENT_AT.exec(src)?.[0].length ?? 0;
+}
+
 // ---- Tokens --------------------------------------------------------------------------------------------------------
 
 /** 'struct' is a reference to part of an Excel table: Sales[Amount], Sales[[#Totals],[Amount]], [@Amount]. */
@@ -119,6 +146,7 @@ export class CellLocked extends SyntaxProblem {}
 export function tokenize(src: string): Tok[] {
   const out: Tok[] = [];
   let i = 0;
+  let ident = 0;
   const push = (type: TokType, start: number, end: number) => out.push({ type, text: src.slice(start, end), start, end });
   while (i < src.length) {
     const c = src[i];
@@ -159,9 +187,8 @@ export function tokenize(src: string): Tok[] {
         while (i < src.length && /[0-9]/.test(src[i])) i++;
       }
       push('num', start, i);
-    } else if (/[A-Za-z_$]/.test(c)) {
-      i++;
-      while (i < src.length && /[A-Za-z0-9_.$]/.test(src[i])) i++;
+    } else if ((ident = identAt(src, i))) {
+      i += ident;
       if (src[i] === '[') {
         i = closeBracket(src, i);
         push('struct', start, i);
@@ -248,7 +275,7 @@ export function sheetNameOf(tok: Tok): string {
 }
 
 export function quoteSheet(name: string): string {
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !parseCellRef(name) ? name : `'${name.replace(/'/g, "''")}'`;
+  return SHEET_TEXT.test(name) && !parseCellRef(name) ? name : `'${name.replace(/'/g, "''")}'`;
 }
 
 /**

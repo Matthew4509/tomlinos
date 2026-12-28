@@ -5,7 +5,7 @@ import { css, h, on } from '../../core/dom.ts';
 import { clamp } from '../../core/dom.ts';
 import { bindContextMenu, type MenuItem } from '../../shell/menu.ts';
 import type { Shell } from '../../shell/types.ts';
-import { addressOf, CellLocked, colName, MAX_COLS, MAX_ROWS, SyntaxProblem } from './refs.ts';
+import { addressOf, CellLocked, colName, MAX_COLS, MAX_ROWS, quoteSheet, SyntaxProblem } from './refs.ts';
 import { cfLook, type CfLook } from './condfmt.ts';
 import { CellError, type CellStyle } from './values.ts';
 import { generalToFit } from './numfmt.ts';
@@ -1445,7 +1445,7 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
       }
       const s = sel();
       const sheetName = grid.wb.sheets[grid.wb.active].name;
-      const quoted = /^[A-Za-z_][A-Za-z0-9_]*$/.test(sheetName) ? sheetName : `'${sheetName.replace(/'/g, "''")}'`;
+      const quoted = quoteSheet(sheetName);
       const abs = (c: number, r: number) => `$${colName(c)}$${r + 1}`;
       try {
         grid.wb.setName(typed, `${quoted}!${abs(s.c0, s.r0)}${s.c1 > s.c0 || s.r1 > s.r0 ? `:${abs(s.c1, s.r1)}` : ''}`);

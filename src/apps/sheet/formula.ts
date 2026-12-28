@@ -6,7 +6,7 @@
 import { wildFind, wildMatch } from './wild.ts';
 import { daysInMonth, nowSerial, partsOf, readDateTime, serialOf, setDateBase, type DateOrder } from './dates.ts';
 import { CodeProblem, formatCode } from './numfmt.ts';
-import { MAX_COLS, MAX_ROWS, parseCellRef, parseColRef, parseTablePart, rowsAt, sheetNameOf, SyntaxProblem, tokenize, wholeColumns, type Ref, type TablePart, type Tok } from './refs.ts';
+import { isNameText, MAX_COLS, MAX_ROWS, parseCellRef, parseColRef, parseTablePart, rowsAt, sheetNameOf, SyntaxProblem, tokenize, wholeColumns, type Ref, type TablePart, type Tok } from './refs.ts';
 import { moreFunctions } from './formula-fns.ts';
 import { CellError, clean, E, type Value } from './values.ts';
 
@@ -182,7 +182,7 @@ export function parseFormula(text: string): Node {
       const node = refAt(toks[p - 1], d, sheet);
       if (node) return node;
       // Sheet2!Prices: a name kept for that sheet.
-      if (/^[A-Za-z_\\][A-Za-z0-9_.]*$/.test(toks[p - 1].text) && toks[p]?.type !== 'lp') return { t: 'name', name: toks[p - 1].text, sheet };
+      if (isNameText(toks[p - 1].text.replace(/^\\/, '_')) && toks[p]?.type !== 'lp') return { t: 'name', name: toks[p - 1].text, sheet };
       return fail('That is not a cell.');
     }
     if (t.type === 'struct') {
