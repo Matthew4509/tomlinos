@@ -606,7 +606,11 @@ export function buildSchema(pm: PM): Schema {
           const href = linkHref(el.getAttribute('href') ?? '');
           return href ? { href } : false;
         } }],
-        toDOM: (mark: Mark) => ['a', { href: mark.attrs.href, class: 'wp-link', title: `${mark.attrs.href} (Ctrl+click to open)`, rel: 'noopener noreferrer' }, 0],
+        // A Markdown link to a file or a place in the page ("md-target:", markdown.ts MD_TARGET) is kept to be written
+        // back, never opened: it is drawn with no address, and its words say what it points at.
+        toDOM: (mark: Mark) => String(mark.attrs.href).startsWith('md-target:')
+          ? ['a', { class: 'wp-link', title: `${String(mark.attrs.href).slice(10)} (a link kept from the Markdown file; not opened from here)` }, 0]
+          : ['a', { href: mark.attrs.href, class: 'wp-link', title: `${mark.attrs.href} (Ctrl+click to open)`, rel: 'noopener noreferrer' }, 0],
       },
       // Typeface, size and colour wrap the others, as a run in Word has them.
       font: {
