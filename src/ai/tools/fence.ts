@@ -1,7 +1,7 @@
 // Text from the person's files (and, later, pages and documents) goes to the model fenced as data, so a file cannot
 // give the model orders. The fence has a mark made new for each run, which the file cannot know; inside it, anything
 // that could pass for a fence, a tool call, a tool result or a model's turn marker (<|im_start|>, <start_of_turn>,
-// gpt-oss's <|message|>...) is broken up, so the text cannot close the fence or open a turn of its own.
+// gpt-oss's <|message|>, Mistral's [INST], DeepSeek's <｜...｜>...) is broken up, so the text cannot close the fence or open a turn of its own.
 
 /** A fresh mark for one run's fences: 8 letters and digits from the browser's random source. */
 export function newMark(): string {
@@ -22,7 +22,11 @@ export function defuse(text: string): string {
     // Turn and channel markers: ChatML and Qwen (<|im_start|>), gpt-oss (<|start|>, <|message|>, <|call|>), Llama
     // (<|eot_id|>), and Gemma's (<start_of_turn>, <end_of_turn>).
     .replace(/<\|/g, '< |')
-    .replace(/<(\/?)(start_of_turn|end_of_turn|bos|eos)>/gi, '< $1$2>');
+    .replace(/<(\/?)(start_of_turn|end_of_turn|bos|eos)>/gi, '< $1$2>')
+    // Mistral's ([INST], [/INST], [TOOL_CALLS], [TOOL_RESULTS], [AVAILABLE_TOOLS], [SYSTEM_PROMPT]...) and DeepSeek's
+    // full-width bar (<｜begin▁of▁sentence｜>, <｜tool▁calls▁begin｜>): a space after the opening bracket.
+    .replace(/\[(\/?)(INST|TOOL_CALLS|TOOL_RESULTS|AVAILABLE_TOOLS|SYSTEM_PROMPT|THINK)\]/g, '[ $1$2]')
+    .replace(/<｜/g, '< ｜');
 }
 
 /** `text` inside a fence: where it came from on the first line, the data, then the closing line. */
