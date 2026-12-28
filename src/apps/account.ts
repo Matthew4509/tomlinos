@@ -85,14 +85,29 @@ class AccountView {
     this.page = page;
     // Once for the window's life, not once a drawing: the last drawing's listeners end with the window.
     app.signal.addEventListener('abort', () => this.drawn?.abort(), { once: true });
-    // A new recovery key still on screen (not yet "I have kept it"): closing the window asks first, as it cannot be shown
-    // again.
-    app.onClose(async () => !this.keyShown || this.app.shell.dialogs.confirm({
-      title: 'Close without keeping your recovery key?',
-      text: 'Your new recovery key is still on screen, and this is the only time it is shown. If you close now without writing it down or copying it, it cannot be shown again: you would have to make a new one.',
-      ok: 'Close', danger: true, cancel: 'Keep it open',
-    }));
+    // A new recovery key or new recovery codes still on screen (not yet "I have kept it"): closing the window asks first,
+    // as they cannot be shown again.
+    app.onClose(async () => {
+      if (this.keyShown) return this.app.shell.dialogs.confirm({
+        title: 'Close without keeping your recovery key?',
+        text: 'Your new recovery key is still on screen, and this is the only time it is shown. If you close now without writing it down or copying it, it cannot be shown again: you would have to make a new one.',
+        ok: 'Close', danger: true, cancel: 'Keep it open',
+      });
+      // New two-step recovery codes on screen are shown once too.
+      if (this.codesShown) return this.app.shell.dialogs.confirm({
+        title: 'Close without keeping your recovery codes?',
+        text: 'Your new recovery codes are still on screen, and this is the only time they are shown. If you close now without writing them down or copying them, they cannot be shown again: you would have to make new ones.',
+        ok: 'Close', danger: true, cancel: 'Keep it open',
+      });
+      return true;
+    });
   }
+
+  /**
+   * New two-step recovery codes not yet confirmed kept: like keyShown, every drawing shows them again (in the Two-step
+   * sign-in tile) until "I have kept them" is pressed, so a redraw or a page switch never takes them off the screen.
+   */
+  private codesShown: string[] | null = null;
 
   /**
    * A recovery key made in this window and not yet confirmed kept, with the page that shows it ('signin': the Recovery
@@ -473,8 +488,11 @@ class AccountView {
           }, true);
         }),
       ]);
+      if (this.codesShown) box.append(this.codesPanel(this.codesShown));
       return box;
     }
+    // Turned off (here or elsewhere): codes still on screen no longer sign anyone in.
+    this.codesShown = null;
     const turnOn = this.button('Turn on...', () => {
       const id = this.identity(user);
       this.inlineForm(box, [...id.nodes], 'Next', async () => {
@@ -512,17 +530,26 @@ class AccountView {
     });
   }
 
-  /** Recovery codes, shown once. The page keeps no copy after this. */
+  /** New recovery codes, kept on screen (through every redraw) until "I have kept them" is pressed; no copy after that. */
   private showRecovery(box: HTMLElement, codes: string[]): void {
     box.querySelector('.acct-form')?.remove();
+    this.codesShown = codes;
+    this.draw();
+  }
+
+  /** The recovery codes on screen, with Copy and "I have kept them". */
+  private codesPanel(codes: string[]): HTMLElement {
     const list = h('ol', { class: 'acct-codes' }, ...codes.map(c => h('li', {}, c)));
     const copy = this.button('Copy them', () => {
       void navigator.clipboard.writeText(codes.join('\n')).then(() => this.app.shell.toast('Recovery codes copied.'), () => this.app.shell.toast('The browser did not allow copying. Select them and press Ctrl+C.'));
     });
-    const done = this.button('I have kept them somewhere safe', () => this.draw(), 'btn primary');
-    box.append(h('div', { class: 'acct-form acct-recovery' },
+    const done = this.button('I have kept them somewhere safe', () => {
+      this.codesShown = null;
+      this.draw();
+    }, 'btn primary');
+    return h('div', { class: 'acct-form acct-recovery' },
       h('p', {}, h('strong', {}, 'Two-step sign-in is on.'), ' Keep these recovery codes somewhere safe (printed, or in a password manager). If your phone is lost, each one signs you in once. This is the only time they are shown.'),
-      list, h('div', { class: 'acct-buttons' }, copy, done)));
+      list, h('div', { class: 'acct-buttons' }, copy, done));
   }
 
   // ---- PIN -----------------------------------------------------------------------------------------------------------

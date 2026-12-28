@@ -193,7 +193,10 @@ function showSetup(app: AppHandle, store: Store, saved: Game | null, note = ''):
     lead,
     row('Rules', rules), row('Your name', name), row('Computer players', computers), row('How well they play', level), row('Neutral planets', neutral), row('Galaxy size', size), row('Turn limit', limit), limitNote, row('Neutral planets make ships', grow),
     problem, h('div', { class: 'row-buttons' }, start, cont)));
-  on(start, 'click', () => {
+  on(start, 'click', async () => {
+    // The new match is kept at its first End turn, in place of the saved one: asked first, as it cannot be undone.
+    if (saved && !(await app.shell.dialogs.confirm({ title: 'New game', text: `This replaces your saved match (turn ${saved.turn}) once you end the first turn. It cannot be continued after that.`, ok: 'New game', cancel: 'Keep it' }))) return;
+    if (signal.aborted) return;
     const [w, hh] = size.value === 's' ? [12, 9] : size.value === 'l' ? [22, 15] : [16, 12];
     try {
       const n = Number(computers.value);

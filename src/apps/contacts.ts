@@ -627,7 +627,7 @@ export const contactsApp: AppDef = {
           const saved = saveOnto(now ?? c, existing ? opened : null, changes);
           if (saved.phones.length > 20 || saved.emails.length > 20) throw new FsError('With the numbers or addresses added in another window, this contact would have more than 20 phone numbers or email addresses. Take some out, then save again.');
           return [...list.filter(x => x.uid !== uid), saved];
-        }, [saveBtn, del], card)) {
+        }, [saveBtn, del, cancel], card)) {
           drawFilters();
           // A person saved out of the group being shown would vanish from the list: show everyone instead.
           const saved = people.find(x => x.uid === uid);

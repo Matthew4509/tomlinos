@@ -281,7 +281,8 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     const text = errorWords(error, 'Something went wrong.');
     status.textContent = `${what}: ${text}`;
     if (error instanceof AuthFailure && /refused the name or password/.test(text)) {
-      if (await shell.dialogs.confirm({ title: 'Mailbox password', text: `${text}\n\nOpen the mail settings to fix it?`, ok: 'Mail settings' })) setup(app, acct);
+      // A message being written in the window is asked about first: the settings take the whole window.
+      if (await shell.dialogs.confirm({ title: 'Mailbox password', text: `${text}\n\nOpen the mail settings to fix it?`, ok: 'Mail settings' }) && (await leaveCompose()) && !signal.aborted) setup(app, acct);
     }
   };
 
@@ -912,7 +913,10 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
   on(settingsBtn, 'click', () => {
     const r = settingsBtn.getBoundingClientRect();
     shell.menus.show([
-      { label: 'Mailbox settings...', action: () => setup(app, acct) },
+      // The settings take the whole window: a message being written is asked about first.
+      { label: 'Mailbox settings...', action: async () => {
+        if ((await leaveCompose()) && !signal.aborted) setup(app, acct);
+      } },
       { label: acct.remember ? 'Forget the saved password' : 'Password is not saved', disabled: !acct.remember, action: async () => {
         await forgetAccount(shell, acct);
         shell.toast('The mailbox password is no longer saved. Mail will ask for it next time.');
