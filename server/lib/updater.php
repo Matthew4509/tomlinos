@@ -389,7 +389,8 @@ function update_same_path(string $a, string $b): bool
  * the private folder (tomlinos/...), so a site moved to another folder or host since puts its files back where it is
  * now. The web root is the one given, or, when none is given (the cPanel tool) and the private folder has not moved, the
  * one recorded. A backup made before places were kept (only full paths) is refused when its VERSION file is not the
- * one here (the site has moved), and otherwise used as before. Throws RuntimeException, before anything is written, when the places cannot be told.
+ * one here (the site has moved), and otherwise used as before. Throws RuntimeException, before anything is written,
+ * when the places cannot be told.
  *
  * @return array<int, string> the path for each entry of $manifest['files'] ("" for an entry with none)
  */
@@ -415,7 +416,12 @@ function update_restore_paths(array $manifest, string $priv, ?string $webRoot): 
     foreach ($manifest['files'] as $i => $f) {
         $rel = (string) ($f['rel'] ?? '');
         if ($rel === '') {
-            $paths[$i] = '';
+            // No place kept for this file: its full path, only where neither folder has moved.
+            $path = (string) ($f['path'] ?? '');
+            if ($path !== '' && (!$sameHome || ($webRoot !== null && !update_same_path((string) $manifest['web'], $webRoot)))) {
+                throw new RuntimeException(sprintf($moved, $version));
+            }
+            $paths[$i] = $path;
             continue;
         }
         if ($web === null && str_starts_with($rel, 'public_html/')) {
