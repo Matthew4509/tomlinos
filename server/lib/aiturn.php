@@ -340,6 +340,17 @@ final class AiAnswerLines
     {
         ignore_user_abort(true);
         @ini_set('zlib.output_compression', '0');
+        $this->alive();
+    }
+
+    /**
+     * PHP's time limit starts again at every line and every pulse, so it ends only an answer that has gone quiet. On
+     * Windows the limit is clock time, not processor time: one fixed 300 seconds cut off a slow model on a processor
+     * part-way, while the answer was still coming. The wait for the first word (240 s) and a quiet stretch
+     * (AI_QUIET_MAX) still end a runner that has stopped.
+     */
+    private function alive(): void
+    {
         @set_time_limit(300);
     }
 
@@ -358,6 +369,7 @@ final class AiAnswerLines
     public function emit(array $line): void
     {
         $this->begin();
+        $this->alive();
         echo json_encode($line, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), "\n";
         flush();
     }
@@ -369,6 +381,7 @@ final class AiAnswerLines
     public function pulse(): bool
     {
         $this->begin();
+        $this->alive();
         echo "\n";
         flush();
 
