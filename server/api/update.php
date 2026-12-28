@@ -38,7 +38,7 @@ if ($op === 'check' && $method === 'GET') {
     }
     if ($cutOff) {
         try {
-            update_locked(static fn (string $dir) => update_recover($dir));
+            update_locked(static fn (string $dir) => update_recover($dir, null, $webRoot));
         } catch (RuntimeException) {
             // Running now, or could not be put right: the install and Go back buttons say which.
         }
@@ -92,7 +92,7 @@ try {
         update_check_offered($r, body_str($body, 'version'));
         api_json(['version' => update_install($r, $webRoot, $spend)]);
     }
-    $v = update_rollback(null, $spend);
+    $v = update_rollback(null, $spend, $webRoot);
     if ($v === null) {
         api_fail(409, 'There is no earlier version kept to go back to.');
     }
