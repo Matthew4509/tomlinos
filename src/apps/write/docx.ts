@@ -217,7 +217,7 @@ function tocXml(node: NodeJSON, ctx: WriteCtx): string {
 /** The footnotes part: Word's two separators, then each note. `kept` is a file's own footnotes part to add them to. */
 function footnotesXml(notes: Array<{ id: number; text: string }>, kept: string | null): string {
   const one = (n: { id: number; text: string }) => `<w:footnote w:id="${n.id}"><w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> ${escapeXml(xmlSafe(n.text))}</w:t></w:r></w:p></w:footnote>`;
-  if (kept && /<\/w:footnotes>\s*$/.test(kept)) return kept.replace(/<\/w:footnotes>\s*$/, `${notes.map(one).join('')}</w:footnotes>`);
+  if (kept && /<\/w:footnotes>\s*$/.test(kept)) return kept.replace(/<\/w:footnotes>\s*$/, () => `${notes.map(one).join('')}</w:footnotes>`);
   const sep = (type: string, id: number, mark: string) => `<w:footnote w:type="${type}" w:id="${id}"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:${mark}/></w:r></w:p></w:footnote>`;
   return `${XML_HEAD}<w:footnotes xmlns:w="${NS.w}" xmlns:r="${NS.r}">${sep('separator', -1, 'separator')}${sep('continuationSeparator', 0, 'continuationSeparator')}${notes.map(one).join('')}</w:footnotes>`;
 }
@@ -754,7 +754,7 @@ export function headerChangeLoses(source: DocxSource | undefined, page: PageSetu
 function headerInPart(kind: 'hdr' | 'ftr', part: HeaderPart, line: HeaderLine, bodyTwips: number): string {
   const fresh = headerXml(kind, line, bodyTwips);
   let para = /<w:p>[\s\S]*<\/w:p>/.exec(fresh)![0];
-  if (part.carry) para = para.replace(/<\/w:p>$/, `${part.carry}</w:p>`);
+  if (part.carry) para = para.replace(/<\/w:p>$/, () => `${part.carry}</w:p>`);
   if (part.from >= 0) return part.xml.slice(0, part.from) + para + part.xml.slice(part.to);
   // No line with words in the part (only a logo, say): the new line goes first.
   const open = new RegExp(`<w:${kind}\\b[^>]*>`).exec(part.xml);
@@ -767,6 +767,49 @@ const partText = (source: DocxSource, path: string): string | null => {
   const b = source.parts.get(path);
   return b ? new TextDecoder('utf-8').decode(b).replace(/^﻿/, '') : null;
 };
+
+/** The prefix a part's opening tag is written with ("w" in <w:document ...>, "" for none). */
+const prefixOf = (tag: string): string => /^<(?:([^\s/>:]+):)?[^\s/>:]+/.exec(tag)?.[1] ?? '';
+
+/**
+ * Word's own markup written with another prefix (ns0:pgSz, or none at all) as w: instead, elements and attributes,
+ * so it can be changed as Write's own is. The w: prefix is bound in the root tag to the same namespace.
+ */
+function asW(xml: string, prefix: string): string {
+  if (prefix === 'w') return xml;
+  if (prefix) {
+    const p = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return xml.replace(new RegExp(`<(/?)${p}:`, 'g'), '<$1w:').replace(new RegExp(`(\\s)${p}:([\\w.-]+=)`, 'g'), '$1w:$2');
+  }
+  return xml.replace(/<(\/?)(?=[A-Za-z_][\w.-]*[\s/>])/g, '<$1w:').replace(/(\s)(?!xmlns\b)([A-Za-z_][\w.-]*=)/g, '$1w:$2');
+}
+
+/**
+ * The main part as saved: the file's own text up to and including its body's opening tag (a page colour, w:background,
+ * and anything else Word puts before the body stays as it was), then the new body, then the file's own text from the
+ * body's closing tag on. The root tag is `root` (the file's own, with the namespaces Write's parts need). The closing
+ * tags are the file's own, in its own prefix (ns0:document as well as w:document).
+ */
+function mainPart(text: string, rootTag: string, root: string, inner: string): string {
+  const prefix = prefixOf(rootTag);
+  const name = (local: string) => (prefix ? `${prefix}:${local}` : local);
+  const rootAt = rootTag ? text.indexOf(rootTag) : -1;
+  if (rootAt >= 0 && !rootTag.endsWith('/>')) {
+    const after = rootAt + rootTag.length;
+    const open = new RegExp(`<${name('body').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s/>])[^>]*>`).exec(text.slice(after));
+    if (open) {
+      const openEnd = after + open.index + open[0].length;
+      const head = text.slice(0, rootAt) + root + text.slice(after, openEnd);
+      // A body written empty (<w:body/>) is opened up, and closed after the new text.
+      if (open[0].endsWith('/>')) return `${head.slice(0, -2)}>${inner}</${name('body')}>${text.slice(openEnd)}`;
+      const close = text.lastIndexOf(`</${name('body')}>`);
+      if (close >= openEnd) return head + inner + text.slice(close);
+    }
+  }
+  // No body found in the file's text: a main part of its own, closed with the root's own name.
+  const top = root.endsWith('/>') ? `${root.slice(0, -2)}>` : root;
+  return `${XML_HEAD}${top}<${name('body')}>${inner}</${name('body')}></${name('document')}>`;
+}
 
 /** What comes after the paper size and margins in a section's settings (Word's file format fixes the order). */
 const AFTER_PAGE = ['pgBorders', 'lnNumType', 'pgNumType', 'cols', 'formProt', 'vAlign', 'noEndnote', 'titlePg', 'textDirection', 'bidi', 'rtlGutter', 'docGrid', 'printerSettings', 'sectPrChange'];
@@ -785,7 +828,7 @@ function writeKept(source: DocxSource, ctx: WriteCtx, body: string, pageXml: str
   const newTypes: string[] = [];
 
   // The section: the file's own, with Write's paper and margins (and header and footer when changed in Write).
-  let sect = source.sectPr || '<w:sectPr></w:sectPr>';
+  let sect = source.sectPr ? asW(source.sectPr, prefixOf(source.rootTag)) : '<w:sectPr></w:sectPr>';
   sect = sect.replace(/^<w:sectPr([^>]*)\/>$/, '<w:sectPr$1></w:sectPr>');
   if (/<w:pgSz\b/.test(sect)) sect = sect.replace(/<w:pgMar\b[^>]*\/>/, '').replace(/<w:pgSz\b[^>]*\/>/, () => pageXml);
   else {
@@ -819,9 +862,9 @@ function writeKept(source: DocxSource, ctx: WriteCtx, body: string, pageXml: str
   // The main part, under the file's own opening tag (with the namespaces Write's own parts need, added if missing).
   let root = source.rootTag;
   for (const [prefix, uri] of [['w', NS.w], ['r', NS.r], ['wp', NS.wp], ['a', NS.a], ['pic', NS.pic]]) {
-    if (!root.includes(`xmlns:${prefix}=`)) root = root.replace(/>$/, ` xmlns:${prefix}="${uri}">`);
+    if (!root.includes(`xmlns:${prefix}=`)) root = root.replace(/\/?>$/, end => ` xmlns:${prefix}="${uri}"${end}`);
   }
-  const mainXml = `${XML_HEAD}${root}<w:body>${body}${sect}</w:body></w:document>`;
+  const mainXml = mainPart(partText(source, source.main) ?? '', source.rootTag, root, body + sect);
   out.set(source.main, enc.encode(mainXml));
 
   // Styles: the file's own, with Write's styles in place of the ones of the same ids.
@@ -833,7 +876,7 @@ function writeKept(source: DocxSource, ctx: WriteCtx, body: string, pageXml: str
       const cut = children(parseXml(text), 'style').filter(st => OUR_STYLE_IDS.includes(at(st, 'styleId') ?? '')).sort((x, y) => (y.start ?? 0) - (x.start ?? 0));
       let kept = text;
       for (const st of cut) kept = kept.slice(0, st.start) + kept.slice(st.end);
-      styles = /<\/w:styles>\s*$/.test(kept) ? kept.replace(/<\/w:styles>\s*$/, `${ourStyles()}</w:styles>`) : null;
+      styles = /<\/w:styles>\s*$/.test(kept) ? kept.replace(/<\/w:styles>\s*$/, () => `${ourStyles()}</w:styles>`) : null;
     } catch {
       styles = null;
     }
@@ -852,12 +895,12 @@ function writeKept(source: DocxSource, ctx: WriteCtx, body: string, pageXml: str
   let numberingText = source.numbering ? partText(source, source.numbering) : null;
   if (numberingText && /<\/w:numbering>\s*$/.test(numberingText)) {
     const firstNum = numberingText.search(/<w:num\b/);
-    numberingText = firstNum >= 0 ? numberingText.slice(0, firstNum) + numbering.abstracts + numberingText.slice(firstNum) : numberingText.replace(/<\/w:numbering>\s*$/, `${numbering.abstracts}</w:numbering>`);
+    numberingText = firstNum >= 0 ? numberingText.slice(0, firstNum) + numbering.abstracts + numberingText.slice(firstNum) : numberingText.replace(/<\/w:numbering>\s*$/, () => `${numbering.abstracts}</w:numbering>`);
     // The nums go after the file's own and before numIdMacAtCleanup, which the file format puts last.
     const cleanup = numberingText.search(/<w:numIdMacAtCleanup\b/);
     numberingText = cleanup >= 0
       ? numberingText.slice(0, cleanup) + numbering.nums + numberingText.slice(cleanup)
-      : numberingText.replace(/<\/w:numbering>\s*$/, `${numbering.nums}</w:numbering>`);
+      : numberingText.replace(/<\/w:numbering>\s*$/, () => `${numbering.nums}</w:numbering>`);
   } else {
     numberingText = `${XML_HEAD}<w:numbering xmlns:w="${NS.w}">${numbering.abstracts}${numbering.nums}</w:numbering>`;
     if (!source.numbering) {
@@ -907,12 +950,12 @@ function writeKept(source: DocxSource, ctx: WriteCtx, body: string, pageXml: str
   });
   // A relationships part written empty (<Relationships .../>) is opened up first, so the new ones have somewhere to go.
   relsText = relsText.replace(/<Relationships\b([^>]*?)\s*\/>\s*$/, '<Relationships$1></Relationships>');
-  out.set(source.rels, enc.encode(relsText.replace(/<\/Relationships>\s*$/, `${newRels.join('')}</Relationships>`)));
+  out.set(source.rels, enc.encode(relsText.replace(/<\/Relationships>\s*$/, () => `${newRels.join('')}</Relationships>`)));
 
   for (const [ext, type] of [['png', 'image/png'], ['jpeg', 'image/jpeg'], ['gif', 'image/gif']]) {
     if (!new RegExp(`Extension="${ext}"`, 'i').test(typesText)) newTypes.unshift(`<Default Extension="${ext}" ContentType="${type}"/>`);
   }
-  out.set('[Content_Types].xml', enc.encode(typesText.replace(/<\/Types>\s*$/, `${newTypes.join('')}</Types>`)));
+  out.set('[Content_Types].xml', enc.encode(typesText.replace(/<\/Types>\s*$/, () => `${newTypes.join('')}</Types>`)));
 
   const when = Date.now();
   const entries: ZipEntry[] = [{ name: '[Content_Types].xml', data: out.get('[Content_Types].xml')!, modified: when }];

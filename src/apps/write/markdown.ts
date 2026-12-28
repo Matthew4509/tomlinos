@@ -7,6 +7,10 @@ import { cellTextBlocks, linkHref, type MarkJSON, type NodeJSON } from './model.
 
 const CODE_FACE = 'Consolas';
 
+/** Starts the href of a link whose target is not a web or email address (a file beside it, a place in the page): the
+ *  target is kept, word for word, to be written back on saving. linkHref never takes it, so it is never opened. */
+export const MD_TARGET = 'md-target:';
+
 /** While a file is being read: what opening it changes (said to the person, so Save asks before writing over it). */
 let changing: Set<string> | undefined;
 
@@ -99,9 +103,11 @@ export function inlineMd(text: string, base: MarkJSON[] = []): NodeJSON[] {
         const end = close > 0 ? addressEnd(s, close + 2) : -1;
         if (close > 0 && end > 0) {
           flush();
-          // A web or email address stays a link; anything else (a file next to it, a place in the page) is its words.
-          const href = linkHref(s.slice(close + 2, end).trim().replace(/^<|>$/g, '').split(/\s+"/)[0]);
-          walk(s.slice(i + 1, close), href && !has(marks, 'link') ? [...marks, { type: 'link', attrs: { href } }] : marks);
+          // A web or email address stays a link. Anything else (a file next to it, a place in the page) keeps its target
+          // as written, marked with MD_TARGET, so a save writes it back and it is never opened as a web address.
+          const target = s.slice(close + 2, end).trim();
+          const href = linkHref(target.replace(/^<|>$/g, '').split(/\s+"/)[0]) ?? MD_TARGET + target;
+          walk(s.slice(i + 1, close), has(marks, 'link') ? marks : [...marks, { type: 'link', attrs: { href } }]);
           i = end + 1;
           continue;
         }
@@ -281,6 +287,8 @@ function readBlocks(source: string): NodeJSON {
         return [...split(row.slice(0, cut - 1)), row.slice(cut).trim()];
       };
       rows.push(cells(line));
+      // The row of dashes: a colon at its ends sets the column's alignment (:-- left, :-: centred, --: right).
+      const aligns = cells(lines[i + 1]).map(d => (/^:-+:$/.test(d) ? 'center' : /^:-+$/.test(d) ? 'left' : /^-+:$/.test(d) ? 'right' : null));
       i += 2;
       let count = rows[0].length;
       const rest: string[] = [];
@@ -304,7 +312,7 @@ function readBlocks(source: string): NodeJSON {
         attrs: { borders: true },
         content: rows.map(r => ({
           type: 'table_row',
-          content: Array.from({ length: width }, (_, c) => ({ type: 'table_cell', attrs: { colspan: 1, rowspan: 1, colwidth: null, background: null }, content: [para(r[c] ?? '')] })),
+          content: Array.from({ length: width }, (_, c) => ({ type: 'table_cell', attrs: { colspan: 1, rowspan: 1, colwidth: null, background: null }, content: [para(r[c] ?? '', aligns[c] ? { align: aligns[c] } : {})] })),
         })),
       });
       // The rows past the limit, each as its line of text exactly as written.
@@ -422,7 +430,8 @@ function runToMd(n: NodeJSON, bold: '**' | '__', italic: '*' | '_' = '*'): strin
     if (types.has('em')) t = `${italic}${t}${italic}`;
     if (types.has('strong')) t = `${bold}${t}${bold}`;
     const href = n.marks?.find(m => m.type === 'link')?.attrs?.href;
-    if (typeof href === 'string' && linkHref(href)) {
+    if (typeof href === 'string' && href.startsWith(MD_TARGET)) t = `[${t}](${href.slice(MD_TARGET.length)})`;
+    else if (typeof href === 'string' && linkHref(href)) {
       // Brackets in pairs stay as they are (the reader pairs them, as Foo_(bar)); any others are written %28 and %29.
       let depth = 0;
       for (const c of href) if (depth >= 0) depth += c === '(' ? 1 : c === ')' ? -1 : 0;
@@ -474,10 +483,20 @@ export function hasFrontMatter(doc: NodeJSON): boolean {
   return (doc.content ?? []).some(b => b.type === 'opaque_block' && typeof b.attrs?.md === 'string');
 }
 
+/** Each column's alignment as a Markdown table holds it: its cell's in the first row (left, center, right or none). */
+function columnAligns(table: NodeJSON): Array<string | null> {
+  return (table.content?.[0]?.content ?? []).map(cell => {
+    const a = cellTextBlocks(cell)[0]?.attrs?.align;
+    return a === 'left' || a === 'center' || a === 'right' ? a : null;
+  });
+}
+
 /** What saving as Markdown leaves out of this document (in words), so the window can ask first; empty: nothing. */
 export function markdownLoses(doc: NodeJSON): string[] {
   const lost = new Set<string>();
-  const walk = (n: NodeJSON) => {
+  // `column`: inside a table cell, the alignment its column is saved with (from the table's first row); undefined
+  // outside a table.
+  const walk = (n: NodeJSON, column?: string | null) => {
     if (n.type === 'image') lost.add('pictures');
     if (n.type === 'page_break') lost.add('page breaks');
     if ((n.type === 'opaque_inline' || n.type === 'opaque_block') && typeof n.attrs?.md !== 'string') lost.add('the parts of a Word file shown as grey labels');
@@ -489,7 +508,10 @@ export function markdownLoses(doc: NodeJSON): string[] {
     if (n.type === 'paragraph' && !isCodeLine(n) && /^[ \t]/.test(n.content?.[0]?.text ?? '')) lost.add('spaces at the start of a paragraph');
     if (n.type === 'paragraph' && (n.content?.[0]?.type === 'hard_break' || n.content?.at(-1)?.type === 'hard_break')) lost.add('line breaks at the start or end of a paragraph');
     if ((n.type === 'table_cell' || n.type === 'table_header' || (n.type === 'paragraph' && /^(title|h[1-6])$/.test(String(n.attrs?.style)))) && JSON.stringify(n).includes('"hard_break"')) lost.add('line breaks inside headings and table cells');
-    if (n.type === 'paragraph' && (n.attrs?.align || n.attrs?.before !== undefined && n.attrs?.before !== null)) lost.add('alignment and spacing');
+    // Markdown holds a table column's alignment, but no other: a cell aligned otherwise than its column is a loss.
+    const align = n.attrs?.align ?? null;
+    const alignLost = column === undefined ? !!align : align !== column || align === 'justify';
+    if (n.type === 'paragraph' && (alignLost || n.attrs?.before !== undefined && n.attrs?.before !== null)) lost.add('alignment and spacing');
     for (const m of n.marks ?? []) {
       if (m.type === 'color' || m.type === 'highlight' || m.type === 'size' || m.type === 'underline' || m.type === 'vert') lost.add('colours, sizes, underlining and raised or lowered text');
       if (m.type === 'font' && !/consolas|courier|mono/i.test(String(m.attrs?.face))) lost.add('typefaces');
@@ -498,7 +520,12 @@ export function markdownLoses(doc: NodeJSON): string[] {
     if ((n.type === 'table_cell' || n.type === 'table_header') && (n.content?.length ?? 0) > 1) lost.add('paragraphs inside a table cell (joined into one line)');
     if ((n.type === 'table_cell' || n.type === 'table_header') && (n.content ?? []).some(c => c.type !== 'paragraph')) lost.add('lists and tables inside a table cell (their words joined into one line)');
     if (n.type === 'ordered_list' && (n.attrs?.kind || n.attrs?.shape || n.attrs?.outline)) lost.add('list numbering such as A., (a) or 1.1 (Markdown numbers 1. 2. 3.)');
-    for (const c of n.content ?? []) walk(c);
+    if (n.type === 'table') {
+      const columns = columnAligns(n);
+      for (const r of n.content ?? []) (r.content ?? []).forEach((cell, k) => walk(cell, columns[k] ?? null));
+      return;
+    }
+    for (const c of n.content ?? []) walk(c, column);
   };
   walk(doc);
   return [...lost];
@@ -577,7 +604,11 @@ export function writeMarkdown(doc: NodeJSON): string {
         if (!rows.length) continue;
         const width = Math.max(...rows.map(r => r.length));
         const line = (r: string[]) => `${indent}| ${Array.from({ length: width }, (_, i) => r[i] ?? '').join(' | ')} |`;
-        out.push(line(rows[0]), `${indent}|${' --- |'.repeat(width)}`, ...rows.slice(1).map(line), '');
+        // The row of dashes carries each column's alignment, in colons.
+        const columns = columnAligns(b);
+        const dash: Record<string, string> = { left: ' :--- |', center: ' :---: |', right: ' ---: |' };
+        const dashes = Array.from({ length: width }, (_, k) => dash[columns[k] ?? ''] ?? ' --- |').join('');
+        out.push(line(rows[0]), `${indent}|${dashes}`, ...rows.slice(1).map(line), '');
       }
     }
   };
