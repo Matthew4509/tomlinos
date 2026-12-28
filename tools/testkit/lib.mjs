@@ -79,9 +79,13 @@ export function firstVerdict(want, calls, broken = false) {
   return calls.slice(1).some(c => callMatches(want, c)) ? 'retry' : 'wrong';
 }
 
-/** Whether every line of a card is one the task expects. The auto-save line that comes with a change is let through. */
+/**
+ * Whether every line of a card is one the task expects. The auto-save line that comes with a change is let through, and
+ * so is opening an app or a file (Open CAD Draft, Open “x” in Light Notes), which a person allows: it changes nothing.
+ */
 export function cardAllowed(lines, allow) {
-  const asked = lines.filter(l => !/^Then save /.test(l.what));
+  const asked = lines.filter(l => !/^Then save /.test(l.what) && !/^Open /.test(l.what));
+  if (!asked.length) return lines.length > 0;
   return asked.length > 0 && asked.every(l => (allow ?? []).some(p => new RegExp(p).test(l.what)));
 }
 

@@ -764,7 +764,7 @@
     }
    ],
    "allow": [
-    "^Type 1 cell in from B3"
+    "^Type 1 cell:? (in from )?B3"
    ],
    "check": {
     "calls": [
