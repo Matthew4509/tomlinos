@@ -499,13 +499,19 @@ export const sheetApp: AppDef = {
           const c = grid.clip();
           if (!c || !grid.commit()) return;
           const at = grid.sel().c0;
-          wb.asOneStep(() => {
-            for (let i = 0; i <= c.range.c1 - c.range.c0; i++) {
-              const w = wb.sheets[c.sheet].colW.get(c.range.c0 + i);
-              wb.setSize(wb.active, 'col', at + i, w ?? null);
-            }
-          });
-          onChange();
+          try {
+            // grid.clip() gives the copied sheet's place now (null once that sheet is gone), so the widths are its own.
+            const from = wb.sheets[c.sheet];
+            wb.asOneStep(() => {
+              for (let i = 0; i <= c.range.c1 - c.range.c0; i++) {
+                const w = from.colW.get(c.range.c0 + i);
+                wb.setSize(wb.active, 'col', at + i, w ?? null);
+              }
+            });
+            onChange();
+          } catch (error) {
+            void report(error);
+          }
         } },
       ];
     };

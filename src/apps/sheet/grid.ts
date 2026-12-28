@@ -13,7 +13,7 @@ import { describeValidation, listItems, passes, validationAt, type Validation } 
 import { formulaHelper } from './autocomplete.ts';
 import { cssFamily, sizePx, STANDARD_PX } from '../../core/fonts.ts';
 import { FUNCTION_NAMES } from './formula.ts';
-import { colOfKey, copyCells, cutInWords, keyOf, parseDelimited, pasteCopied, rowOfKey, type Range, type Workbook } from './workbook.ts';
+import { colOfKey, copyCells, cutInWords, keyOf, parseDelimited, pasteCopied, rowOfKey, type Range, type Sheet, type Workbook } from './workbook.ts';
 
 const HEAD_W = 46;
 const HEAD_H = 24;
@@ -71,7 +71,10 @@ const FILTERED = '#2f6fd0';
 const EDGE = 5;
 
 interface Clip {
+  /** Where the sheet copied from is now: liveClip works it out again from `of`, as sheets are deleted or moved. */
   sheet: number;
+  /** The sheet copied from itself: a copy whose sheet is gone (deleted, or put back by Undo) is dropped. */
+  of: Sheet;
   range: Range;
   cut: boolean;
   text: string;
@@ -219,8 +222,11 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
     copy,
     paste,
     pasteSpecial: (what, transpose) => pasteSpecial(what, !!transpose),
-    hasClip: () => !!state.clip,
-    clip: () => (state.clip ? { sheet: state.clip.sheet, range: { ...state.clip.range }, cut: state.clip.cut } : null),
+    hasClip: () => !!liveClip(),
+    clip: () => {
+      const c = liveClip();
+      return c ? { sheet: c.sheet, range: { ...c.range }, cut: c.cut } : null;
+    },
     deleteContents,
     insert: axis => shift(axis, 1),
     remove: axis => shift(axis, -1),
@@ -935,7 +941,7 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
         ctx.strokeRect(f.x + 0.5, f.y + 0.5, f.w - 1, f.h - 1);
         ctx.setLineDash([]);
       }
-      if (state.clip && state.clip.sheet === sheetIndex) {
+      if (state.clip && state.clip.of === grid.wb.sheets[sheetIndex]) {
         const cb = rect(state.clip.range.c0, state.clip.range.r0, state.clip.range.c1, state.clip.range.r1);
         ctx.setLineDash([5, 4]);
         ctx.strokeStyle = ACCENT;
@@ -2047,8 +2053,24 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
       for (let row = r.r0; row <= Math.min(r.r1, Math.max(r.r0, used.rows - 1)); row++) if (!out.has(row)) rows.push(row);
     }
     // The cells are kept too, for a paste into another Spreadsheet window (copyCells).
-    state.clip = { sheet: grid.wb.active, range: r, cut, text: copyCells(grid.wb, grid.wb.active, r, rows), ...(rows ? { rows } : {}) };
+    state.clip = { sheet: grid.wb.active, of: grid.wb.sheets[grid.wb.active], range: r, cut, text: copyCells(grid.wb, grid.wb.active, r, rows), ...(rows ? { rows } : {}) };
     redraw();
+  }
+
+  /**
+   * The copy, with its sheet's place worked out again: a sheet deleted or moved to the left would otherwise send the
+   * paste (and a cut's emptying) to the cells of another sheet. Null, and the copy dropped, when its sheet is gone.
+   */
+  function liveClip(): Clip | null {
+    const c = state.clip;
+    if (!c) return null;
+    const at = grid.wb.sheets.indexOf(c.of);
+    if (at < 0) {
+      state.clip = null;
+      return null;
+    }
+    c.sheet = at;
+    return c;
   }
 
   /** The height of what was copied: the rows in view of a filtered list, or the whole range. */
@@ -2060,7 +2082,7 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
   }
 
   function pasteSpecial(what: 'all' | 'values' | 'formulas' | 'formats' | 'valuesFormats', transpose: boolean): void {
-    const clip = state.clip;
+    const clip = liveClip();
     if (!clip) {
       void shell.dialogs.alert('Nothing copied in this window yet', 'Copy cells here first (Ctrl+C), then choose how to paste them. Text from other programs is pasted with Ctrl+V.');
       return;
@@ -2083,7 +2105,7 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
     const target = { col: sel().c0, row: sel().r0 };
     let copied: { width: number; height: number } | null = null;
     try {
-      const clip = state.clip;
+      const clip = liveClip();
       if (clip && (text === null || text === clip.text)) {
         const s = sel();
         const width = clip.range.c1 - clip.range.c0 + 1;
