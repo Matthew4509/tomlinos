@@ -1010,7 +1010,9 @@ function auth_op_unlock_mail(string $dataDir, string $ip): never
     $user = auth_name_problem($name) === null ? auth_find_user(auth_users($dataDir), $name) : null;
     $to = (string) ($user['unlockEmail'] ?? '');
     if (!$user || $to === '' || !empty($user['unlockSent']) || !empty($user['disabled']) || auth_throttle_wait($dataDir, $ip, $name) === 0) {
-        api_json($same);
+        // Sent the same way as the answer below (same headers, same early end), so nothing in it tells the two apart.
+        auth_answer_then($same, static function (): void {
+        });
     }
     // The answer goes first, and the link is made and mailed after it: sending mail can take seconds, and an answer
     // that waited for it would tell the asker, by its time alone, that this name exists and has an unlock email.

@@ -25,7 +25,7 @@ let php: ChildProcess;
 class Client {
   cookie = '';
   lastSetCookie = '';
-  async call(op: string, body?: unknown, solve = true): Promise<{ status: number; json: any }> {
+  async call(op: string, body?: unknown, solve = true): Promise<{ status: number; json: any; headers?: Headers }> {
     const res = await fetch(`${BASE}/api/auth.php?op=${op}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { 'X-Desktop-Store': '1', 'Content-Type': 'application/json', ...(this.cookie ? { Cookie: this.cookie } : {}) },
@@ -38,7 +38,7 @@ class Client {
       const c = await this.call('captcha');
       return this.call(op, { ...(body as object), captchaId: c.json.id, captcha: c.json.answer }, false);
     }
-    return { status: res.status, json: await res.json().catch(() => null) };
+    return { status: res.status, json: await res.json().catch(() => null), headers: res.headers };
   }
   take(res: Response): void {
     const set = res.headers.get('set-cookie');
@@ -469,7 +469,10 @@ test('the brakes: the picture after a wrong try, a 1-hour hold after five, then 
   const before = mails().length;
   const asks = await guesser.call('unlock-mail', { name: 'lockme' });
   assert.equal(asks.status, 200);
-  assert.equal((await guesser.call('unlock-mail', { name: 'nobody-here' })).json.message, asks.json.message, 'the same answer for a name that does not exist');
+  const nobody = await guesser.call('unlock-mail', { name: 'nobody-here' });
+  assert.equal(nobody.json.message, asks.json.message, 'the same answer for a name that does not exist');
+  const shape = (h?: Headers) => [...(h ?? new Headers()).keys()].filter(k => k !== 'date').sort().join(' ');
+  assert.equal(shape(nobody.headers), shape(asks.headers), 'the same headers too, so nothing in the answer tells a real held name from none');
   // The answer goes before the mail (CC7), so the mail can land a moment after it.
   for (let i = 0; i < 50 && mails().length < before + 1; i++) await new Promise(r => setTimeout(r, 50));
   assert.equal(mails().length, before + 1);
