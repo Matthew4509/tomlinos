@@ -34,6 +34,7 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
   let owner = false;
   let savingId: string | null = null;
   const deviceLine = h('p', { class: 'hint' }, 'Checking this device...');
+  const listProblem = h('p', { class: 'hint', role: 'status', hidden: true });
   const pick = h('select', { class: 'field', 'aria-label': 'Built-in model' });
   const modelNote = h('p', { class: 'hint' });
   const sourceLine = h('p', { class: 'hint' });
@@ -60,6 +61,8 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
     h('p', { class: 'hint' }, 'Put a model on a USB stick or another drive, or load one from it: it then starts with no download. Every file is checked against its checksum.'),
     h('div', { class: 'row-buttons' }, driveSaveBtn, driveLoadBtn, driveStopBtn), driveServerRow, driveBar, driveText);
   let driveJob: AbortController | null = null;
+  // Closing Settings stops a drive job that is running (one listener, whichever job it is).
+  signal.addEventListener('abort', () => driveJob?.abort(), { once: true });
   const myList = h('div', { class: 'ai-mylist', role: 'list', 'aria-label': 'Your model list' });
   const idleBox = h('input', { type: 'checkbox' });
   const chatBtn = h('button', { type: 'button', class: 'btn primary' }, 'Open Chat › Agents');
@@ -101,6 +104,8 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
 
   async function fill(): Promise<void> {
     const list = await listModels(modelsApi);
+    listProblem.textContent = list.problem ? `The built-in models could not be listed: ${list.problem}` : '';
+    listProblem.hidden = !list.problem;
     models = await withMyModels(list.models, shell.fs);
     owner = list.owner;
     const was = pick.value;
@@ -218,7 +223,6 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
     if (driveJob || savingId) return;
     driveJob = new AbortController();
     const stop = driveJob.signal;
-    signal.addEventListener('abort', () => driveJob?.abort(), { once: true });
     paint();
     driveBar.hidden = false;
     driveBar.value = 0;
@@ -226,7 +230,7 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
       await work(stop);
     } catch (error) {
       driveText.textContent = error instanceof DriveRefused
-        ? `Not loaded: the drive's copy ${error.message}. Nothing was put in this browser.`
+        ? `Not loaded from the drive: ${error.message}. Nothing was put in this browser.`
         : errorWords(error, 'It stopped.');
     } finally {
       driveJob = null;
@@ -332,7 +336,7 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
   const el = h('div', { class: 'set-ai' },
     h('h3', { class: 'set-sub' }, 'Built-in AI ', infoTip('the built-in AI', 'It downloads once and runs as fast as your graphics chip allows. You talk to it in Chat › Agents and on the Panel.')),
     h('p', {}, 'An AI that runs on this device: free and private.'),
-    deviceLine,
+    deviceLine, listProblem,
     h('label', { class: 'bin-set' }, 'Model ', pick),
     modelNote, sourceLine, ownerBox, retiredBox, driveBox,
     h('div', { class: 'row-buttons' }, chatBtn, findBtn),
@@ -349,8 +353,9 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
     h('p', { class: 'hint' }, 'Off: you save what the AI changes. On: the AI saves its own changes, along with anything else unsaved in that window.'),
     h('div', { class: 'bin-line' }, h('label', { class: 'check-row' }, bakBox, ' Keep the original as a .bak'),
       infoTip('keeping the original', 'Before the AI first saves a file, the file as it was is copied beside it as, for example, letter.docx.bak (then letter.docx (2).bak). A .bak already there is never written over, and if the copy cannot be made the file is not saved. To go back, delete or rename the changed file and take .bak off the copy\'s name.')),
-    h('label', { class: 'bin-set' }, 'When the screen locks ', lockPick),
-    h('p', { class: 'hint' }, '"Free the CPU and GPU" stops an answer from a model on this computer and unloads the built-in model; your next question loads it again. "Keep the model loaded" lets an answer carry on. Either way, a job that needs your files waits until you unlock. The Local runner\'s model stays loaded in llama-server, which TOMLIN OS cannot unload: it only stops its own question. (llama-server started with --sleep-idle-seconds unloads it by itself after that long idle.)'),
+    h('div', { class: 'bin-line' }, h('label', { class: 'bin-set' }, 'When the screen locks ', lockPick),
+      infoTip('when the screen locks', '"Free the CPU and GPU" stops an answer from a model on this computer and unloads the built-in model; your next question loads it again. "Keep the model loaded" lets an answer carry on. Either way, a job that needs your files waits until you unlock. The Local runner\'s model stays loaded in its runner, which TOMLIN OS cannot unload: it only stops its own question. (llama-server started with --sleep-idle-seconds unloads it by itself after that long idle.)')),
+    h('p', { class: 'hint' }, 'Free: a locked screen unloads the built-in model. Keep: it stays loaded and an answer carries on.'),
     h('h3', { class: 'set-sub ai-keys-head' }, 'Your own AI keys and the Local runner'),
     h('div', { class: 'ai-keys' }, cloud.el, router.el, runner.el));
 

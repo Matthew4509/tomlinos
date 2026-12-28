@@ -185,7 +185,7 @@ export function keyedProvider<S extends KeySettings>(api: ServiceApi | null, dia
   const tile = keyTile(service.kind, `Connect ${name}`, !!api);
   tile.show(null, api ? 'Checking...' : `${name} needs the desktop's server, which this copy does not have.`);
 
-  const keyInput = h('input', { type: 'password', class: 'field', autocomplete: 'off', spellcheck: false, 'aria-label': service.keyName, placeholder: `${service.prefix}...` });
+  const keyInput = h('input', { type: 'password', class: 'field', autocomplete: 'new-password', 'data-1p-ignore': '', 'data-lpignore': 'true', spellcheck: false, 'aria-label': service.keyName, placeholder: `${service.prefix}...` });
   const capInput = h('input', { type: 'number', class: 'field ai-cap', min: '0', max: '1000', step: '0.5', 'aria-label': 'Monthly limit in US dollars' });
   const forgetBtn = h('button', { type: 'button', class: 'btn danger' }, 'Remove my key');
   const logBtn = h('button', { type: 'button', class: 'btn' }, 'Cost log...');
