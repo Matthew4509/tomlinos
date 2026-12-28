@@ -4,7 +4,7 @@
 // Needs PHP: set PHP_BIN to its path, or have "php" on the PATH.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { request } from 'node:http';
 import { createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -158,6 +158,9 @@ test('setting up the owner: weak passwords are refused with a way out; a good on
   assert.ok(!existsSync(join(data, 'objects')));
   const again = await new Client().call('setup', { name: 'someone', password: 'another-good-one-9' });
   assert.equal(again.status, 409);
+  // Refused at once once there is an owner, before the password is even looked at (no slow hash for a stranger).
+  const againShort = await new Client().call('setup', { name: 'someone', password: 'short' });
+  assert.equal(againShort.status, 409, 'an owner exists: refused before the password is checked or hashed');
   // Nothing secret is in what the page is told, or in the accounts file in the clear.
   const users = readFileSync(join(data, 'accounts', 'users.json'), 'utf8');
   assert.ok(!users.includes(OWNER_PASS));
@@ -467,8 +470,11 @@ test('the brakes: the picture after a wrong try, a 1-hour hold after five, then 
   const asks = await guesser.call('unlock-mail', { name: 'lockme' });
   assert.equal(asks.status, 200);
   assert.equal((await guesser.call('unlock-mail', { name: 'nobody-here' })).json.message, asks.json.message, 'the same answer for a name that does not exist');
+  // The answer goes before the mail (CC7), so the mail can land a moment after it.
+  for (let i = 0; i < 50 && mails().length < before + 1; i++) await new Promise(r => setTimeout(r, 50));
   assert.equal(mails().length, before + 1);
   await guesser.call('unlock-mail', { name: 'lockme' });
+  await new Promise(r => setTimeout(r, 300));
   assert.equal(mails().length, before + 1, 'sent once, until the next sign-in');
   const sent = mails().at(-1);
   assert.equal(sent.to, 'lockme@example.com');
@@ -506,4 +512,30 @@ test('the hold schedule: 1 hour after five wrong tries, then three tries between
   assert.deepEqual(hold.slice(0, 4), [0, 0, 0, 0]);
   assert.deepEqual([hold[4], hold[5], hold[6], hold[7]], [1, 0, 0, 2], 'count 5: 1 hour; then 3 tries; count 8: 2 hours');
   assert.deepEqual([hold[10], hold[13], hold[16], hold[19], hold[22], hold[25], hold[28]], [4, 8, 16, 32, 64, 64, 64]);
+});
+
+test('the picture check has its own lock: it answers while the accounts lock is held (CC3)', async () => {
+  const lock = join(data, 'accounts', '.lock');
+  const holder = spawn(PHP, ['-r', `$h = fopen($argv[1], 'c'); flock($h, LOCK_EX); echo "held\n"; sleep(4);`, lock], { stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    await new Promise<void>(resolve => holder.stdout!.on('data', d => { if (String(d).includes('held')) resolve(); }));
+    const asked = await fetch(`${BASE}/api/auth.php?op=captcha`, { headers: { 'X-Desktop-Store': '1' }, signal: AbortSignal.timeout(2500) });
+    assert.equal(asked.status, 200);
+    assert.match((await asked.json()).svg, /^<svg/);
+  } finally {
+    holder.kill();
+  }
+});
+
+test('the picture check is rate limited per address: an endless loop of asks is refused in words (CC3)', async () => {
+  const c = new Client();
+  let refused: { status: number; json: any } | null = null;
+  for (let i = 0; i < 70 && !refused; i++) {
+    const r = await c.call('captcha');
+    if (r.status !== 200) refused = r;
+  }
+  assert.ok(refused, 'refused within 70 asks');
+  assert.equal(refused.status, 429);
+  assert.match(refused.json.error, /Too many pictures were asked for from this address\. Wait /);
+  assert.ok(refused.json.wait > 0);
 });
