@@ -28,6 +28,25 @@ function captcha_file(string $dataDir): string
 }
 
 /**
+ * Runs $fn holding the pictures' own lock (accounts/.captcha.lock), not the accounts lock every sign-in and session
+ * waits on, so a flood of picture requests cannot hold up anyone's sign-in. Nothing in it takes the accounts lock, so
+ * the two can never wait for each other.
+ */
+function captcha_locked(string $dataDir, callable $fn): mixed
+{
+    $lock = fopen(auth_dir($dataDir) . '/.captcha.lock', 'c');
+    if ($lock === false || !flock($lock, LOCK_EX)) {
+        throw new RuntimeException('the pictures lock cannot be taken');
+    }
+    try {
+        return $fn();
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
+/**
  * The picture for an answer, as SVG text. A program must look at the picture to read it, not at its text: each digit's
  * strokes are worked out here into points (bent, turned and placed, each point nudged a little), cut into two or three
  * pieces, and every piece is written in a random order among the stray lines, all of them alike. So no piece of text
@@ -165,7 +184,7 @@ function captcha_new(string $dataDir, string $ip): array
         $answer .= (string) $digits[random_int(0, count($digits) - 1)];
     }
     $id = bin2hex(random_bytes(12));
-    auth_locked($dataDir, static function () use ($dataDir, $ip, $id, $answer): void {
+    captcha_locked($dataDir, static function () use ($dataDir, $ip, $id, $answer): void {
         $now = time();
         $kept = array_filter(auth_read_mendable(captcha_file($dataDir), []), static fn ($c) => is_array($c) && auth_until_live($c['until'] ?? 0, CAPTCHA_TTL));
         // One address cannot pile up pictures; the oldest of its own go first.
@@ -201,7 +220,7 @@ function captcha_check(string $dataDir, string $id, string $answer): bool
         return false;
     }
 
-    return auth_locked($dataDir, static function () use ($dataDir, $id, $answer): bool {
+    return captcha_locked($dataDir, static function () use ($dataDir, $id, $answer): bool {
         $kept = auth_read_mendable(captcha_file($dataDir), []);
         $c = $kept[$id] ?? null;
         unset($kept[$id]);

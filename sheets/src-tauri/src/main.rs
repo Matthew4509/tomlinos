@@ -41,6 +41,16 @@ fn stat_of(path: &Path, meta: &fs::Metadata) -> Stat {
     }
 }
 
+/// Writes `bytes` as the whole of a new file and asks the disk to keep them (sync_all) before the caller renames it over
+/// the old one. Without that, a power cut can keep the rename but not the bytes, and leave an empty file where the old
+/// one was.
+fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut file = fs::File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
 fn name_of(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
 }
@@ -130,7 +140,7 @@ fn write_file(path: String, data: String, replacing: Option<String>, must_be_new
     let dir = p.parent().ok_or_else(|| format!("“{}” is not a place a file can be saved.", p.display()))?;
     // The process id and a number of this save's own: two saves of one file from this program never share a temp file.
     let temp = dir.join(format!(".{}.saving-{}-{}.tmp", name_of(&p), std::process::id(), SAVE_COUNT.fetch_add(1, Ordering::Relaxed)));
-    if let Err(e) = fs::write(&temp, &bytes) {
+    if let Err(e) = write_synced(&temp, &bytes) {
         let _ = fs::remove_file(&temp);
         return Err(words(&e, &p, "save"));
     }
@@ -202,7 +212,7 @@ fn read_setting(app: tauri::AppHandle, name: String) -> Result<Option<String>, S
 fn write_setting(app: tauri::AppHandle, name: String, text: String) -> Result<(), String> {
     let p = setting_path(&app, &name)?;
     let temp = p.with_extension("tmp");
-    fs::write(&temp, text).and_then(|_| fs::rename(&temp, &p)).map_err(|e| words(&e, &p, "keep the setting"))
+    write_synced(&temp, text.as_bytes()).and_then(|_| fs::rename(&temp, &p)).map_err(|e| words(&e, &p, "keep the setting"))
 }
 
 /// A program, not a browser: the browser's own keys (reload, find, zoom, developer tools...), its zoom and its

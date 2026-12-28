@@ -335,15 +335,16 @@ function update_place(string $from, string $to): bool
  * Puts a backup back, checking every file and then the version. Throws RuntimeException naming what failed, and the backup
  * is left as it is, so Go back (or tools/rollback-update.php) can be tried again. Returns the version put back.
  */
-function update_restore(string $backup, ?string $priv = null): string
+function update_restore(string $backup, ?string $priv = null, ?string $webRoot = null): string
 {
     $manifest = json_read_loose($backup . '/manifest.json', null);
     if (!is_array($manifest) || !is_array($manifest['files'] ?? null)) {
         throw new RuntimeException('The kept copy of the earlier version is damaged (its list of files cannot be read), so it was not used. Put the earlier version back by unzipping it in cPanel.');
     }
+    $paths = update_restore_paths($manifest, $priv ?? update_private_dir(), $webRoot);
     $failed = [];
-    foreach ($manifest['files'] as $f) {
-        $path = (string) ($f['path'] ?? '');
+    foreach ($manifest['files'] as $i => $f) {
+        $path = $paths[$i] ?? '';
         if ($path === '') {
             continue;
         }
@@ -374,12 +375,88 @@ function update_restore(string $backup, ?string $priv = null): string
     return $version;
 }
 
+/** The same place on disk, however the slashes (and, on Windows, the letter case) are written. */
+function update_same_path(string $a, string $b): bool
+{
+    $norm = static fn (string $p): string => rtrim(str_replace('\\', '/', $p), '/');
+    [$a, $b] = [$norm($a), $norm($b)];
+
+    return PHP_OS_FAMILY === 'Windows' ? strcasecmp($a, $b) === 0 : $a === $b;
+}
+
+/**
+ * Where each file of a backup goes back to now. A backup keeps each file's place under the web root (public_html/...) or
+ * the private folder (tomlinos/...), so a site moved to another folder or host since puts its files back where it is
+ * now. The web root is the one given, or, when none is given (the cPanel tool) and the private folder has not moved, the
+ * one recorded. A backup made before places were kept (only full paths) is refused when its VERSION file is not the
+ * one here (the site has moved), and otherwise used as before. Throws RuntimeException, before anything is written,
+ * when the places cannot be told.
+ *
+ * @return array<int, string> the path for each entry of $manifest['files'] ("" for an entry with none)
+ */
+function update_restore_paths(array $manifest, string $priv, ?string $webRoot): array
+{
+    $moved = 'This site was moved to another folder since the kept copy of %s was made, so Go back was not used: it would have written to the old places. Put the earlier version back by unzipping it in cPanel.';
+    $version = (string) ($manifest['version'] ?? '');
+    $paths = [];
+    if (!isset($manifest['priv'], $manifest['web'])) {
+        // An older backup: full paths only. Every install keeps the private folder's VERSION file: one kept from another
+        // folder than this one means the site has moved.
+        foreach ($manifest['files'] as $i => $f) {
+            $paths[$i] = (string) ($f['path'] ?? '');
+            if (basename(str_replace('\\', '/', $paths[$i])) === 'VERSION' && !update_same_path($paths[$i], $priv . '/VERSION')) {
+                throw new RuntimeException(sprintf($moved, $version));
+            }
+        }
+
+        return $paths;
+    }
+    $sameHome = update_same_path((string) $manifest['priv'], $priv);
+    $web = $webRoot ?? ($sameHome ? (string) $manifest['web'] : null);
+    foreach ($manifest['files'] as $i => $f) {
+        $rel = (string) ($f['rel'] ?? '');
+        if ($rel === '') {
+            // No place kept for this file: its full path, only where neither folder has moved.
+            $path = (string) ($f['path'] ?? '');
+            if ($path !== '' && (!$sameHome || ($webRoot !== null && !update_same_path((string) $manifest['web'], $webRoot)))) {
+                throw new RuntimeException(sprintf($moved, $version));
+            }
+            $paths[$i] = $path;
+            continue;
+        }
+        if ($web === null && str_starts_with($rel, 'public_html/')) {
+            throw new RuntimeException(sprintf($moved, $version));
+        }
+        $path = update_target($rel, $web ?? '', $priv);
+        if ($path === null) {
+            throw new RuntimeException('The kept copy of the earlier version is damaged (its list of files names a place it may not write), so it was not used. Put the earlier version back by unzipping it in cPanel.');
+        }
+        $paths[$i] = $path;
+    }
+
+    return $paths;
+}
+
+/** A file's place as a backup keeps it: public_html/... under the web root, tomlinos/... under the private folder. */
+function update_rel_path(string $path, string $webRoot, string $priv): ?string
+{
+    foreach (['tomlinos/' => $priv, 'public_html/' => $webRoot] as $name => $root) {
+        $root = rtrim(str_replace('\\', '/', $root), '/') . '/';
+        $p = str_replace('\\', '/', $path);
+        if (strlen($p) > strlen($root) && (PHP_OS_FAMILY === 'Windows' ? strncasecmp($p, $root, strlen($root)) === 0 : str_starts_with($p, $root))) {
+            return $name . substr($p, strlen($root));
+        }
+    }
+
+    return null;
+}
+
 /**
  * Finishes an install or Go back that was cut off part-way. An install that had not finished is undone from its own
  * backup; one that had finished only has its backup moved into place. Returns the version put back, or null when there
  * was nothing to put back.
  */
-function update_recover(string $dir, ?string $priv = null): ?string
+function update_recover(string $dir, ?string $priv = null, ?string $webRoot = null): ?string
 {
     $op = update_operation($dir);
     if ($op === null) {
@@ -389,10 +466,10 @@ function update_recover(string $dir, ?string $priv = null): ?string
     }
     $put = null;
     if ($op['op'] === 'install') {
-        $put = update_restore($dir . '/backup.next', $priv);
+        $put = update_restore($dir . '/backup.next', $priv, $webRoot);
         folder_remove($dir . '/backup.next');
     } elseif ($op['op'] === 'rollback') {
-        $put = update_restore($dir . '/backup', $priv);
+        $put = update_restore($dir . '/backup', $priv, $webRoot);
         folder_remove($dir . '/backup');
     } elseif (is_dir($dir . '/backup.next')) {
         folder_remove($dir . '/backup');
@@ -432,7 +509,7 @@ function update_install(array $release, string $webRoot, ?callable $commit = nul
     }
 
     return update_locked(static function (string $dir) use ($release, $webRoot, $commit): string {
-        if (($back = update_recover($dir)) !== null) {
+        if (($back = update_recover($dir, null, $webRoot)) !== null) {
             throw new RuntimeException("An earlier update was cut off part-way, so $back was put back first. Press Install again.");
         }
         $zipPath = $dir . '/download-' . bin2hex(random_bytes(4)) . '.zip';
@@ -548,21 +625,23 @@ function update_apply_zip(string $zipPath, string $webRoot, string $dir, ?string
         if (!@mkdir($backup, 0700, true)) {
             throw new RuntimeException("PHP may not write to $dir. Nothing was changed.");
         }
-        $manifest = ['version' => update_current_version($priv), 'to' => $next, 'files' => []];
+        // Each file is kept with its place under the web root or the private folder (rel) as well as its full path, so a
+        // site moved since still goes back to where it is now (update_restore_paths). The full path is for older versions.
+        $manifest = ['version' => update_current_version($priv), 'to' => $next, 'web' => $webRoot, 'priv' => $priv, 'files' => []];
         foreach ($plan as $k => $p) {
             $saved = is_file($p['target']) ? "f$k" : null;
             if ($saved !== null && !update_place($p['target'], "$backup/$saved")) {
                 folder_remove($backup);
                 throw new RuntimeException('A backup copy could not be made (is the disk full?). Nothing was changed.');
             }
-            $manifest['files'][] = ['path' => $p['target'], 'saved' => $saved];
+            $manifest['files'][] = ['path' => $p['target'], 'rel' => update_rel_path($p['target'], $webRoot, $priv), 'saved' => $saved];
         }
         foreach ($stale as $k => $file) {
             if (!update_place($file, "$backup/r$k")) {
                 folder_remove($backup);
                 throw new RuntimeException('A backup copy could not be made (is the disk full?). Nothing was changed.');
             }
-            $manifest['files'][] = ['path' => $file, 'saved' => "r$k"];
+            $manifest['files'][] = ['path' => $file, 'rel' => update_rel_path($file, $webRoot, $priv), 'saved' => "r$k"];
         }
         if (!update_write_file($backup . '/manifest.json', (string) json_encode($manifest, JSON_UNESCAPED_SLASHES))) {
             folder_remove($backup);
@@ -590,13 +669,13 @@ function update_apply_zip(string $zipPath, string $webRoot, string $dir, ?string
             $failed = $priv . '/VERSION';
         }
         if ($failed !== null) {
-            $back = update_recover($dir, $priv);
+            $back = update_recover($dir, $priv, $webRoot);
             throw new RuntimeException("A file could not be written ($failed), so $back was put back. Nothing else was changed.");
         }
 
         // Done: the new backup replaces the last one.
         update_set_operation($dir, ['op' => 'finish']);
-        update_recover($dir, $priv);
+        update_recover($dir, $priv, $webRoot);
 
         return update_current_version($priv);
     } finally {
@@ -702,18 +781,18 @@ function update_host_settings(string $target, string $webRoot, string $new): ?st
  * Puts the last backup back (or finishes an install or Go back that was cut off). Returns the version restored, or null
  * when there is no backup. Throws RuntimeException when a file could not be put back; the backup is then kept.
  */
-function update_rollback(?string $priv = null, ?callable $commit = null): ?string
+function update_rollback(?string $priv = null, ?callable $commit = null, ?string $webRoot = null): ?string
 {
-    return update_locked(static function (string $dir) use ($priv, $commit): ?string {
+    return update_locked(static function (string $dir) use ($priv, $commit, $webRoot): ?string {
         $op = update_operation($dir);
         if ($op !== null && $op['op'] !== 'finish') {
             if ($commit !== null) {
                 $commit();
             }
 
-            return update_recover($dir, $priv);
+            return update_recover($dir, $priv, $webRoot);
         }
-        update_recover($dir, $priv);
+        update_recover($dir, $priv, $webRoot);
         if (!is_file($dir . '/backup/manifest.json')) {
             return null;
         }
@@ -723,7 +802,7 @@ function update_rollback(?string $priv = null, ?callable $commit = null): ?strin
         }
         update_set_operation($dir, ['op' => 'rollback']);
 
-        return update_recover($dir, $priv);
+        return update_recover($dir, $priv, $webRoot);
     }, $priv);
 }
 

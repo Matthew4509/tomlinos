@@ -91,13 +91,49 @@ function json_set_aside(string $path): ?string
 }
 
 /**
- * Writes $bytes to $path whole or not at all: a temporary copy beside it, renamed into place. Windows refuses to replace
- * a file another request is reading at that moment, so the rename is tried for up to 0.2 s. Throws RuntimeException.
+ * Asks the disk to keep what was written to $fh before anything is renamed over it: without that, a power cut can keep
+ * the rename but not the bytes, and leave an empty file where a good one was. fsync is PHP 8.1 and later; where it is
+ * missing or refused, the write still counts (the bytes are flushed to the system, as before).
+ *
+ * @param resource $fh
+ */
+function file_sync($fh): void
+{
+    if (function_exists('fsync')) {
+        @fsync($fh);
+    }
+}
+
+/** Writes $bytes as the whole of a new or emptied file, flushed and synced to the disk (file_sync). False on any fault. */
+function file_put_synced(string $path, string $bytes): bool
+{
+    $fh = @fopen($path, 'wb');
+    if ($fh === false) {
+        return false;
+    }
+    $ok = @flock($fh, LOCK_EX);
+    for ($at = 0, $len = strlen($bytes); $ok && $at < $len; $at += $n) {
+        $n = @fwrite($fh, $at === 0 ? $bytes : substr($bytes, $at));
+        $ok = is_int($n) && $n > 0;
+    }
+    $ok = $ok && @fflush($fh);
+    if ($ok) {
+        file_sync($fh);
+    }
+    @flock($fh, LOCK_UN);
+
+    return @fclose($fh) && $ok;
+}
+
+/**
+ * Writes $bytes to $path whole or not at all: a temporary copy beside it, synced to the disk, renamed into place. Windows
+ * refuses to replace a file another request is reading at that moment, so the rename is tried for up to 0.2 s. Throws
+ * RuntimeException.
  */
 function file_write_atomic(string $path, string $bytes): void
 {
     $tmp = $path . '.' . bin2hex(random_bytes(4)) . '.tmp';
-    if (@file_put_contents($tmp, $bytes, LOCK_EX) !== strlen($bytes)) {
+    if (!file_put_synced($tmp, $bytes)) {
         @unlink($tmp);
         throw new RuntimeException('the disk refused a write (is it full?)');
     }

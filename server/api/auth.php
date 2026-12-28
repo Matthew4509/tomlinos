@@ -14,6 +14,7 @@ require __DIR__ . '/../lib/http.php';
 require __DIR__ . '/../lib/auth.php';
 require __DIR__ . '/../lib/captcha.php';
 require __DIR__ . '/../lib/frontpage.php';
+require __DIR__ . '/../lib/outbound.php';
 require __DIR__ . '/../lib/sitemail.php';
 require __DIR__ . '/../lib/store.php';
 
@@ -214,6 +215,11 @@ function auth_op_setup(string $dataDir, string $ip, int $days): never
     $name = strtolower(trim(body_str($body, 'name')));
     $display = trim(body_str($body, 'display'));
     $password = body_str($body, 'password');
+    // A desktop that has its owner is refused at once: no try counted against the set-up code, and no slow password
+    // hash worked out for a stranger. The check is made again inside the lock below, for two set-ups at one moment.
+    if (auth_users($dataDir)) {
+        api_fail(409, 'This desktop already has an owner. Sign in instead.');
+    }
     if ($problem = auth_name_problem($name)) {
         api_fail(400, $problem);
     }
@@ -976,10 +982,20 @@ function auth_op_history(string $dataDir): never
     api_json(['history' => auth_history($dataDir, $user['id'])]);
 }
 
+/** The pictures one address may ask for in an hour. */
+const AUTH_CAPTCHA_PER_HOUR = 60;
+
 /** op=captcha */
 function auth_op_captcha(string $dataDir, string $ip): never
 {
-    api_json(captcha_new($dataDir, auth_throttle_ip($ip)));
+    // Anyone may ask for a picture, signed in or not, so each address has a brake of its own (a person who mistypes a
+    // password now and then never comes near it).
+    $address = auth_throttle_ip($ip);
+    $wait = rate_take_address($dataDir, $address, 'captcha', AUTH_CAPTCHA_PER_HOUR, 3600);
+    if ($wait > 0) {
+        api_fail(429, sprintf('Too many pictures were asked for from this address. Wait %s, then try again.', wait_words($wait)), ['wait' => $wait]);
+    }
+    api_json(captcha_new($dataDir, $address));
 }
 
 /** op=unlock-mail */
@@ -996,18 +1012,51 @@ function auth_op_unlock_mail(string $dataDir, string $ip): never
     if (!$user || $to === '' || !empty($user['unlockSent']) || !empty($user['disabled']) || auth_throttle_wait($dataDir, $ip, $name) === 0) {
         api_json($same);
     }
-    $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
-    update_user($dataDir, $user['id'], static function (array $u) use ($token): array {
-        $u['unlock'] = ['hash' => hash('sha256', $token), 'until' => time() + AUTH_LINK_TTL, 'tries' => AUTH_LINK_TRIES];
-        $u['unlockSent'] = time();
+    // The answer goes first, and the link is made and mailed after it: sending mail can take seconds, and an answer
+    // that waited for it would tell the asker, by its time alone, that this name exists and has an unlock email.
+    auth_answer_then($same, static function () use ($dataDir, $user, $to): void {
+        $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        update_user($dataDir, $user['id'], static function (array $u) use ($token): array {
+            $u['unlock'] = ['hash' => hash('sha256', $token), 'until' => time() + AUTH_LINK_TTL, 'tries' => AUTH_LINK_TRIES];
+            $u['unlockSent'] = time();
 
-        return $u;
+            return $u;
+        });
+        // The address the person used when they set the email, never the Host of this request (anyone can send any Host).
+        $link = ($user['unlockBase'] ?? '') . '/#unlock=' . $token;
+        auth_send_mail($to, 'Your unlock link', "Someone (you, we hope) was held after wrong passwords for the account \"{$user['name']}\".\n\nThis link gives 3 more tries, for one hour. It does not change the password:\n\n$link\n\nNot you? Do nothing: the brakes stay on, and no other link is sent until you next sign in.\n");
+        auth_history_add($dataDir, $user['id'], 'Unlock link emailed');
     });
-    // The address the person used when they set the email, never the Host of this request (anyone can send any Host).
-    $link = ($user['unlockBase'] ?? '') . '/#unlock=' . $token;
-    auth_send_mail($to, 'Your unlock link', "Someone (you, we hope) was held after wrong passwords for the account \"{$user['name']}\".\n\nThis link gives 3 more tries, for one hour. It does not change the password:\n\n$link\n\nNot you? Do nothing: the brakes stay on, and no other link is sent until you next sign in.\n");
-    auth_history_add($dataDir, $user['id'], 'Unlock link emailed');
-    api_json($same);
+}
+
+/**
+ * Sends $body as the whole answer, ends it where the server allows, then runs $after. PHP-FPM and LiteSpeed end the
+ * answer at once; elsewhere it is flushed with its length given, which a browser takes as complete. A fault in $after
+ * goes to the error log only: the answer has already gone.
+ */
+function auth_answer_then(array $body, callable $after): never
+{
+    ignore_user_abort(true);
+    @ini_set('zlib.output_compression', '0');
+    $text = (string) json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    header('Content-Type: application/json');
+    header('Content-Length: ' . strlen($text));
+    echo $text;
+    if (function_exists('fastcgi_finish_request')) {
+        @fastcgi_finish_request();
+    } elseif (function_exists('litespeed_finish_request')) {
+        @litespeed_finish_request();
+    } else {
+        while (ob_get_level() > 0 && @ob_end_flush()) {
+        }
+        flush();
+    }
+    try {
+        $after();
+    } catch (Throwable $error) {
+        error_log('auth.php: after the answer: ' . $error->getMessage());
+    }
+    exit;
 }
 
 /** op=unlock-link */

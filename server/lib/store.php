@@ -422,6 +422,16 @@ function store_commit(string $dataDir, array $ops, int $quotaBytes = 0, int $max
         }
         $final[$o['key']] = $prev === null ? $o : array_merge($o, ['expect' => $prev['expect']]);
     }
+    // A save plainly over the quota is refused before anything is written: its temporary files would otherwise take
+    // the disk space the quota keeps, and many such saves at once could fill the disk. Only the kept total is read
+    // here (no count of every record without the lock); the check under the lock below is still the one that counts.
+    if ($quotaBytes > 0) {
+        $used = store_total_kept($dataDir . '/.usage');
+        [$delta] = store_commit_growth($dataDir, $final);
+        if ($used >= 0 && $delta > 0 && $used + $delta > $quotaBytes) {
+            throw new StoreQuota($used, $quotaBytes, $delta);
+        }
+    }
     // Every new record is written to a temporary file before the lock is taken, so readers wait only for the moves.
     $versions = [];
     $renames = [];
@@ -445,7 +455,8 @@ function store_commit(string $dataDir, array $ops, int $quotaBytes = 0, int $max
             $version = bin2hex(random_bytes(16));
             $tmp = $path . '.' . bin2hex(random_bytes(4)) . '.tmp';
             $temps[] = $tmp;
-            if (@file_put_contents($tmp, $version . $o['data']) !== strlen($version . $o['data'])) {
+            // Synced to the disk before the journal names it: a move kept by a power cut must find its bytes there.
+            if (!file_put_synced($tmp, $version . $o['data'])) {
                 throw new RuntimeException('the disk refused a write (is it full?)');
             }
             $renames[] = [$tmp, $path];
@@ -464,6 +475,28 @@ function store_commit(string $dataDir, array $ops, int $quotaBytes = 0, int $max
             }
         }
     }
+}
+
+/**
+ * What a commit's collapsed operations add to the store: [bytes charged, records]. Either can be below 0 (it frees).
+ *
+ * @return array{0: int, 1: int}
+ */
+function store_commit_growth(string $dataDir, array $final): array
+{
+    $delta = 0;
+    $added = 0;
+    foreach ($final as $key => $o) {
+        if ($o['op'] === STORE_OP_CHECK) {
+            continue;
+        }
+        $exists = is_file(store_path($dataDir, $key));
+        $old = store_charge($exists ? (@filesize(store_path($dataDir, $key)) ?: 0) : 0);
+        $delta += ($o['op'] === STORE_OP_DEL ? 0 : store_charge(STORE_VERSION_LEN + strlen($o['data']))) - $old;
+        $added += $o['op'] === STORE_OP_DEL ? ($exists ? -1 : 0) : ($exists ? 0 : 1);
+    }
+
+    return [$delta, $added];
 }
 
 /** The checks and moves of store_commit, under the store's lock. */
@@ -503,17 +536,7 @@ function store_publish(string $dataDir, array $final, int $quotaBytes, int $maxF
         }
     }
     // What the commit adds or frees. Only a commit that grows the store can be refused, so deleting always works.
-    $delta = 0;
-    $added = 0;
-    foreach ($final as $key => $o) {
-        if ($o['op'] === STORE_OP_CHECK) {
-            continue;
-        }
-        $exists = is_file(store_path($dataDir, $key));
-        $old = store_charge($exists ? (@filesize(store_path($dataDir, $key)) ?: 0) : 0);
-        $delta += ($o['op'] === STORE_OP_DEL ? 0 : store_charge(STORE_VERSION_LEN + strlen($o['data']))) - $old;
-        $added += $o['op'] === STORE_OP_DEL ? ($exists ? -1 : 0) : ($exists ? 0 : 1);
-    }
+    [$delta, $added] = store_commit_growth($dataDir, $final);
     $used = store_usage($dataDir);
     if ($quotaBytes > 0 && $delta > 0 && $used + $delta > $quotaBytes) {
         throw new StoreQuota($used, $quotaBytes, $delta);

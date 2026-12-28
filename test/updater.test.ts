@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PHP, extFlags, hasPhp } from './php-bin.ts';
@@ -218,5 +218,58 @@ test('deleting the updater\'s own folders removes a link to a folder, never what
     assert.equal(existsSync(join(f.priv, 'update', 'stage')), false, 'a folder that is itself a link: the link is taken away');
   } finally {
     rmSync(f.base, { recursive: true, force: true });
+  }
+});
+
+test('Go back after the site was moved puts the files back where the site is now, never in the old places (CC19)', { skip: noPhp }, () => {
+  const f = folders();
+  const moved = mkdtempSync(join(tmpdir(), 'tomlinos-moved-'));
+  try {
+    assert.equal(run(install(zipOf(RELEASE, f.base)), f.priv, f.web).out, '0.2.0');
+    const manifest = JSON.parse(readFileSync(join(f.priv, 'update', 'backup', 'manifest.json'), 'utf8'));
+    assert.ok(manifest.files.every((e: any) => /^(tomlinos|public_html)\//.test(e.rel)), 'each file is kept by its place, not only its full path');
+    // The whole site moved to another folder (another host, a new account).
+    const priv = join(moved, 'tomlinos');
+    const web = join(moved, 'public_html');
+    renameSync(f.priv, priv);
+    renameSync(f.web, web);
+    // The cPanel tool knows only the private folder: with that moved it cannot tell the web root, so it refuses in words.
+    const refused = run('try { update_rollback($priv); } catch (RuntimeException $e) { echo "ERR ", $e->getMessage(); }', priv, web);
+    assert.match(refused.out, /^ERR This site was moved to another folder since the kept copy of 0\.1\.0 was made/);
+    assert.equal(readFileSync(join(priv, 'VERSION'), 'utf8'), '0.2.0\n', 'nothing was changed');
+    // The site's own Go back gives its web root: the files go back where the site is now.
+    assert.equal(run('echo update_rollback($priv, null, $web);', priv, web).out, '0.1.0');
+    assert.equal(readFileSync(join(web, 'index.html'), 'utf8'), 'old page');
+    assert.equal(readFileSync(join(priv, 'lib', 'a.php'), 'utf8'), 'old a');
+    assert.ok(!existsSync(join(priv, 'lib', 'b.php')) && !existsSync(join(web, 'js', 'x.js')), 'files the update added are removed here');
+    assert.ok(!existsSync(f.priv) && !existsSync(f.web), 'nothing written to the old places');
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+    rmSync(moved, { recursive: true, force: true });
+  }
+});
+
+test('a backup kept before places were recorded still goes back, but not after the site was moved (CC19)', { skip: noPhp }, () => {
+  const f = folders();
+  const moved = mkdtempSync(join(tmpdir(), 'tomlinos-moved-'));
+  const oldStyle = (priv: string) => {
+    const path = join(priv, 'update', 'backup', 'manifest.json');
+    const m = JSON.parse(readFileSync(path, 'utf8'));
+    writeFileSync(path, JSON.stringify({ version: m.version, to: m.to, files: m.files.map((e: any) => ({ path: e.path, saved: e.saved })) }));
+  };
+  try {
+    assert.equal(run(install(zipOf(RELEASE, f.base)), f.priv, f.web).out, '0.2.0');
+    oldStyle(f.priv);
+    const priv = join(moved, 'tomlinos');
+    renameSync(f.priv, priv);
+    const refused = run('try { update_rollback($priv); } catch (RuntimeException $e) { echo "ERR ", $e->getMessage(); }', priv, f.web);
+    assert.match(refused.out, /^ERR This site was moved/);
+    assert.ok(!existsSync(join(f.priv, 'VERSION')), 'nothing written to the old private folder');
+    renameSync(priv, f.priv);
+    assert.equal(run('echo update_rollback($priv);', f.priv, f.web).out, '0.1.0', 'not moved: an older backup works as before');
+    assert.equal(readFileSync(join(f.web, 'index.html'), 'utf8'), 'old page');
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+    rmSync(moved, { recursive: true, force: true });
   }
 });
