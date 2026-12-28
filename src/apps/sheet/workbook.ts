@@ -1918,8 +1918,10 @@ export class Workbook {
     if (n > 0 && this.calc.bounds(s)[axis === 'row' ? 'rows' : 'cols'] + n > limit) throw new SyntaxProblem('There is no room to insert that many.');
     this.snapshotChange(() => {
       const target = this.sheets[s];
+      // Inserting pushes what is near the last row (column) past the edge: it goes (no cell is there; the check above sees
+      // to that), and a range reaching the edge stops at it, as the file reader would refuse it otherwise.
       const remap = (i: number): number | null => {
-        if (n > 0) return i >= at ? i + n : i;
+        if (n > 0) return i < at ? i : i + n < limit ? i + n : null;
         const cut = -n;
         if (i >= at && i < at + cut) return null;
         return i >= at + cut ? i - cut : i;
@@ -1943,8 +1945,10 @@ export class Workbook {
               lo = newLo;
               hi = newHi;
             } else {
-              lo = remap(lo)!;
-              hi = remap(hi)!;
+              const newLo = remap(lo);
+              if (newLo === null) return null;
+              lo = newLo;
+              hi = remap(hi) ?? limit - 1;
             }
             return [set(a, idx(a) <= idx(b) ? lo : hi), set(b, idx(a) <= idx(b) ? hi : lo)];
           });
@@ -1990,7 +1994,10 @@ export class Workbook {
       else target.hiddenCols = moved2;
       // A block's ends move with the rows or columns; a block cut down to one cell is no longer merged.
       const span = (lo: number, hi: number): [number, number] | null => {
-        if (n > 0) return [remap(lo)!, remap(hi)!];
+        if (n > 0) {
+          const a = remap(lo);
+          return a === null ? null : [a, remap(hi) ?? limit - 1];
+        }
         const cut = -n;
         const a = lo >= at && lo < at + cut ? at : remap(lo);
         const b = hi >= at && hi < at + cut ? at - 1 : remap(hi);
@@ -2006,7 +2013,7 @@ export class Workbook {
       target.charts = target.charts.map(ch => {
         const idx = axis === 'row' ? ch.at.row : ch.at.col;
         const gone = n < 0 && idx >= at && idx < at - n;
-        const m = Math.min(limit - 1, gone ? at : remap(idx) ?? at);
+        const m = Math.min(limit - 1, gone ? at : remap(idx) ?? (n > 0 ? limit - 1 : at));
         return { ...ch, at: axis === 'row' ? { ...ch.at, row: m, dy: gone ? 0 : ch.at.dy } : { ...ch.at, col: m, dx: gone ? 0 : ch.at.dx } };
       });
       const moveAll = (ranges: Range[]) => ranges.map(moveRange).filter((m): m is Range => m !== null);
