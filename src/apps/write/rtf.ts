@@ -305,7 +305,9 @@ export function readRtf(bytes: Uint8Array): RtfRead {
       let list = last && last.type === kind ? last : null;
       // A deeper level goes inside the last item of the list above it.
       for (let d = 0; list && d < para.level; d++) {
-        const lastItem: NodeJSON = list.content![list.content!.length - 1];
+        const lastItem: NodeJSON | undefined = list.content![list.content!.length - 1];
+        // A level skipped (level 0, then 2): the list just made has no item yet, so the item goes in it.
+        if (!lastItem) break;
         const inner: NodeJSON | undefined = lastItem.content![lastItem.content!.length - 1];
         if (inner && inner.type === kind) list = inner;
         else {
@@ -607,8 +609,9 @@ export function readRtf(bytes: Uint8Array): RtfRead {
           }
         }
         if (word === 'bin' && param) {
-          // Raw bytes inside a picture: skipped (pictures written as hex are read).
-          i += param;
+          // Raw bytes inside a picture: skipped (pictures written as hex are read). A negative count (a damaged or
+          // crafted file) would move the reading back and loop for ever, so only a count forward is followed.
+          if (param > 0) i += Math.min(param, n - i);
           continue;
         }
         if (st.dest === 'skip') continue;

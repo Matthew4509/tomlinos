@@ -931,10 +931,14 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
 
   async function save(): Promise<boolean> {
     settle();
-    // Unchanged: nothing is written (a JPEG or WebP saved again loses a little detail each time).
+    // Unchanged: nothing is written (a JPEG or WebP saved again loses a little detail each time). A file deleted, moved
+    // or saved over from somewhere else since is no longer this copy: Save asks whether to put it back or replace the other.
     if (path && SAVE_TYPES[extensionOf(path)] && !dirty && !xf) {
-      shell.toast('No changes to save.');
-      return true;
+      const there = await shell.fs.stat(path).catch(() => null);
+      if (there && (!file.openedId || there.id === file.openedId)) {
+        shell.toast('No changes to save.');
+        return true;
+      }
     }
     return file.save();
   }

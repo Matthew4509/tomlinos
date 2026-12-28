@@ -37,7 +37,7 @@ import { headerFooterDialog, marginsDialog, paragraphDialog, pictureSizeDialog, 
 import { addPicture, noteCopied, picture, pictureHolder } from './write/images.ts';
 import { drawFurniture, forgetMeasures, frameOf, GAP, measure, measureCache, pageOfCursor, sameSpacers, spacerDecorations, type MeasureCache } from './write/measure.ts';
 import {
-  countWords, decodeText, defaultPage, docFromText, DocumentProblem, EMPTY_DOC, LINE_CHOICES, linkHref, MARGIN_PRESETS, pageBox, PAPERS, plainText, STYLE_IDS, STYLES, textLoses,
+  countWords, decodeText, defaultPage, docFromText, DocumentProblem, EMPTY_DOC, layoutSize, LINE_CHOICES, linkHref, MARGIN_PRESETS, pageBox, PAPERS, plainText, STYLE_IDS, STYLES, textLoses,
   type NodeJSON, type NumberKind, type NumberShape, type PageSetup, type Paper, type StyleId,
 } from './write/model.ts';
 import { openInNewTab } from './link.ts';
@@ -112,6 +112,14 @@ function textTooBig(text: string): string | null {
   if (longest > MAX_TEXT_LINE || cost > MAX_TEXT_LONG) return `This text file has lines of up to ${longest.toLocaleString('en-GB')} letters. Write lays out each line as a paragraph on pages, and lines that long (over ${MAX_TEXT_LINE.toLocaleString('en-GB')} letters, or several near it) would stop it answering; ${elsewhere}.`;
   return null;
 }
+/** Why a document read from a Markdown, RTF or OpenDocument file is too big to lay out, or null: the same limits as
+ * for plain text, counted over its paragraphs, since each one is laid out on pages in the same way. */
+function docTooBig(doc: NodeJSON, elsewhere: string): string | null {
+  const size = layoutSize(doc);
+  if (size.blocks > MAX_TEXT_LINES) return `This document has ${size.blocks.toLocaleString('en-GB')} paragraphs. Write lays out up to ${MAX_TEXT_LINES.toLocaleString('en-GB')} of them on pages; ${elsewhere}.`;
+  if (size.longest > MAX_TEXT_LINE || size.cost > MAX_TEXT_LONG) return `This document has paragraphs of up to ${size.longest.toLocaleString('en-GB')} letters. Write lays them out on pages, and paragraphs that long (over ${MAX_TEXT_LINE.toLocaleString('en-GB')} letters, or several near it) would stop it answering; ${elsewhere}.`;
+  return null;
+}
 /** A picture bigger than this is refused when inserted (Word documents with many photos get large quickly). */
 const MAX_PICTURE_BYTES = 15 * 1024 * 1024;
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -172,16 +180,24 @@ async function readDocumentFile(bytes: Uint8Array, name: string): Promise<ReadFi
   }
   if (ext === '.rtf') {
     const read = readRtf(bytes);
+    const tooBig = docTooBig(read.doc, 'open it in WordPad or Word');
+    if (tooBig) throw new Problem(tooBig);
     return { doc: read.doc, lost: read.dropped, kept: [], format: 'rtf', savesAs: 'docx', readOnly: true };
   }
   if (ext === '.odt') {
     const read = await readOdt(bytes);
+    const tooBig = docTooBig(read.doc, 'open it in LibreOffice');
+    if (tooBig) throw new Problem(tooBig);
     return { doc: read.doc, page: read.page, lost: read.dropped, kept: [], format: 'odt', savesAs: 'docx', readOnly: true };
   }
   if (ext === '.md' || ext === '.markdown') {
     const changes = new Set<string>();
+    // Laid out on pages as text is: past the same limits the page stops answering, so the file is refused first.
+    if (bytes.length > MAX_TEXT_BYTES) throw new Problem(`This Markdown file is ${formatSize(bytes.length)}. Write lays out Markdown files of up to ${formatSize(MAX_TEXT_BYTES)} on pages; open this one in Light Notes or Light Code, which show big text quickly.`);
     const read = decodeText(bytes);
     const doc = readMarkdown(read.text, changes);
+    const tooBig = docTooBig(doc, 'open it in Light Notes or Light Code, which show big text quickly');
+    if (tooBig) throw new Problem(tooBig);
     return { doc, lost: read.guessed ? [GUESSED_TEXT, ...changes] : [...changes], kept: [], format: 'md', savesAs: 'md', readOnly: false };
   }
   if (ext === '.txt' || ext === '.text' || ext === '') {
@@ -1460,10 +1476,15 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   if (path) file.open(path, loadedId);
   // Nothing changed since the file was opened or last saved: Save sends nothing, as in Word (twenty Ctrl+S on an
   // unchanged document were twenty saves). A file with parts Write could not show still goes through Save, which asks.
-  const save = (): Promise<boolean> => {
+  // So does one deleted, moved or saved over from somewhere else since: the copy on disk is no longer this one, and
+  // Save asks whether to put it back or replace the other.
+  const save = async (): Promise<boolean> => {
     if (file.path && !isDirty() && !lost.length) {
-      shell.toast(`No changes to save in “${label}”.`);
-      return Promise.resolve(true);
+      const there = await shell.fs.stat(file.path).catch(() => null);
+      if (there && (!file.openedId || there.id === file.openedId)) {
+        shell.toast(`No changes to save in “${label}”.`);
+        return true;
+      }
     }
     return file.save();
   };

@@ -412,10 +412,17 @@ export interface Page {
   rotate: number;
 }
 
+/** The most of one unpacked stream kept for reuse, and of all of them together, per document. */
+const MAX_KEPT_STREAM = 8 * 1024 * 1024;
+const MAX_KEPT_STREAMS = 64 * 1024 * 1024;
+
 export class PdfDocument {
   /** Every object by number, with where in the file it was found (`at`): a copy found later in the file wins. */
   private objects = new Map<number, { obj: Obj; at: number; gen?: number }>();
+  /** Unpacked streams kept for reuse (fonts, a page's contents), the most recently used last, within a total: the
+   * document lives as long as its window, and a long scanned PDF would otherwise pile up every page's picture. */
   private decoded = new Map<Stream, Uint8Array>();
+  private decodedBytes = 0;
   pages: Page[] = [];
 
   static async open(data: Uint8Array): Promise<PdfDocument> {
@@ -694,7 +701,11 @@ export class PdfDocument {
   /** The bytes of a stream with its filters undone, except image filters (DCT, JPX) which are left for the browser. */
   async streamData(stream: Stream): Promise<Uint8Array> {
     const cached = this.decoded.get(stream);
-    if (cached) return cached;
+    if (cached) {
+      this.decoded.delete(stream);
+      this.decoded.set(stream, cached);
+      return cached;
+    }
     const f = this.resolve(stream.dict.map.get('Filter') ?? stream.dict.map.get('F'));
     const filters = (Array.isArray(f) ? f : f ? [f] : []).map(x => this.resolve(x));
     const p = this.resolve(stream.dict.map.get('DecodeParms') ?? stream.dict.map.get('DP'));
@@ -710,7 +721,19 @@ export class PdfDocument {
       else if (name === 'LZWDecode' || name === 'LZW') throw new PdfError('This part of the file uses a compression this viewer does not know (LZW).');
       else if (name) throw new PdfError(`This part of the file uses "${name}", which this viewer does not know.`);
     }
-    this.decoded.set(stream, bytes);
+    // A big one (a page's picture, which the renderer keeps drawn anyway) is not kept; the oldest go past the total.
+    if (bytes.length <= MAX_KEPT_STREAM) {
+      const old = this.decoded.get(stream);
+      if (old) this.decodedBytes -= old.length;
+      this.decoded.delete(stream);
+      this.decoded.set(stream, bytes);
+      this.decodedBytes += bytes.length;
+      for (const [s, b] of this.decoded) {
+        if (this.decodedBytes <= MAX_KEPT_STREAMS) break;
+        this.decoded.delete(s);
+        this.decodedBytes -= b.length;
+      }
+    }
     return bytes;
   }
 
