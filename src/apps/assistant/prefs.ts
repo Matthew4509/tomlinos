@@ -1,4 +1,6 @@
-// Each person's own choices about the AI models, kept in their files (/System/ai-prefs.json): favourites (listed first
+// Each person's own choices about the AI models, kept in their files (/System/ai-prefs.json): the pinned agent (chosen
+// first when the Assistant opens, on every device the person signs in from; a device that cannot run it uses another
+// for that visit and the pin stays), favourites (listed first
 // in Chat › Agents, the first one chosen when nothing else is), models hidden from the list, and whether the built-in
 // AI disconnects by itself when it has not been used for a while (freeing its graphics memory), whether the AI may use
 // tools (on unless turned off), whether its changes run without a card ("Auto-approve": off unless the person ticks it
@@ -14,6 +16,11 @@ export const IDLE_MINUTES = 10;
 export interface AiPrefs {
   /** Model ids, in the order they were starred. */
   favourites: string[];
+  /**
+   * The agent chosen first, whatever device the person is on: "device:<model id>", "localrunner", "claude" or
+   * "openrouter". Kept when a device cannot run it; only the person changes it.
+   */
+  pinned?: string;
   /** Model ids left out of the list in Chat › Agents. */
   hidden: string[];
   idleDisconnect: boolean;
@@ -34,6 +41,7 @@ export interface AiPrefs {
 export const NO_PREFS: AiPrefs = { favourites: [], hidden: [], idleDisconnect: false };
 
 const ID = /^[\w.-]{1,200}$/;
+const PINNED = /^(device:[\w.-]{1,200}|localrunner|claude|openrouter)$/;
 const ids = (raw: unknown): string[] => (Array.isArray(raw) ? [...new Set(raw.filter((x): x is string => typeof x === 'string' && ID.test(x)))].slice(0, 100) : []);
 
 /** Only what makes sense: model ids, each once, and a yes/no. */
@@ -42,6 +50,7 @@ export function cleanPrefs(raw: unknown): AiPrefs {
   const favourites = ids(r.favourites);
   return {
     favourites, hidden: ids(r.hidden).filter(id => !favourites.includes(id)), idleDisconnect: r.idleDisconnect === true,
+    ...(typeof r.pinned === 'string' && PINNED.test(r.pinned) ? { pinned: r.pinned } : {}),
     ...(r.look === 'day' || r.look === 'night' ? { look: r.look } : {}),
     ...(r.toolsOff === true ? { toolsOff: true } : {}),
     ...(r.autoApprove === true ? { autoApprove: true } : {}),
@@ -101,6 +110,15 @@ export function writePrefs(fs: FileSystem, prefs: AiPrefs): Promise<AiPrefs> {
   return changePrefs(fs, () => prefs);
 }
 
+/** Pinned (agent) or no pin (null). A pinned model on this device is never hidden. */
+export function withPinned(prefs: AiPrefs, agent: string | null): AiPrefs {
+  const { pinned: _old, ...rest } = prefs;
+  void _old;
+  if (!agent || !PINNED.test(agent)) return rest;
+  const model = agent.startsWith('device:') ? agent.slice(7) : null;
+  return { ...rest, pinned: agent, hidden: model ? rest.hidden.filter(x => x !== model) : rest.hidden };
+}
+
 /** Starred or not; a starred model is never hidden. */
 export function withFavourite(prefs: AiPrefs, id: string, on: boolean): AiPrefs {
   const favourites = prefs.favourites.filter(x => x !== id);
@@ -112,7 +130,8 @@ export function withFavourite(prefs: AiPrefs, id: string, on: boolean): AiPrefs 
 export function withHidden(prefs: AiPrefs, id: string, on: boolean): AiPrefs {
   const hidden = prefs.hidden.filter(x => x !== id);
   if (on) hidden.push(id);
-  return { ...prefs, hidden, favourites: on ? prefs.favourites.filter(x => x !== id) : prefs.favourites };
+  const kept = { ...prefs, hidden, favourites: on ? prefs.favourites.filter(x => x !== id) : prefs.favourites };
+  return on && prefs.pinned === `device:${id}` ? withPinned(kept, null) : kept;
 }
 
 /**

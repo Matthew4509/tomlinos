@@ -32,7 +32,7 @@ import type { DialogButton } from '../../shell/dialogs.ts';
 import type { AppHandle } from '../../shell/types.ts';
 import { checkDevice, OLD_CHIP_MAX_INPUT, fitText, isDownloadProblem, jobPrompt, modelName, probeSavedModel, startProblem, IN_ANOTHER_TAB, OnDevice, rememberModel, type StopReason } from '../assistant/engine.ts';
 import { listModels, withMyModels, type ModelInfo } from '../assistant/models.ts';
-import { autoApproves, defaultDevice, IDLE_MINUTES, lockFrees, NO_PREFS, orderModels, readPrefs, withFavourite, changePrefs as changePrefsFile, type AiPrefs } from '../assistant/prefs.ts';
+import { autoApproves, defaultDevice, IDLE_MINUTES, lockFrees, NO_PREFS, orderModels, readPrefs, withFavourite, withPinned, changePrefs as changePrefsFile, type AiPrefs } from '../assistant/prefs.ts';
 import { money, type ClaudeSettings } from '../assistant/claude.ts';
 import type { OpenRouterSettings } from '../assistant/openrouter.ts';
 import { readRunnerModel, runnerName, type LocalRunnerSettings } from '../assistant/runner.ts';
@@ -94,7 +94,7 @@ export interface AgentPane {
   shown: (want?: CloudAgent) => Promise<void>;
   pick: HTMLSelectElement;
   box: HTMLTextAreaElement;
-  buttons: Record<'newChat' | 'stop' | 'saveAs' | 'openSaved' | 'remove' | 'disconnect' | 'keys' | 'summarise' | 'rewrite' | 'askFile', HTMLButtonElement>;
+  buttons: Record<'newChat' | 'pin' | 'stop' | 'saveAs' | 'openSaved' | 'remove' | 'disconnect' | 'keys' | 'summarise' | 'rewrite' | 'askFile', HTMLButtonElement>;
   idle: HTMLInputElement;
   /** "Let the AI use tools": the person's files and apps, each change asked on a card first (aichat/toolrun.ts). */
   tools: HTMLInputElement;
@@ -144,6 +144,8 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
 
   const pick = h('select', { class: 'agent-pick', 'aria-label': 'Agent' });
   const starBtn = h('button', { type: 'button', class: 'chat-code agent-star', 'aria-label': 'Favourite', 'aria-pressed': 'false' }, '☆');
+  // Pin: the agent chosen first on every device the person uses (kept in their files, so a smaller PC does not undo it).
+  const pinBtn = h('button', { type: 'button', class: 'chat-code agent-pin', 'aria-pressed': 'false' }, 'Pin');
   const connectBtn = h('button', { type: 'button', class: 'chat-code' }, 'Connect');
   // Disconnect: for the built-in AI it stops the model for the whole
   // desktop (every view too) and frees its graphics memory; the thread stays.
@@ -183,7 +185,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   const form = h('form', { class: 'chat-say' }, box, sendBtn, stopBtn);
   // Compact (Assistant): the rows of buttons are not shown; the menu bar and toolbar outside use them instead.
   const el = h('div', { class: compact ? 'agent-pane agent-compact' : 'agent-pane', hidden: !compact },
-    h('div', { class: 'agent-bar', hidden: compact }, pick, starBtn, connectBtn, disconnectBtn, keyBtn, idleLabel, toolsLabel),
+    h('div', { class: 'agent-bar', hidden: compact }, pick, starBtn, pinBtn, connectBtn, disconnectBtn, keyBtn, idleLabel, toolsLabel),
     h('div', { class: 'agent-bar', hidden: compact }, recent, newBtn, openBtn, saveBtn, deleteBtn),
     h('div', { class: 'agent-bar', hidden: compact }, sumBtn, rewriteBtn, askFileBtn),
     note, progress, list, said, form);
@@ -193,6 +195,8 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
       : agent === 'openrouter' ? (openrouter?.modelName || 'OpenRouter')
         : agent === 'localrunner' ? runnerName(runner)
         : agent ? modelName(deviceModel(agent) ?? '') : '';
+  /** A pinned agent's name; a runner that is not set up here is still "the Local runner". */
+  const pinnedName = (agent: string): string => (agent === 'localrunner' && !runner?.set ? 'Local runner' : agentName(agentId(agent)) || agent);
   /** The agent behind an id (aichat/agentkinds.ts), made for each question. */
   const agentFor = (id: AgentId): Agent => (isCloud(id)
     ? new ServiceAgent(id, id === 'claude' ? api : id === 'openrouter' ? orApi : lrApi)
@@ -346,6 +350,16 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     starBtn.title = isFav ? 'A favourite: listed first. Press to take it off your favourites.' : 'Make it a favourite: favourites are listed first, and the first is chosen when Chat opens.';
   }
 
+  function paintPin(): void {
+    const isPinned = !!pick.value && prefs.pinned === pick.value;
+    pinBtn.hidden = !pick.value;
+    pinBtn.textContent = isPinned ? 'Pinned' : 'Pin';
+    pinBtn.setAttribute('aria-pressed', String(isPinned));
+    pinBtn.title = isPinned
+      ? 'Pinned: chosen first when the Assistant opens, on every computer you use. Press to unpin it.'
+      : 'Pin this one: it is chosen first when the Assistant opens, on every computer you use. A computer that cannot run it uses another for now, and the pin stays.';
+  }
+
   function renderControls(): void {
     const chosen = pick.value;
     const isConnected = !!chosen && chosen === connected;
@@ -357,6 +371,8 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     disconnectBtn.disabled = busy() || live.busy;
     keyBtn.hidden = !api;
     starBtn.disabled = busy();
+    pinBtn.disabled = busy();
+    paintPin();
     idleLabel.hidden = !models.length;
     sendBtn.disabled = !canSend();
     box.disabled = !connected && !again && !startable();
@@ -463,10 +479,15 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     const keep = wanted.map(v => [...pick.options].find(o => o.value === v && !o.disabled)).find(o => !!o);
     // Nothing chosen yet: the first favourite, else the default built-in model (Qwen 3.5 4B on every computer, the 0.8B
     // first on a phone: prefs.ts defaultDevice), else the first in the list.
-    const favourite = [...pick.options].find(o => o.value === deviceAgent(String(prefs.favourites.find(id => models.some(m => m.id === id)))) && !o.disabled);
+    // The pinned agent first, on any device; one this device cannot run is passed over for now (the pin is kept).
+    const pinnedOpt = prefs.pinned ? [...pick.options].find(o => o.value === prefs.pinned && !o.disabled) : undefined;
+    const favourite = pinnedOpt ?? [...pick.options].find(o => o.value === deviceAgent(String(prefs.favourites.find(id => models.some(m => m.id === id)))) && !o.disabled);
     const usable = [...pick.options].filter(o => !o.disabled).map(o => deviceModel(o.value)).filter((id): id is string => !!id);
     const preferred = keep || favourite ? null : defaultDevice(usable, device, OLD_CHIP_MAX_INPUT);
     pick.value = keep ? keep.value : (favourite?.value ?? (preferred ? deviceAgent(preferred) : null) ?? [...pick.options].find(o => !o.disabled)?.value ?? '');
+    if (!keep && prefs.pinned && !pinnedOpt && pick.value) {
+      setNote(`Your pinned ${pinnedName(prefs.pinned)} cannot be used on this computer just now, so ${pinnedName(pick.value)} is chosen for this visit. Your pin is kept.`);
+    }
   }
 
   /** The settings changed, or the list is about to be used: read again, and drop a service that is no longer set up. */
@@ -1050,6 +1071,15 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   }, signal);
   on(pick, 'focus', () => void readAgain(), signal);
   aiSettingsChanged.on(() => void readAgain(), signal);
+  on(pinBtn, 'click', async () => {
+    const chosen = pick.value;
+    if (!chosen) return;
+    const was = prefs.pinned === chosen;
+    if (!(await changePrefs(p => withPinned(p, was ? null : chosen)))) return;
+    await fillAgents();
+    renderControls();
+    shell.toast(was ? `${pinnedName(chosen)} is no longer pinned.` : `${pinnedName(chosen)} is pinned: chosen first on every computer you use.`);
+  }, signal);
   on(starBtn, 'click', async () => {
     const id = deviceModel(pick.value);
     if (!id) return;
@@ -1276,7 +1306,7 @@ ${text}`;
   renderControls();
   return {
     el, shown, pick, box,
-    buttons: { newChat: newBtn, stop: stopBtn, saveAs: saveBtn, openSaved: openBtn, remove: deleteBtn, disconnect: disconnectBtn, keys: keyBtn, summarise: sumBtn, rewrite: rewriteBtn, askFile: askFileBtn },
+    buttons: { newChat: newBtn, pin: pinBtn, stop: stopBtn, saveAs: saveBtn, openSaved: openBtn, remove: deleteBtn, disconnect: disconnectBtn, keys: keyBtn, summarise: sumBtn, rewrite: rewriteBtn, askFile: askFileBtn },
     idle: idleBox,
     tools: toolsBox,
     recent: () => [...recent.options].map(o => o.value).filter(Boolean),

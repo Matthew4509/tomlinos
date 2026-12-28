@@ -109,6 +109,7 @@ export const assistantApp: AppDef = {
           { label: 'Rewrite', enabled: usable(b.rewrite), action: press(b.rewrite) },
           { label: 'Ask about a file...', enabled: usable(b.askFile), action: press(b.askFile) },
           { separator: true },
+          { label: 'Pin this AI', checked: () => b.pin.getAttribute('aria-pressed') === 'true', enabled: usable(b.pin), action: press(b.pin) },
           { label: 'Disconnect', enabled: usable(b.disconnect), action: press(b.disconnect) },
           { label: 'Disconnect when idle', checked: () => pane.idle.checked, action: () => {
             pane.idle.checked = !pane.idle.checked;
@@ -134,6 +135,8 @@ export const assistantApp: AppDef = {
         { id: 'stop', label: 'Stop the answer', icon: 'stop', enabled: usable(b.stop), action: press(b.stop) },
         '|',
         { widget: h('span', { class: 'assistant-model', title: 'Which AI answers' }, pane.pick) },
+        // Pin: the AI chosen first on every computer this person uses (the pane keeps it in their files).
+        { widget: b.pin },
       ],
     }, { layer: shell.menus, signal, scope: root, doc: () => pane.box, label: 'Assistant menu bar' });
     // Recent chats on the left, the tools and the snippet library on the right (assistant/sides.ts).

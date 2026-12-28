@@ -47,7 +47,7 @@ test('the compact pane has no Connect step: the first question starts the chosen
   const pane = read('src/apps/aichat/agentpane.ts');
   assert.match(pane, /const startable = \(\): boolean => compact && /);
   assert.match(pane, /if \(!startable\(\)\) return;\s+await connect\(\);/);
-  assert.match(pane, /hidden: compact \}, pick, starBtn, connectBtn/, 'the rows of buttons are not shown in the compact form');
+  assert.match(pane, /hidden: compact \}, pick, starBtn, pinBtn, connectBtn/, 'the rows of buttons are not shown in the compact form');
 });
 
 test('Assistant has a classic menu bar with small toolbar icons: New chat and Stop', () => {
