@@ -27,6 +27,8 @@ export interface AgentTurn {
 export interface AgentThread {
   title: string;
   turns: AgentTurn[];
+  /** Text the person wrote in the file above the first message (in Light Notes): kept, and written back as it was. */
+  preamble?: string;
 }
 
 const HEAD = /^### (?:You|AI \((.+)\)) · (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)$/;
@@ -40,6 +42,8 @@ const unstuff = (text: string): string => text.replace(/^\\(\\*###)/gm, '$1');
 /** The thread as its file's text. */
 export function threadToText(thread: AgentThread): string {
   const parts = [`# ${thread.title.replace(/\s+/g, ' ').trim()}`, '', MARK, ''];
+  const preamble = thread.preamble?.replace(/\r\n?/g, '\n').replace(/^\n+|\n+$/g, '');
+  if (preamble?.trim()) parts.push(preamble, '');
   for (const t of thread.turns) {
     const who = t.role === 'user' ? 'You' : `AI (${(t.by ?? 'AI').replace(/[()\n]/g, ' ').trim()})`;
     parts.push(`### ${who} · ${new Date(t.at).toISOString()}`, '', stuff(t.text.replace(/\r\n?/g, '\n').trimEnd()), '');
@@ -48,11 +52,16 @@ export function threadToText(thread: AgentThread): string {
   return parts.join('\n');
 }
 
-/** A thread read back from its file. Text before the first message line (the title, the note) is not a message. */
+/**
+ * A thread read back from its file. Text before the first message line is not a message: the title and the note are
+ * written afresh at each save, and anything else there (the person's own lines) is kept as the thread's preamble.
+ */
 export function threadFromText(text: string, fallbackTitle = 'AI chat'): AgentThread {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  const title = lines[0]?.startsWith('# ') ? lines[0].slice(2).trim() || fallbackTitle : fallbackTitle;
+  const hasTitle = !!lines[0]?.startsWith('# ');
+  const title = hasTitle ? lines[0].slice(2).trim() || fallbackTitle : fallbackTitle;
   const turns: AgentTurn[] = [];
+  const above: string[] = [];
   let body: string[] | null = null;
   const close = () => {
     if (!body) return;
@@ -62,13 +71,18 @@ export function threadFromText(text: string, fallbackTitle = 'AI chat'): AgentTh
     const m = HEAD.exec(line);
     if (m) {
       close();
-      turns.push(m[1] ? { role: 'assistant', by: m[1], at: Date.parse(m[2]), text: '' } : { role: 'user', at: Date.parse(m[2]), text: '' });
+      // A heading edited by hand into a date that does not exist (month 13) reads as time 0, not as no time at all.
+      const t = Date.parse(m[2]);
+      const when = Number.isFinite(t) ? t : 0;
+      turns.push(m[1] ? { role: 'assistant', by: m[1], at: when, text: '' } : { role: 'user', at: when, text: '' });
       body = [];
     } else if (body && line.startsWith(DONE) && turns[turns.length - 1].role === 'assistant') (turns[turns.length - 1].done ??= []).push(line.slice(DONE.length));
     else if (body) body.push(line);
+    else above.push(line);
   }
   close();
-  return { title, turns };
+  const preamble = above.slice(hasTitle ? 1 : 0).filter(l => l.trim() !== MARK).join('\n').replace(/^\n+|\n+$/g, '');
+  return preamble.trim() ? { title, turns, preamble } : { title, turns };
 }
 
 /** A thread's title from its first question: its first words, at most about 50 letters. */
@@ -99,13 +113,24 @@ export async function listThreads(fs: FileSystem): Promise<ThreadFile[]> {
 
 export const threadLabel = (fileName: string): string => fileName.replace(/\.md$/i, '');
 
+/** The file was written by the AI chat: its note line is near the top (a file the person put in the folder has none). */
+export const isChatFile = (text: string): boolean => text.replace(/\r\n?/g, '\n').split('\n', 8).some(l => l.trim() === MARK);
+
 /**
  * Deletes for good (not to the Recycle Bin) the kept threads not changed in the last `days` days, as the person chose in
- * Settings; 0 keeps them all. Returns how many went.
+ * Settings; 0 keeps them all. Only the AI chat's own files go (they carry its note line); other files put in the folder
+ * stay. Returns how many went.
  */
 export async function clearOldThreads(fs: FileSystem, days: number, now = Date.now()): Promise<number> {
   if (!days) return 0;
-  const old = (await listThreads(fs)).filter(t => t.modified < now - days * 86400000);
+  const old: ThreadFile[] = [];
+  for (const t of (await listThreads(fs)).filter(f => f.modified < now - days * 86400000)) {
+    try {
+      if (isChatFile(await fs.readText(joinPath(AGENT_FOLDER, t.name)))) old.push(t);
+    } catch {
+      // Not readable just now: kept.
+    }
+  }
   if (!old.length) return 0;
   // Only the copies listed as old: a chat added to in another tab since the list was taken is kept.
   return fs.remove(old.map(t => joinPath(AGENT_FOLDER, t.name)), { ids: old.map(t => t.id) });
@@ -177,6 +202,9 @@ export async function saveThread(fs: FileSystem, thread: AgentThread, was: strin
         const theirs = threadFromText(text, threadLabel(name));
         if (text.trim() && !theirs.turns.length) throw new FsError(CHANGED_ELSEWHERE);
         mergeTurns(thread, copy?.keys ?? new Set(), theirs.turns);
+        // The lines above the first message are only ever written outside the app (Light Notes): the file's stand.
+        if (theirs.preamble) thread.preamble = theirs.preamble;
+        else delete thread.preamble;
         copy = { id: entry.id, keys: keysOf(theirs.turns) };
         copies.set(thread, copy);
       }

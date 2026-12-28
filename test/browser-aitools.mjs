@@ -352,7 +352,7 @@ await step('a file that is not open is opened on a card, then changed on a card;
   await pick().selectOption('claude');
   await ask('fix the spelling in letter.txt');
   // The thread holds answers written on this device by now: they stay on this device.
-  await page.locator('.dialog').getByRole('button', { name: 'Only this question' }).click();
+  await page.locator('.dialog').getByRole('button', { name: "Leave this device's answers out" }).click();
   await card().waitFor({ timeout: 20000 });
   ok(/Open “letter\.txt” in Light Notes/.test(await card().innerText()), await card().innerText());
   await press('Allow once');

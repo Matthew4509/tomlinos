@@ -226,14 +226,14 @@ await step('AST-P0-3: a thread written with the on-device AI ("nothing you type 
   await w.getByLabel('Agent', { exact: true }).selectOption('claude');
   await pane(w).locator('.agent-note', { hasText: 'Connected: Claude' }).waitFor();
   const note = await pane(w).locator('.agent-note').innerText();
-  // The person is asked whether the earlier on-device messages go too; "Only this question" is the default.
+  // The person is asked whether the earlier on-device messages go too; "Leave this device's answers out" is the default.
   await box(w).fill('thanks, and what is the weather like on Mars?');
   await box(w).press('Enter');
   const asked = page.locator('.dialog', { hasText: 'answered on this device' });
   await asked.waitFor({ timeout: 10000 });
   const focused = await page.evaluate(() => document.activeElement?.textContent ?? '');
-  ok(focused === 'Only this question', `the default is "Only this question", focus on "${focused}"`);
-  await asked.getByRole('button', { name: 'Only this question' }).click();
+  ok(focused === "Leave this device's answers out", `the default is "Leave this device's answers out", focus on "${focused}"`);
+  await asked.getByRole('button', { name: "Leave this device's answers out" }).click();
   await page.waitForTimeout(300);
   await waitIdle(w);
   const sent = posts().slice(before).map(r => JSON.stringify(r.body.messages));

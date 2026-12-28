@@ -53,10 +53,15 @@ import { startHelpWith } from './helprule.ts';
 /**
  * The person's answer, per thread and per service, to "Send them to <service> too?" about answers written on this
  * device: 'all' sends them, 'only' leaves them (and the questions they answered) out. Kept for the thread object and
- * for its file, so another view or the same thread opened again does not ask again.
+ * for its file, so another view or the same thread opened again does not ask again. The answer by file is dropped when
+ * the thread is deleted and whenever a thread first takes a file name (a name set free can go to another chat, which
+ * is asked afresh).
  */
 const earlierSent = new WeakMap<AgentThread, Map<CloudAgent, 'all' | 'only'>>();
 const earlierSentByFile = new Map<string, 'all' | 'only'>();
+const forgetEarlier = (file: string): void => {
+  for (const key of [...earlierSentByFile.keys()]) if (key.slice(key.indexOf('/') + 1).toLowerCase() === file.toLowerCase()) earlierSentByFile.delete(key);
+};
 /** Every Claude and OpenRouter model name read while the page is open: an answer under one of them came from there,
  *  though the model chosen in Settings has changed since. */
 const cloudNames = new Set<string>(['Claude', 'OpenRouter']);
@@ -163,7 +168,15 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   const noteText = h('span', {});
   const note = h('p', { class: 'agent-note', role: 'status', hidden: true }, noteText);
   const progress = h('progress', { class: 'agent-progress', max: 1, value: 0, hidden: true });
-  const list = h('ol', { class: 'chat-msgs', 'aria-live': 'polite', 'aria-label': 'Thread' });
+  // The thread is not a live region (the answer is drawn again every 80 ms while it comes, and its timer ticks each
+  // second): a screen reader is told once, by `said`, that an answer has begun, and then its words or what went wrong.
+  const list = h('ol', { class: 'chat-msgs', 'aria-label': 'Thread' });
+  const said = h('p', { class: 'visually-hidden', 'aria-live': 'polite' });
+  const announce = (words: string): void => {
+    // Emptied first, so the same words said twice are still read out.
+    said.textContent = '';
+    window.setTimeout(() => (said.textContent = words.replace(/\s+/g, ' ').trim().slice(0, 600)), 50);
+  };
   const box = h('textarea', { class: 'chat-box', rows: 2, 'aria-label': 'Message to the agent' });
   const sendBtn = h('button', { type: 'submit', class: 'chat-send' }, 'Send');
   const stopBtn = h('button', { type: 'button', class: 'chat-code', hidden: true }, 'Stop');
@@ -173,7 +186,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     h('div', { class: 'agent-bar', hidden: compact }, pick, starBtn, connectBtn, disconnectBtn, keyBtn, idleLabel, toolsLabel),
     h('div', { class: 'agent-bar', hidden: compact }, recent, newBtn, openBtn, saveBtn, deleteBtn),
     h('div', { class: 'agent-bar', hidden: compact }, sumBtn, rewriteBtn, askFileBtn),
-    note, progress, list, form);
+    note, progress, list, said, form);
 
   const agentName = (agent: AgentId | null): string =>
     agent === 'claude' ? (claude?.models.find(m => m.id === claude?.model)?.name ?? 'Claude')
@@ -249,11 +262,16 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     if (t.role === 'assistant' && t.text) text.replaceChildren(...markdownNodes(t.text));
     else text.textContent = live.labels.get(t) ?? (t.text || (writing ? '…' : ''));
     const foot = writing ? null : live.feet.get(t);
-    const status = writing ? h('p', { class: 'agent-foot', title: PIECE_HINT, role: 'status' }) : foot ? h('p', { class: 'agent-foot', title: PIECE_HINT }, foot) : null;
+    const status = writing ? h('p', { class: 'agent-foot', title: PIECE_HINT }) : foot ? h('p', { class: 'agent-foot', title: PIECE_HINT }, foot) : null;
+    // A time edited by hand into one that does not exist is read as 0 (agents.ts): no time is shown for it.
+    const when = new Date(t.at);
+    const time = t.at > 0 && Number.isFinite(when.getTime())
+      ? h('time', { datetime: when.toISOString() }, when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
+      : null;
     const li = h('li', { class: 'chat-msg' + (t.role === 'user' ? ' mine' : ' agent') },
       h('span', { class: `chat-av ${t.role === 'user' ? 'chat-av-0' : 'chat-av-5'}`, 'aria-hidden': 'true' }, t.role === 'user' ? 'Y' : name[0].toUpperCase()),
       h('div', { class: 'chat-msg-body' },
-        h('div', { class: 'chat-who' }, name, h('time', { datetime: new Date(t.at).toISOString() }, new Date(t.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))),
+        h('div', { class: 'chat-who' }, name, time),
         text, writing ? null : doneList(t.done), status, writing ? null : actionsFor(t)));
     return { li, text, status: writing ? status : null };
   }
@@ -289,6 +307,13 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
       ? `Ask ${agentName(connected)} something. This thread is kept in Documents › AI chats as you go.`
       : compact ? 'Type a question below and press Enter. Chats are kept in Documents › AI chats, so closing or reloading loses nothing.'
         : 'Choose an agent above and press Connect. Threads are kept in Documents › AI chats, so closing or reloading loses nothing.'));
+    // Why the last question got no answer stays under the thread, in every view, until the next question is sent.
+    // (Said aloud once, when it happened: not drawn as an alert, which would be read again at every redraw.)
+    const failed = !live.pending && live.lastError?.thread === thread ? live.lastError : null;
+    if (failed) {
+      const help = failed.help && trouble;
+      list.append(h('li', { class: 'chat-empty agent-error' }, failed.words, help ? ' ' : false, help ? helpButton() : false));
+    }
     list.scrollTop = list.scrollHeight;
   }
 
@@ -575,12 +600,26 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   }
 
   // ---- Keeping ----
+  /** Keeps `thread` in its file; the first time it takes a name, an earlier "Send them too" for that name is dropped. */
+  async function keepFile(thread: AgentThread): Promise<void> {
+    const had = live.fileOf(thread);
+    const name = await live.keep(shell.fs, thread);
+    if (!had) forgetEarlier(name);
+  }
+
   async function keep(thread = live.thread): Promise<void> {
-    if (!thread.turns.length) return;
+    if (!thread.turns.length && !live.fileOf(thread)) return;
     try {
       // An answer that finished behind a locked screen is written once it is unlocked.
       await whenUnlocked(shell, signal);
-      await live.keep(shell.fs, thread);
+      if (thread.turns.length) await keepFile(thread);
+      else {
+        // Its only question was taken back: the file already written for it goes to the Recycle Bin, so the question
+        // does not come back when the page is opened again.
+        const gone = await live.letGo(thread, name => shell.actions.deleteToBin([joinPath(AGENT_FOLDER, name)]));
+        if (!gone) return;
+        forgetEarlier(gone);
+      }
       await fillRecent();
     } catch (error) {
       setNote(`This thread could not be kept in ${AGENT_FOLDER}: ${errorWords(error, 'unknown error')}. Save as... still works.`);
@@ -622,7 +661,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     const choice = await shell.dialogs.ask<'all' | 'only' | null>({
       title: 'Earlier messages',
       text: `This chat has earlier messages answered on this device. Send them to ${service} too?`,
-      buttons: [{ label: 'Send them too', value: 'all' }, { label: 'Only this question', value: 'only', primary: true }],
+      buttons: [{ label: 'Send them too', value: 'all' }, { label: "Leave this device's answers out", value: 'only', primary: true }],
       cancel: null,
     });
     if (!choice || signal.aborted) return null;
@@ -668,7 +707,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     pick.value = deviceAgent(id);
     pick.dispatchEvent(new Event('change'));
     await connect();
-    if (connected === deviceAgent(id) && box.value.trim()) await send(box.value);
+    if (connected === deviceAgent(id) && box.value.trim()) await send(box.value, undefined, 'new', true);
   }
 
   /** The help passages a plain question to a built-in model is sent with ('' when it is not a help question, or none match). */
@@ -682,7 +721,8 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     return helpPrompt(help.find(question, { app: from, letters: room }), title);
   }
 
-  async function send(text: string, shown = text, mode: SendMode = 'new'): Promise<void> {
+  /** `fromBox`: what is sent was typed in the box, so the box is emptied; a draft left there otherwise stays. */
+  async function send(text: string, shown = text, mode: SendMode = 'new', fromBox = false): Promise<void> {
     if (state.k !== 'idle' || live.busy || !text.trim()) return;
     // The Help model rule: a question typed after Help › Ask... is not answered by a built-in model too small for it.
     if (opts.openedFrom?.() && mode === 'new' && shown === text) {
@@ -766,16 +806,24 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     state = answering;
     live.busy = true;
     trouble = null;
-    if (!thread.turns.length) thread.title = titleFrom(text);
+    live.lastError = null;
+    // Named as the thread shows the question: a quick job is "Summarise “notes.txt”", not the words the AI is sent.
+    if (!thread.turns.length) thread.title = titleFrom(shown);
     const last = thread.turns[thread.turns.length - 1];
     const earlier = mode === 'again' && last?.role === 'assistant' && thread.turns[thread.turns.length - 2]?.role === 'user' ? last : null;
     let question = earlier ? thread.turns[thread.turns.length - 2] : last;
+    /** What the box held when it was emptied for this question (null when it was left alone). */
+    let boxWas: string | null = null;
     if (!earlier && (mode !== 'again' || question?.role !== 'user')) {
       question = { role: 'user', text, at: Date.now() };
       if (shown !== text) live.labels.set(question, shown);
       thread.turns.push(question);
-      box.value = '';
+      if (fromBox) {
+        boxWas = box.value;
+        box.value = '';
+      }
     }
+    announce(`${by} is answering.`);
     // A built-in model answering without tools is sent the help passages that match a help question (with tools on,
     // it asks for them with search_help).
     const helpWords = !toolKind && device && mode !== 'short' && shown === text ? await helpFor(text).catch(() => '') : '';
@@ -838,9 +886,11 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
       else if (r.note) setNote(r.note);
     } catch (error) {
       const words = error instanceof Error ? error.message : String(error);
+      // Stop pressed (here, in the Task Manager, or the window closed) and the run ended with "stopped": not a fault.
+      if (answering.stopAsked && (error as Error | null)?.name === 'AbortError') stopped = true;
       // The chip lost part-way through shows up in other words too (a buffer that can no longer be read back, a model
       // the engine says is no longer loaded): any of them means the on-device AI is gone and must be connected again.
-      if (/disposed|device.*(lost|destroyed)|DEVICE_HUNG/i.test(words)
+      else if (/disposed|device.*(lost|destroyed)|DEVICE_HUNG/i.test(words)
         || (device && /mapAsync|GPUBuffer|GPUDevice|Instance dropped|Model not loaded|MLCEngine\.reload/i.test(words))) {
         lost = true;
         await ai.lost();
@@ -857,8 +907,10 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     if (answering.stopAsked) stopped = true;
     // Stopped by the lock screen: said as that, not as a fault.
     if (lockStopped.has(talker) && !answer.trim()) failed = 'Stopped: the screen locked.';
-    // Changes made with no card are kept on the record even when no answer came.
-    if (done.length && !earlier && !answer.trim()) answer = stopped ? 'Stopped.' : 'No answer came back.';
+    // Changes made with no card are kept on the record even when no answer came. Stop pressed before any words came:
+    // the question stays in the thread, answered "Stopped." (the person knows why there is no answer).
+    const stoppedEarly = stopped && !earlier && !answer.trim() && !lockStopped.has(talker) && !failed;
+    if ((done.length || stoppedEarly) && !earlier && !answer.trim()) answer = stopped ? 'Stopped.' : 'No answer came back.';
     if (earlier && (failed || stopped || !answer.trim())) {
       if (done.length) earlier.done = [...(earlier.done ?? []), ...done];
       // A Regenerate that did not finish: the thread and its file stay as they were, the earlier answer included.
@@ -879,18 +931,20 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
       // (Found by itself: a message another tab kept may have been merged in after it.)
       const at = question ? thread.turns.lastIndexOf(question) : -1;
       if (at >= 0) thread.turns.splice(at, 1);
-      box.value = text;
+      // What was typed goes back in the box (unless something new was typed there meanwhile); a quick job's words
+      // were never in it, and a draft there stays as it is.
+      if (boxWas !== null && !box.value.trim()) box.value = boxWas;
       if (!failed) failed = 'No answer came back.';
       if (device && !lockStopped.has(talker)) trouble = { kind: lost ? 'lost' : 'empty', words: failed, question: { text, shown: live.labels.get(question) ?? shown }, agent };
     }
+    // Kept on the chat, not only drawn here: a redraw (another view, the Assistant's refresh) still shows it.
+    if (failed) live.lastError = { thread, words: failed, help: !!trouble };
     if (!earlier || !thread.turns.includes(earlier) || done.length) await keep(thread);
     live.tell('thread');
     if (failed) {
-      const li = h('li', { class: 'chat-empty agent-error', role: 'alert' }, failed, trouble ? ' ' : false, trouble ? helpButton() : false);
-      list.append(li);
-      list.scrollTop = list.scrollHeight;
+      announce(failed);
       if (lost) setNote(stoppedWords('lost'), true);
-    }
+    } else announce(stopped && (earlier || answer === 'Stopped.') ? 'Stopped.' : `${by} ${stopped ? 'was stopped part-way' : 'answered'}: ${answer}`);
     renderControls();
     box.focus();
   }
@@ -915,14 +969,9 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     box.value = question.text;
     box.focus();
     box.setSelectionRange(box.value.length, box.value.length);
-    // The kept file follows, so the old question does not come back when the thread is opened again.
-    if (live.file) {
-      try {
-        await live.keep(shell.fs, thread);
-      } catch (error) {
-        setNote(`This thread could not be kept in ${AGENT_FOLDER}: ${errorWords(error, 'unknown error')}.`);
-      }
-    }
+    // The kept file follows, so the old question does not come back when the thread is opened again (a thread left
+    // with no messages has its file moved to the Recycle Bin: keep).
+    if (live.file) await keep(thread);
   }
 
   /** "What happened?": the likely reason in a few lines, and the ways out to choose from. */
@@ -1052,7 +1101,8 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     let text = box.value.trim();
     let label: string;
     const verb = job === 'summarise' ? 'Summarise' : 'Rewrite';
-    if (!text) {
+    const fromBox = !!text;
+    if (!fromBox) {
       const chosen = await chooseTextFile();
       if (!chosen) return;
       text = chosen.text;
@@ -1062,7 +1112,7 @@ ${text}`;
     const max = await limit();
     const fit = fitText(text, max);
     if (fit.cut) setNote(`That text is long, so only the first ${max.toLocaleString()} letters were given to the AI.`);
-    await send(jobPrompt(job, fit.text), label);
+    await send(jobPrompt(job, fit.text), label, 'new', fromBox);
   }
   on(sumBtn, 'click', () => void quick('summarise'), signal);
   on(rewriteBtn, 'click', () => void quick('rewrite'), signal);
@@ -1095,6 +1145,8 @@ ${text}`;
     const ok = await shell.dialogs.confirm({ title: 'Delete this thread?', text: `“${threadLabel(file)}” moves to the Recycle Bin. You can restore it from there.`, ok: 'Delete', danger: true });
     if (!ok) return;
     await shell.actions.deleteToBin([joinPath(AGENT_FOLDER, file)]);
+    // Its "Send them too" goes with it: a new chat given the same name is asked afresh.
+    forgetEarlier(file);
     live.open({ title: '', turns: [] });
     await fillRecent();
   }, signal);
@@ -1132,7 +1184,7 @@ ${text}`;
     if (busy() || live.busy) return;
     live.open(thread);
     try {
-      await live.keep(shell.fs, thread);
+      await keepFile(thread);
       await fillRecent();
       setNote(`“${baseName(path)}” opened as a new thread.`);
     } catch (error) {
@@ -1154,7 +1206,7 @@ ${text}`;
   }, signal);
   on(form, 'submit', (e: SubmitEvent) => {
     e.preventDefault();
-    void send(box.value.trim());
+    void send(box.value.trim(), undefined, 'new', true);
   }, signal);
 
   // The thread and the built-in AI are shared with the other views: what happens there shows here.

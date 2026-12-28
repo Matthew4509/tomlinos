@@ -65,6 +65,11 @@ export class LiveChat {
   readonly feet = new WeakMap<AgentTurn, string>();
   /** What a question showed as when it was asked (Summarise “notes.txt”); its kept text is the whole prompt. */
   readonly labels = new WeakMap<AgentTurn, string>();
+  /**
+   * Why the last question in `thread` got no answer, drawn at the end of the thread by every view until the next
+   * question is sent; `help`: "What happened?" can explain it.
+   */
+  lastError: { thread: AgentThread; words: string; help: boolean } | null = null;
   private files = new WeakMap<AgentThread, string>();
   private watchers = new Set<(change: LiveChange) => void>();
   private readonly saving = serialQueue();
@@ -82,6 +87,26 @@ export class LiveChat {
   /** The thread's file in Documents › AI chats; null until it is first kept. */
   get file(): string | null {
     return this.files.get(this.thread) ?? null;
+  }
+
+  /** The file `thread` is kept in; null until it is first kept. */
+  fileOf(thread: AgentThread): string | null {
+    return this.files.get(thread) ?? null;
+  }
+
+  /**
+   * A kept thread left with no messages (its only question was taken back): its file goes by `remove` (to the Recycle
+   * Bin), in turn with the saves, so it does not come back when the page is opened again. Returns the file's name, or
+   * null when there was none or the thread has messages again.
+   */
+  letGo(thread: AgentThread, remove: (name: string) => Promise<unknown>): Promise<string | null> {
+    return this.saving(async () => {
+      const name = this.files.get(thread);
+      if (!name || thread.turns.length) return null;
+      this.files.delete(thread);
+      await remove(name);
+      return name;
+    });
   }
 
   /** `fn` hears every change until `signal` ends. */
@@ -115,7 +140,10 @@ export class LiveChat {
         }
         const newest = (await listThreads(fs))[0];
         if (!newest || !this.fresh || this.thread.turns.length || this.file) return;
-        this.open(await openThread(fs, newest.name), newest.name);
+        const thread = await openThread(fs, newest.name);
+        // New chat pressed (or a question begun) while the file was read: that stays.
+        if (!this.fresh || this.thread.turns.length || this.file) return;
+        this.open(thread, newest.name);
       } catch {
         // A thread that cannot be read stays in its folder; the conversation starts empty.
       } finally {
