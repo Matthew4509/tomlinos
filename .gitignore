@@ -24,3 +24,5 @@ TOKEN-LOG*
 /docs/photo-editor-review.md
 # Downloads kept by tools/build-gutenberg.mjs.
 /.cache/
+# Results of the model runs (tools/testkit): kept on the PC that ran them.
+/TESTS-2026-MOE/
