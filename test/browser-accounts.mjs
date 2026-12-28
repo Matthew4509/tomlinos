@@ -100,7 +100,7 @@ await step('first visit: the owner set-up screen, and weak passwords are refused
   await page.locator('.gate-problem', { hasText: 'Suggest one' }).waitFor();
   await page.getByRole('button', { name: 'Suggest one' }).click();
   const suggested = await page.locator('.gate input.gate-input').last().inputValue();
-  ok(/^([a-z]+-){4}\d{2}$/.test(suggested), 'suggested: ' + suggested);
+  ok(/^([a-z]+-){6}\d{2}$/.test(suggested), 'suggested: ' + suggested);
   eq(await page.locator('.gate-verdict').innerText(), 'Strong.', 'verdict');
   await page.locator('.gate input.gate-input').last().fill(PASS);
   await page.locator('.gate-go').click();

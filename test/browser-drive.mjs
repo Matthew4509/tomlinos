@@ -305,7 +305,7 @@ await step('a damaged file on the drive is refused by its checksum, and nothing 
     d.files.set('params_shard_0.bin', new Blob([bytes]));
   });
   await ai().getByRole('button', { name: 'Load model from a drive...' }).click();
-  await until(/^Not loaded: the drive's copy “params_shard_0\.bin” on the drive does not match its checksum/);
+  await until(/^Not loaded from the drive: “params_shard_0\.bin” on the drive does not match its checksum/);
   ok(Object.keys(await cached()).length === 0, 'nothing put in: ' + JSON.stringify(await cached()));
   // A checksum list edited to match the damaged file: the pins still refuse it.
   await page.evaluate(async () => {
@@ -318,7 +318,7 @@ await step('a damaged file on the drive is refused by its checksum, and nothing 
     d.files.set('tomlinos-model.json', new Blob([JSON.stringify(list)]));
   });
   await ai().getByRole('button', { name: 'Load model from a drive...' }).click();
-  await until(/^Not loaded: .*is not the version of Qwen 3\.5 0\.8B this TOMLIN OS is pinned to/);
+  await until(/^Not loaded from the drive: .*is not the version of Qwen 3\.5 0\.8B this TOMLIN OS is pinned to/);
   // A path in a name: refused before any file is read.
   await page.evaluate(async () => {
     const d = window.__drive.root.dirs.get('Qwen3.5-0.8B-q4f32_1-MLC');
@@ -327,7 +327,7 @@ await step('a damaged file on the drive is refused by its checksum, and nothing 
     d.files.set('tomlinos-model.json', new Blob([JSON.stringify(list)]));
   });
   await ai().getByRole('button', { name: 'Load model from a drive...' }).click();
-  await until(/^Not loaded: .*cannot be loaded: its name is not a plain file name/);
+  await until(/^Not loaded from the drive: .*cannot be loaded: its name is not a plain file name/);
   ok(Object.keys(await cached()).length === 0, 'still nothing put in');
   await page.evaluate(() => {
     const d = window.__drive.root.dirs.get('Qwen3.5-0.8B-q4f32_1-MLC');
@@ -361,7 +361,7 @@ await step('Stop while loading: nothing is put in this browser; Stop while savin
   const left = await driveFiles([Q08]);
   ok(!('tomlinos-model.json' in left) && !('params_shard_0.bin' in left), 'no checksum list, no half shard: ' + Object.keys(left).join(', '));
   await ai().getByRole('button', { name: 'Load model from a drive...' }).click();
-  await until(/^Not loaded: the drive's copy there is no tomlinos-model\.json/);
+  await until(/^Not loaded from the drive: .*tomlinos-model\.json/i);
   await ai().getByRole('button', { name: 'Save model to a drive...' }).click();
   const replace = page.locator('.dialog', { hasText: 'Replace the files on the drive?' });
   if (await replace.count() || await replace.waitFor({ timeout: 2000 }).then(() => true, () => false)) await replace.getByRole('button', { name: 'Replace' }).click();

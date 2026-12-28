@@ -7,6 +7,9 @@
 //   node test/browser-localrunner.mjs [http://127.0.0.1:3043]
 import { chromium } from 'playwright-core';
 import { startFakeRunner, RUNNER_MODEL } from './fake-runner.mjs';
+import { shortModelName } from '../src/apps/assistant/runner.ts';
+/** The runner's model as the desktop names it: the file's name without its folder, .gguf, part number or quantisation. */
+const SHORT = shortModelName(RUNNER_MODEL);
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:3043';
 const CHROME = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -59,7 +62,7 @@ const box = w => w.getByLabel('Message to the agent');
 const picker = w => w.locator('.agent-pick[aria-label="Agent"]');
 /** The last question that went to the runner (the pickers also ask it which model is loaded). */
 const lastChat = () => runner.requests.filter(r => r.path === '/v1/chat/completions').at(-1);
-const OPTION = `Local runner: ${RUNNER_MODEL} (this PC or your home network)`;
+const OPTION = `Local runner: ${SHORT}`;
 async function waitIdle(w) {
   await w.locator('.chat-say').getByRole('button', { name: 'Stop' }).waitFor({ state: 'hidden', timeout: 30000 });
   await page.waitForTimeout(300);
@@ -144,7 +147,7 @@ await step('no letters under 12px in the pop-up', async () => {
 await step('Save asks the owner\'s password; the tile then says Set, with the runner\'s model', async () => {
   await saveWithPassword();
   await tile().locator('.ai-tile-state', { hasText: 'Set' }).waitFor({ timeout: 10000 });
-  await tile().locator('.ai-tile-detail', { hasText: `Local runner: ${RUNNER_MODEL}` }).waitFor({ timeout: 10000 });
+  await tile().locator('.ai-tile-detail', { hasText: `Local runner: ${SHORT}` }).waitFor({ timeout: 10000 });
   // The Assistant's picker, in its own window behind, has it already: nothing was closed, clicked or focused there.
   await picker(asstWin()).locator('option[value="localrunner"]:not([disabled])').waitFor({ state: 'attached', timeout: 10000 });
   await settingsWin().locator('.win-close').first().click();
@@ -157,7 +160,7 @@ await step('Assistant: "Local runner: <model>" in the picker, connected without 
   await opt.waitFor({ state: 'attached', timeout: 10000 });
   ok((await opt.innerText()) === OPTION, 'named: ' + (await opt.innerText()));
   await picker(w).selectOption('localrunner');
-  await w.locator('.agent-note', { hasText: `Connected: Local runner: ${RUNNER_MODEL}` }).waitFor({ timeout: 10000 });
+  await w.locator('.agent-note', { hasText: `Connected: Local runner: ${SHORT}` }).waitFor({ timeout: 10000 });
   ok((await w.locator('.agent-note').innerText()).includes('not to the internet'), 'says it stays at home');
   await box(w).fill('hello from Assistant');
   await box(w).press('Enter');
@@ -211,7 +214,7 @@ await step('Chat › Agents offers the same "Local runner: <model>", and it answ
   await opt.waitFor({ state: 'attached', timeout: 10000 });
   ok((await opt.innerText()) === OPTION, 'named: ' + (await opt.innerText()));
   await picker(c).selectOption('localrunner');
-  await c.locator('.agent-note', { hasText: `Connected: Local runner: ${RUNNER_MODEL}` }).waitFor({ timeout: 10000 });
+  await c.locator('.agent-note', { hasText: `Connected: Local runner: ${SHORT}` }).waitFor({ timeout: 10000 });
   await c.getByLabel('Message to the agent').fill('hello from Chat');
   await c.getByLabel('Message to the agent').press('Enter');
   await c.locator('.agent-pane .chat-msg.agent .chat-text', { hasText: 'Stand-in runner heard: hello from Chat' }).waitFor({ timeout: 20000 });

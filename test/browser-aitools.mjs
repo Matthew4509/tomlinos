@@ -92,7 +92,7 @@ const card = () => asst().locator('.tool-card');
 const lastAnswer = () => asst().locator('.agent-pane .chat-msg.agent').last();
 const pick = () => asst().locator('.agent-pick[aria-label="Agent"]');
 const autoBox = () => settings().getByLabel('Auto-approve', { exact: true });
-const lockPick = () => settings().getByLabel('When the screen locks');
+const lockPick = () => settings().getByLabel('When the screen locks', { exact: true });
 const api = (file, op, body) => page.evaluate(async ([file, op, body]) => {
   const res = await fetch(`api/${file}.php?op=${op}`, { method: body ? 'POST' : 'GET', headers: { 'X-Desktop-Store': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   return { status: res.status, data: await res.json() };
