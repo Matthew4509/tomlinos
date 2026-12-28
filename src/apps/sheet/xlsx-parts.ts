@@ -21,9 +21,21 @@ export interface PartsReport {
   cfPastEdge: number;
   /** Data validation rules that lie wholly past the edge of this spreadsheet's sheet. */
   dvPastEdge: number;
+  /** Colour scales and data bars kept with their colours, whose own end points (a number, a percent) are not kept. */
+  cfPoints: number;
 }
 
-export const newPartsReport = (): PartsReport => ({ cfOther: 0, dvOther: 0, chartsOther: [], pageOther: 0, cfPastEdge: 0, dvPastEdge: 0 });
+export const newPartsReport = (): PartsReport => ({ cfOther: 0, dvOther: 0, chartsOther: [], pageOther: 0, cfPastEdge: 0, dvPastEdge: 0, cfPoints: 0 });
+
+/**
+ * Are a colour scale's or data bar's end points the ones this spreadsheet uses (lowest, the middle for three colours,
+ * highest; a bar may start at zero)? Others (a number, a percent, a formula) become those when it is saved.
+ */
+function plainPoints(el: XmlEl | undefined, bar: boolean): boolean {
+  const points = children(el, 'cfvo').map(v => `${v.attrs.type ?? ''}${v.attrs.val !== undefined ? ` ${Number(v.attrs.val)}` : ''}`);
+  if (bar) return points.length === 2 && ['min', 'num 0', 'autoMin'].includes(points[0]) && ['max', 'autoMax'].includes(points[1]);
+  return points.length === 2 ? points[0] === 'min' && points[1] === 'max' : points.length === 3 && points[0] === 'min' && points[1] === 'percentile 50' && points[2] === 'max';
+}
 
 const on = (v: string | undefined) => v === '1' || v === 'true';
 /** A rule's cells ("B2:B1048576 D4"), each block cut to the sheet. pastEdge: the rule names cells, but none on the sheet. */
@@ -93,12 +105,16 @@ export function readCf(ws: XmlEl, dxfs: CfFormat[], theme: string[], report: Par
         case 'expression': if (formulas[0]) rule = { t: 'expr', f: formulas[0], fmt }; break;
         case 'colorScale': {
           const colours = children(child(r, 'colorScale'), 'color').map(c => readColour(c, theme)).filter((c): c is string => !!c);
-          if (colours.length === 2 || colours.length === 3) rule = { t: 'scale', colours };
+          if (colours.length === 2 || colours.length === 3) {
+            rule = { t: 'scale', colours };
+            if (!plainPoints(child(r, 'colorScale'), false)) report.cfPoints++;
+          }
           break;
         }
         case 'dataBar': {
           const colour = readColour(child(child(r, 'dataBar'), 'color'), theme);
           rule = { t: 'bar', colour: colour ?? '#638ec6' };
+          if (!plainPoints(child(r, 'dataBar'), true)) report.cfPoints++;
           break;
         }
       }
