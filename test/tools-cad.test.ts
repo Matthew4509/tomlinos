@@ -513,3 +513,14 @@ test('drawing_info: items counted on each layer in one pass', () => {
   assert.equal(info.layers.reduce((n, l) => n + l.items, 0), 2);
   assert.equal(info.layers.find(l => l.name === w.d().current)!.items, 2);
 });
+
+test('open_app on CAD Draft already showing a drawing uses that drawing, not a new empty window', async () => {
+  const first = await desktop();
+  await tool('open_app').run({ app: 'cad' }, first.ctx());
+  const before = first.windows.length;
+  const card = await tool('open_app').describe!({ app: 'cad' }, first.ctx());
+  assert.match(card.what, /^Use CAD Draft, already open/);
+  const r = await tool('open_app').run({ app: 'cad' }, first.ctx());
+  assert.match(r.words, /already open, showing/);
+  assert.equal(first.windows.length, before, 'no second window');
+});

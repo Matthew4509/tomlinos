@@ -60,10 +60,15 @@ const openApp: ToolDef = {
   parameters: { type: 'object', properties: { app: { type: 'string', description: 'The app\'s id or name, from list_apps', maxLength: 80 } }, required: ['app'] },
   async describe(args, ctx) {
     const app = findApp(ctx, args.app);
-    return { what: `Open ${app.title}`, where: 'a new window' };
+    const open = alreadyShowing(ctx, app.id);
+    return open ? { what: `Use ${app.title}, already open`, where: open } : { what: `Open ${app.title}`, where: 'a new window' };
   },
   async run(args, ctx) {
     const app = findApp(ctx, args.app);
+    // Already showing a document: a second, empty window would take the tools away from it (a drawing made there
+    // instead of in the open file). The open one is used.
+    const open = alreadyShowing(ctx, app.id);
+    if (open) return { ok: true, words: `${app.title} is already open, showing ${open}: the tools work on that. No new window was opened; use open_file_in for another file.` };
     await ctx.host.openApp(app.id);
     return { ok: true, words: `Opened ${app.title}.` };
   },
@@ -84,6 +89,14 @@ const openFileIn: ToolDef = {
     return { ok: true, words: `Opened it in ${f.app.title}.${shown ? '' : ' Its document has not shown yet (the app may be asking the person something, or could not read the file), so do not change anything else in its place.'}` };
   },
 };
+
+/** The file (or "an unsaved document") an open window of `app` shows to the tools, or null when none does. */
+function alreadyShowing(ctx: ToolContext, app: string): string | null {
+  const doc = ctx.host.documents?.().find(d => d.app === app);
+  if (!doc) return null;
+  const path = doc.path();
+  return path ? `“${path}”` : 'an unsaved document';
+}
 
 /** The apps whose window offers its document to the tools once the file is read (ai/tools/surfaces.ts). */
 const DOCUMENT_APPS = ['write', 'editor', 'notepadpro', 'sheet', 'pdf', 'reader', 'photoedit', 'photos', 'cad'];
