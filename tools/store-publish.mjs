@@ -9,9 +9,10 @@
 // GitHub and offers the app in the Application manager.
 import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkFolder } from './check-owner-quotes.mjs';
 import { writeZip } from './zip.mjs';
 import { checkClock, networkTime } from './release.mjs';
 
@@ -39,6 +40,27 @@ export function publishSteps({ dir, id, tag, zipPath, title, version, notes }) {
     ['git', ['-C', dir, 'commit', '-m', `App store: ${title} ${version}`, '--', ...paths]],
     ['git', ['-C', dir, 'push']],
   ];
+}
+
+/**
+ * Why the app's files cannot ship as they are, one line each (none = they can). The zip takes every file in the folder,
+ * so it must hold only what its commit holds: no changes, new or ignored files (a stray notes file or .env), no file or
+ * folder whose name starts with a dot, and no comment that quotes or cites the owner (the same check the build runs).
+ * @returns {string[]}
+ */
+export function appProblems(dir, id) {
+  const paths = [`appstore-src/${id}`, `appstore-src/${id}.app.json`];
+  const status = execFileSync('git', ['-C', dir, 'status', '--porcelain', '--ignored', '--untracked-files=all', '--', ...paths], { encoding: 'utf8' });
+  const problems = status.split('\n').filter(Boolean).map(l => `${l.slice(3)}: not as the last commit holds it (${l.startsWith('!!') ? 'ignored' : 'changed or new'})`);
+  const folder = join(dir, 'appstore-src', id);
+  const dots = d => readdirSync(d, { withFileTypes: true }).flatMap(e => {
+    const p = join(d, e.name);
+    if (e.name.startsWith('.')) return [p];
+    return e.isDirectory() ? dots(p) : [];
+  });
+  for (const p of existsSync(folder) ? dots(folder) : []) problems.push(`${relative(dir, p).replaceAll('\\', '/')}: a name that starts with a dot never ships`);
+  for (const q of existsSync(folder) ? checkFolder(folder, { release: true }) : []) problems.push(`appstore-src/${id}/${q.file}:${q.line}: ${q.what}`);
+  return problems;
 }
 
 async function main() {
@@ -72,6 +94,11 @@ async function main() {
   const zipDir = out ?? join(root, 'dist', 'store');
   mkdirSync(zipDir, { recursive: true });
   const zipPath = join(zipDir, file);
+  const problems = appProblems(root, id);
+  if (problems.length) {
+    const shown = problems.slice(0, 20).map(p => `  ${p}`).join('\n') + (problems.length > 20 ? `\n  ...and ${problems.length - 20} more` : '');
+    throw new Error(`The app's files cannot ship as they are:\n${shown}\nCommit, remove or rewrite them, then run this again. Nothing was packed or signed.`);
+  }
   writeZip(folder, zipPath);
   const bytes = readFileSync(zipPath);
 

@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { PHP, extFlags, hasPhp } from './php-bin.ts';
@@ -20,7 +20,7 @@ import { buildCommit } from '../tools/package.mjs';
 // @ts-expect-error: plain JavaScript tools, no type declarations
 import { checkBuild, releaseNote } from '../tools/release.mjs';
 // @ts-expect-error: plain JavaScript tools, no type declarations
-import { cataloguePayload, publishSteps } from '../tools/store-publish.mjs';
+import { appProblems, cataloguePayload, publishSteps } from '../tools/store-publish.mjs';
 // @ts-expect-error: plain JavaScript tools, no type declarations
 import { keptAlready } from '../tools/fetch-model.mjs';
 // @ts-expect-error: plain JavaScript tools, no type declarations
@@ -161,4 +161,36 @@ test('fetch-model keeps a pinned file already here only when its SHA-256 matches
   assert.equal(await keptAlready(file, pinned.length, undefined), true);
   assert.equal(await keptAlready(file, pinned.length + 1, undefined), false);
   assert.equal(await keptAlready(file, undefined, undefined), true);
+});
+
+test('publishing an app refuses files its commit does not hold, dot-files and comments that quote the owner (CC85)', () => {
+  const dir = tempDir('tomlinos-review-tools-app-');
+  const git = (...a: string[]) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.invalid');
+  git('config', 'core.autocrlf', 'false');
+  mkdirSync(join(dir, 'appstore-src', 'demo'), { recursive: true });
+  writeFileSync(join(dir, 'appstore-src', 'demo', 'index.html'), '<!doctype html><p>Demo</p>\n');
+  writeFileSync(join(dir, 'appstore-src', 'demo.app.json'), '{"title":"Demo","version":"1.0"}\n');
+  writeFileSync(join(dir, '.gitignore'), 'notes.txt\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'one');
+  assert.deepEqual(appProblems(dir, 'demo'), [], 'a committed app with plain files ships');
+
+  writeFileSync(join(dir, 'appstore-src', 'demo', 'notes.txt'), 'private notes');
+  writeFileSync(join(dir, 'appstore-src', 'demo', 'extra.js'), 'x();\n');
+  const found = appProblems(dir, 'demo').join('\n');
+  assert.match(found, /appstore-src\/demo\/notes\.txt: not as the last commit holds it \(ignored\)/);
+  assert.match(found, /appstore-src\/demo\/extra\.js: not as the last commit holds it \(changed or new\)/);
+
+  rmSync(join(dir, 'appstore-src', 'demo', 'notes.txt'));
+  rmSync(join(dir, 'appstore-src', 'demo', 'extra.js'));
+  writeFileSync(join(dir, 'appstore-src', 'demo', '.env'), 'KEY=1\n');
+  writeFileSync(join(dir, 'appstore-src', 'demo', 'app.js'), '// he asked for this line\nrun();\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'two');
+  const committed = appProblems(dir, 'demo').join('\n');
+  assert.match(committed, /appstore-src\/demo\/\.env: a name that starts with a dot never ships/, 'even a committed dot-file');
+  assert.match(committed, /appstore-src\/demo\/app\.js:1: what he said or asked/);
 });
