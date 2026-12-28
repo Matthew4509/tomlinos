@@ -160,10 +160,11 @@ test('numbers in each kind and shape, as the page and the PDF show them', () => 
 test('Markdown keeps links and Heading 4 to 6, and says it cannot keep a list’s own numbering', () => {
   const doc = readMarkdown('#### Four\n\n###### Six\n\nSee [the shop](https://example.com/shop) or [a file](notes.txt).\n');
   assert.deepEqual(doc.content!.slice(0, 2).map(b => b.attrs?.style), ['h4', 'h6']);
-  assert.deepEqual(linksIn(doc), [{ text: 'the shop', href: 'https://example.com/shop' }]);
+  assert.deepEqual(linksIn(doc), [{ text: 'the shop', href: 'https://example.com/shop' }, { text: 'a file', href: 'md-target:notes.txt' }]);
   const md = writeMarkdown(doc);
   assert.match(md, /^#### Four$/m);
   assert.match(md, /^###### Six$/m);
   assert.match(md, /\[the shop\]\(https:\/\/example\.com\/shop\)/);
+  assert.match(md, /\[a file\]\(notes\.txt\)/);
   assert.deepEqual(markdownLoses({ type: 'doc', content: [{ type: 'ordered_list', attrs: { order: 1, kind: 'upperLetter', shape: 'dot' }, content: [{ type: 'list_item', content: [p('A')] }] }] }), ['list numbering such as A., (a) or 1.1 (Markdown numbers 1. 2. 3.)']);
 });
