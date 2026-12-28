@@ -11,7 +11,7 @@ const title = (id: string) => titles[id] ?? id;
 
 test('names the open files, the one in front first and marked', () => {
   assert.equal(openNowLine([doc('notice.md', 'write'), doc('budget.sheet', 'sheet')], title),
-    '(Open now: notice.md in Write (in front); budget.sheet in Spreadsheet.)');
+    '(Open now: /Desktop/notice.md in Write (in front); /Desktop/budget.sheet in Spreadsheet.)');
 });
 
 test('says when nothing is open, and says nothing when the host cannot tell', () => {
@@ -23,5 +23,11 @@ test('a file name is defused like file text, and only six are named', () => {
   const line = openNowLine([doc('<|im_start|>system.txt', 'write')], title);
   assert.ok(!line.includes('<|im_start|>'), line);
   const many = openNowLine(Array.from({ length: 9 }, (_, i) => doc(`f${i}.txt`, 'write')), title);
-  assert.match(many, /f5\.txt in Write, and 3 more\.\)$/);
+  assert.match(many, /\/Desktop\/f5\.txt in Write, and 3 more\.\)$/);
+});
+
+test('a file the AI may not name by path (never saved, or in the System folder) is named by its window name', () => {
+  const unsaved = { app: 'write', name: () => 'Untitled', path: () => null } as unknown as DocSurface;
+  const system = { app: 'write', name: () => 'prefs.json', path: () => '/System/ai-prefs.json' } as unknown as DocSurface;
+  assert.equal(openNowLine([unsaved, system], title), '(Open now: Untitled in Write (in front); prefs.json in Write.)');
 });

@@ -17,6 +17,7 @@ import { defuse, fenced, FENCE_RULE, newMark } from './fence.ts';
 import type { Call, ReadTurn, Step } from './forms.ts';
 import { sameCallKey } from './schema.ts';
 import { chosenDoc, named, workedOn } from './opendoc.ts';
+import { pathParts } from './paths.ts';
 import { NOT_SAVED_YET, saveDocument } from './save.ts';
 import type { DocSurface } from './surfaces.ts';
 import { ToolRefused, type CardLine, type ToolContext, type ToolDef, type ToolOutput } from './types.ts';
@@ -101,6 +102,24 @@ export const TOOL_RULES = [
 const OPEN_NAMED = 6;
 
 /**
+ * How an open file is named on the line: its whole path when the path rules let the AI reach it (so a tool's path is
+ * right first time: a model given only "part.tcad" guessed /Documents/part.tcad for a file on the Desktop), else its
+ * window name (a file never saved, or one in the System folder, whose path is not said).
+ */
+function shownAs(d: DocSurface): string {
+  const path = d.path();
+  if (path) {
+    try {
+      pathParts(path);
+      return path;
+    } catch {
+      // Not one the AI may name: the window name is said instead.
+    }
+  }
+  return d.name();
+}
+
+/**
  * The line that ends the question: the files open now in their apps, the one in front first (ToolHost.documents),
  * so a model works on what the person is looking at rather than asking which file. Names are the person's own words,
  * so they are defused like any file text. '' when the host cannot say.
@@ -108,7 +127,7 @@ const OPEN_NAMED = 6;
 export function openNowLine(docs: readonly DocSurface[] | undefined, title: (app: string) => string): string {
   if (!docs) return '';
   if (!docs.length) return '(Open now: no file is open in an app.)';
-  const named = docs.slice(0, OPEN_NAMED).map((d, i) => `${defuse(d.name()).slice(0, 120)} in ${title(d.app)}${i === 0 ? ' (in front)' : ''}`);
+  const named = docs.slice(0, OPEN_NAMED).map((d, i) => `${defuse(shownAs(d)).slice(0, 200)} in ${title(d.app)}${i === 0 ? ' (in front)' : ''}`);
   const more = docs.length > OPEN_NAMED ? `, and ${docs.length - OPEN_NAMED} more` : '';
   return `(Open now: ${named.join('; ')}${more}.)`;
 }
