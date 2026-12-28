@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PHP, hasPhp } from './php-bin.ts';
@@ -100,4 +100,36 @@ echo json_encode(['before' => $before, 'after' => $after, 'again' => $again, 'ke
   assert.equal(r.before.encrypted, false);
   assert.deepEqual(r.again.usage, [3 * 16384, 3 * 16384], 'repaired');
   assert.equal(r.keys, 3, 'no record was deleted');
+});
+
+test('a save plainly over the quota is refused before its temporary files are written (CC18)', { skip: !hasPhp && 'no PHP' }, () => {
+  // The check under the lock sees the temporary files of the save it is asked about. A save over the quota must be
+  // refused before that point: it never reaches the lock, so its temporaries never took disk space.
+  const r = php(`store_commit($d, [$put($key(1), str_repeat('a', 40000))]);
+$reached = false;
+try {
+  store_commit($d, [$put($key(2), str_repeat('b', 200000))], 100000, 0, static function () use (&$reached): void { $reached = true; });
+  $out = 'saved';
+} catch (StoreQuota $q) {
+  $out = 'quota';
+}
+$ok = store_commit($d, [$put($key(3), str_repeat('c', 20000))], 100000);
+echo json_encode(['out' => $out, 'reached' => $reached, 'usage' => store_usage($d), 'small' => count($ok)]);`);
+  assert.equal(r.out, 'quota');
+  assert.equal(r.reached, false, 'refused before the temporaries and the lock');
+  assert.equal(r.small, 1, 'a save inside the quota still goes through');
+});
+
+test('records, the journal and other data files are synced to the disk before they are renamed into place (CC17)', { skip: !hasPhp && 'no PHP' }, () => {
+  const r = php(`$f = $d . '/x.bin';
+$a = file_put_synced($f, str_repeat('z', 300000)) && filesize($f) === 300000;
+$b = file_put_synced($f, '') && filesize($f) === 0;
+file_write_atomic($d . '/y.json', '{"a":1}');
+echo json_encode(['big' => $a, 'empty' => $b, 'atomic' => file_get_contents($d . '/y.json'), 'fsync' => function_exists('fsync')]);`);
+  assert.deepEqual([r.big, r.empty, r.atomic], [true, true, '{"a":1}']);
+  const store = readFileSync(join(root, 'server/lib/store.php'), 'utf8');
+  const json = readFileSync(join(root, 'server/lib/jsonfile.php'), 'utf8');
+  assert.match(store, /file_put_synced\(\$tmp, \$version \. \$o\['data'\]\)/, 'commit temporaries are synced');
+  assert.match(json, /function file_write_atomic[\s\S]*?file_put_synced\(\$tmp, \$bytes\)/, 'file_write_atomic (the journal, accounts files) syncs');
+  assert.match(json, /function_exists\('fsync'\)/, 'a PHP without fsync still saves');
 });

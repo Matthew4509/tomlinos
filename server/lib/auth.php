@@ -278,6 +278,9 @@ function auth_pepper(string $dataDir): string
             throw new RuntimeException('the accounts pepper cannot be written');
         }
         $ok = fwrite($fh, bin2hex($fresh)) === 64 && fflush($fh);
+        if ($ok) {
+            file_sync($fh);
+        }
         fclose($fh);
         if (!$ok) {
             @unlink($path);
