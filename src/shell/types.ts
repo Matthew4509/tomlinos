@@ -40,7 +40,7 @@ export interface AppHandle {
   /**
    * The app's own save: closing with unsaved work then offers Save as well as Close without saving and Keep it open.
    * It resolves false when nothing was saved (it failed, or Save as was cancelled), and the window stays open. Not
-   * every host has it (the Panel does not), so apps call it as `app.onSave?.(...)`.
+   * every host may have it (the Panel passes it on to the app it hosts), so apps call it as `app.onSave?.(...)`.
    */
   onSave?(save: () => Promise<boolean>): void;
   /** Runs first when the window starts to close, before any question: to finish something part-made so it counts. */
