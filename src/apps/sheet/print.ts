@@ -237,6 +237,42 @@ export function headerParts(code: string, fill: { page: number; pages: number; s
   return out;
 }
 
+/**
+ * A header or footer code as the three boxes of Page Setup show it, read once from left to right: a field stays &P, &N,
+ * &A, &F, &D or &T; a literal & is written && where it comes before one of those letters or another &, so the box reads
+ * back the same; sizes, typefaces and colours are left out, as when printed. headerCode turns the boxes back into a code.
+ */
+export function headerBoxes(code: string): { l: string; c: string; r: string } {
+  const LIT = '\u0000';
+  const out = { l: '', c: '', r: '' };
+  let part: 'l' | 'c' | 'r' = 'c';
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i];
+    if (ch !== '&') {
+      out[part] += ch;
+      continue;
+    }
+    const next = code[i + 1] ?? '';
+    i++;
+    const up = next.toUpperCase();
+    if (up === 'L' || up === 'C' || up === 'R') part = up.toLowerCase() as 'l' | 'c' | 'r';
+    else if ('PNAFDT'.includes(up) && up) out[part] += `&${up}`;
+    else if (next === '&') out[part] += LIT;
+    else if (next === '"') {
+      const end = code.indexOf('"', i + 1);
+      i = end < 0 ? code.length : end;
+    } else if (up === 'K') i += 6;
+    else while (/\d/.test(code[i + 1] ?? '')) i++;
+  }
+  const show = (s: string) => s.replace(/\u0000(?=[PNAFDT&\u0000])/gi, '&&').replace(/\u0000/g, '&');
+  return { l: show(out.l), c: show(out.c), r: show(out.r) };
+}
+
+/** The code for Page Setup's three header (or footer) boxes: &P and the like are fields, any other & is printed. */
+export function headerCode(boxes: { l: string; c: string; r: string }): string {
+  return (['l', 'c', 'r'] as const).map(k => (boxes[k] ? `&${k.toUpperCase()}${boxes[k].replace(/&(?![PNAFDT&])/gi, '&&')}` : '')).join('');
+}
+
 /** Excel's ready-made headers and footers. */
 export const HEADER_PRESETS: Array<{ label: string; code: string }> = [
   { label: '(none)', code: '' },

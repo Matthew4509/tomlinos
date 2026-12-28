@@ -104,3 +104,15 @@ test('Replace all in view leaves hidden and filtered-out rows as they are, as Fi
   // Without inView every cell is still found (the workbook's own default).
   assert.equal(wb.findAll(0, { text: 'cat' }).length, 2);
 });
+
+test('Page Setup shows a header with a literal & before D as it is, and OK writes it back unchanged, not as a date (CB121)', async () => {
+  const { headerBoxes, headerCode, HEADER_PRESETS } = await import('../src/apps/sheet/print.ts');
+  assert.deepEqual(headerBoxes('&CR&&D'), { l: '', c: 'R&&D', r: '' });
+  for (const code of ['&CR&&D', '&LTom && Jerry&RPage &P of &N', '&C&&&P', '&LA&&', '&CR&&&&D', ...HEADER_PRESETS.map(p => p.code)]) {
+    assert.equal(headerCode(headerBoxes(code)), code, code);
+  }
+  // A plain & typed in a box is printed; &D typed is today's date.
+  assert.equal(headerCode({ l: 'Tom & Jerry', c: '&D', r: '' }), '&LTom && Jerry&C&D');
+  // Sizes and typefaces are left out of the boxes, as when printed.
+  assert.deepEqual(headerBoxes('&L&"Arial,Bold"&14Mid &P'), { l: 'Mid &P', c: '', r: '' });
+});
