@@ -116,3 +116,14 @@ test('Page Setup shows a header with a literal & before D as it is, and OK write
   // Sizes and typefaces are left out of the boxes, as when printed.
   assert.deepEqual(headerBoxes('&L&"Arial,Bold"&14Mid &P'), { l: 'Mid &P', c: '', r: '' });
 });
+
+test('a PivotTable too big to lay out says so at once, before working out every cell (CB124)', () => {
+  const wb = new Workbook();
+  wb.importText(0, 0, 0, ['Who,Where,Amount', ...Array.from({ length: 4000 }, (_, i) => `r${i},c${i},${i}`)].join('\n'));
+  wb.addSheet();
+  const p = wb.addPivot(1, 'Sheet1!$A$1:$C$4001', { col: 0, row: 0 });
+  const start = performance.now();
+  assert.throws(() => wb.setPivot(1, p, { rows: [0], cols: [1], values: [{ field: 2, agg: 'sum' }] }), /too big to lay out/);
+  const took = performance.now() - start;
+  assert.ok(took < 600, `took ${Math.round(took)} ms`);
+});

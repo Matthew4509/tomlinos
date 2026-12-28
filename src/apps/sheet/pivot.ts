@@ -60,6 +60,7 @@ export const MAX_PIVOTS = 50;
 /** The most distinct items a row or column field may have before the report is refused (it would be unreadable). */
 const MAX_ITEMS = 5000;
 const MAX_OUT_CELLS = 200_000;
+const TOO_BIG = 'This PivotTable would be too big to lay out. Use fewer fields, or filter some items out.';
 
 /** One cell of a worked-out report. */
 export interface OutCell {
@@ -257,6 +258,11 @@ export function buildReport(p: Pivot, data: PivotData): Report {
   const headRows = colDepth ? colDepth + (values.length > 1 ? 1 : 0) + 1 : 1;
   const firstData = r0 + headRows;
   const top = r0;
+  // Too big is known from the items alone: said now, before every cell is worked out (that could freeze the page).
+  const rowCount = (nodes: Node[]): number => nodes.reduce((n, x) => n + 1 + rowCount(x.kids), 0);
+  const lastRow = firstData + (p.rows.length ? rowCount(rowTree) : 0) + (p.grandRows || !p.rows.length ? 1 : 0) - 1;
+  const lastCol = Math.max(c0 + 1, c0 + lc + columns.length - 1);
+  if ((lastCol - c0 + 1) * (Math.max(lastRow, firstData - 1) - r00 + 1) > MAX_OUT_CELLS) throw new Error(TOO_BIG);
   if (colDepth) {
     out.push({ col: c0, row: top, v: values.length === 1 ? valueName(values[0], data.fields) : null, look: 'head' });
     out.push({ col: c0 + 1, row: top, v: 'Column Labels', look: 'head' });
@@ -347,7 +353,7 @@ export function buildReport(p: Pivot, data: PivotData): Report {
   if (p.grandRows || !p.rows.length) writeRow(p.rows.length ? 'Grand Total' : null, keepRows, 'total', 0);
   const width = columns.length;
   const range = { c0, r0: r00, c1: Math.max(c0 + 1, c0 + lc + width - 1), r1: Math.max(r - 1, firstData - 1) };
-  if ((range.c1 - range.c0 + 1) * (range.r1 - range.r0 + 1) > MAX_OUT_CELLS) throw new Error('This PivotTable would be too big to lay out. Use fewer fields, or filter some items out.');
+  if ((range.c1 - range.c0 + 1) * (range.r1 - range.r0 + 1) > MAX_OUT_CELLS) throw new Error(TOO_BIG);
   return { cells: out, range };
 }
 
