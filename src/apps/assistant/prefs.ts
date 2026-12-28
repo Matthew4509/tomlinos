@@ -134,15 +134,13 @@ export function orderModels<T extends { id: string }>(models: T[], prefs: AiPref
 export const DEFAULT_ORDER = ['Qwen3.5-4B-q4f32_1-MLC', 'gemma-2-2b-it-q4f32_1-MLC', 'Qwen3.5-0.8B-q4f32_1-MLC'] as const;
 
 /**
- * The model chosen when nothing else is, from those offered (`ids`), by what the device check says it can hold: the
- * 4B needs about 4.7 GB of graphics memory, so it is passed over on a phone or tablet, a device with under 8 GB, or an
- * older chip (no half precision, where only a few sentences run); an older chip or a phone gets the 0.8B. Null when
- * none of the three is offered.
+ * The model chosen when nothing else is, from those offered (`ids`): Qwen 3.5 4B, the one of the three that uses tools
+ * well (saving, opening apps, drawing), on every computer, whatever its graphics memory or chip (a smaller card or an
+ * older chip runs it more slowly). Only a phone or tablet starts with the 0.8B, as the 4B needs about 4.7 GB of graphics
+ * memory. Null when none of the three is offered. `oldChipInput` is kept for the callers that pass it.
  */
 export function defaultDevice(ids: readonly string[], device: { phone: boolean; memoryGb: number | null; maxInput: number; webgpu: boolean } | null, oldChipInput = 600): string | null {
-  const oldChip = !!device?.webgpu && device.maxInput <= oldChipInput;
-  const small = !!device && (device.phone || oldChip);
-  const weak = small || (device?.memoryGb !== null && device?.memoryGb !== undefined && device.memoryGb < 8);
-  const order = small ? [DEFAULT_ORDER[2], DEFAULT_ORDER[1]] : weak ? [DEFAULT_ORDER[1], DEFAULT_ORDER[2]] : [...DEFAULT_ORDER];
-  return order.find(id => ids.includes(id)) ?? DEFAULT_ORDER.find(id => ids.includes(id)) ?? null;
+  void oldChipInput;
+  const order = device?.phone ? [DEFAULT_ORDER[2], DEFAULT_ORDER[1], DEFAULT_ORDER[0]] : [...DEFAULT_ORDER];
+  return order.find(id => ids.includes(id)) ?? null;
 }

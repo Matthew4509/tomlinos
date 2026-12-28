@@ -73,7 +73,8 @@ export class OnDeviceAgent implements Agent {
     return {
       text: r.text, perSecond: r.perSecond, stopped: false, error: null, done: null,
       note: r.looped ? 'The answer began repeating itself, so it was stopped there.'
-        : r.cut ? 'The answer reached the length limit, so it ends part-way. Ask it to carry on, or ask for a shorter answer.' : null,
+        : r.cut ? 'The answer reached the length limit, so it ends part-way. Ask it to carry on, or ask for a shorter answer.'
+          : r.inputCut ? 'Your message is long, so only its first part was given to the AI.' : null,
     };
   }
 

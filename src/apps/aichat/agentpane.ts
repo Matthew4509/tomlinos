@@ -30,7 +30,7 @@ import { writeChosen } from '../../shell/docwindow.ts';
 import { pickSave } from '../../shell/filepicker.ts';
 import type { DialogButton } from '../../shell/dialogs.ts';
 import type { AppHandle } from '../../shell/types.ts';
-import { checkDevice, OLD_CHIP_MAX_INPUT, fitText, isDownloadProblem, jobPrompt, modelLabel, modelName, probeSavedModel, startProblem, IN_ANOTHER_TAB, OnDevice, rememberModel, type StopReason } from '../assistant/engine.ts';
+import { checkDevice, OLD_CHIP_MAX_INPUT, fitText, isDownloadProblem, jobPrompt, modelName, probeSavedModel, startProblem, IN_ANOTHER_TAB, OnDevice, rememberModel, type StopReason } from '../assistant/engine.ts';
 import { listModels, withMyModels, type ModelInfo } from '../assistant/models.ts';
 import { autoApproves, defaultDevice, IDLE_MINUTES, lockFrees, NO_PREFS, orderModels, readPrefs, withFavourite, changePrefs as changePrefsFile, type AiPrefs } from '../assistant/prefs.ts';
 import { money, type ClaudeSettings } from '../assistant/claude.ts';
@@ -385,7 +385,10 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   }
   async function readAgents(keepPicked: boolean): Promise<void> {
     // Saved on this TOMLIN OS, or fetched from Hugging Face when started (assistant/models.ts).
-    models = await withMyModels((await listModels(shell.account ? new ServiceApi(shell.account.api.base, 'models') : null)).models, shell.fs);
+    const modelList = await listModels(shell.account ? new ServiceApi(shell.account.api.base, 'models') : null);
+    models = await withMyModels(modelList.models, shell.fs);
+    // The server answered with a fault (not "no such service"): say so, rather than an empty list with no reason.
+    if (modelList.problem) setNote(`The built-in models could not be listed just now (${modelList.problem}). Try again in a moment.`);
     prefs = await readPrefs(shell.fs);
     idleBox.checked = prefs.idleDisconnect;
     toolsBox.checked = !prefs.toolsOff;
@@ -441,7 +444,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     const deviceNow = deviceModel(connected) ?? OnDevice.running()?.id ?? deviceModel(was);
     const shownModels = orderModels(models, prefs, deviceNow);
     const options = [
-      ...shownModels.map(m => h('option', { value: deviceAgent(m.id) }, `${prefs.favourites.includes(m.id) ? '★ ' : ''}${modelLabel(m.id)} (on this device, ${formatSize(m.bytes)}${m.mine ? ', you added it' : m.saved ? '' : ', from Hugging Face'})`)),
+      ...shownModels.map(m => h('option', { value: deviceAgent(m.id), title: `${modelName(m.id)}, on this device, ${formatSize(m.bytes)}${m.mine ? ', one you added' : m.saved ? '' : ', downloaded from Hugging Face the first time'}` }, `${prefs.favourites.includes(m.id) ? '★ ' : ''}${modelName(m.id)} (this device, ${formatSize(m.bytes)})`)),
       claude?.hasKey
         ? h('option', { value: 'claude' }, `${agentName('claude')} (your API key)`)
         : h('option', { value: 'claude', disabled: true }, api ? 'Claude: add your key first (AI keys...)' : 'Claude: needs the TOMLIN OS server'),
@@ -449,7 +452,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
         ? h('option', { value: 'openrouter' }, `${agentName('openrouter')} (OpenRouter, your key)`)
         : h('option', { value: 'openrouter', disabled: true }, orApi ? 'OpenRouter: add your key and a model first (AI keys...)' : 'OpenRouter: needs the TOMLIN OS server'),
       runner?.set
-        ? h('option', { value: 'localrunner' }, `${runnerName(runner)} (this PC or your home network)`)
+        ? h('option', { value: 'localrunner', title: `${runner.model}, on this PC or your home network` }, runnerName(runner))
         : h('option', { value: 'localrunner', disabled: true }, !lrApi ? 'Local runner: needs the TOMLIN OS server' : runner?.owner ? 'Local runner: add its address first (AI keys...)' : 'Local runner: the owner sets it up in Settings › AI')];
     if (!models.length && !claude?.hasKey && !openrouter?.hasKey && !runner?.set) options.unshift(h('option', { value: '', disabled: true }, 'No agent available yet'));
     const list = JSON.stringify(options.map(o => [o.value, o.textContent, o.disabled]));
@@ -458,8 +461,8 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     pick.replaceChildren(...options);
     const wanted = keepPicked && was ? [was, connected] : [connected ?? was];
     const keep = wanted.map(v => [...pick.options].find(o => o.value === v && !o.disabled)).find(o => !!o);
-    // Nothing chosen yet: the first favourite, else the default built-in model this device can hold (Qwen 3.5 4B, then
-    // Gemma 2 2B, then Qwen 3.5 0.8B: prefs.ts defaultDevice), else the first in the list.
+    // Nothing chosen yet: the first favourite, else the default built-in model (Qwen 3.5 4B on every computer, the 0.8B
+    // first on a phone: prefs.ts defaultDevice), else the first in the list.
     const favourite = [...pick.options].find(o => o.value === deviceAgent(String(prefs.favourites.find(id => models.some(m => m.id === id)))) && !o.disabled);
     const usable = [...pick.options].filter(o => !o.disabled).map(o => deviceModel(o.value)).filter((id): id is string => !!id);
     const preferred = keep || favourite ? null : defaultDevice(usable, device, OLD_CHIP_MAX_INPUT);

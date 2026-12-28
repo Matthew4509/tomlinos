@@ -30,7 +30,7 @@ export function localRunnerSection(api: ServiceApi | null, shell: Shell, signal:
   tile.show(null, api ? 'Checking...' : 'The Local runner needs the desktop\'s server, which this copy does not have.');
 
   const urlInput = h('input', { type: 'text', class: 'field', autocomplete: 'off', spellcheck: false, 'aria-label': 'Runner address' });
-  const keyInput = h('input', { type: 'password', class: 'field', autocomplete: 'off', spellcheck: false, 'aria-label': 'Runner key (optional)' });
+  const keyInput = h('input', { type: 'password', class: 'field', autocomplete: 'new-password', 'data-1p-ignore': '', 'data-lpignore': 'true', spellcheck: false, 'aria-label': 'Runner key (optional)' });
   const clearKey = h('input', { type: 'checkbox' });
   const clearRow = h('label', { class: 'check-row' }, clearKey, ' Remove the saved key');
   const testBtn = h('button', { type: 'button', class: 'btn' }, 'Test');

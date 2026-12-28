@@ -55,10 +55,9 @@ export function modelMaker(id: string): string {
   return BUILT_IN_MODELS.find(m => m.id === id)?.maker ?? addedNames.get(id)?.maker ?? '';
 }
 
-/** The name with its maker, for lists ("Gemma 2 2B by Google"). */
+/** A model's name for lists ("Gemma 2 2B"). Who made it is said beside the choice in Settings › AI, not in every list. */
 export function modelLabel(id: string): string {
-  const maker = modelMaker(id);
-  return maker ? `${modelName(id)} by ${maker}` : modelName(id);
+  return modelName(id);
 }
 
 /**

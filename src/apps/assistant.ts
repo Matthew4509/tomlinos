@@ -18,6 +18,7 @@ import { agentPane } from './aichat/agentpane.ts';
 import { threadLabel } from './aichat/agents.ts';
 import { changePrefs, readPrefs } from './assistant/prefs.ts';
 import { askedApp } from './aichat/helprule.ts';
+import { assistantSides, type Sides } from './assistant/sides.ts';
 
 type Look = 'day' | 'night';
 
@@ -45,7 +46,8 @@ export const assistantApp: AppDef = {
       paintTitle();
     });
     paintTitle();
-    const pane = agentPane(app, { compact: true, changed: () => bar?.refresh(), openedFrom: () => from });
+    let sides: Sides | null = null;
+    const pane = agentPane(app, { compact: true, changed: () => { bar?.refresh(); sides?.refresh(); }, openedFrom: () => from });
     const b = pane.buttons;
     /** A control of the pane, used from the menu: only when the pane would let it be pressed. */
     const usable = (el: HTMLButtonElement) => () => !el.hidden && !el.disabled;
@@ -134,7 +136,9 @@ export const assistantApp: AppDef = {
         { widget: h('span', { class: 'assistant-model', title: 'Which AI answers' }, pane.pick) },
       ],
     }, { layer: shell.menus, signal, scope: root, doc: () => pane.box, label: 'Assistant menu bar' });
-    root.append(bar.el, pane.el);
+    // Recent chats on the left, the tools and the snippet library on the right (assistant/sides.ts).
+    const side = (sides = assistantSides(shell, pane, usable(b.newChat), signal));
+    root.append(bar.el, h('div', { class: 'assistant-body' }, side.left, pane.el, side.right));
 
     // Alt+N, as File › New chat shows. Only this key is taken here: the bar's own shortcut binding would also take
     // Ctrl+C, Ctrl+A and the rest of Edit from the answers (copying a passage), so it is not turned on. No menu uses N.
@@ -164,6 +168,7 @@ export const assistantApp: AppDef = {
     paintLook();
     await pane.shown();
     bar.refresh();
+    side.refresh();
     pane.box.focus();
   },
 };

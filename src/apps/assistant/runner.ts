@@ -21,7 +21,21 @@ export interface LocalRunnerSettings {
 export const RUNNER_MAX_INPUT = 48_000;
 
 /** The picker's name for the runner: "Local runner: <model>". */
-export const runnerName = (s: Pick<LocalRunnerSettings, 'model'> | null): string => `Local runner: ${s?.model || 'model not read yet'}`;
+export const runnerName = (s: Pick<LocalRunnerSettings, 'model'> | null): string => `Local runner: ${s?.model ? shortModelName(s.model) : 'model not read yet'}`;
+
+/**
+ * A runner's model as lists show it: the file's name without its folder, ".gguf", the "-00001-of-00002" part number
+ * or the quantisation ("-UD-Q2_K_XL", ".Q4_K_M"), so "D:\models\Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf" reads
+ * "Qwen4-35B-A3B". The full name stays in the list's tip.
+ */
+export function shortModelName(model: string): string {
+  const base = model.split(/[\\/]/).pop() ?? model;
+  const short = base
+    .replace(/\.gguf$/i, '')
+    .replace(/-\d{5}-of-\d{5}$/i, '')
+    .replace(/[-_.](UD[-_])?(I?Q\d[\w]*|F16|BF16|F32|MXFP4)$/i, '');
+  return short || base;
+}
 
 /** One piece of a tool call as the server passes it on ({"tc": ...}). */
 export interface ToolCallPiece {

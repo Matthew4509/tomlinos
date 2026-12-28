@@ -734,7 +734,7 @@ await step('Settings › AI: says what this device can do, offers the three buil
   ok((await claude.boundingBox()).y > (await pick.boundingBox()).y, 'Claude\'s tile follows the built-in AI');
   const options = await pick.locator('option').allInnerTexts();
   // Each is named with its maker (his: "in the listing, it should identify the model").
-  ok(options.length === 3 && /^Qwen 3\.5 0\.8B by Qwen team, Alibaba Cloud \(/.test(options[0]) && /^Gemma 2 2B by Google \(/.test(options[1]) && /^Qwen 3\.5 4B by Qwen team, Alibaba Cloud \(/.test(options[2]), options.join(' | '));
+  ok(options.length === 3 && /^Qwen 3\.5 0\.8B \(/.test(options[0]) && /^Gemma 2 2B \(/.test(options[1]) && /^Qwen 3\.5 4B \(/.test(options[2]), options.join(' | '));
   const note = ai.locator('p.hint', { hasText: ', made by ' });
   await pick.selectOption({ index: 1 });
   ok(/^Gemma 2 2B, made by Google \(Gemma Terms of Use\): the middle size/.test(await note.innerText()), 'the choice says who made it and what it trades');

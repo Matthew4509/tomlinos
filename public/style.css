@@ -2346,6 +2346,30 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .assistant-app .chat-msgs { padding: 8px 10px; }
 .assistant-model { display: inline-flex; align-items: center; margin-left: 4px; }
 .assistant-model .agent-pick { flex: none; width: 230px; max-width: 46vw; }
+/* The side panels (assistant/sides.ts): recent chats left, tools and snippets right; both go when the window is narrow. */
+.assistant-body { flex: 1; min-height: 0; display: flex; container-type: inline-size; }
+.assistant-body > .agent-compact { min-width: 0; }
+.assistant-side { flex: none; display: flex; flex-direction: column; gap: 6px; overflow: auto; padding: 8px; background: var(--c-head); color: var(--c-text); font-size: 12px; }
+.assistant-left { width: 190px; border-right: 1px solid var(--c-line); }
+.assistant-right { width: 230px; border-left: 1px solid var(--c-line); gap: 12px; }
+.assistant-side-part { display: flex; flex-direction: column; gap: 6px; }
+.assistant-side-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.assistant-side-title { font-weight: 600; }
+.assistant-side-note, .assistant-side-empty { margin: 0; color: var(--c-dim); line-height: 1.35; }
+.assistant-side-btn, .assistant-mini { font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid var(--c-line); border-radius: 4px; background: var(--c-bg); color: var(--c-text); cursor: pointer; }
+.assistant-mini { padding: 1px 5px; }
+.assistant-side-btn:disabled, .assistant-recent-item:disabled { opacity: .55; cursor: default; }
+.assistant-recent, .assistant-tools, .assistant-snippets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.assistant-recent-item, .assistant-snippet { display: block; width: 100%; text-align: left; font: inherit; font-size: 12px; padding: 4px 6px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--c-text); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assistant-recent-item:hover, .assistant-snippet:hover, .assistant-recent-item:focus-visible, .assistant-snippet:focus-visible { border-color: var(--c-line); background: var(--c-bg); }
+.assistant-recent-item[aria-current="true"] { border-color: var(--c-blue); background: var(--c-bg); font-weight: 600; }
+.assistant-snippets li { display: flex; flex-direction: column; gap: 2px; padding-bottom: 4px; border-bottom: 1px solid var(--c-line); }
+.assistant-snippet-acts { display: flex; gap: 4px; padding-left: 6px; }
+.assistant-tools li { display: flex; flex-direction: column; padding: 3px 0; }
+.assistant-tool-name { font-weight: 600; }
+.assistant-tool-when { color: var(--c-dim); }
+.assistant-tools-use { display: flex; align-items: center; gap: 4px; }
+@container (max-width: 640px) { .assistant-side { display: none; } }
 /* Night: the dark colours Chat uses, the menu bar and toolbar too. */
 .assistant-app[data-look="night"] .cbar { --face: #1b222b; --face-hi: #243140; --ink: #d5dbe1; --ink-soft: #8b96a3; --line: #2a3340; --sel-soft: rgba(79, 143, 216, .28); }
 /* Day: light paper, dark letters. */
