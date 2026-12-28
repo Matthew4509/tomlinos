@@ -14,7 +14,7 @@ import { FUNCTION_NAMES, parseFormula, worksOnLists } from './formula.ts';
 import { codeProblem, isDateCode } from './numfmt.ts';
 import { addressOf, colName, isNameText, MAX_COLS, MAX_ROWS, parseCellRef, quoteSheet, shiftFormula, SyntaxProblem, tokenize, type Tok } from './refs.ts';
 import { CellError, type CellStyle, type Line, type Value } from './values.ts';
-import { cleanFilterRule, colOfKey, FILE_FORMAT, keyOf, MAX_CELLS, rowOfKey, type Filter, type FilterRule, type Range, type Workbook } from './workbook.ts';
+import { cleanFilterRule, colOfKey, FILE_FORMAT, keyOf, MAX_CELLS, MAX_MERGES, rowOfKey, type Filter, type FilterRule, type Range, type Workbook } from './workbook.ts';
 import { allText, child, children, depthOf, escapeXml, parseXml, tag, XML_HEAD, XmlProblem, type XmlEl } from '../../core/xml.ts';
 import {
   anchorOf, chartXml, drawingXml, dxfXml, finishChart, newPartsReport, printNames, readCf, readChartPart, readDv, readDxfs, readPage, readPrintNames,
@@ -605,6 +605,7 @@ export async function openXlsx(wb: Workbook, bytes: Uint8Array): Promise<XlsxRep
   let hiddenSheets = 0;
   let customFilters = 0;
   let filtersPastEdge = 0;
+  let mergesOver = 0;
   let notesRead = 0;
   let tablesLost = 0;
   let pivotsLost = 0;
@@ -795,6 +796,11 @@ export async function openXlsx(wb: Workbook, bytes: Uint8Array): Promise<XlsxRep
       const whole = m.attrs.ref ? parseRange(m.attrs.ref) : null;
       const r = whole && clipRange(whole);
       if (r && (r.c1 > r.c0 || r.r1 > r.r0)) merges.push([r.c0, r.r0, r.c1, r.r1]);
+    }
+    // A sheet here holds so many merged blocks; the rest open as plain cells, and are said below.
+    if (merges.length > MAX_MERGES) {
+      mergesOver += merges.length - MAX_MERGES;
+      merges.length = MAX_MERGES;
     }
     let filter: unknown = null;
     const af = child(ws, 'autoFilter');
@@ -1023,6 +1029,7 @@ export async function openXlsx(wb: Workbook, bytes: Uint8Array): Promise<XlsxRep
   say(parts.cfPastEdge, `${plural(parts.cfPastEdge, 'conditional formatting rule')} on cells ${edge}`);
   say(parts.dvPastEdge, `${plural(parts.dvPastEdge, 'data validation rule')} on cells ${edge}`);
   say(filtersPastEdge, `${plural(filtersPastEdge, 'filter')} on cells ${edge}`);
+  say(mergesOver, `${plural(mergesOver, 'merged block')} past the ${MAX_MERGES.toLocaleString()} a sheet holds here (those cells open unmerged)`);
   say(counts.links, 'links on cells (the text is kept)');
   say(counts.protect, 'sheet protection');
   // A <col> can stand for many columns, so these two are said without a number.

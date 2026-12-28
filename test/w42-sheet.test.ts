@@ -36,3 +36,13 @@ test('W42-3: a data bar from a number of its own is still counted', () => {
   readCf(ws, [], [], report);
   assert.equal(report.cfPoints, 1);
 });
+
+test('W42-1: an .xlsx with 25,000 merged blocks opens with 20,000 and says the rest were not merged', async () => {
+  const wb = new Workbook();
+  put(wb, { A1: 'x' });
+  for (let i = 0; i < 25_000; i++) wb.sheets[0].merges.push({ c0: 0, r0: i * 2, c1: 1, r1: i * 2 });
+  const back = new Workbook();
+  const report = await openXlsx(back, await saveXlsx(wb));
+  assert.equal(back.sheets[0].merges.length, 20_000);
+  assert.match(JSON.stringify(report), /5,000 merged blocks/);
+});

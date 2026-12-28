@@ -86,7 +86,7 @@ export interface Cell {
 /** The longest note kept, as Excel's limit for a note's text. */
 export const MAX_NOTE = 32_000;
 /** The most merged blocks one sheet keeps: Merge refuses more, so what is saved reopens whole. */
-const MAX_MERGES = 20_000;
+export const MAX_MERGES = 20_000;
 
 /** True when a cell holds nothing at all: no value, formula, look or note (so it is not kept). */
 const bare = (c: Cell): boolean => c.v === undefined && c.f === undefined && !c.s && c.n === undefined;
