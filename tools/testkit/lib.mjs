@@ -84,7 +84,7 @@ export function firstVerdict(want, calls, broken = false) {
  * so is opening an app or a file (Open CAD Draft, Open “x” in Light Notes), which a person allows: it changes nothing.
  */
 export function cardAllowed(lines, allow) {
-  const asked = lines.filter(l => !/^Then save /.test(l.what) && !/^Open /.test(l.what));
+  const asked = lines.filter(l => !/^Then save /.test(l.what) && !/^(Open |Use .*, already open$)/.test(l.what));
   if (!asked.length) return lines.length > 0;
   return asked.length > 0 && asked.every(l => (allow ?? []).some(p => new RegExp(p).test(l.what)));
 }
