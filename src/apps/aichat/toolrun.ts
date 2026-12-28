@@ -84,7 +84,10 @@ export function toolHost(shell: Shell, own: AppHandle, openedFrom: () => string 
       return { id: win.appId, title, file };
     },
     openedFrom,
-    openApp: (id, path) => shell.openApp(id, path),
+    openApp: async (id, path) => {
+      await shell.openApp(id, path);
+      sideBySide(shell, own);
+    },
     recycle: async paths => (await shell.bin.put(paths)).failures.map(f => f.reason),
     // The documents of the open windows (each app offers its own: ai/tools/surfaces.ts), front first, minimised last.
     documents: () => {
@@ -105,6 +108,27 @@ export function toolHost(shell: Shell, own: AppHandle, openedFrom: () => string 
       return showPlace(win.body, place, title, own.signal);
     },
   };
+}
+
+/**
+ * A window the AI opened that the AI's own window would cover (its title bar's close button under it): the two are put
+ * side by side, the AI's on the right half and the document on the left, so the person sees the change being made
+ * while the card, which brings the AI's window to the front, waits. Not on a narrow screen, and not when the AI's window
+ * is maximised, minimised or already snapped.
+ */
+export function sideBySide(shell: Shell, own: AppHandle): void {
+  const stack = shell.windows.stack();
+  const mine = stack.find(w => w.id === own.id);
+  const opened = [...stack].reverse().find(w => w.id !== own.id && w.state !== 'min');
+  if (!mine || !opened || mine.state !== 'normal' || mine.unsnapped || window.innerWidth < 1000) return;
+  const r = mine.rect;
+  const o = opened.rect;
+  // The opened window's close button sits at its top right corner.
+  const x = o.x + o.w - 20;
+  const y = o.y + 12;
+  if (x < r.x || x > r.x + r.w || y < r.y || y > r.y + r.h) return;
+  shell.windows.snap(mine, 'right');
+  shell.windows.snap(opened, 'left');
 }
 
 /** The line that tells the model which app's Help menu it was asked from (Help › Ask...); '' when none. */
