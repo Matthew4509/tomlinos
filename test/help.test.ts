@@ -212,7 +212,7 @@ test('the Help model rule: Qwen 3.5 0.8B does not answer help; "Start help with"
   assert.equal(startHelpWith('gemma-2-2b-it-q4f32_1-MLC', all, null), null);
   assert.equal(startHelpWith(null, all, null), null, 'a linked runner or a service answers');
   assert.deepEqual(startHelpWith(TOO_SMALL_FOR_HELP, all, { phone: false, memoryGb: 16, maxInput: 9000, webgpu: true }), ['Qwen3.5-4B-q4f32_1-MLC', 'gemma-2-2b-it-q4f32_1-MLC']);
-  assert.deepEqual(startHelpWith(TOO_SMALL_FOR_HELP, all, { phone: false, memoryGb: 4, maxInput: 9000, webgpu: true }), ['gemma-2-2b-it-q4f32_1-MLC', 'Qwen3.5-4B-q4f32_1-MLC'], 'a small device: Gemma first');
+  assert.deepEqual(startHelpWith(TOO_SMALL_FOR_HELP, all, { phone: false, memoryGb: 4, maxInput: 9000, webgpu: true }), ['Qwen3.5-4B-q4f32_1-MLC', 'gemma-2-2b-it-q4f32_1-MLC'], 'a small device: still the 4B first (only a phone starts smaller)');
   assert.deepEqual(startHelpWith(TOO_SMALL_FOR_HELP, [TOO_SMALL_FOR_HELP], null), [], 'none offered: said so');
 });
 

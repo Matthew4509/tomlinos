@@ -478,7 +478,7 @@ test('page: one turn with tools sends them, streams words and call pieces, and r
 test('page: the Local runner is a server agent at home, with its own name and a shorter input limit', async () => {
   assert.ok(isCloud('localrunner') && isHome('localrunner') && !isHome('claude'));
   assert.equal(serviceName('localrunner'), 'the Local runner');
-  assert.equal(runnerName({ model: 'gpt-oss-20b-MXFP4.gguf' }), 'Local runner: gpt-oss-20b-MXFP4.gguf');
+  assert.equal(runnerName({ model: 'gpt-oss-20b-MXFP4.gguf' }), 'Local runner: gpt-oss-20b', 'the file name without .gguf or the quantisation');
   assert.equal(runnerName(null), 'Local runner: model not read yet');
   assert.equal(await new ServiceAgent('localrunner', null).maxInput(), 48_000);
   assert.equal(await new ServiceAgent('claude', null).maxInput(), 300_000);

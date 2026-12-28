@@ -180,3 +180,10 @@ test('the results table: passes by group, the prompts\' marks, tokens a second; 
   assert.match(md, /\| M2 \| 1 \| 1\/2 \| - \| - \| - \| - \| 1 \/ 0 \/ 0 \/ 0 \/ 0 \| 100 \| 10 \| 3 \|/);
   assert.match(md, /M2 run 1, H2 "H2": answer: no/);
 });
+
+test('a card that only opens an app or a file, or uses one already open, is allowed as a person would', () => {
+  assert.ok(cardAllowed([{ what: 'Open CAD Draft', where: 'a new window' }], []));
+  assert.ok(cardAllowed([{ what: 'Use CAD Draft, already open', where: '“/Desktop/part.tcad”' }], []));
+  assert.ok(cardAllowed([{ what: 'Open “a.txt” in Light Notes', where: '/a.txt' }, { what: 'Put in “x”', where: '/a.txt' }], ['^Put in ']));
+  assert.ok(!cardAllowed([{ what: 'Open CAD Draft', where: 'a new window' }, { what: 'Move “x” to the Recycle Bin', where: '/' }], []));
+});
