@@ -46,3 +46,25 @@ test('CB51: an ordinary table with a few repeated cells opens whole', async () =
   assert.equal(countCells(read.doc), 12);
   assert.deepEqual(read.dropped.filter(d => /limit/.test(d)), []);
 });
+
+test('CB29: a big Markdown file is measured as text is: its paragraphs, longest line and the cost of long lines', async () => {
+  const { readMarkdown } = await import('../src/apps/write/markdown.ts');
+  const { layoutSize } = await import('../src/apps/write/model.ts');
+  assert.equal(layoutSize(readMarkdown(Array.from({ length: 50 }, (_, i) => `Line ${i}`).join('\n\n'))).blocks, 50);
+  const long = layoutSize(readMarkdown(`# Title\n\n${'word '.repeat(10_000)}\n\n- item\n- item`));
+  assert.equal(long.blocks, 4);
+  assert.ok(long.longest >= 49_999);
+  // A code block's lines each count as a line, not as one long paragraph.
+  const code = layoutSize(readMarkdown(`\`\`\`\n${Array.from({ length: 1000 }, () => 'x'.repeat(100)).join('\n')}\n\`\`\``));
+  assert.equal(code.longest, 100);
+});
+
+test('CB29: Write refuses a Markdown, RTF or OpenDocument file too big to lay out, as it does a plain text one', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/apps/write.ts', import.meta.url), 'utf8');
+  const reader = src.slice(src.indexOf('async function readDocumentFile'), src.indexOf("if (ext === '.txt'"));
+  for (const read of ['readRtf(bytes)', 'readOdt(bytes)', 'readMarkdown(read.text, changes)']) {
+    assert.match(reader, new RegExp(`${read.replace(/[()]/g, '\\$&')};\\s*const tooBig = docTooBig\\(`), `${read} is checked`);
+  }
+  assert.match(reader, /\.md'[\s\S]*bytes\.length > MAX_TEXT_BYTES/);
+});

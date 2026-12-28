@@ -287,6 +287,41 @@ function inlineText(p: NodeJSON): string {
   return (p.content ?? []).map(c => (c.type === 'text' ? c.text ?? '' : c.type === 'hard_break' ? '\n' : '')).join('');
 }
 
+/** What laying a document out on pages costs: its paragraphs (every block that holds text, in lists and tables too),
+ * its longest line and the sum over the lines of their length squared (a long paragraph costs more than its length). */
+export function layoutSize(doc: NodeJSON): { blocks: number; longest: number; cost: number } {
+  let blocks = 0;
+  let longest = 0;
+  let cost = 0;
+  const todo: NodeJSON[] = [doc];
+  while (todo.length) {
+    const n = todo.pop()!;
+    const kids = n.content ?? [];
+    if (n.type !== 'doc' && (n.type === 'paragraph' || n.type === 'heading' || n.type === 'code_block' || kids.some(k => k.type === 'text'))) {
+      blocks++;
+      let len = 0;
+      const line = () => {
+        cost += len * len;
+        longest = Math.max(longest, len);
+        len = 0;
+      };
+      for (const k of kids) {
+        if (k.type === 'hard_break') line();
+        else if (k.type === 'text') {
+          (k.text ?? '').split('\n').forEach((s, i) => {
+            if (i) line();
+            len += s.length;
+          });
+        }
+      }
+      line();
+      continue;
+    }
+    for (const k of kids) todo.push(k);
+  }
+  return { blocks, longest, cost };
+}
+
 /** How many words: runs of letters or digits between spaces, as Word counts them. */
 export function countWords(text: string): number {
   return text.split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length;
