@@ -1,0 +1,106 @@
+// Spreadsheet faults from the second consultant review: big batches, ranges at the sheet's edge, merges and long text
+// that saved but did not reopen, notes on a PivotTable, Replace all in hidden rows, and the like. No browser needed.
+// Run: node --test test/consult-b-sheet.test.ts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { MAX_ROWS, parseCellRef } from '../src/apps/sheet/refs.ts';
+import { newValidation } from '../src/apps/sheet/validate.ts';
+import { cutInWords, keyOf, Workbook } from '../src/apps/sheet/workbook.ts';
+
+const reopen = (wb: Workbook): Workbook => {
+  const back = new Workbook();
+  back.load(JSON.parse(wb.serialize()));
+  return back;
+};
+const put = (wb: Workbook, cells: Record<string, string>, s = 0) => {
+  for (const [a, v] of Object.entries(cells)) {
+    const r = parseCellRef(a)!;
+    wb.setInput(s, r.col, r.row, v);
+  }
+};
+
+test('a batch of more changes than a function call takes (Clear contents on 130,000 cells) is one Undo step (CB14)', () => {
+  const wb = new Workbook();
+  wb.undoLimit = Number.MAX_SAFE_INTEGER;
+  wb.importText(0, 0, 0, Array.from({ length: 65_000 }, (_, i) => `${i},${i}`).join('\n'));
+  assert.equal(wb.sheets[0].cells.size, 130_000);
+  wb.batch(() => wb.clearContents(0, { c0: 0, r0: 0, c1: 1, r1: MAX_ROWS - 1 }));
+  assert.equal(wb.sheets[0].cells.size, 0);
+  wb.undo();
+  assert.equal(wb.sheets[0].cells.size, 130_000);
+});
+
+test('inserting rows keeps a whole-column validation and a merge at the bottom inside the sheet, so they reopen (CB15)', () => {
+  const wb = new Workbook();
+  put(wb, { A1: '1' });
+  wb.setValidation(0, { c0: 1, r0: 0, c1: 1, r1: MAX_ROWS - 1 }, { ...newValidation([]), type: 'whole', op: 'ge', f1: '0' });
+  wb.merge(0, { c0: 2, r0: MAX_ROWS - 3, c1: 3, r1: MAX_ROWS - 3 }, 'all');
+  wb.shiftAxis(0, 'row', 0, 2);
+  assert.deepEqual(wb.sheets[0].dv[0].ranges, [{ c0: 1, r0: 2, c1: 1, r1: MAX_ROWS - 1 }]);
+  assert.deepEqual(wb.sheets[0].merges, [{ c0: 2, r0: MAX_ROWS - 1, c1: 3, r1: MAX_ROWS - 1 }]);
+  const back = reopen(wb);
+  assert.equal(back.sheets[0].dv.length, 1);
+  assert.equal(back.sheets[0].merges.length, 1);
+  // A merge pushed wholly past the last row goes; one formula over the whole column stays to the last row.
+  put(wb, { E1: `=SUM(A1:A${MAX_ROWS})` });
+  wb.shiftAxis(0, 'row', 0, 1);
+  assert.equal(wb.sheets[0].merges.length, 0);
+  assert.equal(wb.editText(0, 4, 1), `=SUM(A2:A${MAX_ROWS})`);
+});
+
+test('Merge across more blocks than a file keeps is refused in words; filter lists longer than 20,000 reopen whole (CB16)', () => {
+  const wb = new Workbook();
+  assert.throws(() => wb.merge(0, { c0: 0, r0: 0, c1: 1, r1: 25_000 }, 'across'), /merged blocks/);
+  assert.equal(wb.sheets[0].merges.length, 0);
+  wb.merge(0, { c0: 0, r0: 0, c1: 1, r1: 999 }, 'across');
+  assert.equal(reopen(wb).sheets[0].merges.length, 1000);
+  const keep = Array.from({ length: 25_000 }, (_, i) => `v${i}`);
+  wb.sheets[0].filter = { range: { c0: 5, r0: 0, c1: 5, r1: 30_000 }, cols: new Map([[5, keep]]) };
+  assert.equal(reopen(wb).sheets[0].filter!.cols.get(5)!.length, 25_000);
+});
+
+test('a pasted or CSV field longer than a cell holds is cut to the limit and said, and a saved long cell reopens cut, not empty (CB17)', () => {
+  const wb = new Workbook();
+  wb.importText(0, 0, 0, 'a'.repeat(32_500) + '\tshort', '\t');
+  assert.equal((wb.sheets[0].cells.get(keyOf(0, 0))!.v as string).length, 32_000);
+  assert.match(cutInWords(wb.lastCut), /1 cell held more than 32,000 characters/);
+  const back = reopen(wb);
+  assert.equal((back.sheets[0].cells.get(keyOf(0, 0))!.v as string).length, 32_000);
+  wb.importText(0, 0, 0, 'fine');
+  assert.equal(cutInWords(wb.lastCut), '');
+  // A file written elsewhere with a longer cell or note opens with it cut, not lost.
+  const raw = JSON.parse(wb.serialize());
+  raw.sheets[0].cells = [[0, 0, 'b'.repeat(33_000), null, 0, 'n'.repeat(33_000)]];
+  const loaded = new Workbook();
+  loaded.load(raw);
+  const cell = loaded.sheets[0].cells.get(keyOf(0, 0))!;
+  assert.equal((cell.v as string).length, 32_000);
+  assert.equal(cell.n!.length, 32_000);
+});
+
+test('a note cannot be put on a PivotTable cell, as typing cannot: Refresh would wipe it (CB20)', () => {
+  const wb = new Workbook();
+  put(wb, { A1: 'Region', B1: 'Amount', A2: 'North', B2: '1', A3: 'South', B3: '2' });
+  wb.addSheet();
+  const p = wb.addPivot(1, 'Sheet1!$A$1:$B$3', { col: 0, row: 0 });
+  wb.setPivot(1, p, { rows: [0], values: [{ field: 1, agg: 'sum' }] });
+  assert.throws(() => wb.setNote(1, 0, 1, 'check this'), /PivotTable/);
+  // Taking a note off still works (a note left from before the report).
+  assert.doesNotThrow(() => wb.setNote(1, 0, 1, null));
+  wb.setNote(1, 5, 5, 'outside');
+  assert.equal(wb.sheets[1].cells.get(keyOf(5, 5))!.n, 'outside');
+});
+
+test('Replace all in view leaves hidden and filtered-out rows as they are, as Find next skips them (CB136)', () => {
+  const wb = new Workbook();
+  put(wb, { A1: 'cat', A2: 'cat', A3: 'cat', B1: 'cat' });
+  wb.sheets[0].hiddenRows.add(1);
+  wb.sheets[0].hiddenCols.add(1);
+  const opts = { text: 'cat', inView: true };
+  assert.equal(wb.findAll(0, opts).length, 2);
+  assert.deepEqual(wb.replaceAll(0, opts, 'dog'), { changed: 2, skipped: 0 });
+  assert.deepEqual([0, 1, 2].map(r => wb.display(0, 0, r)), ['dog', 'cat', 'dog']);
+  assert.equal(wb.display(0, 1, 0), 'cat');
+  // Without inView every cell is still found (the workbook's own default).
+  assert.equal(wb.findAll(0, { text: 'cat' }).length, 2);
+});

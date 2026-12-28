@@ -732,7 +732,8 @@ export class Workbook {
 
   private pushUndo(entry: UndoEntry): void {
     if (this.batching && entry.kind === 'cells') {
-      this.batching.push(...entry.changes);
+      // One at a time: spreading a list of over ~120,000 changes into push() overflows the stack.
+      for (const c of entry.changes) this.batching.push(c);
       this.redoStack = [];
       return;
     }
