@@ -9,10 +9,9 @@
 import { h, on } from '../core/dom.ts';
 import { infoTip } from '../shell/infotip.ts';
 import { formatSize } from '../core/format.ts';
-import { hasHalfPrecision } from '../core/gpu.ts';
+import { gpuFacts, hasHalfPrecision } from '../core/gpu.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
-import { checkDevice } from './assistant/engine.ts';
 import { pickBuild, recommendedGroup, RUNNER_PICKS, runnerSearch, SUGGESTED } from './assistant/suggest.ts';
 import {
   describe, HF, isBuiltIn, KIND_FILTERS, passes, readMyModels, searchHF, SIZE_FILTERS, SORTS, TOOL_FILTERS, toMyModel, changeMyModels, usesTools,
@@ -103,9 +102,10 @@ export const aiModelsApp: AppDef = {
       seeAll = !seeAll;
       paintStart();
     }, signal);
-    void checkDevice().then(device => {
+    // A phone or tablet, or a browser with no WebGPU, gets the small ones (assistant/suggest.ts recommendedGroup).
+    void gpuFacts().then(gpu => {
       if (signal.aborted) return;
-      forHere = recommendedGroup(device);
+      forHere = recommendedGroup({ phone: /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent), webgpu: !!gpu });
       paintStart();
     }, () => undefined);
     const popular = h('button', { type: 'button', class: 'btn' }, 'Most popular');

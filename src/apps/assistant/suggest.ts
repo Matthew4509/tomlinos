@@ -5,6 +5,7 @@
 // is smaller and quicker.
 import { MODEL_LIBS } from './modellibs.ts';
 import { BUILT_IN_MODELS } from './engine.ts';
+import { HF } from './hfsearch.ts';
 
 export interface SuggestedModel {
   /** The repository name without its compression part ("Llama-3.2-1B-Instruct"). */
@@ -116,4 +117,4 @@ export const RUNNER_PICKS: RunnerPick[] = [
 
 /** Hugging Face's search for a runner pick's GGUF files (several people upload each; the person picks one). */
 export const runnerSearch = (p: RunnerPick): string =>
-  `https://huggingface.co/models?search=${encodeURIComponent(p.file.replace(/-(UD-)?Q\d.*$/, '') + ' GGUF')}`;
+  `${HF}/models?search=${encodeURIComponent(p.file.replace(/-(UD-)?Q\d.*$/, '') + ' GGUF')}`;
