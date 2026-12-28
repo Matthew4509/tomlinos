@@ -2916,3 +2916,6 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 @keyframes help-lit { 50% { outline-color: transparent; } }
 .help-lit-note { position: fixed; z-index: 6500; max-width: 250px; padding: 4px 8px; border: 1px solid var(--accent); border-radius: 3px; background: var(--accent); color: var(--accent-ink); font-size: 12px; line-height: 16px; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .help-lit { animation: none; } }
+.aim-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 4px; font-size: 13px; }
+.aim-tag { margin-left: 8px; padding: 0 6px; border-radius: 8px; font-size: 12px; font-weight: 600; background: var(--accent, #2f6fb3); color: #fff; }
+.aim-start > .btn { margin-top: 4px; }

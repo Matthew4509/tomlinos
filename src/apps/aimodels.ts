@@ -1,6 +1,8 @@
 // Find AI models: search Hugging Face for more on-device models and add them to your own list, which Chat › Agents
-// then offers beside the built-in ones. "Good places to start" lists a few well-known ones by the kind of computer
-// (assistant/suggest.ts), each with the graphics memory it needs and an Add button. The person types words and narrows with
+// then offers beside the built-in ones. At the top: the bigger mixture-of-experts models tested on a Local runner
+// (highly recommended, each with a link to its files), then "Recommended for this computer", the group of well-known
+// models for the kind of computer this is (See more shows the others; assistant/suggest.ts), each with the graphics
+// memory it needs and an Add button. Most popular and Made to use tools are quick searches. The person types words and narrows with
 // drop-downs (size, kind of compression, order); results are the models the built-in engine can run (assistant/
 // hfsearch.ts has the rule). An added model is fetched from Hugging Face by this browser when started; it is never
 // saved on the server (the owner's Save is for the built-in models only).
@@ -10,9 +12,10 @@ import { formatSize } from '../core/format.ts';
 import { hasHalfPrecision } from '../core/gpu.ts';
 import type { AppDef } from '../shell/types.ts';
 import { APPS } from './catalog.ts';
-import { pickBuild, SUGGESTED } from './assistant/suggest.ts';
+import { checkDevice } from './assistant/engine.ts';
+import { pickBuild, recommendedGroup, RUNNER_PICKS, runnerSearch, SUGGESTED } from './assistant/suggest.ts';
 import {
-  describe, HF, isBuiltIn, KIND_FILTERS, passes, readMyModels, searchHF, SIZE_FILTERS, SORTS, toMyModel, changeMyModels,
+  describe, HF, isBuiltIn, KIND_FILTERS, passes, readMyModels, searchHF, SIZE_FILTERS, SORTS, TOOL_FILTERS, toMyModel, changeMyModels, usesTools,
   type Filters, type Found, type Listed, type MyModel,
 } from './assistant/hfsearch.ts';
 
@@ -85,11 +88,28 @@ export const aiModelsApp: AppDef = {
     const size = select('Model size', SIZE_FILTERS);
     const kind = select('Kind of model', KIND_FILTERS);
     const sort = select('Order', SORTS);
+    const tools = select('Tools', TOOL_FILTERS);
     size.value = '2';
     const go = h('button', { type: 'submit', class: 'btn primary' }, 'Search');
-    const form = h('form', { class: 'aim-bar' }, query, go, h('label', { class: 'aim-lab' }, 'Size ', size), h('label', { class: 'aim-lab' }, 'Kind ', kind), h('label', { class: 'aim-lab' }, 'Order ', sort));
+    const form = h('form', { class: 'aim-bar' }, query, go, h('label', { class: 'aim-lab' }, 'Size ', size), h('label', { class: 'aim-lab' }, 'Kind ', kind), h('label', { class: 'aim-lab' }, 'Tools ', tools), h('label', { class: 'aim-lab' }, 'Order ', sort));
     const mineBox = h('div', { class: 'aim-mine' });
     const startBox = h('div', { class: 'aim-start' });
+    const runnerBox = h('div', { class: 'aim-start' });
+    // The group for this computer is shown; See more opens the others. The device is read once, as the window opens.
+    let forHere = recommendedGroup(null);
+    let seeAll = false;
+    const seeMore = h('button', { type: 'button', class: 'btn' }, 'See more');
+    on(seeMore, 'click', () => {
+      seeAll = !seeAll;
+      paintStart();
+    }, signal);
+    void checkDevice().then(device => {
+      if (signal.aborted) return;
+      forHere = recommendedGroup(device);
+      paintStart();
+    }, () => undefined);
+    const popular = h('button', { type: 'button', class: 'btn' }, 'Most popular');
+    const toolMade = h('button', { type: 'button', class: 'btn' }, 'Made to use tools');
     // Half precision (newer graphics chips) takes the smaller, quicker builds; older chips the ones that run everywhere.
     // The window shows at once with the builds that run everywhere, and changes them if the chip says it can.
     let halfPrecision = false;
@@ -105,8 +125,11 @@ export const aiModelsApp: AppDef = {
       form,
       h('div', { class: 'aim-body' },
         h('p', { class: 'hint aim-warn' }, 'These models are made by other people, and TOMLIN OS checks only that it can run one. Read a model\'s card (its licence, and whether it is made for chat) before you add it. ', infoTip('models from Hugging Face', 'TOMLIN OS does not check what a model says or how good it is. An added model downloads from Hugging Face into this browser when you start it.')),
-        h('h2', { class: 'aim-head' }, 'Good places to start ', infoTip('good places to start', 'A smaller model answers sooner; a larger one answers better but needs more graphics memory. You can search for anything above.')),
-        h('p', { class: 'hint' }, 'A few well-known models for each kind of computer.'),
+        h('div', { class: 'aim-quick' }, 'Show on Hugging Face: ', popular, toolMade),
+        h('h2', { class: 'aim-head' }, 'Highly recommended: bigger models on a Local runner ', infoTip('bigger models on a Local runner', 'These run in llama-server on a PC of yours with 32 GB of memory, no graphics card needed, and TOMLIN OS reaches them as the Local runner (Settings › AI). Each uses only 2 or 3 billion of its parameters for each word, so it is quick for its size, and far better at using tools than the small models above. Start llama-server with the file and --jinja, for example: llama-server -m <file>.gguf --jinja -c 16384')),
+        h('p', { class: 'hint' }, 'Tested in TOMLIN OS on 8 jobs (files, CAD Draft, Photo Editor, Write, Spreadsheet) on a 4-core processor alone.'),
+        runnerBox,
+        h('h2', { class: 'aim-head' }, 'Recommended for this computer ', infoTip('recommended for this computer', 'Models that run in this browser on its graphics chip. A smaller model answers sooner; a larger one answers better but needs more graphics memory. See more shows the ones for other kinds of computer.')),
         startBox,
         h('h2', { class: 'aim-head' }, 'My models'), mineBox,
         h('h2', { class: 'aim-head' }, 'Found on Hugging Face'), results, more),
@@ -138,9 +161,19 @@ export const aiModelsApp: AppDef = {
       repaintResults();
     }
 
+    function paintRunner(): void {
+      runnerBox.replaceChildren(...RUNNER_PICKS.map(p => h('div', { class: 'aim-row', role: 'listitem' },
+        h('div', { class: 'aim-main' },
+          h('strong', {}, `${p.name} by ${p.maker}`, h('span', { class: 'aim-tag' }, 'highly recommended')),
+          h('span', { class: 'aim-meta' }, `mixture of experts: ${p.active}B of ${p.total}B used a word · ${p.file} · ${p.gb} GB · passed ${p.passed} of 8 tests · writes about ${p.write} tokens a second on a processor alone`)),
+        h('a', { class: 'btn', href: runnerSearch(p), target: '_blank', rel: 'noopener noreferrer', title: 'Opens Hugging Face\'s list of its GGUF files in a new browser tab' }, 'Find the file'))));
+    }
+
     function paintStart(): void {
-      startBox.replaceChildren(...SUGGESTED.map(group => h('div', { class: 'aim-group' },
-        h('h3', { class: 'aim-group-head' }, group.title, h('span', { class: 'aim-spec' }, ` (${group.spec})`)),
+      const groups = SUGGESTED.map((group, i) => ({ group, i })).filter(g => seeAll || g.i === forHere);
+      seeMore.textContent = seeAll ? 'See fewer' : 'See more';
+      startBox.replaceChildren(...groups.map(({ group, i }) => h('div', { class: 'aim-group' },
+        h('h3', { class: 'aim-group-head' }, group.title, h('span', { class: 'aim-spec' }, ` (${group.spec})`), i === forHere ? h('span', { class: 'aim-tag' }, 'for this computer') : null),
         ...group.models.map(m => pickBuild(m, halfPrecision)).filter(m => !!m).map(m => {
           const have = mine.some(x => x.repo === m.repo);
           const add = h('button', { type: 'button', class: 'btn primary', disabled: have || m.builtIn }, m.builtIn ? 'Built in' : have ? 'Added' : 'Add');
@@ -162,7 +195,7 @@ export const aiModelsApp: AppDef = {
               h('strong', {}, `${m.name} by ${m.maker}`),
               h('span', { class: 'aim-meta' }, `about ${(m.vram / 1024).toFixed(1)} GB of graphics memory · ${m.quant}${m.builtIn ? ' · already in TOMLIN OS' : ''}`)),
             cardLink(m.repo), add);
-        }))));
+        }))), seeMore);
     }
 
     const cardLink = (repo: string) => h('a', { class: 'btn', href: `${HF}/${repo}`, target: '_blank', rel: 'noopener noreferrer', title: 'Opens the model\'s page on Hugging Face in a new browser tab' }, 'Model card');
@@ -185,7 +218,7 @@ export const aiModelsApp: AppDef = {
       const found = await describe(item, fetch, stop);
       return stop.aborted ? { ...found, stopped: true } : found;
     });
-    const filters = (): Filters => ({ size: size.value as Filters['size'], kind: kind.value as Filters['kind'], sort: sort.value as Filters['sort'] });
+    const filters = (): Filters => ({ size: size.value as Filters['size'], kind: kind.value as Filters['kind'], tools: tools.value as Filters['tools'], sort: sort.value as Filters['sort'] });
 
     function resultRow(m: Found): HTMLElement {
       const have = mine.some(x => x.repo === m.repo);
@@ -207,6 +240,7 @@ export const aiModelsApp: AppDef = {
             m.quant || 'kind not listed',
             m.lib ? `about ${(m.lib.vram / 1024).toFixed(1)} GB of graphics memory` : '',
             `${m.downloads.toLocaleString()} downloads`,
+            usesTools(m.repo) ? 'made to use tools' : '',
           ].filter(Boolean).join(' · ')),
           why ? h('span', { class: 'aim-why' }, why) : null),
         cardLink(m.repo), add);
@@ -283,11 +317,23 @@ export const aiModelsApp: AppDef = {
       repaintResults();
       if (!filling) void fill(run);
     };
-    for (const s of [size, kind]) on(s, 'change', refilter, signal);
+    for (const s of [size, kind, tools]) on(s, 'change', refilter, signal);
+    // The two quick lists: the most downloaded of all, and those made to use tools; both are searches with no words.
+    const quick = (onlyTools: boolean) => {
+      query.value = '';
+      sort.value = 'downloads';
+      size.value = 'any';
+      tools.value = onlyTools ? 'yes' : 'any';
+      void search();
+      results.scrollIntoView({ block: 'start' });
+    };
+    on(popular, 'click', () => quick(false), signal);
+    on(toolMade, 'click', () => quick(true), signal);
     on(sort, 'change', () => void search(), signal);
     on(more, 'click', () => void fill(run), signal);
 
     paintMine();
+    paintRunner();
     paintStart();
     status.textContent = 'Type a name (or nothing, for the most downloaded) and press Search.';
     query.focus();

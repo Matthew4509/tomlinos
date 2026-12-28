@@ -77,3 +77,43 @@ export function pickBuild(m: SuggestedModel, halfPrecision: boolean): SuggestedP
   }
   return null;
 }
+
+/**
+ * The group of "Good places to start" for this computer: a phone or tablet (or no WebGPU) gets the small ones; every
+ * computer gets the group with Qwen 3.5 4B, the model chosen by default there (prefs.ts defaultDevice), as a slower
+ * graphics chip still runs it.
+ */
+export function recommendedGroup(device: { phone: boolean; webgpu: boolean } | null): number {
+  return !device || device.phone || !device.webgpu ? 0 : SUGGESTED.length - 1;
+}
+
+/** A bigger model for a Local runner (llama-server on a PC of the person's own), tested in TOMLIN OS. */
+export interface RunnerPick {
+  name: string;
+  maker: string;
+  /** The file tested, as it is named on Hugging Face. */
+  file: string;
+  /** Its size in GB. */
+  gb: number;
+  /** Mixture of experts: the parameters used for each word, in billions, and the whole model's. */
+  active: number;
+  total: number;
+  /** Of the 8 test tasks (files, CAD Draft, Photo Editor, Write, Spreadsheet). */
+  passed: number;
+  /** Writing speed on a 4-core processor alone, tokens a second. */
+  write: number;
+}
+
+/**
+ * Tested on 28 Dec 2026 with llama-server b12977 on a processor alone (Xeon E3-1240 v6, 32 GB): each uses only 2-3
+ * billion parameters a word, so it runs at a usable speed without a graphics card.
+ */
+export const RUNNER_PICKS: RunnerPick[] = [
+  { name: 'Qwen4 35B-A3B', maker: 'Qwen team, Alibaba Cloud', file: 'Qwen4-35B-A3B-UD-Q2_K_XL', gb: 27.7, active: 3, total: 35, passed: 8, write: 5.3 },
+  { name: 'Qwen3.6 35B-A3B', maker: 'Qwen team, Alibaba Cloud', file: 'Qwen3.6-35B-A3B-UD-Q3_K_XL', gb: 16.8, active: 3, total: 35, passed: 8, write: 4.4 },
+  { name: 'LFM2.5 24B-A2B', maker: 'Liquid AI', file: 'LFM2.5-24B-A2B-Q4_K_M', gb: 14.5, active: 2, total: 24, passed: 4, write: 6.9 },
+];
+
+/** Hugging Face's search for a runner pick's GGUF files (several people upload each; the person picks one). */
+export const runnerSearch = (p: RunnerPick): string =>
+  `https://huggingface.co/models?search=${encodeURIComponent(p.file.replace(/-(UD-)?Q\d.*$/, '') + ' GGUF')}`;

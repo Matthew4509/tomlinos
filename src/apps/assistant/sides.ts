@@ -196,7 +196,7 @@ export function assistantSides(host: SideHost, pane: AgentPane, canOpen: () => b
   }, () => drawSnippets());
   drawSnippets();
 
-  const right = h('aside', { class: 'assistant-side assistant-right', 'aria-label': 'Tools and snippets' }, toolsBox, snipBox);
+  const right = h('aside', { class: 'assistant-side assistant-right', 'aria-label': 'Snippets and tools' }, snipBox, toolsBox);
   refresh();
   return { left, right, refresh };
 }

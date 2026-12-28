@@ -32,6 +32,18 @@ export const KIND_FILTERS = [
   { id: 'q4f16', label: 'q4f16 (newer graphics chips only)' },
 ] as const;
 
+/**
+ * Families of model trained to call tools (the form TOMLIN OS's tools are written in), told apart by their names on
+ * Hugging Face. A model outside them may still try, but these are the ones made for it.
+ */
+const TOOL_FAMILY = /qwen-?2\.5|qwen-?3|llama-?3\.[123]|hermes|phi-?4|mistral-7b-instruct-v0\.3|functionary|smollm-?3/i;
+export const usesTools = (repo: string): boolean => TOOL_FAMILY.test(repo);
+
+export const TOOL_FILTERS = [
+  { id: 'any', label: 'Any' },
+  { id: 'yes', label: 'Made to use tools' },
+] as const;
+
 export const SORTS = [
   { id: 'downloads', label: 'Most downloaded' },
   { id: 'likes', label: 'Most liked' },
@@ -41,6 +53,8 @@ export const SORTS = [
 export interface Filters {
   size: (typeof SIZE_FILTERS)[number]['id'];
   kind: (typeof KIND_FILTERS)[number]['id'];
+  /** "yes": only the families made to use tools (usesTools). Left out, any. */
+  tools?: (typeof TOOL_FILTERS)[number]['id'];
   sort: (typeof SORTS)[number]['id'];
 }
 
@@ -172,7 +186,8 @@ export async function describe(item: Listed, fetchFn: Fetch = fetch, signal?: Ab
 }
 
 /** Whether a described model passes the size and kind filters. */
-export function passes(m: Found, f: Pick<Filters, 'size' | 'kind'>): boolean {
+export function passes(m: Found, f: Pick<Filters, 'size' | 'kind' | 'tools'>): boolean {
+  if (f.tools === 'yes' && !usesTools(m.repo)) return false;
   const max = SIZE_FILTERS.find(s => s.id === f.size)?.max ?? Infinity;
   // A size limit needs a known size: one Hugging Face did not list is left out rather than guessed.
   if (max !== Infinity && !(m.bytes > 0 && m.bytes <= max)) return false;

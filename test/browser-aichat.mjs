@@ -253,8 +253,13 @@ await step('Find AI models: Good places to start, by kind of computer; built-in 
   await closeAll();
   await openFindModels();
   const w = page.locator('.win', { has: page.locator('.aim') });
+  // One group shows (this computer's); See more shows the other two.
+  await w.locator('.aim-group-head .aim-tag', { hasText: 'for this computer' }).waitFor({ timeout: 10000 });
+  eq(await w.locator('.aim-group').count(), 1, 'only the group for this computer at first');
+  await w.getByRole('button', { name: 'See more' }).click();
   await w.locator('.aim-group-head', { hasText: 'Older or basic computers' }).waitFor({ timeout: 10000 });
   eq(await w.locator('.aim-group').count(), 3, 'three kinds of computer');
+  eq(await w.locator('.aim-start .aim-row', { hasText: 'highly recommended' }).count(), 3, 'the three Local runner models, highly recommended');
   for (const name of ['Qwen 3.5 0.8B', 'Gemma 2 2B', 'Qwen 3.5 4B']) {
     const b = w.locator('.aim-start .aim-row', { hasText: `${name} by` }).getByRole('button', { name: 'Built in' });
     ok(await b.isDisabled(), `${name}: built in, nothing to add`);
