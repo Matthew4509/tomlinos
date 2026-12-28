@@ -13,6 +13,7 @@ import { HELLO_SOURCE, LINUX_SOURCE } from './riscv/hello.ts';
 import { tokenizeLine } from './riscv/highlight.ts';
 import { KEY_BITS, Machine, PALETTE, type InputRequest, PALETTE_NAMES, REGISTERS, SCREEN_H, SCREEN_W, SERVICES } from './riscv/machine.ts';
 import { BASE_MNEMONICS, hex, PSEUDO_MNEMONICS } from './riscv/rv32i.ts';
+import { indentLines, readSource, sourceBytes, type Eol } from './riscv/source.ts';
 import { APPS } from './catalog.ts';
 
 const MAX_SOURCE_BYTES = 1024 * 1024;
@@ -41,6 +42,9 @@ class Studio {
   private path: string | null = null;
   private name = 'UNTITLED.S';
   private saved = '';
+  /** How the open file's lines end and whether it starts with a byte-order mark: Save writes them as they came. */
+  private eol: Eol = '\n';
+  private bom = false;
   /** The file open here, its Save and Save as (one at a time), and the check that a save's result is still this program's. */
   private file: DocWindow;
   private assembledText: string | null = null;
@@ -85,7 +89,7 @@ class Studio {
   constructor(app: AppHandle) {
     this.file = createDocWindow<{ bytes: Uint8Array; text: string }>(app.shell, {
       // Taken when the save starts: typing while it is on its way stays unsaved.
-      snapshot: () => ({ text: this.area.value, bytes: new TextEncoder().encode(this.area.value) }),
+      snapshot: () => ({ text: this.area.value, bytes: sourceBytes(this.area.value, this.eol, this.bom) }),
       // A program bigger than the Studio opens is not written: it stays here, still marked unsaved.
       check: async snap => {
         if (snap.bytes.length <= MAX_SOURCE_BYTES) return true;
@@ -369,6 +373,16 @@ class Studio {
     }
     if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
       event.preventDefault();
+      // Several lines selected: each is indented (or outdented), as one step of Undo.
+      const lines = indentLines(area.value, area.selectionStart, area.selectionEnd, event.shiftKey);
+      if (lines) {
+        if (lines.text !== area.value.slice(lines.from, lines.to)) {
+          area.setSelectionRange(lines.from, lines.to);
+          this.insert(lines.text);
+        }
+        area.setSelectionRange(lines.selStart, lines.selEnd);
+        return;
+      }
       const lineStart = area.value.lastIndexOf('\n', area.selectionStart - 1) + 1;
       const col = area.selectionStart - lineStart;
       if (event.shiftKey) return;
@@ -499,6 +513,8 @@ class Studio {
     this.stopMachine();
     this.example = path === null && asSaved;
     this.area.value = text;
+    this.eol = '\n';
+    this.bom = false;
     this.file.open(path);
     this.name = name;
     this.saved = asSaved ? text : '';
@@ -566,13 +582,12 @@ class Studio {
       const entry = await shell.fs.stat(path);
       if (!entry || entry.kind !== 'file') throw new Error(`"${baseName(path)}" is not there any more. It may have been moved or deleted.`);
       if (entry.size > MAX_SOURCE_BYTES) throw new Error(`"${entry.name}" is ${Math.ceil(entry.size / 1024)} KB; the Studio opens programs up to 1 MB. It is safe where it is.`);
-      let text: string;
-      try {
-        text = new TextDecoder('utf-8', { fatal: true }).decode(await shell.fs.readFile(path));
-      } catch {
-        throw new Error(`"${entry.name}" does not look like text, so it was not opened. It is safe where it is.`);
-      }
-      this.setSource(text.replace(/\r\n?/g, '\n'), path, entry.name, '', true);
+      const read = readSource(await shell.fs.readFile(path));
+      if (!read) throw new Error(`"${entry.name}" does not look like text, so it was not opened. It is safe where it is.`);
+      this.setSource(read.text, path, entry.name, '', true);
+      // Saved with the line endings and byte-order mark it came with.
+      this.eol = read.eol;
+      this.bom = read.bom;
       this.file.open(path, entry.id);
       this.folder = parentPath(path);
       return true;
