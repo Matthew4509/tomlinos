@@ -1424,9 +1424,18 @@ export class Workbook {
     });
   }
 
+  /** Why a note cannot go on this cell (it is in a PivotTable's report), or null when it can. */
+  noteLocked(s: number, col: number, row: number): string | null {
+    const pivot = this.pivotAt(s, col, row);
+    return pivot ? `This cell is part of the PivotTable “${pivot.name}”, which writes its own cells, so a note here would be lost when it is refreshed. Put the note on a cell outside the report.` : null;
+  }
+
   /** Puts a note on a cell, changes it, or takes it off (null or empty). One Undo. */
   setNote(s: number, col: number, row: number, text: string | null): void {
     if (text !== null && text.length > MAX_NOTE) throw new SyntaxProblem(`A note can be up to ${MAX_NOTE.toLocaleString()} characters long.`);
+    // A PivotTable writes its own cells, and Refresh would take a note there with them. Taking one off still works.
+    const locked = text ? this.noteLocked(s, col, row) : null;
+    if (locked) throw new CellLocked(locked);
     const key = keyOf(col, row);
     const old = this.sheets[s].cells.get(key);
     const after: Cell = { ...old };

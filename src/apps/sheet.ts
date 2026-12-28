@@ -843,6 +843,13 @@ export const sheetApp: AppDef = {
     async function editNote(col: number, row: number): Promise<void> {
       if (!grid.commit()) return;
       const old = wb.sheets[wb.active].cells.get(keyOf(col, row))?.n ?? '';
+      // Said before the box opens, not after the note is typed. A note left from before the report can still be taken off.
+      const locked = old ? null : wb.noteLocked(wb.active, col, row);
+      if (locked) {
+        await shell.dialogs.alert('That could not be done', locked);
+        grid.focus();
+        return;
+      }
       const box = h('textarea', { class: 'field note-text', 'aria-label': 'Note', maxlength: 32000 });
       box.value = old;
       const done = new AbortController();
