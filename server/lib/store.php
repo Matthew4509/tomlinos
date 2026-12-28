@@ -524,8 +524,12 @@ function store_publish(string $dataDir, array $final, int $quotaBytes, int $maxF
     }
     // Every new record is on disk. Write down the moves still to make, and the totals they lead to, before making
     // them: a commit cut off half-way (power loss, a killed process) is finished by whoever comes next, totals and all.
+    // Each path is written as its part under the objects folder (ab/<key>), so a data folder moved or put back
+    // elsewhere still finishes the journal it holds.
     $journal = $dataDir . '/.journal';
-    $record = (string) json_encode(['moves' => $renames, 'usage' => max(0, $used + $delta), 'count' => max(0, $count + $added)], JSON_UNESCAPED_SLASHES);
+    $under = static fn (string $path): string => substr($path, strlen($dataDir . '/objects/'));
+    $moves = array_map(static fn (array $m): array => [$m[0] === null ? null : $under($m[0]), $under($m[1])], $renames);
+    $record = (string) json_encode(['moves' => $moves, 'usage' => max(0, $used + $delta), 'count' => max(0, $count + $added)], JSON_UNESCAPED_SLASHES);
     try {
         file_write_atomic($journal, $record);
     } catch (RuntimeException) {
@@ -564,10 +568,31 @@ function store_journal_read(string $raw): ?array
     return ['moves' => $moves, 'usage' => array_is_list($record) ? null : $total('usage'), 'count' => array_is_list($record) ? null : $total('count')];
 }
 
-/** A folder (as realpath gives it) is the objects folder or inside it; a folder beside it named "objects-old" is not. */
-function store_in_objects(string $dir, string $objects): bool
+/**
+ * Where a path named in a journal is in this store now: <objects>/<sub-folder>/<file>, from the path's last two parts.
+ * Journals are written with those two parts alone; earlier versions wrote the whole path, which no longer holds once
+ * the data folder is moved or put back elsewhere, so a whole path is read by its part under "objects". Null when it
+ * cannot be placed there: nothing outside the objects folder, nor in a folder beside it ("objects-old"), is ever reached.
+ */
+function store_journal_place(string $objects, string $named): ?string
 {
-    return $dir === $objects || str_starts_with($dir, rtrim($objects, '/\\') . DIRECTORY_SEPARATOR);
+    $parts = preg_split('#[\\\\/]+#', $named, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $n = count($parts);
+    if ($n < 2 || ($n > 2 && $parts[$n - 3] !== 'objects')) {
+        return null;
+    }
+    [$dir, $file] = [$parts[$n - 2], $parts[$n - 1]];
+    if (in_array($dir, ['.', '..'], true) || in_array($file, ['.', '..'], true)) {
+        return null;
+    }
+
+    return $objects . '/' . $dir . '/' . $file;
+}
+
+/** A temporary file is the one a commit writes for that very record (<record>.<8 hex>.tmp). */
+function store_journal_pair(string $tmp, string $path): bool
+{
+    return strlen($tmp) === strlen($path) + 13 && str_starts_with($tmp, $path) && preg_match('/^\.[0-9a-f]{8}\.tmp$/D', substr($tmp, strlen($path))) === 1;
 }
 
 /**
@@ -590,18 +615,22 @@ function store_apply_journal(string $dataDir): ?array
     if ($record === null) {
         return store_recover_journal($dataDir, $raw);
     }
-    foreach (['usage', 'count'] as $total) {
-        if ($record[$total] !== null && !store_write_total($dataDir . '/.' . $total, $record[$total])) {
-            throw new RuntimeException('the store\'s totals could not be written (is the disk full?)');
+    // Every move is placed in this store's objects folder before any is made. One that cannot be placed there is not a
+    // move a commit writes: the journal is mended as a damaged one is (kept aside, said in the log), and that move is
+    // never made.
+    $objects = $dataDir . '/objects';
+    $moves = [];
+    foreach ($record['moves'] as [$tmp, $named]) {
+        $path = store_journal_place($objects, $named);
+        $from = $tmp === null ? null : store_journal_place($objects, $tmp);
+        if ($path === null || ($tmp !== null && $from === null)) {
+            return store_recover_journal($dataDir, $raw);
         }
+        $moves[] = [$from, $path];
     }
-    $objects = realpath($dataDir . '/objects');
-    foreach ($record['moves'] as [$tmp, $path]) {
-        // Only ever touch files inside the objects folder, whatever the journal says.
-        $dir = realpath(dirname($path));
-        if ($objects === false || $dir === false || !store_in_objects($dir, $objects)) {
-            continue;
-        }
+    // A move that cannot be made keeps the journal (to be tried again) and writes no totals: they would count a save
+    // that is not in place.
+    foreach ($moves as [$tmp, $path]) {
         if ($tmp === null) {
             // A record already gone counts as deleted; one still there keeps the journal, so the delete is tried again.
             if (!@unlink($path) && file_exists($path)) {
@@ -609,6 +638,11 @@ function store_apply_journal(string $dataDir): ?array
             }
         } elseif (is_file($tmp) && !store_rename($tmp, $path)) {
             throw new RuntimeException('a record could not be moved into place');
+        }
+    }
+    foreach (['usage', 'count'] as $total) {
+        if ($record[$total] !== null && !store_write_total($dataDir . '/.' . $total, $record[$total])) {
+            throw new RuntimeException('the store\'s totals could not be written (is the disk full?)');
         }
     }
     @unlink($journal);
@@ -636,7 +670,7 @@ function store_apply_journal(string $dataDir): ?array
 function store_recover_journal(string $dataDir, string $raw): array
 {
     $journal = $dataDir . '/.journal';
-    $objects = realpath($dataDir . '/objects');
+    $objects = $dataDir . '/objects';
     $moved = 0;
     $kept = 0;
     // A pair of two JSON strings, or null and a string: the moves as store_publish writes them.
@@ -647,9 +681,10 @@ function store_recover_journal(string $dataDir, string $raw): array
         if (!is_string($path) || ($tmp !== null && !is_string($tmp))) {
             continue;
         }
-        $dir = realpath(dirname($path));
-        $name = basename($path);
-        if ($objects === false || $dir === false || !store_in_objects($dir, $objects) || !store_valid_key($name === 'root' ? '/' : $name)) {
+        // Placed as a whole journal's moves are: only a record of the store's own shape, in this objects folder.
+        $path = store_journal_place($objects, $path);
+        $tmp = $tmp === null ? null : store_journal_place($objects, $tmp);
+        if ($path === null || ($pair[1] !== 'null' && $tmp === null) || !store_valid_key(basename($path) === 'root' ? '/' : basename($path))) {
             continue;
         }
         if ($tmp === null) {
@@ -658,8 +693,7 @@ function store_recover_journal(string $dataDir, string $raw): array
             }
             continue;
         }
-        if (strlen($tmp) === strlen($path) + 13 && str_starts_with($tmp, $path) && preg_match('/^\.[0-9a-f]{8}\.tmp$/D', substr($tmp, strlen($path)))
-            && is_file($tmp)) {
+        if (store_journal_pair($tmp, $path) && is_file($tmp)) {
             if (!store_rename($tmp, $path)) {
                 throw new RuntimeException('a record could not be moved into place');
             }
@@ -671,7 +705,7 @@ function store_recover_journal(string $dataDir, string $raw): array
         throw new RuntimeException('the store\'s totals could not be written (is the disk full?)');
     }
     $temps = 0;
-    if ($objects !== false) {
+    if (is_dir($objects)) {
         foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($objects, FilesystemIterator::SKIP_DOTS)) as $file) {
             $temps += $file->isFile() && str_ends_with($file->getFilename(), '.tmp') ? 1 : 0;
         }

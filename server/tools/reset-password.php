@@ -25,8 +25,14 @@ if ($user === null) {
     fwrite(STDERR, "There is nobody called \"$name\" on this desktop (data folder: $dataDir).\n");
     exit(1);
 }
-$words = ['amber', 'birch', 'cedar', 'delta', 'ember', 'fjord', 'grove', 'harbour', 'indigo', 'juniper', 'kettle', 'lantern', 'meadow', 'nutmeg', 'orchard', 'pebble', 'quartz', 'river', 'saffron', 'timber', 'umber', 'velvet', 'willow', 'yarrow', 'zephyr'];
-$password = implode('-', array_map(static fn () => $words[random_int(0, count($words) - 1)], range(1, 4))) . '-' . random_int(10, 99);
+// 16 characters from random_bytes (80 bits), in base32 with no look-alike letters (no i, l, o or u), shown in fours
+// for reading out. There is no "change it at the next sign-in" mark on an account, so the tool says to change it.
+$letters = '0123456789abcdefghjkmnpqrstvwxyz';
+$bits = '';
+foreach (str_split(random_bytes(10)) as $byte) {
+    $bits .= str_pad(decbin(ord($byte)), 8, '0', STR_PAD_LEFT);
+}
+$password = implode('', array_map(static fn (string $five): string => $letters[bindec($five)], str_split($bits, 5)));
 auth_locked($dataDir, static function () use ($dataDir, $user, $password, $twoStepOff): void {
     $users = auth_users($dataDir);
     $users[$user['id']]['hash'] = auth_hash_password($password);
@@ -44,7 +50,9 @@ $ended = auth_sessions_end_all($dataDir, $user['id']);
 $_SERVER['REMOTE_ADDR'] = 'server terminal';
 auth_history_add($dataDir, $user['id'], 'Password reset on the server' . ($twoStepOff ? ', two-step sign-in turned off' : ''));
 echo "New password for {$user['name']}: $password\n";
-echo "Signed out of $ended session(s)." . ($twoStepOff ? ' Two-step sign-in is off.' : '') . " Change the password in My account after signing in.\n";
+echo 'Read out in fours: ' . implode(' ', str_split($password, 4)) . " (small letters and digits, typed without the spaces)\n";
+echo "Signed out of $ended session(s)." . ($twoStepOff ? ' Two-step sign-in is off.' : '') . "\n";
+echo "This password is only for getting back in: they should change it in My account straight after signing in.\n";
 if (($user['vault']['state'] ?? 'off') !== 'off') {
     echo "Their files are encrypted: when they sign in they will be asked for their recovery key once, to open them.\n";
 }

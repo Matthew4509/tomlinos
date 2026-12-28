@@ -131,5 +131,45 @@ export function changeAll(list: CalEvent[], series: CalEvent, day: string, chang
     else delete saved.endDate;
   }
   if (saved.endDate === undefined) delete saved.endDate;
-  return [...list.filter(x => x.uid !== series.uid), saved];
+  const shift = changes.date !== undefined ? daysBetween(day, shown.date) : 0;
+  if (!shift) return [...list.filter(x => x.uid !== series.uid), saved];
+  // Moved by days: the days it skips and its changed showings move with it, or a deleted showing comes back on its
+  // old day and a changed one shows twice (the changed copy on the old day, the repeat on the new one).
+  const k = now.keep;
+  const skipped = [...(k?.exdays ?? []), ...(now.exdates ?? [])].map(d => addDays(d, shift));
+  if (skipped.length) saved.exdates = [...new Set(skipped)];
+  else delete saved.exdates;
+  if (k) {
+    // The file's own EXDATE lines are named again from exdates, on the new days; skip also holds the days of its
+    // changed showings, which move as they do.
+    saved.keep = { ...k, skip: (k.skip ?? []).map(d => addDays(d, shift)), exdays: [], lines: k.lines.filter(raw => !/^EXDATE[;:]/i.test(raw)) };
+  }
+  const moved = list.filter(x => x.uid !== series.uid).map(x => (showingOf(x, now) ? showingMoved(x, fileUid(now), shift) : x));
+  return [...moved, saved];
+}
+
+/** A changed showing of a repeat moved by `shift` days with the repeat: the showing it stands for, and its own day. */
+function showingMoved(x: CalEvent, uid: string, shift: number): CalEvent {
+  const out: CalEvent = { ...x, date: addDays(x.date, shift) };
+  if (x.endDate) out.endDate = addDays(x.endDate, shift);
+  if (x.replaces) {
+    const day = addDays(x.replaces.day, shift);
+    out.replaces = { ...x.replaces, day };
+    if (x.uid === `${uid}#${x.replaces.day}`) out.uid = `${uid}#${day}`;
+  }
+  const k = x.keep;
+  if (k) {
+    // A showing read from the file names its repeat's showing in its own RECURRENCE-ID line: that day moves too.
+    out.keep = { ...k, recurs: k.recurs ? addDays(k.recurs, shift) : k.recurs, lines: k.lines.map(raw => (/^RECURRENCE-ID[;:]/i.test(raw) ? stampMoved(raw, shift) : raw)) };
+  }
+  return out;
+}
+
+/** A file line whose value is one date or date-time (YYYYMMDD, then a time or not), that date moved by `shift` days. */
+function stampMoved(raw: string, shift: number): string {
+  const at = raw.lastIndexOf(':');
+  const m = /^(\d{4})(\d{2})(\d{2})/.exec(raw.slice(at + 1));
+  if (at < 0 || !m) return raw;
+  const day = addDays(`${m[1]}-${m[2]}-${m[3]}`, shift).replace(/-/g, '');
+  return raw.slice(0, at + 1) + day + raw.slice(at + 1 + 8);
 }

@@ -78,9 +78,26 @@ async function askPassword(app: AppHandle, acct: MailAccount): Promise<boolean> 
   return ok;
 }
 
+const VIEWS = new WeakMap<object, AbortController>();
+
+/**
+ * A fresh life for what Mail shows in its window (the set-up form or the mailbox), ending the one before: going to
+ * Mailbox settings and back draws both again in the same window, and the old one's keys, timer and listeners must not
+ * stay live behind it (its Delete key would move a message no longer shown). It ends with the window, too.
+ */
+export function mailView(app: Pick<AppHandle, 'signal'>): AbortSignal {
+  VIEWS.get(app)?.abort();
+  const view = new AbortController();
+  VIEWS.set(app, view);
+  if (app.signal.aborted) view.abort();
+  else app.signal.addEventListener('abort', () => view.abort(), { once: true, signal: view.signal });
+  return view.signal;
+}
+
 // ---- Setting up a mailbox ------------------------------------------------------------------------------------------
 
 function setup(app: AppHandle, existing: MailAccount | null): void {
+  const signal = mailView(app);
   const shell = app.shell;
   app.setTitle('Mail - set up');
   const field = (label: string, input: HTMLElement, hint?: string) => h('label', { class: 'mail-field' }, h('span', {}, label), input, hint ? h('small', {}, hint) : null);
@@ -167,10 +184,10 @@ function setup(app: AppHandle, existing: MailAccount | null): void {
   on(email, 'input', () => {
     if (!userTouched) user.value = email.value;
     guessPreset();
-  }, app.signal);
-  on(user, 'input', () => (userTouched = true), app.signal);
-  on(preset, 'change', applyPreset, app.signal);
-  if (cancelBtn) on(cancelBtn, 'click', () => void run(app, existing!), app.signal);
+  }, signal);
+  on(user, 'input', () => (userTouched = true), signal);
+  on(preset, 'change', applyPreset, signal);
+  if (cancelBtn) on(cancelBtn, 'click', () => void run(app, existing!), signal);
   on(testBtn, 'click', async () => {
     const acct: MailAccount = {
       name: name.value.trim(), email: email.value.trim(), user: user.value.trim() || email.value.trim(), password: password.value, remember: remember.checked,
@@ -197,13 +214,14 @@ function setup(app: AppHandle, existing: MailAccount | null): void {
     } finally {
       testBtn.disabled = false;
     }
-  }, app.signal);
+  }, signal);
   (existing ? password : email).focus();
 }
 
 // ---- Reading -------------------------------------------------------------------------------------------------------
 
 async function run(app: AppHandle, acct: MailAccount): Promise<void> {
+  const signal = mailView(app);
   const shell = app.shell;
   const client = new MailClient(shell, acct);
   let folders: FolderRow[] = [];
@@ -219,7 +237,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
   let total = -1;
   let listing: AbortController | null = null;
   const urls: string[] = [];
-  app.signal.addEventListener('abort', () => urls.forEach(u => URL.revokeObjectURL(u)), { once: true });
+  signal.addEventListener('abort', () => urls.forEach(u => URL.revokeObjectURL(u)), { once: true });
 
   const tool = (label: string, title: string) => h('button', { type: 'button', class: 'tool wide', title }, label);
   const newBtn = tool('✉ New', 'Write a new message (Ctrl+N)');
@@ -282,7 +300,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
       const tab = (f: FolderRow) => {
         const b = h('button', { type: 'button', class: `mail-tab${f === folder ? ' on' : ''}`, role: 'tab', 'aria-selected': String(f === folder), title: f.name },
           folderLabel(f), f.unread ? h('span', { class: 'mail-count' }, String(f.unread)) : null);
-        on(b, 'click', () => void choose(f), app.signal);
+        on(b, 'click', () => void choose(f), signal);
         return b;
       };
       const tabs = main.map(tab);
@@ -292,7 +310,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
         on(more, 'click', () => {
           const r = more.getBoundingClientRect();
           shell.menus.show(others.map(f => ({ label: f.name, action: () => void choose(f) })), r.left, r.bottom, { returnFocus: more });
-        }, app.signal);
+        }, signal);
         tabs.push(more);
       }
       folderList.replaceChildren(...tabs);
@@ -303,7 +321,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
       const b = h('button', { type: 'button', class: `mail-folder${f === folder ? ' on' : ''}`, role: 'treeitem', 'aria-selected': String(f === folder), title: f.name },
         h('span', { class: 'mail-folder-name' }, folderLabel(f)), f.unread ? h('span', { class: 'mail-count' }, String(f.unread)) : null);
       b.style.paddingLeft = `${8 + depth * 12}px`;
-      on(b, 'click', () => void choose(f), app.signal);
+      on(b, 'click', () => void choose(f), signal);
       return b;
     }));
   }
@@ -346,7 +364,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
   // and both clicks of a double-click land on the same row.
   const rowEls = new Map<number, MailRowEl>();
   const olderBtn = h('button', { type: 'button', class: 'btn mail-more' }, 'Show older messages');
-  on(olderBtn, 'click', () => void loadList('older'), app.signal);
+  on(olderBtn, 'click', () => void loadList('older'), signal);
   const emptyNote = h('p', { class: 'mail-empty' });
 
   function paintList() {
@@ -358,7 +376,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
       drawn.add(r.uid);
       let row = again ? undefined : rowEls.get(r.uid);
       if (!row) {
-        row = mailRowEl(r.uid, () => void openMessage(r.uid), app.signal);
+        row = mailRowEl(r.uid, () => void openMessage(r.uid), signal);
         if (!again) rowEls.set(r.uid, row);
       }
       paintRow(row, r, r.uid === selected, sent ? `To: ${r.to}` : r.from, when(r.date));
@@ -467,7 +485,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
         if (plain) showText();
         else body.replaceChildren(safeHtml(m.html!, document, pics, blobUrl).fragment);
         toggle.textContent = plain ? 'Show formatted' : 'Show plain text';
-      }, app.signal);
+      }, signal);
     }
     // A link to this computer or the local network is not opened: it says why, and offers to copy the address.
     const refuseLocal = (e: Event): boolean => {
@@ -487,7 +505,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     };
     on(body, 'keydown', (e: KeyboardEvent) => {
       if (e.key === 'Enter' || e.key === ' ') refuseLocal(e);
-    }, app.signal);
+    }, signal);
     // A mail address in the message writes a new message here, instead of being handed to the browser.
     on(body, 'click', (e: MouseEvent) => {
       if (refuseLocal(e)) return;
@@ -496,14 +514,14 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
       if (!/^mailto:/i.test(href)) return;
       e.preventDefault();
       compose('new', fromMailto(href));
-    }, app.signal);
+    }, signal);
     const isDraft = open.folder === folders.find(f => f.use === 'drafts')?.raw;
     const carryOn = isDraft ? h('button', { type: 'button', class: 'tool wide', title: 'Open this draft to carry on writing it' }, '✎ Continue writing') : null;
-    if (carryOn) on(carryOn, 'click', () => compose('draft'), app.signal);
+    if (carryOn) on(carryOn, 'click', () => compose('draft'), signal);
     const files = m.attachments.filter(a => !shownPicture(a) || !pics.has(a.cid!));
     const chips = files.map(a => {
       const b = h('button', { type: 'button', class: 'mail-att', title: `Save “${a.name}” to your files` }, `📎 ${a.name} (${formatSize(a.data.length)})`);
-      on(b, 'click', () => void saveAttachment(a.name, a.data), app.signal);
+      on(b, 'click', () => void saveAttachment(a.name, a.data), signal);
       return b;
     });
     reader.replaceChildren(
@@ -674,7 +692,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
   async function composeInline(draft: Draft) {
     if (!(await leaveCompose())) return;
     const ctl = new AbortController();
-    app.signal.addEventListener('abort', () => ctl.abort(), { once: true, signal: ctl.signal });
+    signal.addEventListener('abort', () => ctl.abort(), { once: true, signal: ctl.signal });
     const heading = h('b', {}, 'New message');
     const discard = h('button', { type: 'button', class: 'tool wide' }, 'Discard');
     const body = h('div', { class: 'mail-compose-body' });
@@ -719,7 +737,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     contactsBox.replaceChildren(...withMail.map(p => {
       const address = p.emails[0];
       const b = h('button', { type: 'button', class: 'mail-side-row', title: `Write to ${address}` }, h('b', {}, p.name || address), h('span', { class: 'mail-side-sub' }, address));
-      on(b, 'click', () => void composeInline({ to: [p.name ? `${p.name} <${address}>` : address], cc: [], bcc: [], subject: '', text: '', attachments: [] }), app.signal);
+      on(b, 'click', () => void composeInline({ to: [p.name ? `${p.name} <${address}>` : address], cc: [], bcc: [], subject: '', text: '', attachments: [] }), signal);
       return b;
     }));
     if (!withMail.length) contactsBox.append(h('p', { class: 'mail-empty' }, people.length ? 'None of your contacts has an email address yet.' : 'No contacts yet. People you add in Contacts with an email address appear here.'));
@@ -739,7 +757,7 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
         on(b, 'click', async () => {
           if (folder !== sentFolder) await choose(sentFolder);
           if (folder === sentFolder) await openMessage(r.uid);
-        }, app.signal);
+        }, signal);
         return b;
       }));
       if (!got.length) sentBox.append(h('p', { class: 'mail-empty' }, 'Nothing sent yet.'));
@@ -881,16 +899,16 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
     const row = e.target instanceof Element ? e.target.closest<HTMLElement>('.mail-row') : null;
     const uid = Number(row?.dataset.uid);
     if (uid > 0) void carryOnWithDraft(uid);
-  }, app.signal);
-  on(newBtn, 'click', () => compose('new'), app.signal);
-  on(replyBtn, 'click', () => compose('reply'), app.signal);
-  on(replyAllBtn, 'click', () => compose('all'), app.signal);
-  on(fwdBtn, 'click', () => compose('forward'), app.signal);
-  on(delBtn, 'click', () => void del(), app.signal);
-  on(readBtn, 'click', () => void toggleRead(), app.signal);
-  on(flagBtn, 'click', () => void toggleFlag(), app.signal);
-  on(moveBtn, 'click', moveMenu, app.signal);
-  on(refreshBtn, 'click', () => void refresh(), app.signal);
+  }, signal);
+  on(newBtn, 'click', () => compose('new'), signal);
+  on(replyBtn, 'click', () => compose('reply'), signal);
+  on(replyAllBtn, 'click', () => compose('all'), signal);
+  on(fwdBtn, 'click', () => compose('forward'), signal);
+  on(delBtn, 'click', () => void del(), signal);
+  on(readBtn, 'click', () => void toggleRead(), signal);
+  on(flagBtn, 'click', () => void toggleFlag(), signal);
+  on(moveBtn, 'click', moveMenu, signal);
+  on(refreshBtn, 'click', () => void refresh(), signal);
   on(settingsBtn, 'click', () => {
     const r = settingsBtn.getBoundingClientRect();
     shell.menus.show([
@@ -900,20 +918,20 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
         shell.toast('The mailbox password is no longer saved. Mail will ask for it next time.');
       } },
     ], r.left, r.bottom, { returnFocus: settingsBtn });
-  }, app.signal);
+  }, signal);
   on(search, 'keydown', (e: KeyboardEvent) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       query = search.value.trim();
       void loadList();
     }
-  }, app.signal);
+  }, signal);
   on(search, 'search', () => {
     if (search.value === '' && query) {
       query = '';
       void loadList();
     }
-  }, app.signal);
+  }, signal);
   on(app.root, 'keydown', (e: KeyboardEvent) => {
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
     const ctrl = e.ctrlKey || e.metaKey;
@@ -939,30 +957,32 @@ async function run(app: AppHandle, acct: MailAccount): Promise<void> {
       const next = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
       if (next) act(() => void openMessage(next.uid).then(() => list.querySelector<HTMLElement>(`[data-uid="${next.uid}"]`)?.scrollIntoView({ block: 'nearest' })));
     }
-  }, app.signal);
+  }, signal);
 
   // New mail is checked every two minutes while Mail is open (not while the screen is locked, nor while the browser tab
   // is hidden: a check missed then is made as soon as the tab shows again).
   let locked = false;
   let missed = false;
-  shell.lockChanged.on(l => (locked = l), app.signal);
+  shell.lockChanged.on(l => (locked = l), signal);
   const check = () => {
     if (locked || folder?.use !== 'inbox') return;
     missed = document.hidden;
     if (!missed) void refresh();
   };
-  document.addEventListener('visibilitychange', () => !document.hidden && missed && check(), { signal: app.signal });
+  document.addEventListener('visibilitychange', () => !document.hidden && missed && check(), { signal });
   const timer = window.setInterval(check, 120_000);
-  app.signal.addEventListener('abort', () => clearInterval(timer), { once: true });
+  signal.addEventListener('abort', () => clearInterval(timer), { once: true });
 
   paintReader();
   await loadFolders();
+  // Settings opened while the folders were on their way: this mailbox view is gone, and the new one draws its own.
+  if (signal.aborted) return;
   const inbox = folders.find(f => f.use === 'inbox') ?? folders[0];
   if (inbox) await choose(inbox);
   if (ticket) {
     void loadContacts();
     void loadSent();
-    shell.changes.on(paths => paths.includes('/Documents') && void loadContacts(), app.signal);
+    shell.changes.on(paths => paths.includes('/Documents') && void loadContacts(), signal);
   }
   list.focus();
 }
