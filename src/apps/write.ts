@@ -1476,10 +1476,15 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   if (path) file.open(path, loadedId);
   // Nothing changed since the file was opened or last saved: Save sends nothing, as in Word (twenty Ctrl+S on an
   // unchanged document were twenty saves). A file with parts Write could not show still goes through Save, which asks.
-  const save = (): Promise<boolean> => {
+  // So does one deleted, moved or saved over from somewhere else since: the copy on disk is no longer this one, and
+  // Save asks whether to put it back or replace the other.
+  const save = async (): Promise<boolean> => {
     if (file.path && !isDirty() && !lost.length) {
-      shell.toast(`No changes to save in “${label}”.`);
-      return Promise.resolve(true);
+      const there = await shell.fs.stat(file.path).catch(() => null);
+      if (there && (!file.openedId || there.id === file.openedId)) {
+        shell.toast(`No changes to save in “${label}”.`);
+        return true;
+      }
     }
     return file.save();
   };
