@@ -32,7 +32,12 @@ export const newPartsReport = (): PartsReport => ({ cfOther: 0, dvOther: 0, char
  * highest; a bar may start at zero)? Others (a number, a percent, a formula) become those when it is saved.
  */
 function plainPoints(el: XmlEl | undefined, bar: boolean): boolean {
-  const points = children(el, 'cfvo').map(v => `${v.attrs.type ?? ''}${v.attrs.val !== undefined ? ` ${Number(v.attrs.val)}` : ''}`);
+  // A val on the lowest or highest point means nothing (Excel may write val="0" there), so it is not compared.
+  const ends = ['min', 'max', 'autoMin', 'autoMax'];
+  const points = children(el, 'cfvo').map(v => {
+    const type = v.attrs.type ?? '';
+    return `${type}${v.attrs.val !== undefined && !ends.includes(type) ? ` ${Number(v.attrs.val)}` : ''}`;
+  });
   if (bar) return points.length === 2 && ['min', 'num 0', 'autoMin'].includes(points[0]) && ['max', 'autoMax'].includes(points[1]);
   return points.length === 2 ? points[0] === 'min' && points[1] === 'max' : points.length === 3 && points[0] === 'min' && points[1] === 'percentile 50' && points[2] === 'max';
 }
