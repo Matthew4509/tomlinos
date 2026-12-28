@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13">
+  <title>AI speed on a processor only: tokens a second</title>
+  <rect width="760" height="300" fill="#ffffff"/>
+  <text x="20" y="28" font-size="16" font-weight="600" fill="#1f2328">AI speed on the processor only (no graphics card), tokens a second</text>
+  <text x="20" y="48" fill="#59636e">Xeon E3-1240 v6, 4 cores, 32 GB DDR4-2400; llama-server, 6 threads, 16k context; models on a hard disk</text>
+
+  <!-- Writing -->
+  <text x="20" y="84" font-weight="600" fill="#1f2328">Writing (the answer)</text>
+  <g fill="#59636e" text-anchor="end">
+    <text x="230" y="111">LFM2.5 24B-A2B Q4_K_M</text>
+    <text x="230" y="139">Qwen4 35B-A3B UD-Q2_K_XL</text>
+    <text x="230" y="167">Qwen3.6 35B-A3B UD-Q3_K_XL</text>
+  </g>
+  <g fill="#2f6fb3">
+    <rect x="240" y="98" width="97" height="18" rx="2"/>
+    <rect x="240" y="126" width="74" height="18" rx="2"/>
+    <rect x="240" y="154" width="62" height="18" rx="2"/>
+  </g>
+  <g fill="#1f2328">
+    <text x="343" y="111">6.9</text>
+    <text x="320" y="139">5.3</text>
+    <text x="308" y="167">4.4</text>
+  </g>
+
+  <!-- Reading -->
+  <text x="20" y="206" font-weight="600" fill="#1f2328">Reading (the prompt, tools and files)</text>
+  <g fill="#59636e" text-anchor="end">
+    <text x="230" y="233">LFM2.5 24B-A2B Q4_K_M</text>
+    <text x="230" y="261">Qwen3.6 35B-A3B UD-Q3_K_XL</text>
+    <text x="230" y="289">Qwen4 35B-A3B UD-Q2_K_XL</text>
+  </g>
+  <g fill="#2f6fb3">
+    <rect x="240" y="220" width="368" height="18" rx="2"/>
+    <rect x="240" y="248" width="246" height="18" rx="2"/>
+    <rect x="240" y="276" width="198" height="18" rx="2"/>
+  </g>
+  <g fill="#1f2328">
+    <text x="614" y="233">36.8</text>
+    <text x="492" y="261">24.6</text>
+    <text x="444" y="289">19.8</text>
+  </g>
+</svg>
