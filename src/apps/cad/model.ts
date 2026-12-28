@@ -796,7 +796,14 @@ export function readTcad(text: string): { drawing: Drawing; skipped: number; dam
     }
     if (typeof st.dp === 'number' && Number.isInteger(st.dp) && st.dp >= 0 && st.dp <= 8) style.dp = st.dp;
   }
-  return { drawing: { units, layers, current, ents, style, photo: readPhoto(o.photo), workpiece: readWorkpiece(o.workpiece) }, skipped, damaged, why, renamed };
+  // A photo the file has but that cannot be read is left out like a damaged item, so the drawing opens as a copy and
+  // the next Save does not write the file again without it.
+  const photo = readPhoto(o.photo);
+  if (o.photo != null && !photo) {
+    damaged++;
+    why ??= 'the photo under the drawing is damaged';
+  }
+  return { drawing: { units, layers, current, ents, style, photo, workpiece: readWorkpiece(o.workpiece) }, skipped, damaged, why, renamed };
 }
 
 export const centreOfBox = (b: Box): Pt => P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);

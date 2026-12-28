@@ -1027,6 +1027,8 @@ export const cadApp: AppDef = {
     async function deleteLayer(l: Layer): Promise<void> {
       if (drawing.layers.length === 1) return problem('A drawing keeps at least one layer.');
       const n = drawing.ents.filter(e => e.layer === l.name).length;
+      // A locked layer's items cannot be changed, and deleting or moving them is a change, as in deleteLayerItems.
+      if (l.locked && n) return problem(`${l.name} is locked, so it and its ${n} item${n === 1 ? '' : 's'} were kept. Unlock the layer first to delete it.`);
       const rest = drawing.layers.filter(x => x.name !== l.name);
       let moveTo: string | null = null;
       if (n) {
