@@ -104,6 +104,8 @@ export interface ToolContext {
   signal: AbortSignal;
   /** The most letters of a file one read brings back (the model's context sets it). */
   readLimit: number;
+  /** The tool groups of this job beyond the core ones: asked for with use_tools, or offered already (registry.ts). */
+  asked?: Set<string>;
 }
 
 export interface ToolDef {
@@ -132,8 +134,8 @@ export interface ToolGroup {
   name: string;
   tools: ToolDef[];
   /**
-   * Whether a browser model (whose room is short) is offered the group in this run: the document groups only while such
-   * a document is open. Left out: always offered. The Local runner is always offered every group.
+   * A group beyond the core: it is offered (to every model) only while this says so, such a document being open, or once
+   * the model asks for it with use_tools. Left out: a core group, always offered.
    */
   offered?(host: ToolHost): boolean;
 }

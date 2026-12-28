@@ -20,6 +20,8 @@ export interface SearchOptions {
   signal: AbortSignal;
   onHit: (hit: SearchHit) => void;
   onProgress?: (folders: number) => void;
+  /** Items left out altogether: not found, not read and, for a folder, not looked into. */
+  skip?: (path: string) => boolean;
 }
 
 export const MAX_HITS = 500;
@@ -74,6 +76,7 @@ export async function searchFiles(fs: FileSystem, root: string, query: string, o
     for (const e of entries) {
       if (o.signal.aborted) break;
       const path = joinPath(folder, e.name);
+      if (o.skip?.(path)) continue;
       if (e.kind === 'folder') queue.push(path);
       const hit: SearchHit = { path, name: e.name, kind: e.kind, size: e.size, modified: e.modified };
       if (matchesAll(e.name, words)) {

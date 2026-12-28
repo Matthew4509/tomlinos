@@ -46,6 +46,8 @@ import { OnDeviceAgent, ServiceAgent } from './agentkinds.ts';
 import { noteLine, toolCard, toolHost, toolsFor, ToolAgent, whenUnlocked } from './toolrun.ts';
 import { loadHelp } from '../../ai/help/load.ts';
 import { asksForHelp, DEVICE_HELP_LETTERS, helpPrompt } from '../../ai/help/search.ts';
+import { markdownNodes } from './markdown.ts';
+import { aiSettingsChanged } from '../../ai/changed.ts';
 import { startHelpWith } from './helprule.ts';
 
 /**
@@ -55,6 +57,11 @@ import { startHelpWith } from './helprule.ts';
  */
 const earlierSent = new WeakMap<AgentThread, Map<CloudAgent, 'all' | 'only'>>();
 const earlierSentByFile = new Map<string, 'all' | 'only'>();
+/** Every Claude and OpenRouter model name read while the page is open: an answer under one of them came from there,
+ *  though the model chosen in Settings has changed since. */
+const cloudNames = new Set<string>(['Claude', 'OpenRouter']);
+/** Per thread, the order in which tool groups were added to it, so its tool list keeps the same start (registry.ts). */
+const toolOrder = new WeakMap<AgentThread, string[]>();
 
 /** How a question is sent: a new one; the last one again (Regenerate); or the last one cut short after the chip stopped. */
 type SendMode = 'new' | 'again' | 'short';
@@ -237,7 +244,10 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
 
   function renderTurn(t: AgentTurn, writing = false): { li: HTMLElement; text: HTMLElement; status: HTMLElement | null } {
     const name = t.role === 'user' ? 'You' : t.by ?? 'AI';
-    const text = h('p', { class: 'chat-text' }, live.labels.get(t) ?? (t.text || (writing ? '…' : '')));
+    const text = h('div', { class: 'chat-text' });
+    // An answer's Markdown is shown formatted (markdown.ts); what the person typed stays as typed.
+    if (t.role === 'assistant' && t.text) text.replaceChildren(...markdownNodes(t.text));
+    else text.textContent = live.labels.get(t) ?? (t.text || (writing ? '…' : ''));
     const foot = writing ? null : live.feet.get(t);
     const status = writing ? h('p', { class: 'agent-foot', title: PIECE_HINT, role: 'status' }) : foot ? h('p', { class: 'agent-foot', title: PIECE_HINT }, foot) : null;
     const li = h('li', { class: 'chat-msg' + (t.role === 'user' ? ' mine' : ' agent') },
@@ -284,7 +294,8 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
 
   function renderPending(): void {
     if (!live.pending || !pendingText) return renderThread();
-    pendingText.textContent = live.pending.text || (live.pending.steps?.length ? '' : '…');
+    if (live.pending.text) pendingText.replaceChildren(...markdownNodes(live.pending.text));
+    else pendingText.textContent = live.pending.steps?.length ? '' : '…';
     paintSteps();
     if (pendingStatus) pendingStatus.textContent = writingWords(live.pending);
     list.scrollTop = list.scrollHeight;
@@ -338,15 +349,26 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     opts.changed?.();
   }
 
-  async function fillAgents(): Promise<void> {
+  /** The list as it was last drawn, so reading again does not redraw (and close) an open list that has not changed. */
+  let listed = '';
+  let filled: Promise<void> = Promise.resolve();
+
+  /** Reads the models, keys and runner again. `keepPicked`: the choice in the list stays, though another AI is connected. */
+  function fillAgents(keepPicked = false): Promise<void> {
+    // One read at a time, so a slower, older one never lands on top of a newer.
+    return (filled = filled.catch(() => {}).then(() => readAgents(keepPicked)));
+  }
+  async function readAgents(keepPicked: boolean): Promise<void> {
     // Saved on this TOMLIN OS, or fetched from Hugging Face when started (assistant/models.ts).
     models = await withMyModels((await listModels(shell.account ? new ServiceApi(shell.account.api.base, 'models') : null)).models, shell.fs);
     prefs = await readPrefs(shell.fs);
     idleBox.checked = prefs.idleDisconnect;
     toolsBox.checked = !prefs.toolsOff;
     OnDevice.idleAfter(prefs.idleDisconnect ? IDLE_MINUTES : null);
-    claude = null;
-    openrouter = null;
+    // Kept apart until everything is read, so a question sent meanwhile still finds the settings it had.
+    // A read that fails keeps what was last read.
+    let claudeRead = claude;
+    let openrouterRead = openrouter;
     // The Local runner's settings are read beside the keys; when it is set, the model it has loaded now is asked for
     // too (a few seconds at most, so a runner switched off never holds the list up).
     const readRunner = async (): Promise<LocalRunnerSettings | null> => {
@@ -369,26 +391,31 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     const runnerRead = readRunner();
     if (api) {
       try {
-        claude = await api.call<ClaudeSettings>('settings');
+        claudeRead = await api.call<ClaudeSettings>('settings');
       } catch {
-        claude = null;
+        // Not read just now.
       }
     }
     if (orApi) {
       try {
-        openrouter = await orApi.call<OpenRouterSettings>('settings');
+        openrouterRead = await orApi.call<OpenRouterSettings>('settings');
       } catch {
-        openrouter = null;
+        // Not read just now.
       }
     }
-    runner = await runnerRead;
+    const runnerGot = await runnerRead;
     // Read before the list is filled, so the list and its choice change together.
     const device = await checkDevice().catch(() => null);
+    claude = claudeRead;
+    openrouter = openrouterRead;
+    runner = runnerGot ?? runner;
+    for (const m of claude?.models ?? []) cloudNames.add(m.name);
+    if (openrouter?.modelName) cloudNames.add(openrouter.modelName);
     const was = pick.value;
     // The one connected or running stays in the list even when hidden.
     const deviceNow = deviceModel(connected) ?? OnDevice.running()?.id ?? deviceModel(was);
     const shownModels = orderModels(models, prefs, deviceNow);
-    pick.replaceChildren(
+    const options = [
       ...shownModels.map(m => h('option', { value: deviceAgent(m.id) }, `${prefs.favourites.includes(m.id) ? '★ ' : ''}${modelLabel(m.id)} (on this device, ${formatSize(m.bytes)}${m.mine ? ', you added it' : m.saved ? '' : ', from Hugging Face'})`)),
       claude?.hasKey
         ? h('option', { value: 'claude' }, `${agentName('claude')} (your API key)`)
@@ -398,15 +425,32 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
         : h('option', { value: 'openrouter', disabled: true }, orApi ? 'OpenRouter: add your key and a model first (AI keys...)' : 'OpenRouter: needs the TOMLIN OS server'),
       runner?.set
         ? h('option', { value: 'localrunner' }, `${runnerName(runner)} (this PC or your home network)`)
-        : h('option', { value: 'localrunner', disabled: true }, !lrApi ? 'Local runner: needs the TOMLIN OS server' : runner?.owner ? 'Local runner: add its address first (AI keys...)' : 'Local runner: the owner sets it up in Settings › AI'));
-    if (!models.length && !claude?.hasKey && !openrouter?.hasKey && !runner?.set) pick.prepend(h('option', { value: '', disabled: true }, 'No agent available yet'));
-    const keep = [...pick.options].find(o => o.value === (connected ?? was) && !o.disabled);
+        : h('option', { value: 'localrunner', disabled: true }, !lrApi ? 'Local runner: needs the TOMLIN OS server' : runner?.owner ? 'Local runner: add its address first (AI keys...)' : 'Local runner: the owner sets it up in Settings › AI')];
+    if (!models.length && !claude?.hasKey && !openrouter?.hasKey && !runner?.set) options.unshift(h('option', { value: '', disabled: true }, 'No agent available yet'));
+    const list = JSON.stringify(options.map(o => [o.value, o.textContent, o.disabled]));
+    if (list === listed) return;
+    listed = list;
+    pick.replaceChildren(...options);
+    const wanted = keepPicked && was ? [was, connected] : [connected ?? was];
+    const keep = wanted.map(v => [...pick.options].find(o => o.value === v && !o.disabled)).find(o => !!o);
     // Nothing chosen yet: the first favourite, else the default built-in model this device can hold (Qwen 3.5 4B, then
     // Gemma 2 2B, then Qwen 3.5 0.8B: prefs.ts defaultDevice), else the first in the list.
     const favourite = [...pick.options].find(o => o.value === deviceAgent(String(prefs.favourites.find(id => models.some(m => m.id === id)))) && !o.disabled);
     const usable = [...pick.options].filter(o => !o.disabled).map(o => deviceModel(o.value)).filter((id): id is string => !!id);
     const preferred = keep || favourite ? null : defaultDevice(usable, device, OLD_CHIP_MAX_INPUT);
     pick.value = keep ? keep.value : (favourite?.value ?? (preferred ? deviceAgent(preferred) : null) ?? [...pick.options].find(o => !o.disabled)?.value ?? '');
+  }
+
+  /** The settings changed, or the list is about to be used: read again, and drop a service that is no longer set up. */
+  async function readAgain(): Promise<void> {
+    await fillAgents(true);
+    if (!busy() && connected && isCloud(connected) && !cloudReady(connected)) {
+      setNote(`${agentName(connected)} is no longer set up, so it is disconnected.`);
+      connected = null;
+    }
+    joinRunning();
+    if (!live.thread.turns.length && !live.pending) renderThread();
+    renderControls();
   }
 
   async function fillRecent(): Promise<void> {
@@ -551,10 +595,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
    */
   const onDevice = (t: AgentTurn): boolean => {
     if (t.role !== 'assistant') return false;
-    const by = t.by ?? '';
-    const cloud = new Set<string>(['Claude', 'OpenRouter', ...(claude?.models.map(m => m.name) ?? [])]);
-    if (openrouter?.modelName) cloud.add(openrouter.modelName);
-    return !cloud.has(by);
+    return !cloudNames.has(t.by ?? '');
   };
 
   /** The turns without the answers written on this device, and without the questions those answered. */
@@ -687,7 +728,10 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     /** Changes made with no card (Auto-approve), for the record under the answer. */
     const done: string[] = [];
     let unasked = false;
+    const order = toolOrder.get(thread) ?? [];
+    toolOrder.set(thread, order);
     const talker: Agent = toolKind ? new ToolAgent(agent, toolKind, {
+      order,
       api: agent === 'claude' ? api : agent === 'openrouter' ? orApi : agent === 'localrunner' ? lrApi : null,
       ai, plain, host: toolHost(shell, app, () => opts.openedFrom?.() ?? null), unlocked: s => whenUnlocked(shell, s),
       view: {
@@ -952,6 +996,8 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     }
     renderControls();
   }, signal);
+  on(pick, 'focus', () => void readAgain(), signal);
+  aiSettingsChanged.on(() => void readAgain(), signal);
   on(starBtn, 'click', async () => {
     const id = deviceModel(pick.value);
     if (!id) return;

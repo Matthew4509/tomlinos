@@ -7,6 +7,7 @@ import { joinPath, nameKey, splitExtension, uniqueName } from '../../../fs/names
 import { fileTypeOf } from '../../../shell/filetypes.ts';
 import { searchFiles } from '../../../shell/search.ts';
 import { folderOf, isTopFolder, reach, reachNew } from '../paths.ts';
+import { AGENT_FOLDER } from '../../../apps/aichat/agents.ts';
 import { ToolRefused, type Args, type ToolContext, type ToolDef, type ToolGroup } from '../types.ts';
 
 /** The most entries list_files gives, and hits find_files gives. */
@@ -20,6 +21,9 @@ export const COPY_MAX_BYTES = 50 * 1024 * 1024;
 
 const day = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const PATH = { type: 'string', description: 'Like /Documents/notes.txt', maxLength: 1024 } as const;
+const CHATS = nameKey(AGENT_FOLDER);
+/** The saved AI chats: the chat being had is one of them, and holds every word just asked, so no search reads them. */
+const isChats = (path: string): boolean => nameKey(path) === CHATS || nameKey(path).startsWith(`${CHATS}/`);
 
 const listFiles: ToolDef = {
   name: 'list_files', group: 'Files', kind: 'look',
@@ -37,7 +41,7 @@ const listFiles: ToolDef = {
 
 const findFiles: ToolDef = {
   name: 'find_files', group: 'Files', kind: 'look',
-  description: 'Finds files and folders whose names hold all the words (and, with look_inside, text files that hold them).',
+  description: 'Finds files and folders whose names hold all the words (with look_inside, text files too). Saved AI chats are left out.',
   parameters: {
     type: 'object',
     properties: {
@@ -49,6 +53,7 @@ const findFiles: ToolDef = {
   },
   async run(args, ctx) {
     const { path } = await reach(ctx.host.fs, args.folder ?? '/', 'folder');
+    if (isChats(path)) return { ok: true, words: `Saved AI chats are not searched. Use list_files on ${AGENT_FOLDER} if the person asks what is there.` };
     const lines: string[] = [];
     const enough = new AbortController();
     const stop = () => enough.abort();
@@ -56,6 +61,7 @@ const findFiles: ToolDef = {
     try {
       await searchFiles(ctx.host.fs, path, String(args.words), {
         contents: args.look_inside === true,
+        skip: isChats,
         signal: enough.signal,
         onHit: hit => {
           if (lines.length >= FIND_MAX) return enough.abort();

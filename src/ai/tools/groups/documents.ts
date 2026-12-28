@@ -14,7 +14,7 @@ import { ToolRefused, type Args, type ToolDef, type ToolGroup } from '../types.t
 /** The most letters one insert_text puts in, and one replace_text's new words. */
 export const INSERT_MOST = 20_000;
 
-const PATH = { type: 'string', description: 'The open document\'s file, like /Documents/report.docx (the one in front when not given)', maxLength: 1024 } as const;
+const PATH = { type: 'string', description: 'Its file (front document if not given)', maxLength: 1024 } as const;
 const WHERE_ARG = { type: 'string', enum: WHERE, description: 'end (the default), start, or after or before the anchor words' } as const;
 const ANCHOR = { type: 'string', description: 'The words to put it after or before', maxLength: 500 } as const;
 

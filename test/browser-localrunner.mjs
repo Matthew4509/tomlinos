@@ -145,6 +145,8 @@ await step('Save asks the owner\'s password; the tile then says Set, with the ru
   await saveWithPassword();
   await tile().locator('.ai-tile-state', { hasText: 'Set' }).waitFor({ timeout: 10000 });
   await tile().locator('.ai-tile-detail', { hasText: `Local runner: ${RUNNER_MODEL}` }).waitFor({ timeout: 10000 });
+  // The Assistant's picker, in its own window behind, has it already: nothing was closed, clicked or focused there.
+  await picker(asstWin()).locator('option[value="localrunner"]:not([disabled])').waitFor({ state: 'attached', timeout: 10000 });
   await settingsWin().locator('.win-close').first().click();
 });
 
@@ -165,6 +167,19 @@ await step('Assistant: "Local runner: <model>" in the picker, connected without 
   const sent = lastChat();
   ok(sent.path === '/v1/chat/completions' && sent.body.stream === true, 'streamed request to the runner');
   ok(sent.body.messages.at(-1).content === 'hello from Assistant', 'the question went');
+});
+
+await step('an answer\'s Markdown is shown formatted; markup in it stays as letters; the question stays as typed', async () => {
+  const w = asstWin();
+  const said = 'say **bold** `c` <img src=x>'; // the stand-in echoes the first 40 letters
+  await box(w).fill(said);
+  await box(w).press('Enter');
+  const answer = w.locator('.agent-pane .chat-msg.agent .chat-text').last();
+  await answer.filter({ hasText: 'Stand-in runner heard: say bold' }).waitFor({ timeout: 20000 });
+  await waitIdle(w);
+  ok(await answer.locator('strong', { hasText: 'bold' }).count() === 1 && await answer.locator('code', { hasText: 'c' }).count() === 1, await answer.innerHTML());
+  ok(await answer.locator('img').count() === 0 && (await answer.innerText()).includes('<img src=x>'), 'no element from the markup: ' + (await answer.innerHTML()));
+  ok((await w.locator('.agent-pane .chat-msg.mine .chat-text').last().innerText()) === said, 'the question as typed');
 });
 
 await step('Stop ends a runner\'s answer part-way; what came is kept', async () => {
@@ -236,7 +251,7 @@ await step('with tools on (as at first), a question about files runs a native to
   const chats = runner.requests.filter(r => r.path === '/v1/chat/completions');
   const ask = chats.at(-2).body;
   const back = chats.at(-1).body;
-  ok(ask.tools.length === 50 && ask.tools.some(t => t.function.name === 'move_to_recycle_bin'), 'the tool list went as native tools: ' + ask.tools.length);
+  ok(ask.tools.length === 16 && ask.tools.some(t => t.function.name === 'move_to_recycle_bin') && ask.tools.some(t => t.function.name === 'use_tools'), 'the core tools went as native tools: ' + ask.tools.length);
   ok(!ask.tools.some(t => t.function.name === 'view_image'), 'no view_image: this runner does not say it reads pictures');
   ok(/You can use tools/.test(ask.messages[0].content), 'with the harness\'s rules');
   ok(JSON.stringify(back.messages.slice(-2).map(m => m.role)) === '["assistant","tool"]', 'the result went back as a tool message');
@@ -264,7 +279,7 @@ await step('a runner that reads pictures (llama-server with --mmproj) is offered
   const chats = runner.requests.filter(r => r.path === '/v1/chat/completions');
   const ask = chats.at(-2).body;
   const back = chats.at(-1).body;
-  ok(ask.tools.length === 51 && ask.tools.some(t => t.function.name === 'view_image'), 'view_image offered: ' + ask.tools.length);
+  ok(ask.tools.some(t => t.function.name === 'view_image') && !ask.tools.some(t => t.function.name === 'cad_rect'), 'view_image offered with the open picture\'s tools, no drawing tools: ' + ask.tools.length);
   ok(JSON.stringify(back.messages.slice(-2).map(m => m.role)) === '["tool","user"]', 'the words as the tool message, the picture in a person\'s turn after it');
   ok(/^“Untitled\.png” in Photo Editor, as it shows/.test(back.messages.at(-2).content), 'the tool\'s words: ' + back.messages.at(-2).content);
   const parts = back.messages.at(-1).content;

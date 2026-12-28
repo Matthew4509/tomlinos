@@ -102,7 +102,7 @@ async function change(name: string, args: Record<string, string | number | boole
 // ---- The groups ---------------------------------------------------------------------------------------------------
 
 test('the groups: New picture (new_canvas) and Images after the document groups, Help still last; descriptions short', () => {
-  assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'CAD', 'Saving', 'Help']);
+  assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'CAD', 'Saving', 'More tools', 'Help']);
   const by = (kind: string, group: string) => TOOLS.filter(t => t.kind === kind && t.group === group).map(t => t.name);
   assert.deepEqual(by('look', 'Images'), ['image_info', 'view_image']);
   assert.deepEqual(by('change', 'Images'), ['draw_shape', 'draw_text', 'fill_area', 'crop', 'resize', 'rotate', 'adjust', 'apply_filter', 'add_layer']);
@@ -114,13 +114,13 @@ test('the groups: New picture (new_canvas) and Images after the document groups,
   assert.match(line, /% from top left/);
 });
 
-test('a browser model is offered the drawing tools only while a picture is open; new_canvas always; the runner every group', async () => {
+test('a browser model is offered the drawing tools only while a picture is open; new_canvas always', async () => {
   const names = (tools: ToolDef[]) => [...new Set(tools.map(t => t.group))];
   const none = await desktop();
-  assert.deepEqual(names(offeredTools(none.host, 'device')), ['Apps', 'Files', 'New picture', 'Help']);
-  assert.ok(names(offeredTools(none.host, 'runner')).includes('Images'));
+  assert.deepEqual(names(offeredTools(none.host, 'device')), ['Apps', 'Files', 'New picture', 'More tools', 'Help']);
+  assert.ok(!names(offeredTools(none.host, 'runner')).includes('Images'));
   const one = await desktop([picture().surface]);
-  assert.deepEqual(names(offeredTools(one.host, 'device')), ['Apps', 'Files', 'New picture', 'Images', 'Help']);
+  assert.deepEqual(names(offeredTools(one.host, 'device')), ['Apps', 'Files', 'New picture', 'More tools', 'Help', 'Images']);
   const viewer = await desktop([picture({ app: 'photos', editable: false }).surface]);
   assert.ok(names(offeredTools(viewer.host, 'device')).includes('Images'), 'a picture in Pictures can be looked at');
 });

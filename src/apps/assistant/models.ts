@@ -7,6 +7,7 @@ import type { ServiceApi } from '../../net/service.ts';
 import type { FileSystem } from '../../fs/fs.ts';
 import { BUILT_IN_MODELS, modelName, type InstalledModel } from './engine.ts';
 import { loadableFor, readMyModels } from './hfsearch.ts';
+import { aiSettingsChanged } from '../../ai/changed.ts';
 
 export interface ModelInfo extends InstalledModel {
   name: string;
@@ -69,13 +70,17 @@ export async function saveModel(api: ServiceApi, id: string, onProgress: (have: 
   for (let first = true; ; first = false) {
     const r = await api.call<{ saved: boolean; have?: number; total?: number }>('piece', { body: { id, ...(first ? who : null) } });
     if (typeof r.have === 'number' && typeof r.total === 'number') onProgress(r.have, r.total);
-    if (r.saved) return true;
+    if (r.saved) {
+      aiSettingsChanged.emit();
+      return true;
+    }
     if (stop()) return false;
   }
 }
 
 export async function removeModel(api: ServiceApi, id: string, who: Identity): Promise<void> {
   await api.call('remove', { body: { id, ...who } });
+  aiSettingsChanged.emit();
 }
 
 /** Where a model comes from, in words for the person. */

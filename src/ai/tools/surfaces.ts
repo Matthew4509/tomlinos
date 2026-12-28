@@ -235,8 +235,8 @@ export interface CadSurface extends SurfaceBase {
   info(): CadInfo;
   /** One line a drawing item, oldest first, as Utils › List says them (the layer named only: null for all). */
   list(layer: string | null): string[];
-  /** The newest rectangle in the drawing (a closed polyline whose corners are square to the axes), or null. */
-  lastRect(): { x0: number; y0: number; x1: number; y1: number } | null;
+  /** The rectangles in the drawing (closed polylines whose corners are square to the axes), oldest first. */
+  rects(): Array<{ x0: number; y0: number; x1: number; y1: number }>;
   /** The newest circle in the drawing, or null. */
   lastCircle(): { x: number; y: number; r: number } | null;
   /** What the job would do, changing nothing (places: how many items it adds). */

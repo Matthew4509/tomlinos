@@ -7,6 +7,7 @@ import { infoTip } from '../../shell/infotip.ts';
 import { errorWords } from '../../shell/dialogs.ts';
 import type { ServiceApi } from '../../net/service.ts';
 import type { DialogLayer } from '../../shell/dialogs.ts';
+import { aiSettingsChanged } from '../../ai/changed.ts';
 
 /** Dollars as the cost log and limits show them: cents, or four places for less than a cent. */
 export const money = (d: number): string => (d > 0 && d < 0.01 ? `$${d.toFixed(4)}` : `$${d.toFixed(2)}`);
@@ -240,6 +241,7 @@ export function keyedProvider<S extends KeySettings>(api: ServiceApi | null, dia
     tile.show(null, keyInput.value.trim() ? service.trying : 'Saving...');
     try {
       await api.call('save', { body: { key: keyInput.value.trim(), model: picker.toSave(current), cap: capInput.value } });
+      aiSettingsChanged.emit();
       keyInput.value = '';
       formMsg.textContent = '';
       await refresh();
@@ -296,6 +298,7 @@ export function keyedProvider<S extends KeySettings>(api: ServiceApi | null, dia
       formMsg.textContent = 'Removing...';
       try {
         await api.call('forget', { body: {} });
+        aiSettingsChanged.emit();
         keyInput.value = '';
         await refresh();
         formMsg.textContent = 'Your key was removed from this TOMLIN OS.';

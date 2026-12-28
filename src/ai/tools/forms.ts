@@ -69,7 +69,8 @@ export function settle(text: string, wanted: Wanted[], tools: ToolDef[], newId: 
     const tool = name ? tools.find(t => t.name === name) : undefined;
     if (!tool) {
       const named = name ? `there is no tool called "${name.slice(0, 60)}"` : 'the call has no tool name';
-      return { text, calls: [], broken: `${named}. The tools are: ${tools.map(t => t.name).join(', ')}` };
+      const more = tools.some(t => t.name === 'use_tools') ? '. For more (documents, spreadsheets, pdf, pictures, drawings, saving) call use_tools first' : '';
+      return { text, calls: [], broken: `${named}. The tools are: ${tools.map(t => t.name).join(', ')}${more}` };
     }
     const checked = checkArgs(tool.parameters, w.args);
     if ('error' in checked) return { text, calls: [], broken: `${tool.name}: ${checked.error}` };

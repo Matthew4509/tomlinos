@@ -26,16 +26,24 @@ export function toolList(groups: readonly ToolGroup[] = GROUPS): ToolDef[] {
 }
 
 /**
- * The tools offered in one run: every group for a model with room (the Local runner); for a browser model, only the
- * groups that say they are of use now (a document group while such a document is open), so its short room is not
- * taken by tools it cannot use. A tool that sends a picture (view_image) only to a model that reads pictures.
+ * The tools offered in one turn. Every question carries its tool list, so it is kept short: the core groups (apps,
+ * files, help, a new picture, use_tools) always, and first, so the start of the list is the same for a whole chat (a
+ * model's prompt cache can use it again); then each other group only while a document of its kind is open, or once the
+ * model asks for it (use_tools). `asked` is the job's own set: a group offered or asked for stays for the rest of the
+ * job. `order` is the chat's: the other groups keep the order in which the chat first had them. A tool that sends a
+ * picture (view_image) goes only to a model that reads pictures.
  */
-export function offeredTools(host: ToolHost, room: 'runner' | 'device', groups: readonly ToolGroup[] = GROUPS): ToolDef[] {
+export function offeredTools(host: ToolHost, room: 'runner' | 'device', groups: readonly ToolGroup[] = GROUPS, asked?: Set<string>, order: string[] = []): ToolDef[] {
   const sees = room === 'runner' && !!host.seesPictures?.();
   const all = toolList(groups).filter(t => !t.needsPictures || sees);
-  if (room === 'runner') return all;
-  const off = new Set(groups.filter(g => g.offered && !g.offered(host)).map(g => g.name));
-  return all.filter(t => !off.has(t.group));
+  const core = new Set(groups.filter(g => !g.offered).map(g => g.name));
+  const more = groups.filter(g => g.offered && (asked?.has(g.name) || g.offered(host))).map(g => g.name);
+  for (const name of more) {
+    asked?.add(name);
+    if (!order.includes(name)) order.push(name);
+  }
+  more.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  return [...all.filter(t => core.has(t.group)), ...more.flatMap(name => all.filter(t => t.group === name))];
 }
 
 /** The tools of the named groups only (all of them when none are named). */

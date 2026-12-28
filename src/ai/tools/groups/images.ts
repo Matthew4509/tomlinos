@@ -17,9 +17,9 @@ import { readShapes, SHAPES_HELP, shapesWords } from '../shapes.ts';
 import { IMAGE_FILTERS, TURNS, type ImageJob, type ImageSurface, type Turn } from '../surfaces.ts';
 import { ToolRefused, type ArgSchema, type Args, type ToolContext, type ToolDef, type ToolGroup } from '../types.ts';
 
-const PATH = { type: 'string', description: 'The open picture\'s file, like /Pictures/house.png (the one in front when not given)', maxLength: 1024 } as const;
-const PERCENT = (what: string): ArgSchema => ({ type: 'number', description: `${what}, in percent of the picture (0 to 100)`, minimum: 0, maximum: 100 });
-const COLOUR = (what: string): ArgSchema => ({ type: 'string', description: `${what}: a name like red or sky blue, or hex like #87ceeb`, maxLength: 40 });
+const PATH = { type: 'string', description: 'Its file (front picture if not given)', maxLength: 1024 } as const;
+const PERCENT = (what: string): ArgSchema => ({ type: 'number', description: `${what}, % (0-100)`, minimum: 0, maximum: 100 });
+const COLOUR = (what: string): ArgSchema => ({ type: 'string', description: `${what}: a name like red, or #87ceeb`, maxLength: 40 });
 
 /** Said after new_canvas (and with every shape refused): how to draw, when the model needs it, not in every tool list. */
 export const DRAW_HINT = `To draw use draw_shape, draw_text and fill_area. ${SHAPES_HELP}`;
@@ -232,7 +232,7 @@ const drawShape = changeTool({
   description: 'Draws shapes, one a line: rect|ellipse x1 y1 x2 y2, circle x y r, line|curve x1 y1 x2 y2, triangle x1 y1 x2 y2 x3 y3, star x y r, then fill=red outline=black. Numbers: % from top left.',
   parameters: {
     type: 'object',
-    properties: { shapes: { type: 'string', description: `${SHAPES_HELP}`, maxLength: 8000 }, path: PATH },
+    properties: { shapes: { type: 'string', description: 'Also: arrow x1 y1 x2 y2, polygon x y x y x y, curve\'s 5th number its bend (above 0 sags down), width=PIXELS. Later lines go on top.', maxLength: 8000 }, path: PATH },
     required: ['shapes'],
   },
 });

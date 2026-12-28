@@ -27,7 +27,8 @@ import { savingChoices } from '../assistant/prefs.ts';
 import { loadHelp } from '../../ai/help/load.ts';
 import { showPlace } from '../../shell/showme.ts';
 import type { Step } from '../../ai/tools/forms.ts';
-import type { CardLine, ToolDef, ToolHost } from '../../ai/tools/types.ts';
+import type { CardLine, ToolContext, ToolDef, ToolHost } from '../../ai/tools/types.ts';
+import { GROUPS } from '../../ai/tools/groups.ts';
 import { isDevice, type Agent, type AgentId, type AgentReply, type AgentTurns } from './agent.ts';
 
 /** How much a run may carry, by where the model runs: a small browser model reads far less at once than a home runner. */
@@ -139,8 +140,8 @@ export class ToolAgent implements Agent {
   private stopping: AbortController | null = null;
   private readonly kind: ToolKind;
   /** `api`: the server route of the runner or the service (null for a built-in model). `plain`: the same AI without
-   *  tools, for a model that takes none. */
-  private readonly parts: { api: ServiceApi | null; ai: OnDevice; host: ToolHost; view: ToolView; plain: Agent; unlocked: (signal: AbortSignal) => Promise<void> };
+   *  tools, for a model that takes none. `order`: the chat's order of added tool groups (registry.ts offeredTools). */
+  private readonly parts: { api: ServiceApi | null; ai: OnDevice; host: ToolHost; view: ToolView; plain: Agent; unlocked: (signal: AbortSignal) => Promise<void>; order?: string[] };
   private done: ClaudeDone | null = null;
 
   constructor(id: AgentId, kind: ToolKind, parts: ToolAgent['parts']) {
@@ -202,7 +203,9 @@ export class ToolAgent implements Agent {
     const history: Step[] = said.map(t => (t.role === 'user' ? { kind: 'user', text: t.content } : { kind: 'assistant', text: t.content, raw: '', calls: [] }));
     // Claude takes a conversation that starts with the person only.
     if (this.kind === 'claude') while (history[0]?.kind === 'assistant') history.shift();
-    const offer = () => this.waiting(offeredTools(host, this.kind === 'device' ? 'device' : 'runner'), stop.signal);
+    // One context for the whole job: it keeps the tool groups added to it (use_tools, or a document opened).
+    const ctx: ToolContext = { host, signal: stop.signal, readLimit: room.readLimit, asked: new Set() };
+    const offer = () => this.waiting(offeredTools(host, this.kind === 'device' ? 'device' : 'runner', GROUPS, ctx.asked, this.parts.order), stop.signal);
     const model = this.model();
     let steps = 0;
     let r;
@@ -217,9 +220,9 @@ export class ToolAgent implements Agent {
           },
         },
         tools: offer(),
-        // Asked again each turn: a document opened by a call brings its tools into the same answer.
+        // Asked again each turn: a document opened by a call, or use_tools, brings more tools into the same answer.
         offer,
-        ctx: { host, signal: stop.signal, readLimit: room.readLimit },
+        ctx,
         approve: async (lines, signal) => (await this.parts.unlocked(signal), this.parts.view.card(lines, signal)),
         system: `${systemPrompt()}${askedFrom(host)}`,
         history,

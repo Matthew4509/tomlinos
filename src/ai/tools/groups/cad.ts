@@ -9,7 +9,8 @@
 // the words after each change; a tool may be given `units` to say the numbers are in the other ones (6 mm holes on an
 // inch drawing). 0,0 is the drawing's origin (a workpiece runs from it), x goes right and y goes UP, as on paper;
 // angles are degrees anticlockwise from pointing right. A rectangle is placed by its bottom-left corner (or its centre)
-// and a size, and the holes of a plate by how far in from its sides they are, so a small model needs no sums:
+// and a size, and the holes of a plate by how far in from the sides of a rectangle already in the drawing they are
+// (never from numbers alone, so the holes are always in the plate wherever it was drawn), so a small model needs no sums:
 // "a 100 x 50 plate with four 6 mm holes 10 mm in" is cad_rect width 100 height 50, then cad_hole_pattern diameter 6
 // inset 10.
 import { plural } from '../../../core/format.ts';
@@ -27,11 +28,11 @@ const FAR = 1_000_000;
 export const MOST_POINTS = 200;
 export const MOST_HOLES = 1000;
 
-const PATH = { type: 'string', description: 'The open drawing\'s file, like /Documents/plate.tcad (the one in front when not given)', maxLength: 1024 } as const;
-const UNITS = { type: 'string', enum: ['mm', 'inch'], description: 'Optional: the units the numbers are in (the drawing\'s own when not given)' } as const;
+const PATH = { type: 'string', description: 'Its file (front drawing if not given)', maxLength: 1024 } as const;
+const UNITS = { type: 'string', enum: ['mm', 'inch'], description: 'Units of your numbers, if not the drawing\'s' } as const;
 const AT = (what: string): ArgSchema => ({ type: 'number', description: what, minimum: -FAR, maximum: FAR });
 const SIZE = (what: string): ArgSchema => ({ type: 'number', description: what, minimum: 0, maximum: FAR });
-const ANGLE = (what: string): ArgSchema => ({ type: 'number', description: `${what}, in degrees anticlockwise from pointing right (90 is up)`, minimum: -3600, maximum: 3600 });
+const ANGLE = (what: string): ArgSchema => ({ type: 'number', description: `${what}, degrees anticlockwise from right`, minimum: -3600, maximum: 3600 });
 
 const NO_DRAWING = 'No drawing is open in CAD Draft. Open a new one with open_app (app cad), or a drawing with open_file_in (app cad); the person is asked either way.';
 
@@ -114,6 +115,23 @@ export function readPoints(text: string): Array<[number, number]> {
   return out;
 }
 
+/**
+ * The rectangle a call means, of those in the drawing and those this card will draw: the last one, unless width, height
+ * or the bottom-left corner x y pick another. The size decides (newest first); x y only tells two of one size apart,
+ * so a corner guessed wrong (a plate drawn by its centre) cannot move the holes off the plate. Null when none fits.
+ */
+function pickRect(args: Args, k: number, card: Card, doc: CadSurface): { r: Rect | null; all: Rect[]; which: string } {
+  const all = [...doc.rects(), ...card.rects];
+  const asked = (name: string) => (args[name] === undefined ? null : Number(args[name]) * k);
+  const [w, h, x, y] = [asked('width'), asked('height'), asked('x'), asked('y')];
+  const near = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b));
+  const sized = all.filter(r => (w === null || near(r.x1 - r.x0, w)) && (h === null || near(r.y1 - r.y0, h)));
+  const at = sized.filter(r => (x === null || near(r.x0, x)) && (y === null || near(r.y0, y)));
+  const r = at.at(-1) ?? sized.at(-1) ?? null;
+  const which = r && card.rects.includes(r) ? 'the rectangle drawn on this card' : r === all.at(-1) ? 'the last rectangle drawn' : 'the rectangle already drawn';
+  return { r, all, which };
+}
+
 /** A list of places for a card: the first eight, then how many more. */
 function placesWords(list: Array<[number, number]>, u: Units): string {
   const shown = list.slice(0, 8).map(([x, y]) => pt(x, y, u)).join('; ');
@@ -153,21 +171,16 @@ function holePattern(args: Args, k: number, u: Units, card: Card, doc: CadSurfac
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) centres.push([x0 + i * sx, y0 + j * sy]);
     return { centres, how: `${cols} across by ${rows} up, ${show(sx, u)}${rows > 1 && sy !== sx ? ` across and ${show(sy, u)} up` : ''} ${uw} apart, the first at ${pt(x0, y0, u)}` };
   }
-  // corners: in from the sides of a rectangle, the one given or the last drawn.
+  // corners: in from the sides of a rectangle in the drawing (pickRect), never of one only described by numbers.
   const inset = len(args, 'inset', k, Number.NaN);
   if (!(inset >= 0)) throw new ToolRefused('Give inset: how far in from the sides of the rectangle the hole centres are (or a pattern of grid or circle).');
   const insetY = has(args, 'inset_y') ? len(args, 'inset_y', k) : inset;
-  let r: Rect | null;
-  let which: string;
-  if (has(args, 'width', 'height')) {
-    const [x0, y0] = [len(args, 'x', k, 0), len(args, 'y', k, 0)];
-    r = { x0, y0, x1: x0 + len(args, 'width', k), y1: y0 + len(args, 'height', k) };
-    which = 'the rectangle';
-  } else {
-    r = card.rects.at(-1) ?? doc.lastRect();
-    which = card.rects.length ? 'the rectangle drawn on this card' : 'the last rectangle drawn';
+  const { r, all, which } = pickRect(args, k, card, doc);
+  if (!all.length) throw new ToolRefused('There is no rectangle to put the holes in. Draw it first with cad_rect.');
+  if (!r) {
+    const last = all.at(-1)!;
+    throw new ToolRefused(`No rectangle of that size is in the drawing. The last one is ${show(last.x1 - last.x0, u)} x ${show(last.y1 - last.y0, u)} ${uw}: leave width and height out to use it, or draw the other first with cad_rect.`);
   }
-  if (!r) throw new ToolRefused('There is no rectangle to put the holes in. Draw it first with cad_rect, or give its width and height (and x y of its bottom-left corner).');
   const [w, h] = [r.x1 - r.x0, r.y1 - r.y0];
   if (!(w > 0 && h > 0)) throw new ToolRefused('The rectangle has no width or no height.');
   if (2 * inset >= w || 2 * insetY >= h) throw new ToolRefused(`${show(inset, u)}${insetY !== inset ? ` and ${show(insetY, u)}` : ''} ${uw} in from each side does not fit in a ${show(w, u)} x ${show(h, u)} ${uw} rectangle: the holes would meet or cross over.`);
@@ -260,11 +273,12 @@ function jobOf(name: string, args: Args, doc: CadSurface, card: Card): Planned {
         dims.push({ kind, x: c.x, y: c.y, r: c.r, angle: at, text });
         said.push(`the ${kind} of the circle at ${pt(c.x, c.y, u)} (${kind === 'radius' ? `R${show(c.r, u)}` : `Ø${show(2 * c.r, u)}`} ${uw}), its number out at ${deg(at)}`);
       } else if (kind === 'width_and_height') {
-        let r: Rect | null;
-        if (has(args, 'width', 'height')) {
+        // The rectangle in the drawing that is meant (as cad_hole_pattern picks it); with none of that size, the numbers.
+        let r = pickRect(args, k, card, doc).r;
+        if (!r && has(args, 'width', 'height')) {
           const [x0, y0] = [len(args, 'x', k, 0), len(args, 'y', k, 0)];
           r = { x0, y0, x1: x0 + len(args, 'width', k), y1: y0 + len(args, 'height', k) };
-        } else r = card.rects.at(-1) ?? doc.lastRect();
+        }
         if (!r || !(r.x1 > r.x0 && r.y1 > r.y0)) throw new ToolRefused('There is no rectangle to dimension: give its width and height (and x y of its bottom-left corner), or draw it first with cad_rect.');
         dims.push({ kind: 'horizontal', x1: r.x0, y1: r.y0, x2: r.x1, y2: r.y0, side: 'below', offset, text: '' });
         dims.push({ kind: 'vertical', x1: r.x1, y1: r.y0, x2: r.x1, y2: r.y1, side: 'right', offset, text: '' });
@@ -425,14 +439,14 @@ const cadLine = changeTool({
 
 const cadRect = changeTool({
   name: 'cad_rect',
-  description: 'Draws a rectangle width x height, x y its bottom-left corner (0 0 when not given) or with at centre its middle. Drawing\'s units.',
+  description: 'Draws a rectangle width x height. x y is its bottom-left corner (0 0 if not given); with at centre, its middle.',
   parameters: {
     type: 'object',
     properties: {
       width: SIZE('Across'), height: SIZE('Up'),
-      x: AT('Its bottom-left corner across (0 when not given)'), y: AT('Its bottom-left corner up (0 when not given)'),
-      at: { type: 'string', enum: ['corner', 'centre', 'center'], description: 'corner (x y is the bottom-left corner) or centre (x y is its middle)' },
-      corner_radius: SIZE('Optional: round its corners by this radius'),
+      x: AT('Across (0 if not given)'), y: AT('Up (0 if not given)'),
+      at: { type: 'string', enum: ['corner', 'centre', 'center'], description: 'What x y is: corner (bottom-left, the default) or centre' },
+      corner_radius: SIZE('Round the corners'),
       units: UNITS, path: PATH,
     },
     required: ['width', 'height'],
@@ -465,19 +479,19 @@ const cadArc = changeTool({
 
 const cadHolePattern = changeTool({
   name: 'cad_hole_pattern',
-  description: 'Draws holes (circles) of one diameter: corners (inset from the sides of the last rectangle, or one given), a grid, or round a circle.',
+  description: 'Draws holes of one diameter. corners: inset from the sides of a rectangle already drawn (the last one; width, height pick another), wherever it is. Or grid, or circle.',
   parameters: {
     type: 'object',
     properties: {
       diameter: SIZE('Each hole\'s diameter'),
-      pattern: { type: 'string', enum: ['corners', 'grid', 'circle'], description: 'corners (four holes, inset from the sides), grid (columns x rows) or circle (count round a circle)' },
-      inset: SIZE('corners: how far in from the sides the hole centres are'), inset_y: SIZE('corners, optional: how far in from the top and bottom when it differs'),
-      width: SIZE('corners, optional: the rectangle\'s width (the last rectangle drawn when not given)'), height: SIZE('corners, optional: the rectangle\'s height'),
-      x: AT('corners: the rectangle\'s bottom-left corner; grid: the first hole\'s centre; circle: its centre (0 when not given)'), y: AT('As x, up'),
-      columns: { type: 'integer', description: 'grid: holes across', minimum: 1, maximum: MOST_HOLES }, rows: { type: 'integer', description: 'grid: holes up', minimum: 1, maximum: MOST_HOLES },
-      spacing: SIZE('grid: centre to centre across (and up unless spacing_y)'), spacing_y: SIZE('grid, optional: centre to centre up'),
-      count: { type: 'integer', description: 'circle: how many holes', minimum: 2, maximum: MOST_HOLES }, circle_diameter: SIZE('circle: the diameter the hole centres sit on'),
-      start_angle: ANGLE('circle: where the first hole is (0 when not given)'),
+      pattern: { type: 'string', enum: ['corners', 'grid', 'circle'], description: 'corners (4 holes), grid or circle' },
+      inset: SIZE('corners: in from the sides'), inset_y: SIZE('corners: in from top and bottom, if different'),
+      width: SIZE('corners: width of the drawn rectangle meant'), height: SIZE('corners: its height'),
+      x: AT('grid: first hole; circle: centre (0 if not given)'), y: AT('As x, up'),
+      columns: { type: 'integer', description: 'grid: across', minimum: 1, maximum: MOST_HOLES }, rows: { type: 'integer', description: 'grid: up', minimum: 1, maximum: MOST_HOLES },
+      spacing: SIZE('grid: centre to centre'), spacing_y: SIZE('grid: up, if different'),
+      count: { type: 'integer', description: 'circle: holes', minimum: 2, maximum: MOST_HOLES }, circle_diameter: SIZE('circle: across the hole centres'),
+      start_angle: ANGLE('circle: first hole'),
       units: UNITS, path: PATH,
     },
     required: ['diameter'],
@@ -492,12 +506,12 @@ const cadDimension = changeTool({
     properties: {
       kind: { type: 'string', enum: ['horizontal', 'vertical', 'aligned', 'radius', 'diameter', 'width_and_height'], description: 'What it measures' },
       x1: AT('First point across'), y1: AT('First point up'), x2: AT('Second point across'), y2: AT('Second point up'),
-      side: { type: 'string', enum: SIDES, description: 'Where its line goes: below or above (horizontal), right or left (vertical)' },
-      offset: SIZE('How far from the points its line goes (10 mm or 0.4 in when not given)'),
-      x: AT('radius, diameter: the circle\'s centre; width_and_height: the rectangle\'s bottom-left corner'), y: AT('As x, up'),
-      diameter: SIZE('radius, diameter: the circle\'s diameter (the last circle drawn when not given)'), radius: SIZE('Or: its radius'),
-      width: SIZE('width_and_height: the rectangle\'s width (the last rectangle drawn when not given)'), height: SIZE('width_and_height: its height'),
-      angle: ANGLE('radius, diameter: which way the number goes out (45 when not given)'),
+      side: { type: 'string', enum: SIDES, description: 'Which side its line goes' },
+      offset: SIZE('Its line\'s distance out (10 mm if not given)'),
+      x: AT('Circle centre, or rectangle corner'), y: AT('As x, up'),
+      diameter: SIZE('Of the circle (last drawn if not given)'), radius: SIZE('Or its radius'),
+      width: SIZE('Of the rectangle (last drawn if not given)'), height: SIZE('Its height'),
+      angle: ANGLE('Which way the number goes (45)'),
       text: { type: 'string', description: 'Optional: words shown instead of the size (<> stands for it)', maxLength: 100 },
       units: UNITS, path: PATH,
     },

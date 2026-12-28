@@ -181,7 +181,7 @@ await step('Claude gets the tools: a change shows the card; Not now changes noth
   await card().waitFor({ timeout: 20000 });
   ok(/Make a new file “from-claude\.txt”/.test(await card().innerText()), await card().innerText());
   const sent = messagesSent()[0];
-  ok(sent.tools.some(t => t.name === 'create_file') && sent.tools.some(t => t.name === 'view_image'), 'the tools went, view_image among them');
+  ok(sent.tools.some(t => t.name === 'create_file') && sent.tools.some(t => t.name === 'use_tools') && !sent.tools.some(t => t.name === 'view_image'), 'the core tools went; no picture is open, so no view_image');
   await card().getByRole('button', { name: 'Not now' }).click();
   await answered('Stand-in Claude was told: Not done');
 });

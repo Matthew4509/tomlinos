@@ -142,7 +142,7 @@ const dims = (w: ReturnType<typeof cadWindow>) => ents(w).filter((e): e is Ent &
 // ---- The group ------------------------------------------------------------------------------------------------------
 
 test('the CAD group: after Images, Help still last; its look and change tools; descriptions short; units and y up said', () => {
-  assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'CAD', 'Saving', 'Help']);
+  assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'CAD', 'Saving', 'More tools', 'Help']);
   const by = (kind: string) => TOOLS.filter(t => t.kind === kind && t.group === 'CAD').map(t => t.name);
   assert.deepEqual(by('look'), ['drawing_info', 'list_shapes']);
   assert.deepEqual(by('change'), ['cad_line', 'cad_circle', 'cad_rect', 'cad_arc', 'cad_hole_pattern', 'cad_dimension', 'cad_layer', 'cad_text']);
@@ -155,13 +155,13 @@ test('the CAD group: after Images, Help still last; its look and change tools; d
   assert.ok(letters < 4200, `the CAD tools' lines are ${letters} letters`);
 });
 
-test('a browser model is offered the CAD tools only while a drawing is open in CAD Draft; the runner always', async () => {
+test('every model is offered the CAD tools only while a drawing is open in CAD Draft', async () => {
   const names = (tools: ToolDef[]) => [...new Set(tools.map(t => t.group))];
   const none = await desktop();
   assert.ok(!names(offeredTools(none.host, 'device')).includes('CAD'));
-  assert.ok(names(offeredTools(none.host, 'runner')).includes('CAD'));
+  assert.ok(!names(offeredTools(none.host, 'runner')).includes('CAD'));
   const one = await desktop([cadWindow().surface]);
-  assert.deepEqual(names(offeredTools(one.host, 'device')), ['Apps', 'Files', 'New picture', 'CAD', 'Help']);
+  assert.deepEqual(names(offeredTools(one.host, 'device')), ['Apps', 'Files', 'New picture', 'More tools', 'Help', 'CAD']);
   // With nothing open a call is refused with words that say how to open a drawing.
   await assert.rejects(tool('drawing_info').run({}, none.ctx()), /No drawing is open in CAD Draft\. Open a new one with open_app \(app cad\)/);
   await refused(tool('cad_rect').describe!({ width: 10, height: 10 }, none.ctx()), /open_app \(app cad\)/);
@@ -223,8 +223,9 @@ test('each card is its own Undo step; a card after the person changed something 
 test('cad_hole_pattern: corners of a rectangle given, a grid, a circle of holes; refusals before any card', async () => {
   const w = cadWindow();
   const { ctx } = await desktop([w.surface]);
+  await change('cad_rect', { width: 300, height: 120, x: 200, y: 100 }, ctx());
   const r = await change('cad_hole_pattern', { diameter: 8, inset: 15, inset_y: 12, x: 200, y: 100, width: 300, height: 120 }, ctx());
-  assert.match(r.line.what, /^Draw 4 holes 8 mm across, 15 mm in from the left and right and 12 mm in from the top and bottom of the rectangle \(300 x 120 mm from 200, 100\): at 215, 112; 485, 112; 485, 208; 215, 208$/);
+  assert.match(r.line.what, /^Draw 4 holes 8 mm across, 15 mm in from the left and right and 12 mm in from the top and bottom of the last rectangle drawn \(300 x 120 mm from 200, 100\): at 215, 112; 485, 112; 485, 208; 215, 208$/);
   const grid = await change('cad_hole_pattern', { diameter: 5, pattern: 'grid', columns: 4, rows: 2, spacing: 32, x: 37, y: 50 }, ctx());
   assert.match(grid.line.what, /^Draw 8 holes 5 mm across, 4 across by 2 up, 32 mm apart, the first at 37, 50: at 37, 50; 69, 50; 101, 50; 133, 50; 37, 82;/);
   const round = await change('cad_hole_pattern', { diameter: 10, count: 6, circle_diameter: 100, x: 500, y: 500 }, ctx());
@@ -234,10 +235,15 @@ test('cad_hole_pattern: corners of a rectangle given, a grid, a circle of holes;
   assert.equal(circles(w).length, 18);
   const none = cadWindow();
   const d = await desktop([none.surface]);
-  await refused(tool('cad_hole_pattern').describe!(argsOf('cad_hole_pattern', { diameter: 6, inset: 10 }), d.ctx()), /There is no rectangle to put the holes in\. Draw it first with cad_rect, or give its width and height/);
+  await refused(tool('cad_hole_pattern').describe!(argsOf('cad_hole_pattern', { diameter: 6, inset: 10 }), d.ctx()), /There is no rectangle to put the holes in\. Draw it first with cad_rect/);
+  await refused(tool('cad_hole_pattern').describe!(argsOf('cad_hole_pattern', { diameter: 6, inset: 10, width: 100, height: 50 }), d.ctx()), /There is no rectangle to put the holes in/);
   await refused(tool('cad_hole_pattern').describe!(argsOf('cad_hole_pattern', { diameter: 6 }), d.ctx()), /Give inset/);
   await refused(tool('cad_hole_pattern').describe!(argsOf('cad_hole_pattern', { diameter: 0, inset: 5, width: 50, height: 50 }), d.ctx()), /diameter, above 0/);
-  await refused(tool('cad_hole_pattern').describe!(argsOf('cad_hole_pattern', { diameter: 3, inset: 25, width: 50, height: 60 }), d.ctx()), /25 mm in from each side does not fit in a 50 x 60 mm rectangle/);
+  const small = await desktop([cadWindow().surface]);
+  const sc = small.ctx();
+  await change('cad_rect', { width: 50, height: 60 }, sc);
+  await refused(tool('cad_hole_pattern').describe!(argsOf('cad_hole_pattern', { diameter: 3, inset: 25 }), sc), /25 mm in from each side does not fit in a 50 x 60 mm rectangle/);
+  await refused(tool('cad_hole_pattern').describe!(argsOf('cad_hole_pattern', { diameter: 3, inset: 5, width: 80 }), sc), /No rectangle of that size is in the drawing\. The last one is 50 x 60 mm/);
   await refused(tool('cad_hole_pattern').describe!(argsOf('cad_hole_pattern', { diameter: 3, pattern: 'grid', columns: 50, rows: 50, spacing: 5 }), d.ctx()), /2500 holes; one call makes at most 1000/);
   await refused(tool('cad_hole_pattern').describe!(argsOf('cad_hole_pattern', { diameter: 3, pattern: 'circle', circle_diameter: 40 }), d.ctx()), /Give count/);
   assert.equal(none.d().ents.length, 0, 'nothing drawn by a refusal');

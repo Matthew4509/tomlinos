@@ -17,6 +17,7 @@ import type { Shell } from '../../shell/types.ts';
 import { infoTip } from '../../shell/infotip.ts';
 import { BUILT_IN_MODELS, checkDevice, modelLabel, OnDevice } from './engine.ts';
 import { claudeSection } from './claude.ts';
+import { aiSettingsChanged } from '../../ai/changed.ts';
 import { openRouterSection } from './openrouter.ts';
 import { localRunnerSection } from './localrunner.ts';
 import { hasFolderPicker, NO_FOLDER_PICKER, pickDriveFolder, pickUploadFolder } from '../../shell/drive.ts';
@@ -129,6 +130,7 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
   async function changePrefs(change: (p: AiPrefs) => AiPrefs): Promise<void> {
     try {
       await changePrefsFile(shell.fs, change);
+      aiSettingsChanged.emit();
     } catch (error) {
       await shell.report('Could not keep your AI choices', error);
     }

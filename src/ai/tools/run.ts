@@ -91,6 +91,7 @@ export const TOOL_RULES = [
   'Tools that change something ask the person first, on a card they press themselves. If a result says they chose Not now, do not try again in this answer: say what you would have done.',
   'Paths start at the top, like /Documents/notes.txt. The person\'s folders are /Desktop, /Documents, /Pictures, /Videos and /Music.',
   FENCE_RULE,
+  'Tools for documents, spreadsheets, PDFs, pictures, drawings and saving come while such a file is open; if you need one you do not have, call use_tools.',
   'To work on a file that is not open, open it first with open_file_in, then change it. A change stays unsaved unless its result says it was saved or you use save_file.',
   'When you have what you need, answer in plain words.',
 ].join(' ');

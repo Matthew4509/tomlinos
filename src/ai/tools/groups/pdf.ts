@@ -6,7 +6,7 @@ import { documentFor, openOf, named, plainWords } from '../opendoc.ts';
 import { ToolRefused, type ToolContext, type ToolDef, type ToolGroup } from '../types.ts';
 import type { PageSurface } from '../surfaces.ts';
 
-const PATH = { type: 'string', description: 'The open PDF or book\'s file, like /Documents/manual.pdf (the one in front when not given)', maxLength: 1024 } as const;
+const PATH = { type: 'string', description: 'Its file (front one if not given)', maxLength: 1024 } as const;
 
 /** The page count, with a book's reading fault given as words. */
 async function pagesOf(doc: PageSurface, ctx: ToolContext): Promise<number> {

@@ -195,10 +195,10 @@ export function buildEdit(job: CadJob, d: Drawing): Built {
   }
 }
 
-/** The newest rectangle: a closed polyline (square or with rounded corners) whose points all lie on its box's sides. */
-export function lastRectOf(ents: readonly Ent[]): { x0: number; y0: number; x1: number; y1: number } | null {
-  for (let i = ents.length - 1; i >= 0; i--) {
-    const e = ents[i];
+/** The rectangles, oldest first: each a closed polyline (square or with rounded corners) whose points all lie on its box's sides. */
+export function rectsOf(ents: readonly Ent[]): Array<{ x0: number; y0: number; x1: number; y1: number }> {
+  const found: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+  for (const e of ents) {
     if (e.type !== 'poly' || !e.closed || e.pts.length < 4) continue;
     if (!e.bulges.every(b => Math.abs(b) < 1e-12 || Math.abs(Math.abs(b) - QUARTER) < 1e-9)) continue;
     const xs = e.pts.map(p => p.x);
@@ -211,10 +211,13 @@ export function lastRectOf(ents: readonly Ent[]): { x0: number; y0: number; x1: 
       const q = e.pts[(k + 1) % e.pts.length];
       return Math.abs(e.bulges[k] ?? 0) > 1e-12 || Math.abs(p.x - q.x) < tol || Math.abs(p.y - q.y) < tol;
     });
-    if (x1 - x0 > tol && y1 - y0 > tol && square && e.pts.every(onSide)) return { x0, y0, x1, y1 };
+    if (x1 - x0 > tol && y1 - y0 > tol && square && e.pts.every(onSide)) found.push({ x0, y0, x1, y1 });
   }
-  return null;
+  return found;
 }
+
+/** The newest rectangle, or null. */
+export const lastRectOf = (ents: readonly Ent[]) => rectsOf(ents).at(-1) ?? null;
 
 /** One line for an item, as Utils › List says it (the corners of a polyline too, up to 16). */
 export function itemLine(e: Ent, d: Drawing): string {
@@ -261,7 +264,7 @@ export function cadSurface(hooks: CadHooks): CadSurface {
       const d = hooks.drawing();
       return d.ents.filter(e => layer === null || e.layer === layer).map(e => itemLine(e, d));
     },
-    lastRect: () => lastRectOf(hooks.drawing().ents),
+    rects: () => rectsOf(hooks.drawing().ents),
     lastCircle() {
       const ents = hooks.drawing().ents;
       for (let i = ents.length - 1; i >= 0; i--) {

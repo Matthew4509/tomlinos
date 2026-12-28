@@ -2262,6 +2262,14 @@ button.cal-list-name { padding: 0; border: 0; background: none; text-align: left
 .chat-who time { font-weight: 400; font-size: 12px; color: #6b7684; }
 .chat-text { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-text.sealed { color: var(--c-dim); font-style: italic; }
+/* An AI's answer, formatted (apps/aichat/markdown.ts). Grey tints behind code, so it reads by day and by night. */
+.chat-text p, .chat-text ul, .chat-text ol, .chat-text pre { margin: 0 0 6px; }
+.chat-text > :last-child { margin-bottom: 0; }
+.chat-text ul, .chat-text ol { padding-left: 22px; }
+.chat-text .md-sub { margin-left: 18px; }
+.chat-text code { font-family: Consolas, "Courier New", monospace; background: rgba(128, 128, 128, 0.18); border-radius: 3px; padding: 0 3px; }
+.chat-text pre { padding: 6px 8px; background: rgba(128, 128, 128, 0.14); border-radius: 4px; white-space: pre; overflow-x: auto; }
+.chat-text pre code { background: none; padding: 0; }
 .chat-empty { margin: 0; padding: 12px; color: var(--c-dim); list-style: none; }
 .chat-add { margin-top: 10px; padding: 5px 14px; border: 1px solid #3a4a5c; border-radius: 4px; background: #1f2a36; color: var(--c-text); font: inherit; cursor: pointer; }
 .chat-add:hover, .chat-add:focus-visible { border-color: var(--c-blue); color: #e7ecf1; }

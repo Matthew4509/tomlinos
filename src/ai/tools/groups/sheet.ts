@@ -12,7 +12,7 @@ export const CHART_KINDS = ['column', 'bar', 'line', 'area', 'pie', 'doughnut', 
 /** The most cells read_cells gives back in one call. */
 export const READ_CELLS_MOST = 400;
 
-const PATH = { type: 'string', description: 'The open workbook\'s file, like /Documents/budget.xlsx (the one in front when not given)', maxLength: 1024 } as const;
+const PATH = { type: 'string', description: 'Its file (front workbook if not given)', maxLength: 1024 } as const;
 const SHEET = { type: 'string', description: 'The sheet\'s name (the one shown when not given)', maxLength: 100 } as const;
 const short = (s: string, most = 60) => (s.length > most ? `${s.slice(0, most)}...` : s);
 

@@ -10,6 +10,7 @@ import type { ServiceApi } from '../../net/service.ts';
 import type { Shell } from '../../shell/types.ts';
 import { keyTile } from './keytile.ts';
 import { runnerName, type LocalRunnerSettings } from './runner.ts';
+import { aiSettingsChanged } from '../../ai/changed.ts';
 
 export interface RunnerSection {
   el: HTMLElement;
@@ -109,6 +110,7 @@ export function localRunnerSection(api: ServiceApi | null, shell: Shell, signal:
     formMsg.textContent = 'Saving...';
     try {
       await api.call('save', { body: { url: urlInput.value.trim(), key: keyInput.value.trim(), clearKey: clearKey.checked, ...who } });
+      aiSettingsChanged.emit();
       keyInput.value = '';
       clearKey.checked = false;
       formMsg.textContent = '';
@@ -166,6 +168,7 @@ export function localRunnerSection(api: ServiceApi | null, shell: Shell, signal:
       if (!ok) return;
       try {
         await api.call('forget', { body: {} });
+        aiSettingsChanged.emit();
         urlInput.value = '';
         await refresh();
         formMsg.textContent = 'The Local runner was removed from this TOMLIN OS.';
