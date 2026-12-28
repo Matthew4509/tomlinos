@@ -16,6 +16,9 @@
 import { fenced, FENCE_RULE, newMark } from './fence.ts';
 import type { Call, ReadTurn, Step } from './forms.ts';
 import { sameCallKey } from './schema.ts';
+import { chosenDoc, named, workedOn } from './opendoc.ts';
+import { NOT_SAVED_YET, saveDocument } from './save.ts';
+import type { DocSurface } from './surfaces.ts';
 import { ToolRefused, type CardLine, type ToolContext, type ToolDef, type ToolOutput } from './types.ts';
 
 export interface Limits {
@@ -42,6 +45,8 @@ export interface RunNote {
   kind: 'look' | 'change' | 'refused' | 'failed' | 'repeat' | 'broken' | 'limit';
   tool: string;
   words: string;
+  /** A change that was run: the line its card said (what, and where), for the record kept when no card is shown. */
+  line?: CardLine;
 }
 
 /** Why the run ended. */
@@ -86,6 +91,7 @@ export const TOOL_RULES = [
   'Tools that change something ask the person first, on a card they press themselves. If a result says they chose Not now, do not try again in this answer: say what you would have done.',
   'Paths start at the top, like /Documents/notes.txt. The person\'s folders are /Desktop, /Documents, /Pictures, /Videos and /Music.',
   FENCE_RULE,
+  'To work on a file that is not open, open it first with open_file_in, then change it. A change stays unsaved unless its result says it was saved or you use save_file.',
   'When you have what you need, answer in plain words.',
 ].join(' ');
 
@@ -213,6 +219,8 @@ export async function runTools(o: RunOptions): Promise<RunResult> {
     for (const p of changes) {
       try {
         p.line = await p.tool.describe!(p.call.args, o.ctx);
+        const asked = chosenDoc(p.call.args);
+        if (asked?.saving) workedOn.set(o.ctx, asked);
       } catch (error) {
         if (isAbort(error)) return stopped();
         p.skip = `Refused: ${error instanceof Error ? error.message : String(error)}`;
@@ -221,10 +229,21 @@ export async function runTools(o: RunOptions): Promise<RunResult> {
     }
     const asking = changes.filter(p => p.line);
     let allowed = false;
+    /** The documents this card's changes are saved in afterwards ("Allow auto-save"). */
+    let toSave: DocSurface[] = [];
     if (asking.length) {
       if (signal.aborted) return stopped();
+      // "Allow auto-save": the card says each document it changes is then saved.
+      const autoSave = (await o.ctx.host.saving?.())?.auto === true;
+      const saves = new Map<DocSurface, CardLine>();
+      for (const p of asking) {
+        const doc = p.tool.name === 'save_file' ? undefined : chosenDoc(p.call.args);
+        const path = doc?.saving ? doc.path() : null;
+        if (autoSave && doc && path !== null) saves.set(doc, { what: `Then save ${named(doc)} (Allow auto-save is on), with everything in its window`, where: path });
+      }
+      toSave = [...saves.keys()];
       try {
-        allowed = await o.approve(asking.map(p => p.line!), signal);
+        allowed = await o.approve([...asking.map(p => p.line!), ...saves.values()], signal);
       } catch (error) {
         if (isAbort(error) || signal.aborted) return stopped();
         throw error;
@@ -252,11 +271,16 @@ export async function runTools(o: RunOptions): Promise<RunResult> {
         if (isAbort(error)) return null;
         throw error;
       });
-      if (!out || signal.aborted) return stopped();
+      if (!out) return stopped();
+      if (signal.aborted) {
+        // Stop pressed while a change was being made: it was made (or not), and is still said.
+        if (p.line) note({ kind: out.ok ? 'change' : 'failed', tool: p.tool.name, words: out.words, line: p.line });
+        return stopped();
+      }
       callsRun++;
       ran++;
       used.push(p.tool.name);
-      done.add(sameCallKey(p.call.name, p.call.args));
+      if (!p.tool.repeatable) done.add(sameCallKey(p.call.name, p.call.args));
       const r = resultText(out, mark, limits.resultLetters - lettersSent);
       lettersSent += r.letters;
       let text = r.text;
@@ -269,9 +293,24 @@ export async function runTools(o: RunOptions): Promise<RunResult> {
       }
       results.push({ id: p.call.id, name: p.call.name, content: text, isError: !out.ok, ...(picture ? { picture } : {}) });
       if (!out.ok) failures++;
-      note({ kind: out.ok ? (p.tool.kind === 'change' ? 'change' : 'look') : 'failed', tool: p.tool.name, words: out.words });
+      note({ kind: out.ok ? (p.tool.kind === 'change' ? 'change' : 'look') : 'failed', tool: p.tool.name, words: out.words, ...(p.line ? { line: p.line } : {}) });
     }
-    steps.push({ kind: 'assistant', text: read.text, raw: rawOf(read), calls: read.calls });
+    // Auto-save: each document the card said would be saved, once, after its changes; still on only if it is now.
+    for (const doc of toSave) {
+      const changed = plans.filter(p => !p.skip && chosenDoc(p.call.args) === doc);
+      const last = results.filter(r => !r.isError && changed.some(p => p.call.id === r.id)).at(-1);
+      if (!last) continue;
+      if (signal.aborted) return stopped();
+      if ((await o.ctx.host.saving?.())?.auto !== true) break;
+      const path = doc.path()!;
+      const saved = await saveDocument(doc, o.ctx).catch(error => ({ ok: false, nothing: false, words: `Not saved: ${error instanceof Error ? error.message : String(error)}` }));
+      if (saved.nothing) continue;
+      if (saved.ok) for (const r of results) if (changed.some(p => p.call.id === r.id)) r.content = r.content.replace(` ${NOT_SAVED_YET}`, '');
+      last.content += ` ${saved.words}`;
+      note({ kind: saved.ok ? 'change' : 'failed', tool: 'auto_save', words: saved.words, line: { what: `Save ${named(doc)}`, where: path } });
+      if (signal.aborted) return stopped();
+    }
+    steps.push({ kind: 'assistant', text: read.text, raw: rawOf(read), calls: read.calls, ...(read.blocks ? { blocks: read.blocks } : {}) });
     steps.push({ kind: 'results', results });
 
     failingRounds = ran > 0 && failures === ran ? failingRounds + 1 : 0;

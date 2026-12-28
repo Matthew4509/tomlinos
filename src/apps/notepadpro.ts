@@ -690,7 +690,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
   // The AI's document tools reach the tab in front (or bring another tab of the window to the front first). Each job is
   // one editor change of its own (userEvent "input.ai" never joins the typing before it), so one Ctrl+Z takes it back.
   const tabWith = (key: string) => docs.find(d => d.path !== null && nameKey(d.path) === key);
-  offerDocument(app, plainSurface({
+  offerDocument(app, { ...plainSurface({
     app: 'notepadpro',
     name: () => active?.name ?? 'Light Code',
     path: () => active?.path ?? null,
@@ -704,7 +704,7 @@ async function run(app: AppHandle, cm: Bundle, arg: string | undefined): Promise
       const d = tabWith(key);
       if (d && d !== active) activate(d);
     },
-  }));
+  }), saving: { unsaved: () => !!active && isDirty(active), save } });
   // Save on closing the window: every tab with changes, each shown as it is saved; one not saved keeps the window open.
   app.onSave?.(async () => {
     for (const d of docs.filter(isDirty)) {

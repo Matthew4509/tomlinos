@@ -2013,7 +2013,7 @@ export const sheetApp: AppDef = {
       app.onSave?.(save);
     }
     // The AI's Sheet tools type in and add charts only through the workbook's own code (sheet/ai-surface.ts): one Undo a job.
-    offerDocument(app, sheetSurface({
+    offerDocument(app, { ...sheetSurface({
       wb,
       name: () => label,
       path: () => path,
@@ -2025,7 +2025,7 @@ export const sheetApp: AppDef = {
         const r = grid.sel();
         return r.c0 === r.c1 && r.r0 === r.r1 ? addressOf(r.c0, r.r0) : `${addressOf(r.c0, r.r0)}:${addressOf(r.c1, r.r1)}`;
       },
-    }));
+    }), saving: { unsaved, save } });
     void addressOf;
     grid.focus();
   },

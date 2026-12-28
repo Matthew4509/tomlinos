@@ -1,10 +1,10 @@
 // The Images tools in a real Chrome, driven by a stand-in model that replays a fixed tool list: "a red house with a
 // blue sky and a sun", "a smiley face" and "a sign that says OPEN" drawn on new pictures (new_canvas, then draw_shape
-// and draw_text), each checked pixel by pixel where the shapes should be, one Ctrl+Z per job taking back that job and
-// only it, then saved as PNG by the person (the AI never saves) and opened again from the file to check the saved
+// and draw_text), each checked pixel by pixel where the shapes should be, one Ctrl+Z per card taking back that card's
+// jobs and only them, then saved as PNG by the person (the AI never saves) and opened again from the file to check the saved
 // pixels. Then a photo-like JPEG made in the page and put in Pictures: looked at in Pictures (image_info, and a crop
 // refused there, as Pictures only shows), then opened in Photo Editor and "crop this and brighten it": crop, resize,
-// brightness and a blur on ONE card, each its own step on Photo Editor's Undo. Also a pixel slip refused before any
+// brightness and a blur on ONE card, one step on Photo Editor's Undo. Also a pixel slip refused before any
 // card. No real AI model is loaded: the built-in AI's engine (vendor/webllm.js) and the graphics chip are stand-ins.
 // Needs the dev server on a FRESH, EMPTY data folder (tools/run-browser-tests.sh: SUITES=imagetools) and `npm run build`.
 //   node test/browser-imagetools.mjs [http://127.0.0.1:3043]
@@ -334,7 +334,7 @@ await step('"draw a smiley face": a yellow face with a black outline, two eyes a
   await closeWin(again);
 });
 
-await step('"draw a sign that says OPEN": the board and the words on ONE card, each its own Undo step (the words on a text layer)', async () => {
+await step('"draw a sign that says OPEN": the board and the words on ONE card, one Undo step (the words on a text layer)', async () => {
   const cards = await ask('draw a sign that says open');
   ok(cards.length === 2 && /with a light grey background/.test(cards[0][0]), JSON.stringify(cards));
   ok(cards[1].length === 2, 'the board and the words on one card: ' + JSON.stringify(cards[1]));
@@ -347,17 +347,16 @@ await step('"draw a sign that says OPEN": the board and the words on ONE card, e
   await expectAt(win, 100, 80, [255, 255, 255], 'the white board', 4);
   const withWords = await stats(win, words);
   ok(withWords.red > 0.1, `red letters in the middle of the sign: ${(withWords.red * 100).toFixed(1)}% red`);
-  ok(/^Undo Add text \(Ctrl\+Z\)$/.test(await undoTitle(win)), await undoTitle(win));
+  ok(/^Undo AI changes \(Ctrl\+Z\)$/.test(await undoTitle(win)), await undoTitle(win));
   ok((await win.locator('.pe-status').innerText()).includes('2 layers'), 'the words on a layer of their own');
   if (SHOTS) await win.screenshot({ path: `${SHOTS}/sign.png` });
-  // One Ctrl+Z takes back the words only; a second the board.
+  // One Ctrl+Z takes back the whole card: the board and the words.
   await peKeys(win, 'Control+z');
   ok((await stats(win, words)).red < 0.01, 'the words gone after one Ctrl+Z');
-  await expectAt(win, 64, 200, [224, 16, 16], 'the board still there', 60);
-  await peKeys(win, 'Control+z');
-  await expectAt(win, 100, 80, [211, 211, 211], 'the board gone after a second', 4);
-  await peKeys(win, 'Control+y', 'Control+y');
-  ok((await stats(win, words)).red > 0.1, 'both back after two Ctrl+Y');
+  await expectAt(win, 100, 80, [211, 211, 211], 'and the board with them', 4);
+  ok(/^Undo \(Ctrl\+Z\)$/.test(await undoTitle(win)), 'nothing left to undo: ' + (await undoTitle(win)));
+  await peKeys(win, 'Control+y');
+  ok((await stats(win, words)).red > 0.1, 'both back after one Ctrl+Y');
   await saveAs(win, 'sign.png');
   ok(/not saved/.test(await win.locator('.pe-status').innerText()), 'its layers are not in the flat PNG, so the window still says not saved');
   await closeWin(win, false);
@@ -451,7 +450,7 @@ await step('a photo in Pictures: image_info looks at it (no card); a crop there 
   await closeWin(page.locator('.win', { has: page.locator('.photos') }).last());
 });
 
-await step('"crop this and brighten it" on the photo in Photo Editor: crop, resize, brightness and a blur on ONE card, each one Ctrl+Z', async () => {
+await step('"crop this and brighten it" on the photo in Photo Editor: crop, resize, brightness and a blur on ONE card, one Ctrl+Z for all', async () => {
   const opened = await ask('edit the photo');
   ok(opened.length === 1 && /Open “photo\.jpg” in Photo Editor/.test(opened[0][0]), JSON.stringify(opened));
   const win = page.locator('.win', { has: page.locator('.pe-status', { hasText: 'photo.jpg' }) }).last();
@@ -467,23 +466,15 @@ await step('"crop this and brighten it" on the photo in Photo Editor: crop, resi
   const told = (await allSent()).map(s => s.last).join('\n');
   ok(/Cropped the picture in “photo\.jpg”.*It is 960 × 640 pixels now/.test(told) && /Resized it to 600 × 400 pixels/.test(told) && /Applied Gaussian blur/.test(told), told.slice(-1500));
   ok((await sizeOf(win)).join('x') === '600x400', 'cropped and resized: ' + (await sizeOf(win)).join('x'));
-  ok(/^Undo Gaussian blur \(Ctrl\+Z\)$/.test(await undoTitle(win)), await undoTitle(win));
+  ok(/^Undo AI changes \(Ctrl\+Z\)$/.test(await undoTitle(win)), await undoTitle(win));
   const all = await stats(win);
-  // Each Ctrl+Z takes back one job, the last first.
+  // One Ctrl+Z takes back all four jobs of the card.
   await peKeys(win, 'Control+z');
-  const noBlur = await stats(win);
-  ok((await sizeOf(win)).join('x') === '600x400' && noBlur.rough > all.rough * 1.3, `the blur taken back (rougher: ${noBlur.rough.toFixed(1)} against ${all.rough.toFixed(1)})`);
-  ok(/^Undo Brightness and contrast \(Ctrl\+Z\)$/.test(await undoTitle(win)), await undoTitle(win));
-  await peKeys(win, 'Control+z');
-  const plain = await stats(win);
-  ok(plain.mean < noBlur.mean - 10, `the brightening taken back (mean ${plain.mean.toFixed(1)} against ${noBlur.mean.toFixed(1)})`);
-  await peKeys(win, 'Control+z');
-  ok((await sizeOf(win)).join('x') === '960x640', 'the resize taken back: ' + (await sizeOf(win)).join('x'));
-  await peKeys(win, 'Control+z');
-  ok((await sizeOf(win)).join('x') === '1200x800', 'the crop taken back: ' + (await sizeOf(win)).join('x'));
+  ok((await sizeOf(win)).join('x') === '1200x800', 'crop and resize taken back: ' + (await sizeOf(win)).join('x'));
   ok(/^Undo \(Ctrl\+Z\)$/.test(await undoTitle(win)), 'all four taken back, nothing else: ' + (await undoTitle(win)));
-  await peKeys(win, 'Control+y', 'Control+y', 'Control+y', 'Control+y');
-  ok((await sizeOf(win)).join('x') === '600x400' && /^Undo Gaussian blur/.test(await undoTitle(win)), 'all four again with Ctrl+Y');
+  await peKeys(win, 'Control+y');
+  const again = await stats(win);
+  ok((await sizeOf(win)).join('x') === '600x400' && Math.abs(again.mean - all.mean) < 1, 'all four again with one Ctrl+Y');
   if (SHOTS) await win.screenshot({ path: `${SHOTS}/photo.png` });
   await saveAs(win, 'photo-edited.png');
   const after = await ask('look at the picture now');

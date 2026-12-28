@@ -1470,14 +1470,14 @@ async function run(app: AppHandle, pm: PM, argIn: string | undefined): Promise<v
   const saveAs = (): Promise<boolean> => file.saveAs();
   app.onSave?.(save);
   // The AI's document tools reach this document only through Write's own code (write/ai-jobs.ts); each job is one Undo.
-  offerDocument(app, writeSurface({
+  offerDocument(app, { ...writeSurface({
     pm, schema,
     state: () => view.state,
     dispatch: tr => view.dispatch(tr),
     name: () => label,
     path: () => path,
     colWidth: cols => Math.floor(bodyWidth() / cols),
-  }));
+  }), saving: { unsaved: isDirty, save } });
 
 
   async function openFromDesktop(): Promise<void> {

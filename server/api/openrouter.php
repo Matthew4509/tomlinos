@@ -7,6 +7,9 @@
 //   GET  op=log       this month's cost log: time, model, tokens, cost (never what was said)
 //   POST op=chat      {messages: [{role, content}]}  streams the answer back as lines of JSON:
 //                     {"t": "text"} while it writes, then {"done": true, ...tokens and cost} or {"error": "..."}
+//                     A step of a tool run also sends {tools, tool_choice?} and OpenAI-form turns (no pictures); each
+//                     piece of a tool call comes back as {"tc": {...}}. The server only carries them: the page's own
+//                     harness runs the tools, on the person's card.
 // Signed-in people only; each person uses their OWN key and their own cap.
 declare(strict_types=1);
 
@@ -15,6 +18,8 @@ require __DIR__ . '/../lib/auth.php';
 require __DIR__ . '/../lib/outbound.php';
 require __DIR__ . '/../lib/openrouter.php';
 require __DIR__ . '/../lib/aiturn.php';
+// The checks of a tool run's turns and tools (OpenAI form, lr_turn), shared with the Local runner.
+require __DIR__ . '/../lib/localrunner.php';
 
 api_headers();
 [$root, $uid] = ai_script_open();
@@ -104,8 +109,25 @@ switch ("$method $op") {
 }
 
 // ---- A conversation turn, streamed ----
-$body = api_body_limited(AI_MAX_INPUT_CHARS * 4 + 65536, 'That is more text than one request may carry (about 400,000 letters). Send a shorter part.');
-[$messages, $bytes] = ai_turn_messages($body);
+$body = api_body_limited(AI_MAX_INPUT_CHARS * 4 + 262144, 'That is more text than one request may carry (about 400,000 letters). Send a shorter part.');
+$toolRun = isset($body['tools']);
+$tools = null;
+$toolChoice = null;
+if ($toolRun) {
+    // No pictures on this route: not every model reads them, and nothing says which.
+    foreach (is_array($body['messages'] ?? null) ? $body['messages'] : [] as $m) {
+        if (is_array($m) && is_array($m['content'] ?? null)) {
+            api_fail(400, 'The conversation was not in the expected form. Start a new chat and try again.');
+        }
+    }
+    [$messages, $tools, $toolChoice] = lr_turn($body);
+    // Counted into the cost set aside: the turns and the definitions as they are sent.
+    $bytes = strlen((string) json_encode($messages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) + strlen((string) json_encode($tools)) + 1200;
+} else {
+    [$messages, $bytes] = ai_turn_messages($body);
+    $messages = array_merge([['role' => 'system', 'content' => 'You are the AI inside TOMLIN OS, a person\'s own web desktop. Answer plainly and helpfully. Keep answers short unless asked for more. When asked to summarise or rewrite, reply with only the result.']], $messages);
+}
+unset($body);
 
 $s = or_settings($root, $uid);
 try {
@@ -144,8 +166,8 @@ try {
             'stream' => true,
             // The tokens and OpenRouter's own cost in the last message, so what is booked is what was charged.
             'usage' => ['include' => true],
-            'messages' => array_merge([['role' => 'system', 'content' => 'You are the AI inside TOMLIN OS, a person\'s own web desktop. Answer plainly and helpfully. Keep answers short unless asked for more. When asked to summarise or rewrite, reply with only the result.']], $messages),
-        ],
+            'messages' => $messages,
+        ] + ($tools !== null ? ['tools' => $tools] + ($toolChoice !== null ? ['tool_choice' => $toolChoice] : []) : []),
         'stream' => true,
         'read_timeout' => AI_PULSE,
     ] + ai_stream_options($pulse));
@@ -155,8 +177,14 @@ try {
         // Refused before any work: nothing was charged.
         [$code, $words] = or_error_words($status);
         ai_book($root, $uid, $reserve, ['model' => $model['name'], 'in' => 0, 'out' => 0, 'cost' => 0, 'note' => 'refused (' . $status . ')'], null, OR_BOOK);
+        // Many models take no tools, and OpenRouter then refuses the request: said, so the page can ask without them.
+        $extra = [];
+        if ($toolRun && ($status === 404 || $status === 400)) {
+            $words = 'OpenRouter could not send this model the tools (many models take none). Untick Use tools, or choose another model.';
+            $extra = ['noTools' => true];
+        }
         if (!$lines->started) {
-            api_fail($code, $words);
+            api_fail($code, $words, $extra);
         }
         // Empty lines were sent while OpenRouter had not answered yet: the answer has begun, so the refusal is a line.
         $lines->emit(['error' => $words]);
@@ -168,7 +196,10 @@ try {
     $r = or_read_stream($body, static function (string $t) use ($lines, &$said): void {
         $lines->emit(['t' => $t]);
         $said .= $t;
-    }, static fn (): bool => (bool) connection_aborted());
+    }, static fn (): bool => (bool) connection_aborted(), !$toolRun ? null : static function (array $piece) use ($lines, &$said): void {
+        $lines->emit(['tc' => $piece]);
+        $said .= ($piece['name'] ?? '') . ($piece['args'] ?? '');
+    });
     // Stopped during a quiet stretch: the body then read as ended.
     $r['aborted'] = $r['aborted'] || $body->stopped;
     if ($r['aborted']) {

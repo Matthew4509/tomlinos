@@ -6,6 +6,9 @@
 //   GET  op=log       this month's cost log: time, model, tokens, cost (never what was said)
 //   POST op=chat      {messages: [{role, content}]}  streams the answer back as lines of JSON:
 //                     {"t": "text"} while it writes, then {"done": true, ...tokens and cost} or {"error": "..."}
+//                     A step of a tool run also sends {tools, system, tool_choice?} and Claude-form turns; each block
+//                     Claude finishes then comes back as {"block": {...}} (its tool calls among them). The server only
+//                     carries them: the page's own harness runs the tools, on the person's card.
 // Signed-in people only; each person uses their OWN key and their own cap.
 declare(strict_types=1);
 
@@ -14,6 +17,12 @@ require __DIR__ . '/../lib/auth.php';
 require __DIR__ . '/../lib/outbound.php';
 require __DIR__ . '/../lib/claude.php';
 require __DIR__ . '/../lib/aiturn.php';
+// The checks of a tool's name, a call's id and a tool's schema, shared with the Local runner.
+require __DIR__ . '/../lib/localrunner.php';
+
+/** The most letters of the harness's own instructions sent with a tool run. */
+const AI_MAX_SYSTEM = 20_000;
+const AI_SYSTEM = 'You are the AI inside TOMLIN OS, a person\'s own web desktop. Answer plainly and helpfully. Keep answers short unless asked for more. When asked to summarise or rewrite, reply with only the result.';
 
 api_headers();
 [$root, $uid] = ai_script_open();
@@ -94,8 +103,30 @@ switch ("$method $op") {
 }
 
 // ---- A conversation turn, streamed ----
-$body = api_body_limited(AI_MAX_INPUT_CHARS * 4 + 65536, 'That is more text than one request may carry (about 400,000 letters). Send a shorter part.');
-[$messages, $bytes] = ai_turn_messages($body);
+$body = api_body_limited(AI_MAX_INPUT_CHARS * 4 + 262144 + AI_PICTURES_PER_TURN * (AI_PICTURE_MAX_BASE64 + 64), 'That is more text than one request may carry (about 400,000 letters). Send a shorter part.');
+$toolRun = isset($body['tools']);
+$system = AI_SYSTEM;
+$toolParams = [];
+if ($toolRun) {
+    // A tool run's step: its turns may hold pictures (view_image), checked as ever by aipicture.php.
+    [$messages, $bytes] = ai_turn_messages($body, true, true);
+    [$tools, $toolBytes] = ai_claude_tools($body['tools']);
+    $rules = body_str($body, 'system');
+    if (strlen($rules) > AI_MAX_SYSTEM) {
+        api_fail(413, 'The instructions sent are too long.');
+    }
+    $system .= $rules !== '' ? "\n\n" . $rules : '';
+    $choice = $body['tool_choice'] ?? 'auto';
+    if ($choice !== 'auto' && $choice !== 'none') {
+        api_fail(400, 'The tools sent were not in the expected form.');
+    }
+    $toolParams = ['tools' => $tools, 'toolChoice' => ['type' => $choice]];
+    // Counted into the cost set aside: the definitions, the instructions, and about 600 tokens Claude adds for tool use.
+    $bytes += $toolBytes + strlen($system) + 1200;
+} else {
+    [$messages, $bytes] = ai_turn_messages($body);
+}
+unset($body);
 
 $s = ai_settings($root, $uid);
 try {
@@ -121,6 +152,8 @@ $said = '';
 $counted = false;
 $estimated = false;
 $note = '';
+/** A tool run's block being written (null between blocks). */
+$block = null;
 // Every second of a quiet stretch (a wait for Anthropic to begin, a slow first word, its pings): an empty line, so a
 // closed tab (Stop) shows here too, not only at the next words; the request to Anthropic then ends (AiStreamingBody, or
 // AiPageGone before Anthropic began). The SDK has no body to mark, so the stop is noted here.
@@ -135,10 +168,12 @@ $pulse = static function () use ($lines, &$note): bool {
 };
 try {
     $stream = ai_client($key, $pulse)->messages->createStream(
-        model: $model,
-        maxTokens: AI_MAX_OUTPUT,
-        system: 'You are the AI inside TOMLIN OS, a person\'s own web desktop. Answer plainly and helpfully. Keep answers short unless asked for more. When asked to summarise or rewrite, reply with only the result.',
-        messages: $messages,
+        ...([
+            'model' => $model,
+            'maxTokens' => AI_MAX_OUTPUT,
+            'system' => $system,
+            'messages' => $messages,
+        ] + $toolParams),
     );
     unset($key);
     foreach ($stream as $event) {
@@ -149,9 +184,40 @@ try {
             $in = ai_tokens($u->inputTokens) ?? -1;
             $cacheWrite = ai_tokens($u->cacheCreationInputTokens ?? 0) ?? -1;
             $cacheRead = ai_tokens($u->cacheReadInputTokens ?? 0) ?? -1;
+        } elseif ($toolRun && $event instanceof Anthropic\Messages\RawContentBlockStartEvent) {
+            // A tool run sends each block back whole once it ends: Claude asks for its blocks again, unchanged.
+            $b = $event->contentBlock;
+            $block = match (true) {
+                $b instanceof Anthropic\Messages\ToolUseBlock => ['type' => 'tool_use', 'id' => $b->id, 'name' => $b->name, 'json' => ''],
+                $b instanceof Anthropic\Messages\ThinkingBlock => ['type' => 'thinking', 'thinking' => $b->thinking, 'signature' => $b->signature],
+                $b instanceof Anthropic\Messages\RedactedThinkingBlock => ['type' => 'redacted_thinking', 'data' => $b->data],
+                $b instanceof Anthropic\Messages\TextBlock => ['type' => 'text', 'text' => $b->text],
+                default => null,
+            };
+        } elseif ($toolRun && $event instanceof Anthropic\Messages\RawContentBlockStopEvent) {
+            if ($block !== null) {
+                $lines->emit(['block' => $block]);
+                $block = null;
+            }
+        } elseif ($toolRun && $block !== null && $event instanceof Anthropic\Messages\RawContentBlockDeltaEvent && !($event->delta instanceof Anthropic\Messages\TextDelta)) {
+            $d = $event->delta;
+            if ($d instanceof Anthropic\Messages\InputJSONDelta && $block['type'] === 'tool_use' && strlen($block['json']) <= 65536) {
+                $block['json'] .= $d->partialJSON;
+            } elseif ($d instanceof Anthropic\Messages\ThinkingDelta && $block['type'] === 'thinking') {
+                $block['thinking'] .= $d->thinking;
+            } elseif ($d instanceof Anthropic\Messages\SignatureDelta && $block['type'] === 'thinking') {
+                $block['signature'] .= $d->signature;
+            }
+            if (connection_aborted()) {
+                $note = 'stopped';
+                break;
+            }
         } elseif ($event instanceof Anthropic\Messages\RawContentBlockDeltaEvent && $event->delta instanceof Anthropic\Messages\TextDelta) {
             $lines->emit(['t' => $event->delta->text]);
             $said .= $event->delta->text;
+            if (($block['type'] ?? '') === 'text') {
+                $block['text'] .= $event->delta->text;
+            }
             // Each piece is sent as it comes, so a closed tab (Stop) shows at the next one: the request to Anthropic
             // then ends there, and only what came is paid for.
             if (connection_aborted()) {
@@ -197,7 +263,8 @@ if (!$counted && ($lines->started || $in > 0)) {
         $note = 'broke off';
         $lines->emit(['error' => 'The connection to Anthropic broke off before the answer finished. The part that came is shown.']);
     }
-    $out = min(AI_MAX_OUTPUT, ai_tokens_at_most($said) + 1);
+    // A tool run's calls and thinking are not in the words: it is counted as a full answer.
+    $out = $toolRun ? AI_MAX_OUTPUT : min(AI_MAX_OUTPUT, ai_tokens_at_most($said) + 1);
     $in = $in ?: intdiv($bytes, 2) + 200;
     $note .= ', output estimated';
     $estimated = true;

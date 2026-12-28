@@ -1,7 +1,9 @@
 // Each person's own choices about the AI models, kept in their files (/System/ai-prefs.json): favourites (listed first
 // in Chat › Agents, the first one chosen when nothing else is), models hidden from the list, and whether the built-in
 // AI disconnects by itself when it has not been used for a while (freeing its graphics memory), whether the AI may use
-// tools (on unless turned off), and the Assistant window's look (Day or Night; with neither chosen it follows the desktop's colour scheme).
+// tools (on unless turned off), whether its changes run without a card ("Auto-approve": off unless the person ticks it
+// in Settings › AI, with a real click; the file is in the System folder, which no tool can read or write), what a locked
+// screen does to a model on this computer, and the Assistant window's look (Day or Night; with neither chosen it follows the desktop's colour scheme).
 import type { FileSystem } from '../../fs/fs.ts';
 import { jsonFile } from '../../shell/jsonfile.ts';
 
@@ -19,6 +21,14 @@ export interface AiPrefs {
   look?: 'day' | 'night';
   /** "Let the AI use tools" turned off (it is on unless the person turns it off). */
   toolsOff?: boolean;
+  /** "Auto-approve": the AI's changes run without the card. Off unless the person turns it on. */
+  autoApprove?: boolean;
+  /** "When the screen locks": free the CPU and GPU. Left out: the model stays loaded. */
+  lockFrees?: boolean;
+  /** "Allow auto-save": the AI saves its own edits. Off unless the person turns it on. */
+  autoSave?: boolean;
+  /** "Keep the original as a .bak" turned off (it is on unless the person turns it off). */
+  noBak?: boolean;
 }
 
 export const NO_PREFS: AiPrefs = { favourites: [], hidden: [], idleDisconnect: false };
@@ -34,6 +44,10 @@ export function cleanPrefs(raw: unknown): AiPrefs {
     favourites, hidden: ids(r.hidden).filter(id => !favourites.includes(id)), idleDisconnect: r.idleDisconnect === true,
     ...(r.look === 'day' || r.look === 'night' ? { look: r.look } : {}),
     ...(r.toolsOff === true ? { toolsOff: true } : {}),
+    ...(r.autoApprove === true ? { autoApprove: true } : {}),
+    ...(r.lockFrees === true ? { lockFrees: true } : {}),
+    ...(r.autoSave === true ? { autoSave: true } : {}),
+    ...(r.noBak === true ? { noBak: true } : {}),
   };
 }
 
@@ -44,13 +58,43 @@ export function cleanPrefs(raw: unknown): AiPrefs {
 const prefsFile = (fs: FileSystem) =>
   jsonFile<AiPrefs>(fs, PREFS_PATH, raw => (raw && typeof raw === 'object' && !Array.isArray(raw) ? cleanPrefs(raw) : null), () => ({ ...NO_PREFS, favourites: [], hidden: [] }));
 
+/**
+ * The lock choice as last read or kept in this page: needed at the moment the screen locks, when the server no longer
+ * lets the choices file be read.
+ */
+let lockFreesKnown = false;
+export const lockFrees = (): boolean => lockFreesKnown;
+const remember = (prefs: AiPrefs): AiPrefs => {
+  lockFreesKnown = prefs.lockFrees === true;
+  return prefs;
+};
+
 export function readPrefs(fs: FileSystem, strict = false): Promise<AiPrefs> {
-  return strict ? prefsFile(fs).read() : prefsFile(fs).load();
+  return (strict ? prefsFile(fs).read() : prefsFile(fs).load()).then(remember);
+}
+
+/** The saving choices, read now. Not readable: no auto-save, and a .bak is kept. */
+export async function savingChoices(fs: FileSystem): Promise<{ auto: boolean; keepBak: boolean }> {
+  try {
+    const prefs = await readPrefs(fs, true);
+    return { auto: prefs.autoSave === true, keepBak: prefs.noBak !== true };
+  } catch {
+    return { auto: false, keepBak: true };
+  }
+}
+
+/** Whether changes run without a card, read now (so turning it off counts at once). Not readable is no. */
+export async function autoApproves(fs: FileSystem): Promise<boolean> {
+  try {
+    return (await readPrefs(fs, true)).autoApprove === true;
+  } catch {
+    return false;
+  }
 }
 
 /** Reads the choices again, applies one change and keeps them; a damaged file is kept aside first. Returns what was kept. */
 export function changePrefs(fs: FileSystem, apply: (prefs: AiPrefs) => AiPrefs): Promise<AiPrefs> {
-  return prefsFile(fs).change(now => cleanPrefs(apply(now)));
+  return prefsFile(fs).change(now => cleanPrefs(apply(now))).then(remember);
 }
 
 export function writePrefs(fs: FileSystem, prefs: AiPrefs): Promise<AiPrefs> {

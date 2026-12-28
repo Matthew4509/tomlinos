@@ -1,7 +1,7 @@
 <?php
 // A picture sent to an AI model with a turn (the view_image tool: the picture open in Photo Editor or Pictures), checked
 // before anything goes on. The rules, the same for the Local runner (OpenAI form, an image_url part) and Claude (an
-// image block; Claude has no tools yet, so nothing sends one there now):
+// image block, sent only with the turns of a tool run):
 //   - PNG or JPEG only. WebP is refused: llama.cpp reads pictures with stb_image, which has no WebP, and the page sends
 //     PNG or JPEG anyway;
 //   - the picture itself, as base64, never an address: a web address (http, https, file or any other) would have the

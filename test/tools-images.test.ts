@@ -102,7 +102,7 @@ async function change(name: string, args: Record<string, string | number | boole
 // ---- The groups ---------------------------------------------------------------------------------------------------
 
 test('the groups: New picture (new_canvas) and Images after the document groups, Help still last; descriptions short', () => {
-  assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'CAD', 'Help']);
+  assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'CAD', 'Saving', 'Help']);
   const by = (kind: string, group: string) => TOOLS.filter(t => t.kind === kind && t.group === group).map(t => t.name);
   assert.deepEqual(by('look', 'Images'), ['image_info', 'view_image']);
   assert.deepEqual(by('change', 'Images'), ['draw_shape', 'draw_text', 'fill_area', 'crop', 'resize', 'rotate', 'adjust', 'apply_filter', 'add_layer']);
@@ -310,7 +310,7 @@ test('draw_shape: one card for all the shapes, Photo Editor told the shapes in p
   assert.equal(got.line.where, 'the unsaved “Untitled.png” in Photo Editor');
   assert.equal(p.done.length, 1, 'one job');
   assert.equal(p.done[0].op === 'shapes' && p.done[0].shapes.length, 4);
-  assert.match(got.words, /^Drew 4 shapes in “Untitled\.png”\. It is one step on Photo Editor's Undo \(Ctrl\+Z takes it back\)\. It is not saved yet: the person saves it\. The text layer “OPEN” is pixels now\.$/);
+  assert.match(got.words, /^Drew 4 shapes in “Untitled\.png”\. Everything allowed on this card is one step on Photo Editor's Undo \(Ctrl\+Z takes it back\)\. It is not saved yet: the person saves it\. The text layer “OPEN” is pixels now\.$/);
   await refused(tool('draw_shape').describe!({ shapes: 'rect 0 0 800 600' }, ctx()), /800 is past 100/);
   assert.equal(p.done.length, 1);
 });
@@ -421,6 +421,23 @@ test('new_canvas: a card, then a new Photo Editor window with a blank picture, a
   await refused(tool('new_canvas').describe!({ width: 10_000, height: 10_000 }, ctx()), /more than Photo Editor holds/);
   const bare = await desktop([], [{ id: 'photos', title: 'Pictures' }]);
   await refused(tool('new_canvas').describe!({}, bare.ctx()), /Photo Editor is not on this desktop/);
+});
+
+test('the jobs of one card carry one card mark to Photo Editor (one Undo step); the next card, another', async () => {
+  const p = picture();
+  const marks: unknown[] = [];
+  const apply = p.surface.apply;
+  p.surface.apply = async (job, signal, card) => (marks.push(card), apply(job, signal));
+  const d = await desktop([p.surface]);
+  const ctx = d.ctx();
+  const jobs: Array<[string, Record<string, string | number>]> = [['fill_area', { colour: 'red' }], ['rotate', { turn: 'right' }]];
+  const args = jobs.map(([, a]) => ({ ...a }));
+  // As the gate does: every card line first, then each run.
+  for (let i = 0; i < jobs.length; i++) await tool(jobs[i][0]).describe!(args[i], ctx);
+  for (let i = 0; i < jobs.length; i++) await tool(jobs[i][0]).run(args[i], ctx);
+  await change('rotate', { turn: 'left' }, ctx);
+  assert.equal(marks[0], marks[1]);
+  assert.ok(marks[0] && marks[2] && marks[2] !== marks[0]);
 });
 
 // ---- A run through the gate ----------------------------------------------------------------------------------------

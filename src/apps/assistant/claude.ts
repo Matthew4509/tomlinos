@@ -5,6 +5,8 @@ import { h } from '../../core/dom.ts';
 import type { ServiceApi } from '../../net/service.ts';
 import type { DialogLayer } from '../../shell/dialogs.ts';
 import type { ChatTurn } from './engine.ts';
+import type { ClaudeBlock, ClaudeMessage, ClaudeTool } from '../../ai/tools/forms.ts';
+import type { ClaudeTurn } from '../../ai/tools/drivers.ts';
 import { keyedProvider, money, type KeyedSection } from './keytile.ts';
 
 export interface ClaudeModel {
@@ -102,6 +104,44 @@ export async function askClaude(api: ServiceApi, turns: ChatTurn[], onText: (all
       : `The answer broke off before it finished: the connection to the server ended early.${part}`;
   }
   return { text, done, error };
+}
+
+/** One block of a tool turn as the server sends it: a tool call's arguments arrive as JSON text. */
+type SentBlock = Record<string, unknown> & { type?: unknown };
+
+/**
+ * One step of a tool run with Claude (ai/tools/drivers.ts claudeModel): the harness's instructions, the turns and the
+ * tools go out; the words arrive in `onText`; each block comes back whole. The server runs no tool. Throws the server's
+ * words on refusal, and a Stop as an AbortError.
+ */
+export async function askClaudeTools(api: ServiceApi, system: string, messages: ClaudeMessage[], tools: ClaudeTool[] | null, onText: (all: string) => void, signal: AbortSignal, choice?: 'none'): Promise<ClaudeTurn & { done: ClaudeDone | null }> {
+  let text = '';
+  let done: ClaudeDone | null = null;
+  let error: string | null = null;
+  let unread = false;
+  const blocks: ClaudeBlock[] = [];
+  await api.stream('chat', { system, messages, tools: tools ?? [], ...(choice ? { tool_choice: choice } : {}) }, line => {
+    if (typeof line.t === 'string') {
+      text += line.t;
+      onText(text);
+    } else if (line.block && typeof line.block === 'object') {
+      const b = line.block as SentBlock;
+      if (b.type === 'tool_use') {
+        let input: unknown = {};
+        try {
+          if (typeof b.json === 'string' && b.json.trim()) input = JSON.parse(b.json);
+        } catch {
+          unread = true;
+        }
+        blocks.push({ type: 'tool_use', id: String(b.id), name: String(b.name), input });
+      } else if (b.type === 'thinking' || b.type === 'redacted_thinking' || (b.type === 'text' && b.text)) blocks.push(b as unknown as ClaudeBlock);
+    } else if (line.done) done = line as unknown as ClaudeDone;
+    else if (typeof line.error === 'string') error = line.error;
+  }, signal);
+  const end = done as ClaudeDone | null;
+  if (!end && !error) error = 'The answer broke off before it finished: the connection to the server ended early.';
+  else if (end?.stop === 'refusal' && !error) error = 'Claude declined to answer that.';
+  return { blocks, error, unread, ...(end ? { stop: end.stop } : {}), done: end };
 }
 
 /**

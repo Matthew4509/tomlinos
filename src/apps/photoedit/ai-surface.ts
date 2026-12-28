@@ -4,13 +4,14 @@
 // the Text tool's do; the paint bucket's flood fill and Edit › Fill; Crop, Resize, Rotate and Flip are the Image menu's
 // own (handed in as hooks, since they live in the window); Brightness and contrast and the filters are the colour and
 // filter windows' own sums and their own Apply. A job that takes more than one step (a text layer turned into pixels,
-// then painted on) is squashed into one, so Ctrl+Z always takes back the whole job and only it. Nothing is saved.
+// then painted on) is squashed into one, and the jobs allowed on ONE card join into that one step (as in CAD Draft),
+// so Ctrl+Z takes back the whole card and only it. Nothing is saved.
 import { plural } from '../../core/format.ts';
 import { countColours, COUNT_SIDE } from '../../ai/tools/colours.ts';
 import { canvasPicture } from '../../ai/tools/picture.ts';
 import type { ImageInfo, ImageJob, ImageSurface, JobResult } from '../../ai/tools/surfaces.ts';
 import { makeCanvas, makeLayer, paintText, type Doc, type Layer } from './doc.ts';
-import { clipRect, unionRect, type Rect } from './history.ts';
+import { clipRect, unionRect, type Rect, type Step } from './history.ts';
 import { floodFill, hexToRgba } from './pixels.ts';
 import { desaturate, invert, sepia } from './colour.ts';
 import { ADJUST_TITLES, applyOnce, brightnessRun } from './adjust-ui.ts';
@@ -270,6 +271,9 @@ export function pictureSurface(doc: Doc, hooks: PictureHooks): ImageSurface {
     }
   }
 
+  /** The step the last card's jobs made, so the card's next job joins it (nothing else may be on top by then). */
+  let aiStep: { card: object; step: Step | null } | null = null;
+
   return {
     kind: 'image',
     app: 'photoedit',
@@ -298,17 +302,25 @@ export function pictureSurface(doc: Doc, hooks: PictureHooks): ImageSurface {
       return canvasPicture(doc.flatten(), W(), H());
     },
     plan,
-    async apply(job, signal) {
+    async apply(job, signal, card) {
       hooks.settle();
       const checked = plan(job);
       if (!checked.ok) return checked;
       // A filter is worked out in a worker before its steps are pushed; a step the person takes meanwhile changes the
       // version, and the filter is then not applied, so nothing of theirs is ever squashed into the job's step.
       const mark = doc.history.pushes;
+      const before = doc.history.mark().top;
       const done = await run(job, signal);
       if ('ok' in done) return done;
       if (doc.history.pushes === mark) return { ok: false, why: 'Nothing changed: the picture already looks like that there.' };
       doc.history.squash(mark, done.label);
+      if (card) {
+        // Joined only when the step below this job's is the card's own: a change or an Undo by the person in between
+        // starts a new step.
+        const [below] = doc.history.undoList.slice(-2);
+        if (aiStep?.card === card && aiStep.step === before && below === before) doc.history.joinTop('AI changes');
+        aiStep = { card, step: doc.history.mark().top };
+      }
       hooks.changed();
       return { ok: true, places: checked.places, ...(done.note ? { note: done.note.trim() } : {}) };
     },

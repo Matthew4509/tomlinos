@@ -4,7 +4,7 @@
 //
 // An app offers its surface with offerDocument(app, surface) when its window has a document; it goes when the window
 // closes. The tool host (aichat/toolrun.ts) lists the surfaces of the open windows, front first (openSurface below).
-// Nothing here saves a file: a changed document shows as unsaved in its window, and the person saves it.
+// A change made here shows as unsaved in its window. The person saves it, unless they allow the AI to (saving, below).
 import type { Picture } from './picture.ts';
 
 /** A job on a text document (Write, Light Notes, Light Code). */
@@ -32,6 +32,11 @@ export interface OutlineEntry {
 }
 
 interface SurfaceBase {
+  /**
+   * Saving into the document's own file through the app's own Save (ai/tools/save.ts, only on a card or with
+   * Auto-approve, or when "Allow auto-save" is on). Left out: a document only looked at.
+   */
+  saving?: { unsaved(): boolean; save(): Promise<boolean> };
   /** The app's id ("write", "editor", "notepadpro", "sheet", "pdf", "reader"). */
   readonly app: string;
   /** The document's name as its window shows it. */
@@ -169,7 +174,7 @@ export interface ImageSurface extends SurfaceBase {
   /** What the job would do, changing nothing (places: how many things it draws). */
   plan(job: ImageJob): JobResult;
   /** Does the job as one step on Photo Editor's Undo. */
-  apply(job: ImageJob, signal: AbortSignal): Promise<JobResult>;
+  apply(job: ImageJob, signal: AbortSignal, card?: object): Promise<JobResult>;
 }
 
 /**

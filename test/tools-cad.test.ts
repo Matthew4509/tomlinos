@@ -142,7 +142,7 @@ const dims = (w: ReturnType<typeof cadWindow>) => ents(w).filter((e): e is Ent &
 // ---- The group ------------------------------------------------------------------------------------------------------
 
 test('the CAD group: after Images, Help still last; its look and change tools; descriptions short; units and y up said', () => {
-  assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'CAD', 'Help']);
+  assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'CAD', 'Saving', 'Help']);
   const by = (kind: string) => TOOLS.filter(t => t.kind === kind && t.group === 'CAD').map(t => t.name);
   assert.deepEqual(by('look'), ['drawing_info', 'list_shapes']);
   assert.deepEqual(by('change'), ['cad_line', 'cad_circle', 'cad_rect', 'cad_arc', 'cad_hole_pattern', 'cad_dimension', 'cad_layer', 'cad_text']);

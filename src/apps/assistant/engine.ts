@@ -342,9 +342,10 @@ interface PageAI {
 }
 /**
  * disconnect: someone pressed Disconnect; lost: the graphics chip was reset; closed: the last app using it closed;
- * idle: "Disconnect when idle" stopped it after a while without a question.
+ * idle: "Disconnect when idle" stopped it after a while without a question; locked: the screen locked and the person
+ * chose to free the CPU and GPU then.
  */
-export type StopReason = 'disconnect' | 'lost' | 'closed' | 'replaced' | 'idle';
+export type StopReason = 'disconnect' | 'lost' | 'closed' | 'replaced' | 'idle' | 'locked';
 const page: PageAI = { model: null, engine: null, starting: null, users: 0, forget: false, queue: Promise.resolve(), writer: null, release: null, stopped: null, lastModel: null, lastUsed: 0, asking: 0 };
 const watchers = new Set<() => void>();
 function changed(): void {
@@ -415,6 +416,19 @@ export class OnDevice {
   static idleAfter(minutes: number | null): void {
     idleMs = minutes === null ? null : Math.max(0.01, minutes) * 60_000;
     armIdle();
+  }
+
+  /**
+   * The screen locked and the person chose to free the CPU and GPU: a model still starting is waited for, the answer
+   * being written is stopped where it is, and the model stops. Its files stay in this browser; the next question starts
+   * it again.
+   */
+  static async freeForLock(): Promise<void> {
+    if (page.starting) await page.starting.done.catch(() => undefined);
+    if (!page.engine) return;
+    page.engine.interruptGenerate?.();
+    await page.queue;
+    if (page.engine) await stopEngine('locked');
   }
 
   /** The model that last stopped (any reason), to start the same one again; null before any has. */

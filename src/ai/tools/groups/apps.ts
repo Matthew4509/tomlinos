@@ -1,6 +1,7 @@
 // The Apps group: which apps there are and which is in front (look), and opening one, or a file in one (change: a card
 // first). Opening is all it does: what happens in the app then is the person's to do.
 import { fileTypeOf } from '../../../shell/filetypes.ts';
+import { nameKey } from '../../../fs/names.ts';
 import { reach } from '../paths.ts';
 import { ToolRefused, type ToolContext, type ToolDef, type ToolGroup } from '../types.ts';
 
@@ -79,8 +80,32 @@ const openFileIn: ToolDef = {
   async run(args, ctx) {
     const f = await fileAndApp(ctx, args.path, args.app);
     await ctx.host.openApp(f.app.id, f.path);
-    return { ok: true, words: `Opened it in ${f.app.title}.` };
+    const shown = await documentShown(ctx, f.app.id, f.path);
+    return { ok: true, words: `Opened it in ${f.app.title}.${shown ? '' : ' Its document has not shown yet (the app may be asking the person something, or could not read the file), so do not change anything else in its place.'}` };
   },
 };
+
+/** The apps whose window offers its document to the tools once the file is read (ai/tools/surfaces.ts). */
+const DOCUMENT_APPS = ['write', 'editor', 'notepadpro', 'sheet', 'pdf', 'reader', 'photoedit', 'photos', 'cad'];
+const SHOWN_WAIT_MS = 8000;
+
+/**
+ * Waits (a few seconds at most) until the opened file's document is offered, so the next step can read and change it:
+ * a window reads its file after it appears.
+ */
+async function documentShown(ctx: ToolContext, app: string, path: string): Promise<boolean> {
+  if (!ctx.host.documents || !DOCUMENT_APPS.includes(app)) return true;
+  const key = nameKey(path);
+  const until = Date.now() + SHOWN_WAIT_MS;
+  while (!ctx.signal.aborted && Date.now() < until) {
+    const shown = ctx.host.documents().some(d => {
+      const p = d.path();
+      return d.app === app && ((p !== null && nameKey(p) === key) || !!d.holds?.(key));
+    });
+    if (shown) return true;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return false;
+}
 
 export const appsGroup: ToolGroup = { name: 'Apps', tools: [listApps, whichAppIsOpen, openApp, openFileIn] };

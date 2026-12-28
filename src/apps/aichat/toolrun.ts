@@ -1,13 +1,16 @@
 // The tool harness (src/ai/tools/) in the AI conversation Assistant and Chat › Agents show: a tool run behind the same
 // Agent interface a plain answer has (aichat/agent.ts), so the pane asks, shows and stops it the same way. What it adds:
 //   - the host the tools reach: the signed-in person's own files (shell.fs) and the desktop's apps, nothing else;
-//   - a model in its own form: the Local runner with native OpenAI-form tools (assistant/runner.ts askRunner), the
-//     built-in browser model by the route the switch picks (ai/tools/forms.ts browserRoute). Claude and OpenRouter answer
-//     without tools until their server routes take tools (see toolsFor);
-//   - pictures (view_image): offered only to a Local runner that says it reads pictures (runner.ts runnerSeesPictures);
-//     the browser models cannot, and keep image_info;
+//   - a model in its own form: the Local runner and OpenRouter with native OpenAI-form tools (assistant/runner.ts
+//     askRunner), Claude with its own (assistant/claude.ts askClaudeTools), the built-in browser model by the route the
+//     switch picks (ai/tools/forms.ts browserRoute). The server only carries tools and calls; every tool runs here;
+//   - pictures (view_image): offered to Claude, and to a Local runner that says it reads pictures (runner.ts
+//     runnerSeesPictures); the browser models cannot, and keep image_info; OpenRouter's models are not asked;
 //   - the card: one per job, "Allow once" or "Not now", pressed by the person. A click a script makes (isTrusted false)
-//     is not taken, so nothing on the page can press it for them; Stop ends the wait.
+//     is not taken, so nothing on the page can press it for them; Stop ends the wait. With "Auto-approve" on (Settings ›
+//     AI) the pane answers the card itself, without showing it, and records what was done;
+//   - a locked screen: the files stay shut then, so the run waits at its next step (model turn, card or tool) and goes
+//     on once the screen is unlocked (whenUnlocked).
 import { h, on } from '../../core/dom.ts';
 import { runnerSeesPictures, runnerToolsAsk } from '../assistant/runner.ts';
 import { systemPrompt, trimHistory, type AnswerFormat, type ChatTurn, type OnDevice } from '../assistant/engine.ts';
@@ -15,21 +18,50 @@ import type { ServiceApi } from '../../net/service.ts';
 import type { AppHandle, Shell } from '../../shell/types.ts';
 import { pathParts } from '../../ai/tools/paths.ts';
 import { browserRoute } from '../../ai/tools/forms.ts';
-import { deviceModel, nativeModel } from '../../ai/tools/drivers.ts';
+import { claudeModel, deviceModel, nativeModel } from '../../ai/tools/drivers.ts';
+import { askClaudeTools, type ClaudeDone } from '../assistant/claude.ts';
 import { runTools, type Limits, type RunNote, type ToolModel } from '../../ai/tools/run.ts';
 import { offeredTools } from '../../ai/tools/registry.ts';
 import { openSurface, type DocSurface } from '../../ai/tools/surfaces.ts';
+import { savingChoices } from '../assistant/prefs.ts';
 import { loadHelp } from '../../ai/help/load.ts';
 import { showPlace } from '../../shell/showme.ts';
 import type { Step } from '../../ai/tools/forms.ts';
-import type { CardLine, ToolHost } from '../../ai/tools/types.ts';
+import type { CardLine, ToolDef, ToolHost } from '../../ai/tools/types.ts';
 import { isDevice, type Agent, type AgentId, type AgentReply, type AgentTurns } from './agent.ts';
 
 /** How much a run may carry, by where the model runs: a small browser model reads far less at once than a home runner. */
 const ROOM = {
   device: { readLimit: 3000, history: 3000, limits: { resultLetters: 6000 } as Partial<Limits> },
   runner: { readLimit: 12_000, history: 12_000, limits: { resultLetters: 30_000 } as Partial<Limits> },
+  // Paid by the token: a long chat still goes, but file text is held as for the runner.
+  claude: { readLimit: 12_000, history: 100_000, limits: { resultLetters: 30_000 } as Partial<Limits> },
+  openrouter: { readLimit: 12_000, history: 100_000, limits: { resultLetters: 30_000 } as Partial<Limits> },
 };
+
+export type ToolKind = keyof typeof ROOM;
+
+/**
+ * Resolves once the screen is not locked (at once when it is not): the server refuses the person's files and paid keys
+ * while it is, so work that needs them waits. A plain screensaver that asks for nothing does not count. Stop ends the wait.
+ */
+export function whenUnlocked(shell: Shell, signal?: AbortSignal): Promise<void> {
+  if (!shell.lock?.locks) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const done = new AbortController();
+    const stopped = () => {
+      done.abort();
+      reject(new DOMException('Stopped', 'AbortError'));
+    };
+    if (signal?.aborted) return stopped();
+    signal?.addEventListener('abort', stopped, { once: true, signal: done.signal });
+    shell.lockChanged.on(locked => {
+      if (locked) return;
+      done.abort();
+      resolve();
+    }, done.signal);
+  });
+}
 
 /** The tools reach the signed-in person's files and the desktop's apps; `own` is the AI's window, never "in front". */
 export function toolHost(shell: Shell, own: AppHandle, openedFrom: () => string | null = () => null): ToolHost {
@@ -59,6 +91,8 @@ export function toolHost(shell: Shell, own: AppHandle, openedFrom: () => string 
       return [...wins.filter(w => w.state !== 'min'), ...wins.filter(w => w.state === 'min')].map(w => openSurface(w.id)).filter((s): s is DocSurface => !!s);
     },
     help: loadHelp,
+    // Read at each use; only Settings › AI changes them, by a real click.
+    saving: () => savingChoices(shell.fs),
     // The app's window nearest the front (the app Help was asked from when none is named, else the one in front); a
     // minimised one is not lit (the person could not see it), and the AI's own window never is.
     showMe: (place, app) => {
@@ -79,13 +113,9 @@ export function askedFrom(host: ToolHost): string {
   return title ? ` The person opened you from ${title}'s Help menu, so a question is most likely about ${title}: use search_help for questions about using it.` : '';
 }
 
-/**
- * Which AIs a tool run is offered to: the Local runner (native tools) and the built-in browser models. Claude and
- * OpenRouter are not yet: their server routes (server/api/ai.php, openrouter.php) send plain turns only, and each step
- * of a run is a paid request, so they wait on the owner's word (HANDOFF-2026-12-27-PHASE-5.md).
- */
-export function toolsFor(agent: AgentId | null): 'runner' | 'device' | null {
-  return agent === 'localrunner' ? 'runner' : isDevice(agent) ? 'device' : null;
+/** Which kind of tool run an AI gets; each step of one with Claude or OpenRouter is a paid request of its own. */
+export function toolsFor(agent: AgentId | null): ToolKind | null {
+  return agent === 'localrunner' ? 'runner' : agent === 'claude' || agent === 'openrouter' ? agent : isDevice(agent) ? 'device' : null;
 }
 
 /** What the pane shows while a run goes: the steps done so far, and the card when one waits. */
@@ -107,21 +137,34 @@ export function noteLine(n: RunNote): string {
 export class ToolAgent implements Agent {
   readonly id: AgentId;
   private stopping: AbortController | null = null;
-  private readonly kind: 'runner' | 'device';
-  private readonly parts: { lrApi: ServiceApi | null; ai: OnDevice; host: ToolHost; view: ToolView; maxInput: () => Promise<number> };
+  private readonly kind: ToolKind;
+  /** `api`: the server route of the runner or the service (null for a built-in model). `plain`: the same AI without
+   *  tools, for a model that takes none. */
+  private readonly parts: { api: ServiceApi | null; ai: OnDevice; host: ToolHost; view: ToolView; plain: Agent; unlocked: (signal: AbortSignal) => Promise<void> };
+  private done: ClaudeDone | null = null;
 
-  constructor(id: AgentId, kind: 'runner' | 'device', parts: ToolAgent['parts']) {
+  constructor(id: AgentId, kind: ToolKind, parts: ToolAgent['parts']) {
     this.id = id;
     this.kind = kind;
     this.parts = parts;
   }
 
   maxInput(): Promise<number> {
-    return this.parts.maxInput();
+    return this.parts.plain.maxInput();
   }
 
   private model(): ToolModel {
-    if (this.kind === 'runner') return nativeModel(runnerToolsAsk(this.parts.lrApi!));
+    const api = this.parts.api!;
+    const spent = (line: unknown) => (this.done = line as ClaudeDone | null);
+    if (this.kind === 'runner') return nativeModel(runnerToolsAsk(api));
+    if (this.kind === 'openrouter') return nativeModel(runnerToolsAsk(api, spent), true);
+    if (this.kind === 'claude') {
+      return claudeModel(async (system, messages, tools, onText, signal, choice) => {
+        const r = await askClaudeTools(api, system, messages, tools, onText, signal, choice);
+        spent(r.done);
+        return r;
+      });
+    }
     const ai = this.parts.ai;
     return deviceModel(async (turns, onText, format, signal) => {
       const stop = () => ai.stop();
@@ -134,40 +177,76 @@ export class ToolAgent implements Agent {
     }, browserRoute());
   }
 
+  /** The tools, each waiting for an unlocked screen before it looks or changes anything. */
+  private waiting(tools: ToolDef[], signal: AbortSignal): ToolDef[] {
+    return tools.map(t => ({
+      ...t,
+      ...(t.describe ? { describe: async (args, ctx) => (await this.parts.unlocked(signal), t.describe!(args, ctx)) } satisfies Partial<ToolDef> : {}),
+      run: async (args, ctx) => (await this.parts.unlocked(signal), t.run(args, ctx)),
+    }));
+  }
+
   async ask(turns: AgentTurns, onText: (all: string) => void, options: { short: boolean; soFar: () => string }): Promise<AgentReply> {
     const stop = (this.stopping = new AbortController());
+    this.done = null;
     const room = ROOM[this.kind];
     const said = trimHistory(turns, room.history + (turns.at(-1)?.content.length ?? 0)).filter(t => t.role !== 'system');
     const question = said.at(-1)?.role === 'user' ? said.pop()!.content : turns.at(-1)?.content ?? '';
-    // Asked once an answer: whether this run's model reads pictures (only a runner can say yes).
-    const sees = this.kind === 'runner' && this.parts.lrApi ? await runnerSeesPictures(this.parts.lrApi) : false;
-    const host: ToolHost = { ...this.parts.host, seesPictures: () => sees };
+    // Asked once an answer: whether this run's model reads pictures. Claude does; a runner says for itself.
+    const sees = this.kind === 'claude' || (this.kind === 'runner' && !!this.parts.api && await runnerSeesPictures(this.parts.api));
+    const saving = this.parts.host.saving;
+    const host: ToolHost = {
+      ...this.parts.host, seesPictures: () => sees,
+      ...(saving ? { saving: async () => (await this.parts.unlocked(stop.signal), saving()) } : {}),
+    };
     const history: Step[] = said.map(t => (t.role === 'user' ? { kind: 'user', text: t.content } : { kind: 'assistant', text: t.content, raw: '', calls: [] }));
-    const r = await runTools({
-      model: this.model(),
-      tools: offeredTools(host, this.kind),
-      // Asked again each turn: a document opened by a call brings its tools into the same answer.
-      offer: () => offeredTools(host, this.kind),
-      ctx: { host, signal: stop.signal, readLimit: room.readLimit },
-      approve: (lines, signal) => this.parts.view.card(lines, signal),
-      system: `${systemPrompt()}${askedFrom(host)}`,
-      history,
-      question,
-      limits: room.limits,
-      onText,
-      onNote: n => this.parts.view.step(n),
-    });
+    // Claude takes a conversation that starts with the person only.
+    if (this.kind === 'claude') while (history[0]?.kind === 'assistant') history.shift();
+    const offer = () => this.waiting(offeredTools(host, this.kind === 'device' ? 'device' : 'runner'), stop.signal);
+    const model = this.model();
+    let steps = 0;
+    let r;
+    try {
+      r = await runTools({
+        model: {
+          turn: async (system, list, tools, shown, signal) => {
+            await this.parts.unlocked(signal);
+            const t = await model.turn(system, list, tools, shown, signal);
+            steps++;
+            return t;
+          },
+        },
+        tools: offer(),
+        // Asked again each turn: a document opened by a call brings its tools into the same answer.
+        offer,
+        ctx: { host, signal: stop.signal, readLimit: room.readLimit },
+        approve: async (lines, signal) => (await this.parts.unlocked(signal), this.parts.view.card(lines, signal)),
+        system: `${systemPrompt()}${askedFrom(host)}`,
+        history,
+        question,
+        limits: room.limits,
+        onText,
+        onNote: n => this.parts.view.step(n),
+      });
+    } catch (error) {
+      // An OpenRouter model that takes no tools is refused before any work: asked again without them.
+      if (steps || !(error as { data?: { noTools?: boolean } }).data?.noTools) throw error;
+      const plain = await this.parts.plain.ask(turns, onText, options);
+      return { ...plain, note: plain.note ?? 'This model takes no tools, so it answered without them.' };
+    }
     const stopped = r.ended === 'stopped';
     return {
       text: stopped ? options.soFar() || r.text : r.text,
-      perSecond: 0, stopped, error: r.error, done: null, used: r.used,
+      perSecond: 0, stopped, error: r.error, done: this.done, used: r.used,
       note: r.ended === 'limit' ? 'The AI reached the most tool steps one answer may take, so it answered from what it had.'
-        : r.ended === 'circling' || r.ended === 'failing' ? 'The tools were not getting anywhere, so the AI answered from what it had.' : null,
+        : r.ended === 'circling' || r.ended === 'failing' ? 'The tools were not getting anywhere, so the AI answered from what it had.'
+          : (this.done as ClaudeDone | null)?.stop === 'max_tokens' ? 'The answer reached the length limit, so it ends part-way. Ask it to carry on, or ask for a shorter answer.' : null,
     };
   }
 
   stop(): void {
     this.stopping?.abort();
+    this.parts.plain.stop();
   }
 }
 

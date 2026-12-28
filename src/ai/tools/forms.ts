@@ -33,8 +33,9 @@ export interface Call {
 /** The tool run's conversation, in no family's form (each form below writes it out its own way). */
 export type Step =
   | { kind: 'user'; text: string }
-  /** `raw`: the turn as the model wrote it (sent back as it was in the text and grammar routes). */
-  | { kind: 'assistant'; text: string; raw: string; calls: Call[] }
+  /** `raw`: the turn as the model wrote it (sent back as it was in the text and grammar routes). `blocks`: Claude's
+   *  own blocks of a turn with calls, sent back unchanged (its thinking blocks must come back with the calls). */
+  | { kind: 'assistant'; text: string; raw: string; calls: Call[]; blocks?: ClaudeBlock[] }
   /** `picture`: what view_image sent, given to the model as a picture where its form takes one (pictureLabel). */
   | { kind: 'results'; results: Array<{ id: string; name: string; content: string; isError: boolean; picture?: ToolPicture }> }
   /** A note from the harness in the person's turn: a call that could not be read, or "answer now". */
@@ -47,6 +48,8 @@ export interface ReadTurn {
   broken: string | null;
   /** The turn as the model wrote it (the text and grammar routes send it back as it was). */
   raw?: string;
+  /** Claude only: the turn's blocks as they came, to be sent back with its calls. */
+  blocks?: ClaudeBlock[];
 }
 
 /** A call as a model wrote it, before it is checked. */
@@ -174,6 +177,8 @@ export interface ClaudeTool {
 export type ClaudeBlock =
   | { type: 'text'; text: string }
   | { type: 'tool_use'; id: string; name: string; input: unknown }
+  | { type: 'thinking'; thinking: string; signature: string }
+  | { type: 'redacted_thinking'; data: string }
   | { type: 'image'; source: { type: 'base64'; media_type: ToolPicture['mime']; data: string } }
   | { type: 'tool_result'; tool_use_id: string; content: string | Array<{ type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: ToolPicture['mime']; data: string } }>; is_error?: boolean };
 export interface ClaudeMessage {
@@ -194,7 +199,7 @@ export function claudeMessages(steps: Step[]): ClaudeMessage[] {
   };
   for (const s of steps) {
     if (s.kind === 'user' || s.kind === 'note') push('user', [{ type: 'text', text: s.text }]);
-    else if (s.kind === 'assistant') push('assistant', [...(s.text || !s.calls.length ? [{ type: 'text' as const, text: s.text || s.raw || '(no words)' }] : []), ...s.calls.map(c => ({ type: 'tool_use' as const, id: c.id, name: c.name, input: c.args }))]);
+    else if (s.kind === 'assistant') push('assistant', s.calls.length && s.blocks ? s.blocks : [...(s.text || !s.calls.length ? [{ type: 'text' as const, text: s.text || s.raw || '(no words)' }] : []), ...s.calls.map(c => ({ type: 'tool_use' as const, id: c.id, name: c.name, input: c.args }))]);
     else push('user', s.results.map(r => ({
       type: 'tool_result' as const, tool_use_id: r.id,
       // A picture goes inside the result, after its words (Claude takes image blocks there).

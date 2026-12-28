@@ -81,14 +81,17 @@ function ai_log_answer(array $ledger, int $capCents, callable $modelName): never
  * messages and their size in bytes (for the cost reserve: Chinese, Japanese or Korean run to a token a letter or more,
  * 3 bytes each; a picture as the tokens Claude counts for it, 2 bytes a token as ai_worst_micro reads them).
  *
- * $pictures: a person's turn may also be a list of Claude-form blocks, words and pictures (ai_turn_blocks). Ready for
- * view_image on Claude, but no caller passes true yet: Claude and OpenRouter have no tools until the owner decides
- * (each step of a tool run is a paid request).
+ * $pictures: a person's turn may also be a list of Claude-form blocks, words and pictures (ai_turn_blocks).
+ * $tools: a step of a tool run (ai_tool_turns), where turns also carry tool calls, their results and the model's
+ * thinking blocks. Only Claude's route asks for either, and only when the page sent tool definitions with the turn.
  */
-function ai_turn_messages(array $body, bool $pictures = false): array
+function ai_turn_messages(array $body, bool $pictures = false, bool $tools = false): array
 {
     if (!is_array($body['messages'] ?? null)) {
         api_fail(400, 'The desktop sent a request the server could not read. Reload the page and try again.');
+    }
+    if ($tools) {
+        return ai_tool_turns($body['messages'], $pictures);
     }
     $messages = [];
     $chars = 0;
@@ -123,6 +126,149 @@ function ai_turn_messages(array $body, bool $pictures = false): array
     }
 
     return [$messages, $bytes];
+}
+
+/** The most letters of one thinking block, its signature, or a redacted one (opaque: only passed back to Claude). */
+const AI_THINKING_MAX = 200_000;
+
+/**
+ * The conversation of one step of a tool run, in Claude's form, rebuilt field by field (nothing the page sent beyond
+ * these goes on). Turns alternate, starting and ending with the person's side. The person's side: words, or blocks of
+ * text, picture and tool_result (a result's content: words, or text and picture blocks). Claude's side: words, or blocks
+ * of text, tool_use, thinking and redacted_thinking (given back as Claude sent them, which it asks for). The server
+ * never runs a tool: a tool_use is only ever carried. At most AI_PICTURES_PER_TURN pictures, checked by ai_picture.
+ * @return array{0: list<array{role: string, content: string|list<array>}>, 1: int} the messages and their bytes
+ */
+function ai_tool_turns(array $sent, bool $pictures): array
+{
+    $bad = 'The conversation was not in the expected form. Start a new chat and try again.';
+    if (!$sent || !array_is_list($sent) || count($sent) > 200 || count($sent) % 2 === 0) {
+        api_fail(400, $bad);
+    }
+    $messages = [];
+    $chars = 0;
+    $bytes = 0;
+    $shown = 0;
+    // Words or a picture, the same checks as a person's turn has (ai_turn_blocks).
+    $plain = static function (mixed $block) use (&$chars, &$bytes, &$shown, $pictures, $bad): array {
+        if (!$pictures && is_array($block) && ($block['type'] ?? null) === 'image') {
+            api_fail(400, $bad);
+        }
+        [$out, $letters, $size, $seen] = ai_turn_blocks([$block]);
+        $chars += $letters;
+        $bytes += $size;
+        $shown += $seen;
+        if ($shown > AI_PICTURES_PER_TURN) {
+            api_fail(413, 'That is more pictures than one question may carry (' . AI_PICTURES_PER_TURN . ').');
+        }
+
+        return $out[0];
+    };
+    $opaque = static function (mixed $v) use (&$bytes, $bad): string {
+        if (!is_string($v) || strlen($v) > AI_THINKING_MAX) {
+            api_fail(400, $bad);
+        }
+        $bytes += strlen($v);
+
+        return $v;
+    };
+    foreach ($sent as $i => $m) {
+        $role = $i % 2 === 0 ? 'user' : 'assistant';
+        if (!is_array($m) || ($m['role'] ?? null) !== $role) {
+            api_fail(400, $bad);
+        }
+        $content = $m['content'] ?? null;
+        if (is_string($content)) {
+            if ($content === '') {
+                api_fail(400, $bad);
+            }
+            $chars += ai_letters($content);
+            $bytes += strlen($content);
+            $messages[] = ['role' => $role, 'content' => $content];
+            continue;
+        }
+        if (!is_array($content) || !$content || !array_is_list($content) || count($content) > 100) {
+            api_fail(400, $bad);
+        }
+        $blocks = [];
+        foreach ($content as $b) {
+            $type = is_array($b) ? ($b['type'] ?? null) : null;
+            if ($type === 'text' || ($type === 'image' && $role === 'user')) {
+                $blocks[] = $plain($b);
+            } elseif ($type === 'tool_use' && $role === 'assistant') {
+                $input = $b['input'] ?? null;
+                if (!lr_call_id_ok($b['id'] ?? null) || !lr_name_ok($b['name'] ?? null) || !is_array($input) || ($input !== [] && array_is_list($input))) {
+                    api_fail(400, $bad);
+                }
+                $size = strlen((string) json_encode($input, JSON_UNESCAPED_UNICODE));
+                if ($size > 65536) {
+                    api_fail(400, $bad);
+                }
+                $chars += $size;
+                $bytes += $size;
+                // PHP reads "{}" and "[]" alike: no arguments go back as the object they were.
+                $blocks[] = ['type' => 'tool_use', 'id' => $b['id'], 'name' => $b['name'], 'input' => $input === [] ? new stdClass() : $input];
+            } elseif ($type === 'tool_result' && $role === 'user') {
+                if (!lr_call_id_ok($b['tool_use_id'] ?? null)) {
+                    api_fail(400, $bad);
+                }
+                $inner = $b['content'] ?? null;
+                if (is_string($inner) && $inner !== '') {
+                    $chars += ai_letters($inner);
+                    $bytes += strlen($inner);
+                } elseif (is_array($inner) && $inner && array_is_list($inner) && count($inner) <= 8) {
+                    $inner = array_map($plain, $inner);
+                } else {
+                    api_fail(400, $bad);
+                }
+                $blocks[] = ['type' => 'tool_result', 'tool_use_id' => $b['tool_use_id'], 'content' => $inner] + (($b['is_error'] ?? false) === true ? ['is_error' => true] : []);
+            } elseif ($type === 'thinking' && $role === 'assistant') {
+                $blocks[] = ['type' => 'thinking', 'thinking' => $opaque($b['thinking'] ?? null), 'signature' => $opaque($b['signature'] ?? null)];
+            } elseif ($type === 'redacted_thinking' && $role === 'assistant') {
+                $blocks[] = ['type' => 'redacted_thinking', 'data' => $opaque($b['data'] ?? null)];
+            } else {
+                api_fail(400, $bad);
+            }
+        }
+        $messages[] = ['role' => $role, 'content' => $blocks];
+    }
+    if ($chars > AI_MAX_INPUT_CHARS) {
+        api_fail(413, 'That conversation is too long to send (about 400,000 letters). Start a new chat.');
+    }
+
+    return [$messages, $bytes];
+}
+
+/**
+ * The tool definitions of a tool run's step, in Claude's form, rebuilt field by field (name, description, input_schema;
+ * at most 64, 128 KB). Only passed on to Claude: nothing here or anywhere on the server runs a tool.
+ * @return array{0: list<array>, 1: int} the tools and their bytes (counted into the cost set aside)
+ */
+function ai_claude_tools(mixed $sent): array
+{
+    $bad = 'The tools sent were not in the expected form.';
+    if (!is_array($sent) || !$sent || !array_is_list($sent) || count($sent) > 64) {
+        api_fail(400, $bad);
+    }
+    $tools = [];
+    $size = 0;
+    foreach ($sent as $t) {
+        if (!is_array($t) || !lr_name_ok($t['name'] ?? null) || !is_string($t['description'] ?? null) || strlen($t['description']) > 4000 || !is_array($t['input_schema'] ?? null)) {
+            api_fail(400, $bad);
+        }
+        try {
+            $tool = ['name' => $t['name'], 'description' => $t['description'], 'input_schema' => lr_schema($t['input_schema'])];
+        } catch (LrRefused $e) {
+            api_fail(400, $e->getMessage());
+        }
+        $size += strlen((string) json_encode($tool));
+        $tools[] = $tool;
+    }
+    if ($size > 131072) {
+        api_fail(413, 'The tools sent are too large (128 KB at most).');
+    }
+
+    return [$tools, $size];
 }
 
 /**

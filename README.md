@@ -55,7 +55,10 @@ desktop: they are saved on your server.
 - **AI:** Qwen 3.5 0.8B (the default), Gemma 2 2B or Qwen 3.5 4B run in the browser
   on your own graphics chip (WebGPU): nothing you type leaves your device. Chat › Agents also does Summarise, Rewrite and
   Ask about a file. Optionally, each person can add their own Claude or OpenRouter key (Settings › AI), each with a
-  monthly spending cap. The built-in models are pinned to fixed versions. A copy saved on your server is checked (SHA-256, a
+  monthly spending cap. The AI can use tools on your files and apps, and asks on a card before each change (unless you
+  turn on Auto-approve in Settings › AI); with Claude or OpenRouter, what it reads is sent to them. What it changes
+  stays unsaved until you save it, or you let it (a card, or Allow auto-save); before its first save to a file the
+  original is kept beside it as a `.bak`. The built-in models are pinned to fixed versions. A copy saved on your server is checked (SHA-256, a
   fingerprint of the file) as it is saved; a browser fetching a model from Hugging Face asks for the pinned version but
   does not check those files' fingerprints itself. The model's program is checked in the browser before it runs. If Hugging Face or GitHub ever drops a pinned version, a model
   already saved on the server keeps working; otherwise Find AI models searches Hugging Face for another one to use.

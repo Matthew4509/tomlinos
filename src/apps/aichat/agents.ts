@@ -20,6 +20,8 @@ export interface AgentTurn {
   at: number;
   /** Which AI wrote an answer ("Gemma 2 2B", "Claude Sonnet 5"). */
   by?: string;
+  /** Changes made for this answer with no card ("Auto-approve"), one line each: what, and where. */
+  done?: string[];
 }
 
 export interface AgentThread {
@@ -28,6 +30,9 @@ export interface AgentThread {
 }
 
 const HEAD = /^### (?:You|AI \((.+)\)) · (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)$/;
+
+/** A change made without a card, as its file keeps it: a "###" line that no message text can be (stuff). */
+const DONE = '### Done without asking: ';
 
 const stuff = (text: string): string => text.replace(/^(\\*###)/gm, '\\$1');
 const unstuff = (text: string): string => text.replace(/^\\(\\*###)/gm, '$1');
@@ -38,6 +43,7 @@ export function threadToText(thread: AgentThread): string {
   for (const t of thread.turns) {
     const who = t.role === 'user' ? 'You' : `AI (${(t.by ?? 'AI').replace(/[()\n]/g, ' ').trim()})`;
     parts.push(`### ${who} · ${new Date(t.at).toISOString()}`, '', stuff(t.text.replace(/\r\n?/g, '\n').trimEnd()), '');
+    if (t.done?.length) parts.push(...t.done.map(line => DONE + line.replace(/\s+/g, ' ').trim()), '');
   }
   return parts.join('\n');
 }
@@ -58,7 +64,8 @@ export function threadFromText(text: string, fallbackTitle = 'AI chat'): AgentTh
       close();
       turns.push(m[1] ? { role: 'assistant', by: m[1], at: Date.parse(m[2]), text: '' } : { role: 'user', at: Date.parse(m[2]), text: '' });
       body = [];
-    } else if (body) body.push(line);
+    } else if (body && line.startsWith(DONE) && turns[turns.length - 1].role === 'assistant') (turns[turns.length - 1].done ??= []).push(line.slice(DONE.length));
+    else if (body) body.push(line);
   }
   close();
   return { title, turns };

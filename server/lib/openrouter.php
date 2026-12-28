@@ -251,12 +251,15 @@ function or_error_words(int $status, string $message = ''): array
  * Reads an OpenRouter stream (server-sent events), calling $onText for each piece of the answer. Returns what the
  * last message said: token counts, OpenRouter's own cost (US dollars), why it stopped, and any error it reported.
  * 'done' is true only when the closing "[DONE]" came: a stream that simply ends without it was cut off on the way.
+ * $onCall (a tool run only): each piece of a tool call as it comes ({i, id?, name?, args?}), at most 32 calls and
+ * 256 KB of arguments; the call's name and id are checked as the Local runner's are.
  * @return array{in: int, out: int, cost: ?float, stop: string, error: ?array{code: int, message: string}, aborted: bool, done: bool}
  */
-function or_read_stream(Psr\Http\Message\StreamInterface $body, callable $onText, callable $shouldStop): array
+function or_read_stream(Psr\Http\Message\StreamInterface $body, callable $onText, callable $shouldStop, ?callable $onCall = null): array
 {
     $r = ['in' => 0, 'out' => 0, 'cost' => null, 'stop' => '', 'error' => null, 'aborted' => false, 'done' => false];
     $buffer = '';
+    $callBytes = 0;
     while (!$body->eof()) {
         $buffer .= $body->read(8192);
         while (($nl = strpos($buffer, "\n")) !== false) {
@@ -287,6 +290,33 @@ function or_read_stream(Psr\Http\Message\StreamInterface $body, callable $onText
                     $r['aborted'] = true;
 
                     return $r;
+                }
+            }
+            $calls = $j['choices'][0]['delta']['tool_calls'] ?? null;
+            foreach ($onCall !== null && is_array($calls) ? $calls : [] as $c) {
+                $i = is_array($c) && is_int($c['index'] ?? null) ? $c['index'] : 0;
+                if (!is_array($c) || $i < 0 || $i >= 32) {
+                    continue;
+                }
+                $piece = ['i' => $i];
+                if (is_string($c['id'] ?? null) && preg_match('/^[A-Za-z0-9_.:-]{1,80}$/D', $c['id'])) {
+                    $piece['id'] = $c['id'];
+                }
+                $f = is_array($c['function'] ?? null) ? $c['function'] : [];
+                if (is_string($f['name'] ?? null) && preg_match('/^[A-Za-z0-9_.-]{1,64}$/D', $f['name'])) {
+                    $piece['name'] = $f['name'];
+                }
+                if (is_string($f['arguments'] ?? null) && $f['arguments'] !== '' && $callBytes + strlen($f['arguments']) <= 262144) {
+                    $callBytes += strlen($f['arguments']);
+                    $piece['args'] = $f['arguments'];
+                }
+                if (count($piece) > 1) {
+                    $onCall($piece);
+                    if ($shouldStop()) {
+                        $r['aborted'] = true;
+
+                        return $r;
+                    }
                 }
             }
             $stop = $j['choices'][0]['finish_reason'] ?? null;

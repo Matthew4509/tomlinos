@@ -14,6 +14,10 @@
 // says how it is going; Copy, Regenerate and Edit sit under the messages. When the built-in AI stops part-way or cannot
 // start, a short line says so, and "What happened?" opens a small box with the likely reason and the ways out.
 //
+// A locked screen (Settings › AI, "When the screen locks"): with "Free the CPU and GPU" an answer from a model on this
+// computer is stopped and the built-in model unloaded at once; otherwise it carries on. Either way a tool run waits at
+// its next step, and the thread is written, only once the screen is unlocked (the files are shut till then).
+//
 // The Assistant app shows the same pane in its compact form (`compact`): only the thread and the box, with the model
 // picker and the other controls moved to its menu bar and toolbar. There is no Connect step: the first question starts
 // the chosen model.
@@ -28,7 +32,7 @@ import type { DialogButton } from '../../shell/dialogs.ts';
 import type { AppHandle } from '../../shell/types.ts';
 import { checkDevice, OLD_CHIP_MAX_INPUT, fitText, isDownloadProblem, jobPrompt, modelLabel, modelName, probeSavedModel, startProblem, IN_ANOTHER_TAB, OnDevice, rememberModel, type StopReason } from '../assistant/engine.ts';
 import { listModels, withMyModels, type ModelInfo } from '../assistant/models.ts';
-import { defaultDevice, IDLE_MINUTES, NO_PREFS, orderModels, readPrefs, withFavourite, changePrefs as changePrefsFile, type AiPrefs } from '../assistant/prefs.ts';
+import { autoApproves, defaultDevice, IDLE_MINUTES, lockFrees, NO_PREFS, orderModels, readPrefs, withFavourite, changePrefs as changePrefsFile, type AiPrefs } from '../assistant/prefs.ts';
 import { money, type ClaudeSettings } from '../assistant/claude.ts';
 import type { OpenRouterSettings } from '../assistant/openrouter.ts';
 import { readRunnerModel, runnerName, type LocalRunnerSettings } from '../assistant/runner.ts';
@@ -39,7 +43,7 @@ import { AGENT_FOLDER, listThreads, openThread, threadFromText, threadLabel, thr
 import { footWords, LiveChat, PIECE_HINT, writingWords, type Pending } from './live.ts';
 import { agentId, deviceAgent, deviceModel, isCloud, isDevice, isHome, serviceName, type Agent, type AgentId, type AgentTurns, type CloudAgent } from './agent.ts';
 import { OnDeviceAgent, ServiceAgent } from './agentkinds.ts';
-import { noteLine, toolCard, toolHost, toolsFor, ToolAgent } from './toolrun.ts';
+import { noteLine, toolCard, toolHost, toolsFor, ToolAgent, whenUnlocked } from './toolrun.ts';
 import { loadHelp } from '../../ai/help/load.ts';
 import { asksForHelp, DEVICE_HELP_LETTERS, helpPrompt } from '../../ai/help/search.ts';
 import { startHelpWith } from './helprule.ts';
@@ -117,6 +121,8 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     | { k: 'asking' }
     | { k: 'starting' }
     | { k: 'answering'; agent: Agent; stopAsked: boolean };
+  /** The answers the lock screen stopped ("Free the CPU and GPU"), said as that. */
+  const lockStopped = new WeakSet<Agent>();
   let state: PaneState = { k: 'idle' };
   /** This tab is starting a model, or waiting for its own answer. */
   const busy = () => state.k === 'starting' || state.k === 'answering';
@@ -135,7 +141,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   const idleLabel = h('label', { class: 'agent-idle', title: `After ${IDLE_MINUTES} minutes without a question, the built-in AI stops and frees its graphics memory. Your next message starts it again by itself.` }, idleBox, ' Disconnect when idle');
   // Tools: the Local runner and the built-in models may look at the person's files and apps, and ask to change them.
   const toolsBox = h('input', { type: 'checkbox', checked: true });
-  const toolsLabel = h('label', { class: 'agent-idle', title: 'The AI may look at your files and apps, and ask (on a card you press) before it changes anything. Claude and OpenRouter answer without tools for now.' }, toolsBox, ' Use tools');
+  const toolsLabel = h('label', { class: 'agent-idle', title: 'The AI may look at your files and apps, and asks (on a card you press) before it changes or saves anything, unless you allow that in Settings › AI. With Claude or OpenRouter, what it reads is sent to them, and each step is a paid request.' }, toolsBox, ' Use tools');
   /** A tool run's card waiting for the person, drawn at the end of the thread (aichat/toolrun.ts toolCard). */
   let toolCardEl: HTMLElement | null = null;
   const recent = h('select', { class: 'agent-pick', 'aria-label': 'Recent threads' });
@@ -224,6 +230,11 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     return acts.length ? h('div', { class: 'chat-acts' }, ...acts) : null;
   }
 
+  /** What was changed for an answer with no card to press (Auto-approve). */
+  const doneList = (lines: string[] | undefined): HTMLElement | null => (lines?.length
+    ? h('ul', { class: 'tool-steps tool-done', 'aria-label': 'Done without asking' }, ...lines.map(l => h('li', {}, `Done without asking: ${l}`)))
+    : null);
+
   function renderTurn(t: AgentTurn, writing = false): { li: HTMLElement; text: HTMLElement; status: HTMLElement | null } {
     const name = t.role === 'user' ? 'You' : t.by ?? 'AI';
     const text = h('p', { class: 'chat-text' }, live.labels.get(t) ?? (t.text || (writing ? '…' : '')));
@@ -233,7 +244,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
       h('span', { class: `chat-av ${t.role === 'user' ? 'chat-av-0' : 'chat-av-5'}`, 'aria-hidden': 'true' }, t.role === 'user' ? 'Y' : name[0].toUpperCase()),
       h('div', { class: 'chat-msg-body' },
         h('div', { class: 'chat-who' }, name, h('time', { datetime: new Date(t.at).toISOString() }, new Date(t.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))),
-        text, status, writing ? null : actionsFor(t)));
+        text, writing ? null : doneList(t.done), status, writing ? null : actionsFor(t)));
     return { li, text, status: writing ? status : null };
   }
 
@@ -282,7 +293,8 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   /** The built-in AI was stopped for being idle, and can start again by itself when a message is sent. */
   function resumable(): boolean {
     const last = OnDevice.lastModel();
-    return !connected && !OnDevice.running() && OnDevice.lastStop() === 'idle' && !!last
+    const why = OnDevice.lastStop();
+    return !connected && !OnDevice.running() && (why === 'idle' || why === 'locked') && !!last
       && [...pick.options].some(o => o.value === deviceAgent(last.id) && !o.disabled);
   }
   /** Compact: a model is chosen that the next question can start (no Connect step there). */
@@ -421,14 +433,15 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   const stoppedWords = (why: StopReason | null) =>
     why === 'disconnect' ? 'Disconnected: the built-in AI stopped and its graphics memory is free. Press Connect to start it again.'
       : why === 'lost' ? 'Disconnected: the AI stopped part-way.'
+        : why === 'locked' ? 'The screen locked, so the built-in AI was stopped to free the CPU and GPU. Your next message starts it again by itself.'
         : why === 'idle' ? `Disconnected after ${IDLE_MINUTES} minutes without a question, to free graphics memory. Your next message starts it again by itself.`
           : 'The built-in AI stopped. Press Connect to start it again.';
   /** The note for a paid service once connected: what it costs, with the month's spending as last heard. */
   const paidWords = (service: CloudAgent): string => service === 'localrunner'
     ? `Connected: ${agentName('localrunner')}. What you send goes to the runner on this PC or your home network, not to the internet, and it is free.`
     : service === 'claude'
-    ? `Connected: ${agentName('claude')}, with your API key. What you send goes to Anthropic and is paid by your account (${money(claude!.spent)} of your ${money(claude!.cap)} limit used this month).`
-    : `Connected: ${agentName('openrouter')}, with your OpenRouter key. What you send goes to OpenRouter and the model's maker, paid from your credit (${money(openrouter!.spent)} of your ${money(openrouter!.cap)} limit used this month).`;
+    ? `Connected: ${agentName('claude')}, with your API key. What you send goes to Anthropic and is paid by your account (${money(claude!.spent)} of your ${money(claude!.cap)} limit used this month). With Use tools on, what it reads from your files goes there too.`
+    : `Connected: ${agentName('openrouter')}, with your OpenRouter key. What you send goes to OpenRouter and the model's maker, paid from your credit (${money(openrouter!.spent)} of your ${money(openrouter!.cap)} limit used this month). With Use tools on, what it reads from your files goes there too.`;
   const connectedWords = (id: string, already: boolean) =>
     `${already ? 'Already connected' : 'Connected'}: ${modelName(id)}, on this device. Nothing you type leaves it. It is small and can be wrong.`;
 
@@ -521,6 +534,8 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
   async function keep(thread = live.thread): Promise<void> {
     if (!thread.turns.length) return;
     try {
+      // An answer that finished behind a locked screen is written once it is unlocked.
+      await whenUnlocked(shell, signal);
       await live.keep(shell.fs, thread);
       await fillRecent();
     } catch (error) {
@@ -646,6 +661,11 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     }
     const agent = connected!;
     const device = isDevice(agent);
+    // The screen locked while the model was starting: with "Free the CPU and GPU" the question is not asked of it.
+    if ((device || isHome(agent)) && shell.lock.locks && lockFrees()) {
+      if (device) await OnDevice.freeForLock();
+      return;
+    }
     const by = agentName(agent);
     const thread = live.thread;
     // Answers written on this device go to Claude or OpenRouter only when the person says so (asked once a thread).
@@ -664,22 +684,38 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     let toolKind = toolsBox.checked && mode !== 'short' ? toolsFor(agent) : null;
     if (toolKind === 'device' && (await checkDevice()).maxInput <= OLD_CHIP_MAX_INPUT) toolKind = null;
     const plain = agentFor(agent);
+    /** Changes made with no card (Auto-approve), for the record under the answer. */
+    const done: string[] = [];
+    let unasked = false;
     const talker: Agent = toolKind ? new ToolAgent(agent, toolKind, {
-      lrApi, ai, host: toolHost(shell, app, () => opts.openedFrom?.() ?? null), maxInput: () => plain.maxInput(),
+      api: agent === 'claude' ? api : agent === 'openrouter' ? orApi : agent === 'localrunner' ? lrApi : null,
+      ai, plain, host: toolHost(shell, app, () => opts.openedFrom?.() ?? null), unlocked: s => whenUnlocked(shell, s),
       view: {
         step: n => {
+          let line = noteLine(n);
+          if (unasked && n.line && (n.kind === 'change' || n.kind === 'failed')) {
+            const said = `${n.line.what} in ${n.line.where}${n.kind === 'failed' ? ' (it did not work)' : ''}`.replace(/\s+/g, ' ');
+            done.push(said);
+            line = `Done without asking: ${said}`;
+          }
           if (live.pending !== pending) return;
-          pending.steps = [...(pending.steps ?? []), noteLine(n)];
+          pending.steps = [...(pending.steps ?? []), line];
           live.tell('pending');
         },
-        card: (lines, cardSignal) => toolCard(lines, cardSignal, card => {
-          toolCardEl = card;
-          if (card) {
-            job.update('Waiting for you to allow or refuse a change');
-            list.append(card);
-            list.scrollTop = list.scrollHeight;
-          } else list.querySelector('.tool-card')?.remove();
-        }, by),
+        card: async (lines, cardSignal) => {
+          // Read at each card, so turning it off counts at once. The setting is only ever changed in Settings › AI.
+          unasked = await autoApproves(shell.fs);
+          if (cardSignal.aborted) throw new DOMException('Stopped', 'AbortError');
+          if (unasked) return true;
+          return toolCard(lines, cardSignal, card => {
+            toolCardEl = card;
+            if (card) {
+              job.update('Waiting for you to allow or refuse a change');
+              list.append(card);
+              list.scrollTop = list.scrollHeight;
+            } else list.querySelector('.tool-card')?.remove();
+          }, by);
+        },
       },
     }) : plain;
     const answering: Extract<PaneState, { k: 'answering' }> = { k: 'answering', agent: talker, stopAsked: false };
@@ -775,7 +811,12 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
       live.pending = null;
     }
     if (answering.stopAsked) stopped = true;
+    // Stopped by the lock screen: said as that, not as a fault.
+    if (lockStopped.has(talker) && !answer.trim()) failed = 'Stopped: the screen locked.';
+    // Changes made with no card are kept on the record even when no answer came.
+    if (done.length && !earlier && !answer.trim()) answer = stopped ? 'Stopped.' : 'No answer came back.';
     if (earlier && (failed || stopped || !answer.trim())) {
+      if (done.length) earlier.done = [...(earlier.done ?? []), ...done];
       // A Regenerate that did not finish: the thread and its file stay as they were, the earlier answer included.
       if (!failed && !stopped) failed = 'No answer came back.';
       if (failed) failed = `${failed} The earlier answer is kept.`;
@@ -786,7 +827,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
         const at = thread.turns.lastIndexOf(earlier);
         if (at >= 0) thread.turns.splice(at, 1);
       }
-      const turn: AgentTurn = { role: 'assistant', by, text: answer, at: Date.now() };
+      const turn: AgentTurn = { role: 'assistant', by, text: answer, at: Date.now(), ...(done.length ? { done } : {}) };
       thread.turns.push(turn);
       live.feet.set(turn, footWords(pending, turn.at, perSecond, stopped) + (used.length ? ` · tools used: ${[...new Set(used)].join(', ')}` : ''));
     } else {
@@ -796,9 +837,9 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
       if (at >= 0) thread.turns.splice(at, 1);
       box.value = text;
       if (!failed) failed = 'No answer came back.';
-      if (device) trouble = { kind: lost ? 'lost' : 'empty', words: failed, question: { text, shown: live.labels.get(question) ?? shown }, agent };
+      if (device && !lockStopped.has(talker)) trouble = { kind: lost ? 'lost' : 'empty', words: failed, question: { text, shown: live.labels.get(question) ?? shown }, agent };
     }
-    if (!earlier || !thread.turns.includes(earlier)) await keep(thread);
+    if (!earlier || !thread.turns.includes(earlier) || done.length) await keep(thread);
     live.tell('thread');
     if (failed) {
       const li = h('li', { class: 'chat-empty agent-error', role: 'alert' }, failed, trouble ? ' ' : false, trouble ? helpButton() : false);
@@ -1078,6 +1119,22 @@ ${text}`;
       void fillRecent();
     }
     renderControls();
+  }, signal);
+  // "When the screen locks": read in a microtask, once the screensaver is drawn (lock.locks); a plain screensaver or a
+  // preview is no lock.
+  shell.lockChanged.on(locked => {
+    if (!locked) return;
+    queueMicrotask(() => {
+      if (!shell.lock.locks || !lockFrees()) return;
+      // A model on this computer: the built-in one, or the Local runner (only this question is stopped there; its model
+      // is llama-server's to keep or drop). Claude and OpenRouter use no CPU or GPU here.
+      if (state.k === 'answering' && (isDevice(state.agent.id) || isHome(state.agent.id))) {
+        state.stopAsked = true;
+        lockStopped.add(state.agent);
+        state.agent.stop();
+      }
+      void OnDevice.freeForLock();
+    });
   }, signal);
   OnDevice.watch(() => {
     joinRunning();

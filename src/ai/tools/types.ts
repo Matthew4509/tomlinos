@@ -91,6 +91,11 @@ export interface ToolHost {
    * itself). Left out or false: view_image is not offered, and image_info is the way to look.
    */
   seesPictures?(): boolean;
+  /**
+   * The person's saving choices, read now: "Allow auto-save" (the AI saves its own edits) and "Keep the original as a
+   * .bak". Left out: no auto-save, and a .bak is kept.
+   */
+  saving?(): Promise<{ auto: boolean; keepBak: boolean }>;
 }
 
 /** What a tool run gives each tool. */
@@ -111,6 +116,8 @@ export interface ToolDef {
   /** For the model: one short sentence. */
   description: string;
   parameters: ObjectSchema;
+  /** May run again with the same arguments in one answer (saving again after another change). */
+  repeatable?: boolean;
   /** Offered only to a model that reads pictures (ToolHost.seesPictures). */
   needsPictures?: boolean;
   /**

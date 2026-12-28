@@ -1,5 +1,5 @@
 // The pictures a turn may carry (server/lib/aipicture.php), checked by PHP directly: the Local runner's OpenAI form
-// (lr_turn: image_url parts with data: URLs) and Claude's form, ready but not switched on (ai_turn_messages with
+// (lr_turn: image_url parts with data: URLs) and Claude's form (ai_turn_messages with
 // pictures: image blocks). Taken: PNG and JPEG pictures themselves, up to 1 MB and 2048 pixels a side, two a turn.
 // Refused: web addresses of every kind, other types (WebP, GIF, SVG, text), bytes that are not what the type says, bad
 // base64, oversize, too many, pictures in a tool's or the AI's turn. The route itself is in test/localrunner.test.ts.
@@ -105,7 +105,7 @@ test('Local runner: web addresses, other types, wrong bytes, bad base64, oversiz
   for (const r of more.slice(2)) assert.match(r.error!, /not in the expected form/, JSON.stringify(r).slice(0, 100));
 });
 
-test('Claude form (ready, not switched on): image blocks only when asked for, checked the same way, counted as tokens for the reserve', { skip }, () => {
+test('Claude form: image blocks only when asked for, checked the same way, counted as tokens for the reserve', { skip }, () => {
   const block = (mime: string, data: string) => ({ type: 'image', source: { type: 'base64', media_type: mime, data } });
   const turn = (content: unknown) => ({ messages: [{ role: 'user', content }] });
   const [on, off, sized] = check('ai_turn_messages($body, true)', [turn([{ type: 'text', text: 'what is this?' }, { ...block('image/png', PNG), cache_control: { type: 'ephemeral' } }])])
@@ -113,7 +113,7 @@ test('Claude form (ready, not switched on): image blocks only when asked for, ch
     .concat(check('ai_turn_messages($body, true)', [turn([block('image/jpeg', JPEG)])]));
   assert.deepEqual(on.ok[0], [{ role: 'user', content: [{ type: 'text', text: 'what is this?' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG } }] }], 'rebuilt: cache_control dropped');
   assert.equal(on.ok[1], 'what is this?'.length + 2 * Math.ceil((64 * 48) / 750), 'the picture counted as the tokens Claude reads it as');
-  assert.match(off.error!, /not in the expected order/, 'not asked for (as ai.php calls it today): refused as before');
+  assert.match(off.error!, /not in the expected order/, 'not asked for (a plain turn): refused');
   assert.equal(sized.ok[1], 2 * 1049, '1024 × 768 is about 1,049 tokens');
 
   const bad = check('ai_turn_messages($body, true)', [
@@ -129,9 +129,11 @@ test('Claude form (ready, not switched on): image blocks only when asked for, ch
   assert.match(bad[5].error!, /not in the expected order/, 'never in the AI\'s turn');
 });
 
-test('the route to Claude still sends no pictures: ai.php and openrouter.php call ai_turn_messages without them', () => {
-  for (const f of ['server/api/ai.php', 'server/api/openrouter.php']) {
-    const src = readFileSync(join(root, f), 'utf8');
-    assert.match(src, /ai_turn_messages\(\$body\);/, f);
-  }
+test('pictures go to Claude only with a tool run\'s turns; a plain turn, and OpenRouter, take none', () => {
+  const claude = readFileSync(join(root, 'server/api/ai.php'), 'utf8');
+  assert.match(claude, /ai_turn_messages\(\$body, true, true\);/);
+  assert.match(claude, /ai_turn_messages\(\$body\);/, 'a plain turn as before');
+  const router = readFileSync(join(root, 'server/api/openrouter.php'), 'utf8');
+  assert.match(router, /ai_turn_messages\(\$body\);/);
+  assert.match(router, /is_array\(\$m\['content'\] \?\? null\)/, 'a tool run with parts (pictures) is refused');
 });

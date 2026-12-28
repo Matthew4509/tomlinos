@@ -31,6 +31,12 @@ function seen(s: DocSurface): boolean {
   }
 }
 
+/** The document this answer's last change was asked of: what save_file saves when it names none. */
+export const workedOn = new WeakMap<ToolContext, DocSurface>();
+
+/** The document a change's card named, for what follows the change (auto-save). */
+export const chosenDoc = (args: Args): DocSurface | undefined => chosen.get(args);
+
 /** The open documents of a kind the AI may see, front first. */
 export function openOf<K extends Kind>(host: ToolHost, kind: K): Array<Of<K>> {
   return (host.documents?.() ?? []).filter((s): s is Of<K> => s.kind === kind && seen(s));

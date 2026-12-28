@@ -13,28 +13,52 @@ const ids = () => {
 const wordsOnly = (text: string) => ({ read: { text, calls: [], broken: null }, error: null });
 
 /**
- * OpenAI-form tools (the Local runner; OpenRouter once its route takes tools): `ask` sends the messages and tools (null:
- * none) and gives back the words, the calls the server put together, and any fault in words.
+ * OpenAI-form tools (the Local runner, OpenRouter): `ask` sends the messages and tools (null: none) and gives back the
+ * words, the calls the server put together, and any fault in words. `keepTools` (OpenRouter): the last turn, which may
+ * take no tools, still sends them with choice 'none', as some makers refuse a conversation with calls and no tools.
  */
-export function nativeModel(ask: (messages: OpenAiMessage[], tools: OpenAiTool[] | null, onText: (all: string) => void, signal: AbortSignal) => Promise<{ text: string; calls: Array<{ id: string; name: string; arguments: string }>; error: string | null }>): ToolModel {
+export function nativeModel(ask: (messages: OpenAiMessage[], tools: OpenAiTool[] | null, onText: (all: string) => void, signal: AbortSignal, choice?: 'none') => Promise<{ text: string; calls: Array<{ id: string; name: string; arguments: string }>; error: string | null }>, keepTools = false): ToolModel {
   const newId = ids();
+  let last: OpenAiTool[] | null = null;
   return {
     async turn(system, steps, tools, onText, signal) {
-      const r = await ask(openAiMessages(system, steps), tools ? openAiTools(tools) : null, onText, signal);
+      if (tools) last = openAiTools(tools);
+      const r = !tools && keepTools && last
+        ? await ask(openAiMessages(system, steps), last, onText, signal, 'none')
+        : await ask(openAiMessages(system, steps), tools ? last : null, onText, signal);
       if (!tools) return { ...wordsOnly(r.text), error: r.error };
       return { read: readOpenAi(r.text, r.calls, tools, newId), error: r.error };
     },
   };
 }
 
-/** Claude's form (its route does not take tools yet: see PLAN.md phase 5 and the handoff). */
-export function claudeModel(ask: (system: string, messages: ClaudeMessage[], tools: ClaudeTool[] | null, onText: (all: string) => void, signal: AbortSignal) => Promise<{ blocks: ClaudeBlock[]; error: string | null }>): ToolModel {
+/** One turn as the Claude route gave it (assistant/claude.ts askClaudeTools). `stop`: why Claude stopped writing. */
+export interface ClaudeTurn {
+  blocks: ClaudeBlock[];
+  error: string | null;
+  stop?: string;
+  /** A tool call's arguments could not be read (cut off on the way). */
+  unread?: boolean;
+}
+
+/** Claude's form. The last turn takes no tools but still sends them with choice 'none' (the API asks for them). */
+export function claudeModel(ask: (system: string, messages: ClaudeMessage[], tools: ClaudeTool[] | null, onText: (all: string) => void, signal: AbortSignal, choice?: 'none') => Promise<ClaudeTurn>): ToolModel {
   const newId = ids();
+  let last: ClaudeTool[] | null = null;
   return {
     async turn(system, steps, tools, onText, signal) {
-      const r = await ask(system, claudeMessages(steps), tools ? claudeTools(tools) : null, onText, signal);
-      if (!tools) return { ...wordsOnly(r.blocks.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('')), error: r.error };
-      return { read: readClaude(r.blocks, tools, newId), error: r.error };
+      if (tools) last = claudeTools(tools);
+      const r = await ask(system, claudeMessages(steps), last, onText, signal, tools ? undefined : 'none');
+      const words = r.blocks.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('');
+      if (!tools) return { ...wordsOnly(words), error: r.error };
+      // Only a turn Claude ended to use a tool is run: one cut off at the length limit may hold half a call.
+      const called = r.blocks.some(b => b.type === 'tool_use');
+      if (r.unread || (called && r.stop !== undefined && r.stop !== 'tool_use')) {
+        return { read: { text: words, calls: [], broken: 'the call was cut off before it finished' }, error: r.error };
+      }
+      const read = readClaude(r.blocks, tools, newId);
+      if (read.calls.length) read.blocks = r.blocks;
+      return { read, error: r.error };
     },
   };
 }

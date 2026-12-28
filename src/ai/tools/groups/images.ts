@@ -12,7 +12,7 @@
 // (resize, new_canvas) are in pixels, as people give them.
 import { formatSize, plural } from '../../../core/format.ts';
 import { colourWords, namedColours, readColour } from '../colours.ts';
-import { appTitle, documentFor, documentForCard, doneWords, named, openOf, plainWords, whereOf } from '../opendoc.ts';
+import { appTitle, documentFor, documentForCard, named, openOf, plainWords, whereOf } from '../opendoc.ts';
 import { readShapes, SHAPES_HELP, shapesWords } from '../shapes.ts';
 import { IMAGE_FILTERS, TURNS, type ImageJob, type ImageSurface, type Turn } from '../surfaces.ts';
 import { ToolRefused, type ArgSchema, type Args, type ToolContext, type ToolDef, type ToolGroup } from '../types.ts';
@@ -135,6 +135,16 @@ async function jobOf(name: string, args: Args, doc: ImageSurface): Promise<{ job
   }
 }
 
+/** The card a change is asked on: all the jobs allowed on one card are one step on Photo Editor's Undo. */
+const cards = new WeakMap<ToolContext, { token: object; open: boolean }>();
+const onCard = new WeakMap<Args, { token: object; open: boolean }>();
+/** The card a change asked for now goes on: the one taking jobs, or a new one once a job of the last has run. */
+function cardFor(ctx: ToolContext): { token: object; open: boolean } {
+  let c = cards.get(ctx);
+  if (!c?.open) cards.set(ctx, (c = { token: {}, open: true }));
+  return c;
+}
+
 function changeTool(def: Omit<ToolDef, 'group' | 'kind' | 'describe' | 'run'>): ToolDef {
   return {
     ...def, group: 'Images', kind: 'change',
@@ -143,14 +153,17 @@ function changeTool(def: Omit<ToolDef, 'group' | 'kind' | 'describe' | 'run'>): 
       const { job, what } = await jobOf(def.name, args, doc);
       const plan = doc.plan(job);
       if (!plan.ok) throw new ToolRefused(plainWords(plan.why));
+      onCard.set(args, cardFor(ctx));
       return { what, where: whereOf(doc, ctx) };
     },
     async run(args, ctx) {
       const doc = await pictureFor(args, ctx, false);
       const { job, done } = await jobOf(def.name, args, doc);
-      const got = await doc.apply(job, ctx.signal);
+      const card = onCard.get(args) ?? cardFor(ctx);
+      card.open = false;
+      const got = await doc.apply(job, ctx.signal, card.token);
       if (!got.ok) return { ok: false, words: `Not done: ${plainWords(got.why)}` };
-      return { ok: true, words: doneWords(doc, ctx, done) + (got.note ? ` ${plainWords(got.note)}` : '') };
+      return { ok: true, words: `${done} in ${named(doc)}. Everything allowed on this card is one step on ${appTitle(doc, ctx)}'s Undo (Ctrl+Z takes it back). It is not saved yet: the person saves it.${got.note ? ` ${plainWords(got.note)}` : ''}` };
     },
   };
 }

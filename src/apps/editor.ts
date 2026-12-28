@@ -518,14 +518,14 @@ export const editorApp: AppDef = {
       findNote.textContent = count ? `Replaced ${count} match${count === 1 ? '' : 'es'}. Ctrl+Z undoes it.` : `Cannot find “${findInput.value}”.`;
     };
     // The AI's document tools change the text only through putChange, on Light Notes' own undo: each job is one Ctrl+Z.
-    offerDocument(app, plainSurface({
+    offerDocument(app, { ...plainSurface({
       app: 'editor',
       name: () => (path ? baseName(path) : label ?? 'Untitled'),
       path: () => path,
       text: () => area.value,
       put: (before, after) => putChange(before, after, true),
       usable: () => usable,
-    }));
+    }), saving: { unsaved: dirty, save } });
 
     async function goToLine() {
       const lines = area.value.split('\n').length;

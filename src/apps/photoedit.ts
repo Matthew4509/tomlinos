@@ -2702,7 +2702,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
 
   // The picture, offered to the AI's Images tools (ai/tools/groups/images.ts) while the window is open: every job goes
   // through the commands above, and is one step on this window's Undo.
-  offerDocument(app, pictureSurface(doc, {
+  offerDocument(app, { ...pictureSurface(doc, {
     name: () => (path ? baseName(path) : recoveredName ?? 'Untitled.png'),
     path: () => path,
     saved: () => !dirty && !xf,
@@ -2717,7 +2717,7 @@ async function run(app: AppHandle, arg: string | undefined): Promise<void> {
     flip: horizontal => flipAll(horizontal),
     addLayer: name => addLayer(name),
     version: () => `${file.generation}:${edits}`,
-  }));
+  }), saving: { unsaved: () => dirty || !!xf, save } });
 
   setTool('brush');
   blank(800, 600, true);

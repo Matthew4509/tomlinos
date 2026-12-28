@@ -23,6 +23,7 @@ import { hasFolderPicker, NO_FOLDER_PICKER, pickDriveFolder, pickUploadFolder } 
 import { copyToServer, DriveRefused, downloadModel, filesFromPins, loadModelFromDrive, moveInBrowser, saveModelToDrive, type ModelFile } from './drivemodel.ts';
 import { listModels, removeModel, saveModel, sourceWords, withMyModels, type ModelInfo } from './models.ts';
 import { IDLE_MINUTES, orderModels, readPrefs, withFavourite, withHidden, changePrefs as changePrefsFile, type AiPrefs } from './prefs.ts';
+import { onTrustedChoice } from './trusted.ts';
 
 export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
   const modelsApi = shell.account ? new ServiceApi(shell.account.api.base, 'models') : null;
@@ -61,6 +62,13 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
   const myList = h('div', { class: 'ai-mylist', role: 'list', 'aria-label': 'Your model list' });
   const idleBox = h('input', { type: 'checkbox' });
   const chatBtn = h('button', { type: 'button', class: 'btn primary' }, 'Open Chat › Agents');
+  // What the AI may do by itself, and what a locked screen does to a model on this computer.
+  const autoBox = h('input', { type: 'checkbox' });
+  const saveBox = h('input', { type: 'checkbox' });
+  const bakBox = h('input', { type: 'checkbox', checked: true });
+  const lockPick = h('select', { class: 'field', 'aria-label': 'When the screen locks' },
+    h('option', { value: 'keep' }, 'Keep the model loaded'),
+    h('option', { value: 'free' }, 'Free the CPU and GPU'));
 
   const chosen = () => models.find(m => m.id === pick.value) ?? null;
   function paint(): void {
@@ -129,6 +137,10 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
   async function paintMyList(): Promise<void> {
     const prefs = await readPrefs(shell.fs);
     idleBox.checked = prefs.idleDisconnect;
+    autoBox.checked = prefs.autoApprove === true;
+    saveBox.checked = prefs.autoSave === true;
+    bakBox.checked = prefs.noBak !== true;
+    lockPick.value = prefs.lockFrees ? 'free' : 'keep';
     // In Chat's order (favourites first, in the order starred); hidden ones stay here, so they can come back.
     const ordered = orderModels(models, { ...prefs, hidden: [] });
     myList.replaceChildren(...ordered.map(m => {
@@ -293,6 +305,20 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
     OnDevice.idleAfter(want ? IDLE_MINUTES : null);
   }, signal);
   on(chatBtn, 'click', () => void shell.openApp('chat', 'agents'), signal);
+  // Only a real click turns Auto-approve on or off: a script's click (or one a model could ever cause) is undone.
+  onTrustedChoice(autoBox, async want => {
+    await changePrefs(p => ({ ...p, autoApprove: want || undefined }));
+  }, signal);
+  onTrustedChoice(saveBox, async want => {
+    await changePrefs(p => ({ ...p, autoSave: want || undefined }));
+  }, signal);
+  onTrustedChoice(bakBox, async want => {
+    await changePrefs(p => ({ ...p, noBak: want ? undefined : true }));
+  }, signal);
+  on(lockPick, 'change', async () => {
+    const want = lockPick.value === 'free';
+    await changePrefs(p => ({ ...p, lockFrees: want || undefined }));
+  }, signal);
 
   // Claude and OpenRouter: two tiles side by side, each opening its settings in a pop-up. "Use Claude" (or "Use
   // OpenRouter") goes to where the talking is, with that AI chosen there.
@@ -312,6 +338,17 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
     myList,
     h('div', { class: 'bin-line' }, h('label', { class: 'check-row' }, idleBox, ' Disconnect when idle'),
       infoTip('disconnecting when idle', `After ${IDLE_MINUTES} minutes without a question the built-in AI stops and frees its graphics memory. Your next message starts it again.`)),
+    h('h3', { class: 'set-sub' }, 'What the AI may do'),
+    h('div', { class: 'bin-line' }, h('label', { class: 'check-row' }, autoBox, ' Auto-approve'),
+      infoTip('Auto-approve', 'With Use tools on, the AI normally shows a card for each change and waits for you to press Allow once. With this ticked, changes are made without the card; the chat still lists what was done, Stop still works, and the AI still cannot reach the System folder or hidden files or write over a file with a new one.')),
+    h('p', { class: 'hint' }, 'Off: each change waits for you on its card. On: changes are made without asking, and the chat lists them.'),
+    h('div', { class: 'bin-line' }, h('label', { class: 'check-row' }, saveBox, ' Allow auto-save'),
+      infoTip('Allow auto-save', 'With this ticked, a file the AI has changed is saved straight after the change, through the app\'s own Save; the card says so first. Unticked, a change stays unsaved until you save it, or the AI asks to with a card (with Auto-approve ticked, it saves without one).')),
+    h('p', { class: 'hint' }, 'Off: you save what the AI changes. On: the AI saves its own changes, along with anything else unsaved in that window.'),
+    h('div', { class: 'bin-line' }, h('label', { class: 'check-row' }, bakBox, ' Keep the original as a .bak'),
+      infoTip('keeping the original', 'Before the AI first saves a file, the file as it was is copied beside it as, for example, letter.docx.bak (then letter.docx (2).bak). A .bak already there is never written over, and if the copy cannot be made the file is not saved. To go back, delete or rename the changed file and take .bak off the copy\'s name.')),
+    h('label', { class: 'bin-set' }, 'When the screen locks ', lockPick),
+    h('p', { class: 'hint' }, '"Free the CPU and GPU" stops an answer from a model on this computer and unloads the built-in model; your next question loads it again. "Keep the model loaded" lets an answer carry on. Either way, a job that needs your files waits until you unlock. The Local runner\'s model stays loaded in llama-server, which TOMLIN OS cannot unload: it only stops its own question. (llama-server started with --sleep-idle-seconds unloads it by itself after that long idle.)'),
     h('h3', { class: 'set-sub ai-keys-head' }, 'Your own AI keys and the Local runner'),
     h('div', { class: 'ai-keys' }, cloud.el, router.el, runner.el));
 

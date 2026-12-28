@@ -90,9 +90,9 @@ export function joinCalls(pieces: ToolCallPiece[]): ToolCall[] {
  * askRunner in the form the tool harness's native driver takes (ai/tools/drivers.ts nativeModel): messages and tools
  * in, words and put-together calls out. A refusal throws the server's words; Stop throws an AbortError.
  */
-export function runnerToolsAsk(api: ServiceApi) {
-  return async (messages: RunnerMessage[], tools: RunnerTool[] | null, onText: (all: string) => void, signal: AbortSignal) => {
-    const r = await askRunner(api, messages, tools, { onText }, signal);
+export function runnerToolsAsk(api: ServiceApi, onDone?: (line: Record<string, unknown>) => void) {
+  return async (messages: RunnerMessage[], tools: RunnerTool[] | null, onText: (all: string) => void, signal: AbortSignal, choice?: 'none') => {
+    const r = await askRunner(api, messages, tools, { onText, onDone }, signal, choice);
     return { text: r.text, calls: r.calls, error: r.error };
   };
 }
@@ -101,13 +101,13 @@ export function runnerToolsAsk(api: ServiceApi) {
  * One turn with tools to the runner (for the tool harness): the words arrive in `onText`, each piece of a tool call in
  * `onCall`, as they come. Throws the server's words on refusal and a Stop as an AbortError.
  */
-export async function askRunner(api: ServiceApi, messages: RunnerMessage[], tools: RunnerTool[] | null, handlers: { onText?: (all: string) => void; onCall?: (piece: ToolCallPiece) => void }, signal: AbortSignal): Promise<{ text: string; calls: ToolCall[]; stop: string; error: string | null }> {
+export async function askRunner(api: ServiceApi, messages: RunnerMessage[], tools: RunnerTool[] | null, handlers: { onText?: (all: string) => void; onCall?: (piece: ToolCallPiece) => void; onDone?: (line: Record<string, unknown>) => void }, signal: AbortSignal, choice?: 'none'): Promise<{ text: string; calls: ToolCall[]; stop: string; error: string | null }> {
   let text = '';
   let stop = '';
   let error: string | null = null;
   let done = false;
   const pieces: ToolCallPiece[] = [];
-  await api.stream('chat', { messages, ...(tools?.length ? { tools } : {}) }, line => {
+  await api.stream('chat', { messages, ...(tools?.length ? { tools, ...(choice ? { tool_choice: choice } : {}) } : {}) }, line => {
     if (typeof line.t === 'string') {
       text += line.t;
       handlers.onText?.(text);
@@ -118,6 +118,7 @@ export async function askRunner(api: ServiceApi, messages: RunnerMessage[], tool
     } else if (line.done) {
       done = true;
       stop = typeof line.stop === 'string' ? line.stop : '';
+      handlers.onDone?.(line);
     } else if (typeof line.error === 'string') error = line.error;
   }, signal);
   if (!done && !error) error = 'The answer broke off before it finished: the connection to the server ended early.';

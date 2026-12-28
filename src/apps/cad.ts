@@ -2915,7 +2915,7 @@ export const cadApp: AppDef = {
     // goes in through commit(); the jobs the person allowed on one card join into ONE Undo step (aiStep: the card that
     // made the step on top, and the version it left; anything done in between starts a new step).
     let aiStep: { card: object; version: number } | null = null;
-    offerDocument(app, cadSurface({
+    offerDocument(app, { ...cadSurface({
       name: () => label,
       path: () => path,
       saved: () => version === savedVersion,
@@ -2945,7 +2945,7 @@ export const cadApp: AppDef = {
         const v = viewBox();
         if (b && (b.x0 < v.x0 || b.y0 < v.y0 || b.x1 > v.x1 || b.y1 > v.y1)) zoomFit();
       },
-    }));
+    }), saving: { unsaved: () => version !== savedVersion, save: () => (tool && !tool.done && tool.keep?.(), save()) } });
     canvas.focus({ preventScroll: true });
     paint();
     if (!recovered) void offerRecovery(false);

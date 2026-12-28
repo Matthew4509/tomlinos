@@ -189,6 +189,12 @@ export class History {
     this.redoList.length = 0;
   }
 
+  /** Joins the newest step onto the one before it, so one Undo takes back both (the AI's jobs of one card). */
+  joinTop(label: string): void {
+    if (this.undoList.length < 2) return;
+    this.undoList.push(group(label, this.undoList.splice(-2)));
+  }
+
   /** Joins every step pushed since `mark` (an earlier value of `pushes`) into one, so one Undo takes them all back. */
   squash(mark: number, label: string): void {
     const k = Math.min(this.pushes - mark, this.undoList.length);
