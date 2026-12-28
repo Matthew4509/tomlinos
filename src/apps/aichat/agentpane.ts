@@ -262,7 +262,7 @@ export function agentPane(app: AppHandle, opts: PaneOptions = {}): AgentPane {
     if (t.role === 'assistant' && t.text) text.replaceChildren(...markdownNodes(t.text));
     else text.textContent = live.labels.get(t) ?? (t.text || (writing ? '…' : ''));
     const foot = writing ? null : live.feet.get(t);
-    const status = writing ? h('p', { class: 'agent-foot', title: PIECE_HINT }) : foot ? h('p', { class: 'agent-foot', title: PIECE_HINT }, foot) : null;
+    const status = writing ? h('p', { class: 'agent-foot', 'data-writing': '', title: PIECE_HINT }) : foot ? h('p', { class: 'agent-foot', title: PIECE_HINT }, foot) : null;
     // A time edited by hand into one that does not exist is read as 0 (agents.ts): no time is shown for it.
     const when = new Date(t.at);
     const time = t.at > 0 && Number.isFinite(when.getTime())

@@ -336,7 +336,7 @@ async function runTask(desk, proxy, task, { timeout, shot }) {
   await box.press('Enter');
 
   const pane = w.locator('.agent-pane');
-  const foot = pane.locator('.chat-msg.agent .agent-foot:not([role="status"])');
+  const foot = pane.locator('.chat-msg.agent .agent-foot:not([data-writing])');
   const failed = pane.locator('.agent-error');
   const cards = [];
   const faults = [];

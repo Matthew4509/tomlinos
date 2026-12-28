@@ -836,7 +836,7 @@ if (MODE === 'infer' || MODE === 'all') {
         if (killed || ms < 3000) return;
         // Mid-writing: once the first words of the answer are on screen.
         const t = await w.locator('.agent-pane .chat-msg.agent').last().locator('.chat-text').innerText().catch(() => '');
-        if (!/\w{3,}/.test(t) || !(await w.locator('.agent-pane .chat-msg.agent .agent-foot[role=status]').count())) return;
+        if (!/\w{3,}/.test(t) || !(await w.locator('.agent-pane .chat-msg.agent .agent-foot[data-writing]').count())) return;
         killed = true;
         note('devices destroyed', await page.evaluate(() => {
           window.__gpuDevices.forEach(d => d.destroy());
