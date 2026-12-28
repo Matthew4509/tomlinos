@@ -9,7 +9,7 @@ import type { SheetContext } from './charts-ui.ts';
 import { SvgPainter } from '../../core/paint.ts';
 import { PdfDocument } from '../../core/pdf.ts';
 import {
-  drawPage, HEADER_PRESETS, headerParts, MARGINS, pageOf, PAPERS, paperSize, pdfLettersLost, planPages, type Margins, type PageSetup, type Paper, type PrintPlan,
+  drawPage, HEADER_PRESETS, headerBoxes, headerCode, MARGINS, pageOf, PAPERS, paperSize, pdfLettersLost, planPages, type Margins, type PageSetup, type Paper, type PrintPlan,
 } from './print.ts';
 import { addressOf, colIndex, colName, MAX_COLS, MAX_ROWS } from './refs.ts';
 import { readRanges } from './rules-ui.ts';
@@ -115,19 +115,18 @@ export async function pageSetupDialog(ctx: PrintContext): Promise<void> {
   order.value = page.order;
   // Header and footer: a ready-made one, or three parts of your own (&P page, &N pages, &A sheet, &F file, &D date).
   const hfBlock = (what: 'Header' | 'Footer', code: string) => {
-    const parts = headerParts(code.replace(/&([PNAFDT])/gi, '&&$1'), { page: 0, pages: 0, sheet: '', file: '' });
-    const raw = (s: string) => s.replace(/&&/g, '&');
-    const inputs = (['l', 'c', 'r'] as const).map(k => h('input', { type: 'text', class: 'field', value: raw(parts[k]), maxlength: 80, spellcheck: false, autocomplete: 'off', 'aria-label': `${what}, ${{ l: 'left', c: 'centre', r: 'right' }[k]}` }));
+    const parts = headerBoxes(code);
+    const inputs = (['l', 'c', 'r'] as const).map(k => h('input', { type: 'text', class: 'field', value: parts[k], maxlength: 80, spellcheck: false, autocomplete: 'off', 'aria-label': `${what}, ${{ l: 'left', c: 'centre', r: 'right' }[k]}` }));
     const preset = h('select', { class: 'field', 'aria-label': `${what}: ready-made` }, ...HEADER_PRESETS.map((p, i) => h('option', { value: String(i) }, p.label)), h('option', { value: 'own' }, 'Your own (below)'));
     const match = HEADER_PRESETS.findIndex(p => p.code === code);
     preset.value = match >= 0 ? String(match) : 'own';
     on(preset, 'change', () => {
       if (preset.value === 'own') return;
-      const p = headerParts(HEADER_PRESETS[Number(preset.value)].code.replace(/&([PNAFDT])/gi, '&&$1'), { page: 0, pages: 0, sheet: '', file: '' });
-      inputs.forEach((input, i) => { input.value = raw(p[(['l', 'c', 'r'] as const)[i]]); });
+      const p = headerBoxes(HEADER_PRESETS[Number(preset.value)].code);
+      inputs.forEach((input, i) => { input.value = p[(['l', 'c', 'r'] as const)[i]]; });
     }, done.signal);
     for (const input of inputs) on(input, 'input', () => { preset.value = 'own'; }, done.signal);
-    const code2 = () => (['l', 'c', 'r'] as const).map((k, i) => (inputs[i].value ? `&${k.toUpperCase()}${inputs[i].value.replace(/&(?![PNAFDT&])/gi, '&&')}` : '')).join('');
+    const code2 = () => headerCode({ l: inputs[0].value, c: inputs[1].value, r: inputs[2].value });
     const el = h('div', { class: 'ps-hf' }, h('label', { class: 'chart-row' }, h('span', {}, what), preset), h('div', { class: 'ps-hf-parts' }, ...inputs));
     return { el, code: code2 };
   };

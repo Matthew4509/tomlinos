@@ -499,13 +499,19 @@ export const sheetApp: AppDef = {
           const c = grid.clip();
           if (!c || !grid.commit()) return;
           const at = grid.sel().c0;
-          wb.asOneStep(() => {
-            for (let i = 0; i <= c.range.c1 - c.range.c0; i++) {
-              const w = wb.sheets[c.sheet].colW.get(c.range.c0 + i);
-              wb.setSize(wb.active, 'col', at + i, w ?? null);
-            }
-          });
-          onChange();
+          try {
+            // grid.clip() gives the copied sheet's place now (null once that sheet is gone), so the widths are its own.
+            const from = wb.sheets[c.sheet];
+            wb.asOneStep(() => {
+              for (let i = 0; i <= c.range.c1 - c.range.c0; i++) {
+                const w = from.colW.get(c.range.c0 + i);
+                wb.setSize(wb.active, 'col', at + i, w ?? null);
+              }
+            });
+            onChange();
+          } catch (error) {
+            void report(error);
+          }
         } },
       ];
     };
@@ -843,6 +849,13 @@ export const sheetApp: AppDef = {
     async function editNote(col: number, row: number): Promise<void> {
       if (!grid.commit()) return;
       const old = wb.sheets[wb.active].cells.get(keyOf(col, row))?.n ?? '';
+      // Said before the box opens, not after the note is typed. A note left from before the report can still be taken off.
+      const locked = old ? null : wb.noteLocked(wb.active, col, row);
+      if (locked) {
+        await shell.dialogs.alert('That could not be done', locked);
+        grid.focus();
+        return;
+      }
       const box = h('textarea', { class: 'field note-text', 'aria-label': 'Note', maxlength: 32000 });
       box.value = old;
       const done = new AbortController();
@@ -1348,7 +1361,7 @@ export const sheetApp: AppDef = {
           const n = wb.importText(wb.active, a.col, a.row, text, undefined, { keepText: await keepAsText(file.name, text) });
           const left = cutInWords(wb.lastCut);
           onChange();
-          if (left) await shell.dialogs.alert(`Not all of “${file.name}” fitted`, `${n.toLocaleString()} cells were imported. ${left}`, `${a.col || a.row ? 'Starting the import at cell A1 fits more. ' : ''}A bigger file can be split into smaller parts, each imported on its own sheet.`);
+          if (left) await shell.dialogs.alert(`Not all of “${file.name}” fitted`, `${n.toLocaleString()} cells were imported. ${left}`, `${(wb.lastCut.rows || wb.lastCut.cols) && (a.col || a.row) ? 'Starting the import at cell A1 fits more. ' : ''}A bigger file can be split into smaller parts, each imported on its own sheet.`);
           else shell.toast(`Imported ${n.toLocaleString()} cells from “${file.name}”.`);
         } catch (error) {
           await report(error);

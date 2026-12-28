@@ -57,10 +57,10 @@ export function findPanel(ctx: SheetContext, drawTabs: () => void): { openFind: 
     };
     const opts = (): FindOptions => ({
       text: what.value, matchCase: matchCase.checked, wholeCell: whole.checked,
-      lookIn: replacing ? 'formulas' : (lookIn.value as 'values' | 'formulas'), allSheets: within.value === 'book',
+      lookIn: replacing ? 'formulas' : (lookIn.value as 'values' | 'formulas'), allSheets: within.value === 'book', inView: true,
     });
-    /** Every match in view (cells in hidden rows and columns are skipped). */
-    const matches = (): Found[] => wb.findAll(wb.active, opts()).filter(m => !wb.sheets[m.s].hiddenRows.has(m.row) && !wb.sheets[m.s].hiddenCols.has(m.col));
+    /** Every match in view: cells in hidden rows and columns are skipped, by Find next and Replace all alike. */
+    const matches = (): Found[] => wb.findAll(wb.active, opts());
     const goTo = (m: Found) => {
       if (m.s !== wb.active) {
         if (!grid.setActiveSheet(m.s)) return;

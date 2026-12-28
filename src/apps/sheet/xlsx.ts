@@ -1015,6 +1015,7 @@ export async function openXlsx(wb: Workbook, bytes: Uint8Array): Promise<XlsxRep
   say(dataTables, `${plural(dataTables, 'what-if data table')} (their answers are kept as values)`);
   say(richText, `${plural(richText, 'cell')} with part of the text in bold, italics or a colour (shown in one style)`);
   say(parts.cfOther, `${plural(parts.cfOther, 'conditional formatting rule')} of a kind this spreadsheet does not have (icon sets, dates occurring, errors, above or below by standard deviations)`);
+  say(parts.cfPoints, `${plural(parts.cfPoints, 'colour scale or data bar', 'colour scales or data bars')} with end points of their own (a number or a percent): here they run from the lowest value to the highest`);
   say(parts.dvOther, `${plural(parts.dvOther, 'data validation rule')} this spreadsheet could not read`);
   say(parts.pageOther, 'some print settings (another paper size, manual page breaks, or a different header on the first or even pages)');
   // Rules on whole columns are kept, cut to the sheet; only one with none of its cells on the sheet is lost.

@@ -237,10 +237,34 @@ export async function createFromSelection(ctx: SheetContext): Promise<void> {
   if (bottom.checked) for (let c = body.c0; c <= body.c1; c++) add(textAt(c, r.r1), { c0: c, c1: c, r0: body.r0, r1: body.r1 });
   if (left.checked) for (let row = body.r0; row <= body.r1; row++) add(textAt(r.c0, row), { c0: body.c0, c1: body.c1, r0: row, r1: row });
   if (right.checked) for (let row = body.r0; row <= body.r1; row++) add(textAt(r.c1, row), { c0: body.c0, c1: body.c1, r0: row, r1: row });
+  // A name already in use for other cells is pointed at these only when the person says so: every formula using it
+  // would change its answer (Excel asks too).
+  const oldOf = (m: { name: string }) => wb.names.find(n => n.scope === undefined && n.name.toLowerCase() === m.name.toLowerCase());
+  const inUse = made.filter(m => {
+    const old = oldOf(m);
+    return old && old.ref.replace(/^=/, '') !== m.ref;
+  });
+  if (inUse.length) {
+    const list = inUse.map(m => oldOf(m)!.name);
+    const answer = await shell.dialogs.ask<'replace' | 'keep' | 'cancel'>({
+      title: 'Replace existing names?',
+      body: h('div', {},
+        h('p', { class: 'dialog-text' }, `${list.length === 1 ? 'This name is' : 'These names are'} already in use for other cells: ${list.slice(0, 10).join(', ')}${list.length > 10 ? ` and ${list.length - 10} more` : ''}.`),
+        h('p', { class: 'dialog-detail' }, 'Replacing points them at the cells of this selection, and every formula that uses them changes its answer.')),
+      buttons: [{ label: 'Replace them', value: 'replace', primary: true }, { label: 'Keep the old ones', value: 'keep' }, { label: 'Cancel', value: 'cancel' }],
+      cancel: 'cancel',
+    });
+    if (answer === 'cancel') return;
+    if (answer === 'keep') for (const m of inUse) made.splice(made.indexOf(m), 1);
+    if (!made.length) {
+      shell.toast('No names were made: the names already in use were kept as they were.');
+      return;
+    }
+  }
   let kept = 0;
   const skipped: string[] = [];
   for (const m of made) {
-    const old = wb.names.find(n => n.scope === undefined && n.name.toLowerCase() === m.name.toLowerCase());
+    const old = oldOf(m);
     try {
       if (old) wb.editName(old, old.name, m.ref, old.comment);
       else wb.setName(m.name, m.ref);

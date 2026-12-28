@@ -85,6 +85,8 @@ export interface Cell {
 
 /** The longest note kept, as Excel's limit for a note's text. */
 export const MAX_NOTE = 32_000;
+/** The most merged blocks one sheet keeps: Merge refuses more, so what is saved reopens whole. */
+const MAX_MERGES = 20_000;
 
 /** True when a cell holds nothing at all: no value, formula, look or note (so it is not kept). */
 const bare = (c: Cell): boolean => c.v === undefined && c.f === undefined && !c.s && c.n === undefined;
@@ -241,6 +243,8 @@ export interface FindOptions {
   /** 'values': what the cells show; 'formulas': what is typed in them (a formula's text). */
   lookIn?: 'values' | 'formulas';
   allSheets?: boolean;
+  /** Leave out cells in hidden rows and columns (hidden by hand or by the filter), as Find next does. */
+  inView?: boolean;
 }
 
 export interface Found {
@@ -537,7 +541,7 @@ export class Workbook {
   private styleIdsOf: { list: CellStyle[]; length: number } | null = null;
   private redoStack: UndoEntry[] = [];
   /** Rows and columns the last importText could not fit on the sheet. */
-  lastCut = { rows: 0, cols: 0 };
+  lastCut: { rows: number; cols: number; long?: number } = { rows: 0, cols: 0 };
 
   // ---- Working out values ------------------------------------------------------------------------------------------
 
@@ -732,7 +736,8 @@ export class Workbook {
 
   private pushUndo(entry: UndoEntry): void {
     if (this.batching && entry.kind === 'cells') {
-      this.batching.push(...entry.changes);
+      // One at a time: spreading a list of over ~120,000 changes into push() overflows the stack.
+      for (const c of entry.changes) this.batching.push(c);
       this.redoStack = [];
       return;
     }
@@ -1421,9 +1426,18 @@ export class Workbook {
     });
   }
 
+  /** Why a note cannot go on this cell (it is in a PivotTable's report), or null when it can. */
+  noteLocked(s: number, col: number, row: number): string | null {
+    const pivot = this.pivotAt(s, col, row);
+    return pivot ? `This cell is part of the PivotTable “${pivot.name}”, which writes its own cells, so a note here would be lost when it is refreshed. Put the note on a cell outside the report.` : null;
+  }
+
   /** Puts a note on a cell, changes it, or takes it off (null or empty). One Undo. */
   setNote(s: number, col: number, row: number, text: string | null): void {
     if (text !== null && text.length > MAX_NOTE) throw new SyntaxProblem(`A note can be up to ${MAX_NOTE.toLocaleString()} characters long.`);
+    // A PivotTable writes its own cells, and Refresh would take a note there with them. Taking one off still works.
+    const locked = text ? this.noteLocked(s, col, row) : null;
+    if (locked) throw new CellLocked(locked);
     const key = keyOf(col, row);
     const old = this.sheets[s].cells.get(key);
     const after: Cell = { ...old };
@@ -1917,8 +1931,10 @@ export class Workbook {
     if (n > 0 && this.calc.bounds(s)[axis === 'row' ? 'rows' : 'cols'] + n > limit) throw new SyntaxProblem('There is no room to insert that many.');
     this.snapshotChange(() => {
       const target = this.sheets[s];
+      // Inserting pushes what is near the last row (column) past the edge: it goes (no cell is there; the check above sees
+      // to that), and a range reaching the edge stops at it, as the file reader would refuse it otherwise.
       const remap = (i: number): number | null => {
-        if (n > 0) return i >= at ? i + n : i;
+        if (n > 0) return i < at ? i : i + n < limit ? i + n : null;
         const cut = -n;
         if (i >= at && i < at + cut) return null;
         return i >= at + cut ? i - cut : i;
@@ -1942,8 +1958,10 @@ export class Workbook {
               lo = newLo;
               hi = newHi;
             } else {
-              lo = remap(lo)!;
-              hi = remap(hi)!;
+              const newLo = remap(lo);
+              if (newLo === null) return null;
+              lo = newLo;
+              hi = remap(hi) ?? limit - 1;
             }
             return [set(a, idx(a) <= idx(b) ? lo : hi), set(b, idx(a) <= idx(b) ? hi : lo)];
           });
@@ -1989,7 +2007,10 @@ export class Workbook {
       else target.hiddenCols = moved2;
       // A block's ends move with the rows or columns; a block cut down to one cell is no longer merged.
       const span = (lo: number, hi: number): [number, number] | null => {
-        if (n > 0) return [remap(lo)!, remap(hi)!];
+        if (n > 0) {
+          const a = remap(lo);
+          return a === null ? null : [a, remap(hi) ?? limit - 1];
+        }
         const cut = -n;
         const a = lo >= at && lo < at + cut ? at : remap(lo);
         const b = hi >= at && hi < at + cut ? at - 1 : remap(hi);
@@ -2005,7 +2026,7 @@ export class Workbook {
       target.charts = target.charts.map(ch => {
         const idx = axis === 'row' ? ch.at.row : ch.at.col;
         const gone = n < 0 && idx >= at && idx < at - n;
-        const m = Math.min(limit - 1, gone ? at : remap(idx) ?? at);
+        const m = Math.min(limit - 1, gone ? at : remap(idx) ?? (n > 0 ? limit - 1 : at));
         return { ...ch, at: axis === 'row' ? { ...ch.at, row: m, dy: gone ? 0 : ch.at.dy } : { ...ch.at, col: m, dx: gone ? 0 : ch.at.dx } };
       });
       const moveAll = (ranges: Range[]) => ranges.map(moveRange).filter((m): m is Range => m !== null);
@@ -2245,10 +2266,13 @@ export class Workbook {
     const range = this.growToMerges(s, r);
     if (range.c0 === range.c1 && range.r0 === range.r1) return;
     if ((range.c1 - range.c0 + 1) * (range.r1 - range.r0 + 1) > MAX_CHANGES_PER_EDIT) throw new SyntaxProblem('That is too many cells to merge at once.');
+    const blocks = this.mergeBlocks(range, how === 'across').filter(b => b.c0 !== b.c1 || b.r0 !== b.r1);
+    if (sheet.merges.filter(m => !overlaps(m, range)).length + blocks.length > MAX_MERGES) {
+      throw new SyntaxProblem(`A sheet can hold up to ${MAX_MERGES.toLocaleString()} merged blocks. Merge fewer rows at a time.`);
+    }
     this.snapshotChange(() => {
       sheet.merges = sheet.merges.filter(m => !overlaps(m, range));
-      for (const b of this.mergeBlocks(range, how === 'across')) {
-        if (b.c0 === b.c1 && b.r0 === b.r1) continue;
+      for (const b of blocks) {
         for (const [k, cell] of [...sheet.cells]) {
           const col = colOfKey(k);
           const row = rowOfKey(k);
@@ -2538,6 +2562,7 @@ export class Workbook {
       for (const k of [...keys].sort((a, b) => a - b)) {
         const col = colOfKey(k);
         const row = rowOfKey(k);
+        if (opts.inView && (sheet.hiddenRows.has(row) || sheet.hiddenCols.has(col))) continue;
         const text = opts.lookIn === 'formulas' ? this.editText(s, col, row) : this.display(s, col, row);
         if (text === '') continue;
         if (re.test(text)) out.push({ s, col, row });
@@ -2914,11 +2939,12 @@ export class Workbook {
           if (f.length > MAX_FORMULA_LENGTH * 8) return bad('a formula is too long');
           cell.f = f;
         } else if (typeof v === 'number' && Number.isFinite(v)) cell.v = v;
-        else if (typeof v === 'string' && v.length <= MAX_TEXT) cell.v = v;
+        // Text or a note longer than a cell keeps (written by another program) is cut to the limit, not lost.
+        else if (typeof v === 'string') cell.v = v.slice(0, MAX_TEXT);
         else if (typeof v === 'boolean') cell.v = v;
         if (typeof s === 'number' && Number.isInteger(s) && s > 0 && s < styles.length) cell.s = s;
         const note = (c as unknown[])[5];
-        if (typeof note === 'string' && note.length <= MAX_NOTE) cell.n = note;
+        if (typeof note === 'string') cell.n = note.slice(0, MAX_NOTE);
         if (bare(cell)) continue;
         sheet.cells.set(keyOf(col as number, row as number), cell);
         if (++total > MAX_CELLS) return bad('too many cells');
@@ -2943,7 +2969,7 @@ export class Workbook {
         return c0 >= 0 && r0 >= 0 && c1 >= c0 && r1 >= r0 && c1 < MAX_COLS && r1 < MAX_ROWS ? { c0, r0, c1, r1 } : null;
       };
       if (Array.isArray(rs.merges)) {
-        for (const raw of rs.merges.slice(0, 20000)) {
+        for (const raw of rs.merges.slice(0, MAX_MERGES)) {
           const m = range(raw);
           if (m && (m.c1 > m.c0 || m.r1 > m.r0) && !sheet.merges.some(x => overlaps(x, m))) sheet.merges.push(m);
         }
@@ -2968,7 +2994,7 @@ export class Workbook {
           for (const [k, keep] of Object.entries(rf!.cols as Record<string, unknown>).slice(0, MAX_COLS)) {
             const c = Number(k);
             if (!Number.isInteger(c) || c < fr.c0 || c > fr.c1 || !Array.isArray(keep)) continue;
-            cols.set(c, keep.slice(0, 20000).filter((x): x is string => typeof x === 'string' && x.length <= MAX_TEXT));
+            cols.set(c, keep.slice(0, MAX_ROWS).filter((x): x is string => typeof x === 'string' && x.length <= MAX_TEXT));
           }
         }
         const rules = new Map<number, FilterRule>();
@@ -3092,6 +3118,7 @@ export class Workbook {
     const changes: Change[] = [];
     let created = 0;
     let count = 0;
+    let long = 0;
     table.forEach((line, r) => line.forEach((field, c) => {
       const cc = col + c;
       const rr = row + r;
@@ -3110,7 +3137,9 @@ export class Workbook {
         // A pasted date takes the date format it was written in, unless the cell has a format already.
         if (entry.fmt && after && !this.styleOf(old)?.fmt) after = { ...after, s: this.internStyle({ ...this.styleOf(old), ...entry.fmt }) };
       } catch {
-        after = { v: field };
+        // Longer than a cell keeps: cut to the limit and counted (a cell longer still would not reopen).
+        if (field.length > MAX_TEXT) long++;
+        after = { v: field.length > MAX_TEXT ? field.slice(0, MAX_TEXT) : field };
       }
       if (wrap && !this.styleOf(old)?.wrap) after = { ...(after ?? {}), s: this.internStyle({ ...this.styleOf(old), wrap: true }) };
       else if (old?.s && after?.s === undefined) after = { ...(after ?? {}), s: old.s };
@@ -3120,6 +3149,7 @@ export class Workbook {
       if (after) count++;
     }));
     this.assertRoom(created);
+    if (long) this.lastCut = { ...this.lastCut, long };
     if (changes.length) this.applyChanges(changes);
     return count;
   }
@@ -3602,10 +3632,11 @@ export function runsAsFormula(text: string): boolean {
 }
 
 /** Rows and columns an import or paste could not fit, in words, or '' when it all fitted. */
-export function cutInWords(cut: { rows: number; cols: number }): string {
+export function cutInWords(cut: { rows: number; cols: number; long?: number }): string {
   const parts = [cut.rows ? plural(cut.rows, 'row') : '', cut.cols ? plural(cut.cols, 'column') : ''].filter(Boolean);
-  if (!parts.length) return '';
-  return `${parts.join(' and ')} did not fit and ${cut.rows + cut.cols === 1 ? 'was' : 'were'} left out: a sheet here holds ${MAX_ROWS.toLocaleString()} rows and ${MAX_COLS.toLocaleString()} columns (to column ${colName(MAX_COLS - 1)}).`;
+  const long = cut.long ? `${plural(cut.long, 'cell')} held more than ${MAX_TEXT.toLocaleString()} characters, the most a cell keeps, and ${cut.long === 1 ? 'was' : 'were'} cut to that length.` : '';
+  if (!parts.length) return long;
+  return `${parts.join(' and ')} did not fit and ${cut.rows + cut.cols === 1 ? 'was' : 'were'} left out: a sheet here holds ${MAX_ROWS.toLocaleString()} rows and ${MAX_COLS.toLocaleString()} columns (to column ${colName(MAX_COLS - 1)}).${long ? ` ${long}` : ''}`;
 }
 
 /**
