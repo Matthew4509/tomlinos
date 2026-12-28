@@ -160,9 +160,22 @@ async function chunkOverride(): Promise<Record<string, number>> {
 
 let loading: Promise<any> | null = null;
 function webllm(): Promise<any> {
-  loading ??= import(new URL('../../../vendor/webllm.js', import.meta.url).href);
+  // A failed import (a dropped connection) is not kept, so the next start tries again instead of failing at once.
+  loading ??= importer(new URL('../../../vendor/webllm.js', import.meta.url).href).catch(error => {
+    loading = null;
+    throw error;
+  });
   return loading;
 }
+
+let importer: (url: string) => Promise<any> = url => import(url);
+
+/** For the unit tests: how webllm.js is imported (null: the real import), and the library as the engine gets it. */
+export function setImporter(fn: ((url: string) => Promise<any>) | null): void {
+  importer = fn ?? (url => import(url));
+  loading = null;
+}
+export const loadWebllm = (): Promise<any> => webllm();
 
 /** A model as the apps hand it over to start: where its files come from, and whether it is saved on this TOMLIN OS. */
 export type LoadableModel = InstalledModel & { saved?: boolean; from?: { model: string; lib: string } | null };
@@ -397,6 +410,21 @@ export interface AnswerFormat {
   schema: string;
 }
 
+/**
+ * A finished answer. `looped`: stopped for repeating itself; `cut`: it reached the most it may write; `stopped`: Stop
+ * was pressed (before it began, the text is empty); `inputCut`: the newest message was too long, so only its first
+ * part was read (trimHistory).
+ */
+export interface Answer {
+  text: string;
+  tokens: number;
+  perSecond: number;
+  looped: boolean;
+  cut: boolean;
+  stopped: boolean;
+  inputCut: boolean;
+}
+
 export class OnDevice {
   private done = false;
 
@@ -463,8 +491,13 @@ export class OnDevice {
       page.starting.progress.add(onProgress);
       return page.starting.done;
     }
-    if (page.starting) await page.starting.done.catch(() => undefined);
-    if (page.engine && page.model?.id === model.id) return;
+    // Another start is waited out, and any start begun after it, then everything is looked at again: when a start
+    // fails and two waiters wake together, the second joins the start the first began instead of being told the AI
+    // runs in "another tab".
+    if (page.starting) {
+      while (page.starting) await page.starting.done.catch(() => undefined);
+      return this.load(model, onProgress, forgetOld);
+    }
     if (page.engine && page.asking > 0) {
       // An answer under way (in this view or another) is let finish before its model is replaced: stopped under it,
       // it would end as "disposed", which reads as the graphics chip stopping (AST-P1-1). Then looked at again.
@@ -526,10 +559,14 @@ export class OnDevice {
    * `looped` when it was stopped for repeating itself. Waits while another app's answer is being written. `format`:
    * the answer is held to a JSON schema by the engine's grammar (the tool harness's grammar route, ai/tools/forms.ts).
    */
-  ask(turns: ChatTurn[], onText: (text: string) => void, maxTokens = MAX_ANSWER, format: AnswerFormat | null = null): Promise<{ text: string; tokens: number; perSecond: number; looped: boolean; cut: boolean }> {
+  ask(turns: ChatTurn[], onText: (text: string) => void, maxTokens = MAX_ANSWER, format: AnswerFormat | null = null): Promise<Answer> {
     page.asking++;
     used();
-    const run = page.queue.then(() => this.write(turns, onText, maxTokens, format)).finally(() => {
+    // Stop reaches an ask still waiting its turn too: it is then not written at all.
+    const mine = { stopped: false };
+    this.waiting.add(mine);
+    const run = page.queue.then(() => this.write(turns, onText, maxTokens, format, mine)).finally(() => {
+      this.waiting.delete(mine);
       page.asking = Math.max(0, page.asking - 1);
       used();
     });
@@ -537,7 +574,9 @@ export class OnDevice {
     return run;
   }
 
-  private async write(turns: ChatTurn[], onText: (text: string) => void, maxTokens: number, format: AnswerFormat | null): Promise<{ text: string; tokens: number; perSecond: number; looped: boolean; cut: boolean }> {
+  private async write(turns: ChatTurn[], onText: (text: string) => void, maxTokens: number, format: AnswerFormat | null, mine: { stopped: boolean }): Promise<Answer> {
+    const inputCut = !!(turns as TrimmedTurns).cut;
+    if (mine.stopped) return { text: '', tokens: 0, perSecond: 0, looped: false, cut: false, stopped: true, inputCut };
     const engine = page.engine;
     if (!engine) throw new Error('The built-in AI is not started.');
     page.writer = this;
@@ -565,14 +604,18 @@ export class OnDevice {
           onText(kept);
         } else onText(visible);
       }
-      return { text: kept ?? visibleText(raw), tokens: usage?.completion_tokens ?? 0, perSecond: usage?.extra?.decode_tokens_per_s ?? 0, looped: kept !== null, cut: cut && kept === null };
+      return { text: kept ?? visibleText(raw), tokens: usage?.completion_tokens ?? 0, perSecond: usage?.extra?.decode_tokens_per_s ?? 0, looped: kept !== null, cut: cut && kept === null, stopped: mine.stopped, inputCut };
     } finally {
       if (page.writer === this) page.writer = null;
     }
   }
 
-  /** Stops the answer this app is waiting for; another app's answer carries on. */
+  /** This app's asks not answered yet (waiting their turn, or being written). */
+  private readonly waiting = new Set<{ stopped: boolean }>();
+
+  /** Stops the answer this app is waiting for, also one still waiting its turn; another app's answer carries on. */
   stop(): void {
+    for (const ask of this.waiting) ask.stopped = true;
     if (page.writer === this) page.engine?.interruptGenerate?.();
   }
 
@@ -623,9 +666,12 @@ export class OnDevice {
 
 // ---- Text helpers --------------------------------------------------------------------------------------------------
 
-/** Some models write their reasoning between <think> tags first; people see only the answer. */
+/**
+ * Some models write their reasoning between <think> tags first; people see only the answer. Only a block that opens
+ * the reply is reasoning (still open: all of it so far); an answer that mentions the tag later keeps it.
+ */
 export function visibleText(raw: string): string {
-  return raw.replace(/<think>[\s\S]*?<\/think>\s*/g, '').replace(/<think>[\s\S]*$/, '').trimStart();
+  return raw.replace(/^\s*<think>[\s\S]*?<\/think>\s*/, '').replace(/^\s*<think>[\s\S]*$/, '').trimStart();
 }
 
 /**
@@ -636,24 +682,35 @@ export function visibleText(raw: string): string {
  */
 export function repeatCut(text: string): string | null {
   const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
-  // Paragraphs: all but the last are finished.
-  const paras = text.split(/\n\s*\n/);
-  const finished = paras.slice(0, -1).map(norm);
+  // Code in ``` fences is left out: real code repeats lines (the same call in three functions) without looping. A fence
+  // not closed yet runs to the end. It is blanked to spaces, so every place in the text stays where it was.
+  const prose = text.replace(/^[ \t]*```[\s\S]*?(?:^[ \t]*```[^\n]*$|(?![\s\S]))/gm, m => m.replace(/[^\n]/g, ' '));
+  // Paragraphs: all but the last are finished. Each keeps where it starts, to cut there.
+  const paras: Array<{ text: string; at: number }> = [];
+  let from = 0;
+  for (const m of prose.matchAll(/\n\s*\n/g)) {
+    paras.push({ text: prose.slice(from, m.index), at: from });
+    from = m.index + m[0].length;
+  }
+  paras.push({ text: prose.slice(from), at: from });
+  const cutAt = (i: number) => text.slice(0, paras[i].at).trimEnd();
+  const finished = paras.slice(0, -1).map(p => norm(p.text));
   const pairs = new Set<string>();
   for (let i = 0; i < finished.length; i++) {
     const p = finished[i];
     if (p.length < 30) continue;
-    if (i > 0 && finished[i - 1] === p) return paras.slice(0, i).join('\n\n').trimEnd();
+    if (i > 0 && finished[i - 1] === p) return cutAt(i);
     if (i + 1 < finished.length) {
       const pair = `${p}\u0000${finished[i + 1]}`;
-      if (pairs.has(pair)) return paras.slice(0, i).join('\n\n').trimEnd();
+      if (pairs.has(pair)) return cutAt(i);
       pairs.add(pair);
     }
   }
-  // Sentences (a loop inside one paragraph).
+  // Sentences (a loop inside one paragraph). One ends at . ! or ? with a space or the line's end after it, so a dot
+  // inside a word ("document.getElementById", "3.5") does not end one.
   const counts = new Map<string, number>();
   const secondAt = new Map<string, number>();
-  for (const m of text.matchAll(/[^.!?\n]+[.!?]/g)) {
+  for (const m of prose.matchAll(/(?:[^.!?\n]|[.!?](?!\s|$))+[.!?](?=\s|$)/gm)) {
     const s = norm(m[0]);
     if (s.length < 25) continue;
     const n = (counts.get(s) ?? 0) + 1;
@@ -691,9 +748,16 @@ export function systemPrompt(now = new Date()): string {
   return `${SYSTEM_PROMPT} Mention the date only when asked. Today is ${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}.`;
 }
 
-/** The conversation to send: the system prompt (and `extra` after it), then as many recent turns as fit, starting with the person. */
-export function trimHistory(turns: ChatTurn[], maxChars = 10000, now = new Date(), extra = ''): ChatTurn[] {
+/** Turns as trimHistory gives them: `cut` when the newest turn alone was too long, so only its first part is sent. */
+export type TrimmedTurns = ChatTurn[] & { cut?: boolean };
+
+/**
+ * The conversation to send: the system prompt (and `extra` after it), then as many recent turns as fit, starting with
+ * the person. `cut` on the result says the newest turn was shortened (OnDevice.ask hands it back as `inputCut`).
+ */
+export function trimHistory(turns: ChatTurn[], maxChars = 10000, now = new Date(), extra = ''): TrimmedTurns {
   const out: ChatTurn[] = [];
+  let cut = false;
   let used = 0;
   const said = turns.filter(t => t.role !== 'system');
   for (let i = said.length - 1; i >= 0; i--) {
@@ -701,9 +765,12 @@ export function trimHistory(turns: ChatTurn[], maxChars = 10000, now = new Date(
     used += content.length;
     if (used > maxChars && out.length) break;
     // The newest turn alone too long for the model is cut to what it can read, not sent whole.
+    if (used > maxChars) cut = true;
     out.unshift({ role, content: used > maxChars ? fitText(content, maxChars).text : content });
   }
   // Some models (Gemma) need the conversation to start with the person, so a trimmed one never opens with an answer.
   while (out.length > 1 && out[0].role === 'assistant') out.shift();
-  return [{ role: 'system', content: extra ? `${systemPrompt(now)}\n\n${extra}` : systemPrompt(now) }, ...out];
+  const sent: TrimmedTurns = [{ role: 'system', content: extra ? `${systemPrompt(now)}\n\n${extra}` : systemPrompt(now) }, ...out];
+  if (cut) sent.cut = true;
+  return sent;
 }

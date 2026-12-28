@@ -143,6 +143,8 @@ export class ToolAgent implements Agent {
    *  tools, for a model that takes none. `order`: the chat's order of added tool groups (registry.ts offeredTools). */
   private readonly parts: { api: ServiceApi | null; ai: OnDevice; host: ToolHost; view: ToolView; plain: Agent; unlocked: (signal: AbortSignal) => Promise<void>; order?: string[] };
   private done: ClaudeDone | null = null;
+  /** Why the Local runner last stopped ('max_tokens' at the length limit). */
+  private runnerStop = '';
 
   constructor(id: AgentId, kind: ToolKind, parts: ToolAgent['parts']) {
     this.id = id;
@@ -157,7 +159,8 @@ export class ToolAgent implements Agent {
   private model(): ToolModel {
     const api = this.parts.api!;
     const spent = (line: unknown) => (this.done = line as ClaudeDone | null);
-    if (this.kind === 'runner') return nativeModel(runnerToolsAsk(api));
+    // The runner's last line is kept only for why it stopped (an answer cut at the length limit is said so); it costs nothing.
+    if (this.kind === 'runner') return nativeModel(runnerToolsAsk(api, line => (this.runnerStop = typeof line.stop === 'string' ? line.stop : '')));
     if (this.kind === 'openrouter') return nativeModel(runnerToolsAsk(api, spent), true);
     if (this.kind === 'claude') {
       return claudeModel(async (system, messages, tools, onText, signal, choice) => {
@@ -168,10 +171,14 @@ export class ToolAgent implements Agent {
     }
     const ai = this.parts.ai;
     return deviceModel(async (turns, onText, format, signal) => {
+      // Asked first, so Stop reaches it while it waits for another app's answer (it is then not written), and a Stop
+      // pressed just before counts too.
+      const answer = ai.ask(turns as ChatTurn[], onText, undefined, format as AnswerFormat | null);
       const stop = () => ai.stop();
       signal.addEventListener('abort', stop, { once: true });
+      if (signal.aborted) stop();
       try {
-        return await ai.ask(turns as ChatTurn[], onText, undefined, format as AnswerFormat | null);
+        return await answer;
       } finally {
         signal.removeEventListener('abort', stop);
       }
@@ -190,6 +197,7 @@ export class ToolAgent implements Agent {
   async ask(turns: AgentTurns, onText: (all: string) => void, options: { short: boolean; soFar: () => string }): Promise<AgentReply> {
     const stop = (this.stopping = new AbortController());
     this.done = null;
+    this.runnerStop = '';
     const room = ROOM[this.kind];
     const said = trimHistory(turns, room.history + (turns.at(-1)?.content.length ?? 0)).filter(t => t.role !== 'system');
     const question = said.at(-1)?.role === 'user' ? said.pop()!.content : turns.at(-1)?.content ?? '';
@@ -238,12 +246,13 @@ export class ToolAgent implements Agent {
       return { ...plain, note: plain.note ?? 'This model takes no tools, so it answered without them.' };
     }
     const stopped = r.ended === 'stopped';
+    const why = this.kind === 'runner' ? this.runnerStop : (this.done as ClaudeDone | null)?.stop ?? '';
     return {
       text: stopped ? options.soFar() || r.text : r.text,
       perSecond: 0, stopped, error: r.error, done: this.done, used: r.used,
       note: r.ended === 'limit' ? 'The AI reached the most tool steps one answer may take, so it answered from what it had.'
         : r.ended === 'circling' || r.ended === 'failing' ? 'The tools were not getting anywhere, so the AI answered from what it had.'
-          : (this.done as ClaudeDone | null)?.stop === 'max_tokens' ? 'The answer reached the length limit, so it ends part-way. Ask it to carry on, or ask for a shorter answer.' : null,
+          : why === 'max_tokens' || why === 'length' ? 'The answer reached the length limit, so it ends part-way. Ask it to carry on, or ask for a shorter answer.' : null,
     };
   }
 
@@ -280,7 +289,21 @@ export function toolCard(lines: CardLine[], signal: AbortSignal, place: (card: H
     on(notNow, 'click', press(false), done.signal);
     if (signal.aborted) return finish(null);
     signal.addEventListener('abort', () => finish(null), { once: true, signal: done.signal });
+    // Someone typing (in the chat box or any other text field) keeps their place: their next Space or Enter must not
+    // press a button. The card is then announced instead. Otherwise Not now takes focus, refusing being the safe side.
+    const typing = isTextField(document.activeElement);
+    if (typing) card.append(h('span', { class: 'visually-hidden', role: 'alert' }, `${by} asks to make a change. Allow once or Not now are under the answer.`));
     place(card);
-    notNow.focus();
+    if (!typing) notNow.focus();
   });
+}
+
+/** Whether `el` takes typed text (a text box, a box of lines, or editable text). */
+export function isTextField(el: Element | null): boolean {
+  if (!el) return false;
+  const tag = el.tagName.toLowerCase();
+  const box = el as HTMLInputElement;
+  if (tag === 'textarea') return !box.disabled && !box.readOnly;
+  if (tag === 'input') return !box.disabled && !box.readOnly && !['button', 'checkbox', 'radio', 'submit', 'reset', 'range', 'color', 'file', 'image', 'hidden'].includes(box.type);
+  return (el as HTMLElement).isContentEditable === true;
 }

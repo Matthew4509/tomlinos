@@ -11,7 +11,7 @@
 // chooses one in View; that choice is kept with their other AI choices (assistant/prefs.ts).
 import { h, on } from '../core/dom.ts';
 import type { AppDef } from '../shell/types.ts';
-import { classicBar, type BarItem, type ClassicBar } from '../shell/menubar.ts';
+import { classicBar, shortcutMatches, type BarItem, type ClassicBar } from '../shell/menubar.ts';
 import { APPS } from './catalog.ts';
 import { helpMenu, textBoxEdits } from './classic-menus.ts';
 import { agentPane } from './aichat/agentpane.ts';
@@ -136,13 +136,23 @@ export const assistantApp: AppDef = {
     }, { layer: shell.menus, signal, scope: root, doc: () => pane.box, label: 'Assistant menu bar' });
     root.append(bar.el, pane.el);
 
-    // A key added in Settings › AI meanwhile shows when the person comes back to this window (not while they use the
-    // model list, whose open list would close under them).
+    // Alt+N, as File › New chat shows. Only this key is taken here: the bar's own shortcut binding would also take
+    // Ctrl+C, Ctrl+A and the rest of Edit from the answers (copying a passage), so it is not turned on. No menu uses N.
+    on(root, 'keydown', (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !shortcutMatches(e, 'Alt+N') || !usable(b.newChat)()) return;
+      e.preventDefault();
+      press(b.newChat)();
+    }, signal);
+
+    // A key added in Settings › AI (here or in another tab) shows when the person comes back to this window (not while
+    // they use the model list, whose open list would close under them). Only the model list and the controls are read
+    // again, as the list's own focus does: the conversation is not drawn again, so a selection or the place it was
+    // scrolled to stays.
     let lastRead = Date.now();
     const readAgain = (target: EventTarget | null) => {
       if (target === pane.pick || Date.now() - lastRead < 1500) return;
       lastRead = Date.now();
-      void pane.shown();
+      pane.pick.dispatchEvent(new FocusEvent('focus'));
     };
     on(root, 'focusin', (e: FocusEvent) => {
       const from = e.relatedTarget as Node | null;
