@@ -1348,7 +1348,7 @@ export const sheetApp: AppDef = {
           const n = wb.importText(wb.active, a.col, a.row, text, undefined, { keepText: await keepAsText(file.name, text) });
           const left = cutInWords(wb.lastCut);
           onChange();
-          if (left) await shell.dialogs.alert(`Not all of “${file.name}” fitted`, `${n.toLocaleString()} cells were imported. ${left}`, `${a.col || a.row ? 'Starting the import at cell A1 fits more. ' : ''}A bigger file can be split into smaller parts, each imported on its own sheet.`);
+          if (left) await shell.dialogs.alert(`Not all of “${file.name}” fitted`, `${n.toLocaleString()} cells were imported. ${left}`, `${(wb.lastCut.rows || wb.lastCut.cols) && (a.col || a.row) ? 'Starting the import at cell A1 fits more. ' : ''}A bigger file can be split into smaller parts, each imported on its own sheet.`);
           else shell.toast(`Imported ${n.toLocaleString()} cells from “${file.name}”.`);
         } catch (error) {
           await report(error);

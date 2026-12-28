@@ -539,7 +539,7 @@ export class Workbook {
   private styleIdsOf: { list: CellStyle[]; length: number } | null = null;
   private redoStack: UndoEntry[] = [];
   /** Rows and columns the last importText could not fit on the sheet. */
-  lastCut = { rows: 0, cols: 0 };
+  lastCut: { rows: number; cols: number; long?: number } = { rows: 0, cols: 0 };
 
   // ---- Working out values ------------------------------------------------------------------------------------------
 
@@ -2927,11 +2927,12 @@ export class Workbook {
           if (f.length > MAX_FORMULA_LENGTH * 8) return bad('a formula is too long');
           cell.f = f;
         } else if (typeof v === 'number' && Number.isFinite(v)) cell.v = v;
-        else if (typeof v === 'string' && v.length <= MAX_TEXT) cell.v = v;
+        // Text or a note longer than a cell keeps (written by another program) is cut to the limit, not lost.
+        else if (typeof v === 'string') cell.v = v.slice(0, MAX_TEXT);
         else if (typeof v === 'boolean') cell.v = v;
         if (typeof s === 'number' && Number.isInteger(s) && s > 0 && s < styles.length) cell.s = s;
         const note = (c as unknown[])[5];
-        if (typeof note === 'string' && note.length <= MAX_NOTE) cell.n = note;
+        if (typeof note === 'string') cell.n = note.slice(0, MAX_NOTE);
         if (bare(cell)) continue;
         sheet.cells.set(keyOf(col as number, row as number), cell);
         if (++total > MAX_CELLS) return bad('too many cells');
@@ -3105,6 +3106,7 @@ export class Workbook {
     const changes: Change[] = [];
     let created = 0;
     let count = 0;
+    let long = 0;
     table.forEach((line, r) => line.forEach((field, c) => {
       const cc = col + c;
       const rr = row + r;
@@ -3123,7 +3125,9 @@ export class Workbook {
         // A pasted date takes the date format it was written in, unless the cell has a format already.
         if (entry.fmt && after && !this.styleOf(old)?.fmt) after = { ...after, s: this.internStyle({ ...this.styleOf(old), ...entry.fmt }) };
       } catch {
-        after = { v: field };
+        // Longer than a cell keeps: cut to the limit and counted (a cell longer still would not reopen).
+        if (field.length > MAX_TEXT) long++;
+        after = { v: field.length > MAX_TEXT ? field.slice(0, MAX_TEXT) : field };
       }
       if (wrap && !this.styleOf(old)?.wrap) after = { ...(after ?? {}), s: this.internStyle({ ...this.styleOf(old), wrap: true }) };
       else if (old?.s && after?.s === undefined) after = { ...(after ?? {}), s: old.s };
@@ -3133,6 +3137,7 @@ export class Workbook {
       if (after) count++;
     }));
     this.assertRoom(created);
+    if (long) this.lastCut = { ...this.lastCut, long };
     if (changes.length) this.applyChanges(changes);
     return count;
   }
@@ -3615,10 +3620,11 @@ export function runsAsFormula(text: string): boolean {
 }
 
 /** Rows and columns an import or paste could not fit, in words, or '' when it all fitted. */
-export function cutInWords(cut: { rows: number; cols: number }): string {
+export function cutInWords(cut: { rows: number; cols: number; long?: number }): string {
   const parts = [cut.rows ? plural(cut.rows, 'row') : '', cut.cols ? plural(cut.cols, 'column') : ''].filter(Boolean);
-  if (!parts.length) return '';
-  return `${parts.join(' and ')} did not fit and ${cut.rows + cut.cols === 1 ? 'was' : 'were'} left out: a sheet here holds ${MAX_ROWS.toLocaleString()} rows and ${MAX_COLS.toLocaleString()} columns (to column ${colName(MAX_COLS - 1)}).`;
+  const long = cut.long ? `${plural(cut.long, 'cell')} held more than ${MAX_TEXT.toLocaleString()} characters, the most a cell keeps, and ${cut.long === 1 ? 'was' : 'were'} cut to that length.` : '';
+  if (!parts.length) return long;
+  return `${parts.join(' and ')} did not fit and ${cut.rows + cut.cols === 1 ? 'was' : 'were'} left out: a sheet here holds ${MAX_ROWS.toLocaleString()} rows and ${MAX_COLS.toLocaleString()} columns (to column ${colName(MAX_COLS - 1)}).${long ? ` ${long}` : ''}`;
 }
 
 /**

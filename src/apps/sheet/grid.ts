@@ -2108,7 +2108,7 @@ export function createGrid(shell: Shell, wb: Workbook, signal: AbortSignal): Gri
         const cols = table.reduce((most, r) => Math.max(most, r.length), 1);
         grid.wb.importText(grid.wb.active, target.col, target.row, body, '\t');
         const left = cutInWords(grid.wb.lastCut);
-        if (left) void shell.dialogs.alert('Not all of the paste fitted', left, target.col || target.row ? 'Pasting at cell A1 fits more.' : undefined);
+        if (left) void shell.dialogs.alert('Not all of the paste fitted', left, (grid.wb.lastCut.rows || grid.wb.lastCut.cols) && (target.col || target.row) ? 'Pasting at cell A1 fits more.' : undefined);
         select({ c0: target.col, r0: target.row, c1: Math.min(MAX_COLS - 1, target.col + cols - 1), r1: Math.min(MAX_ROWS - 1, target.row + Math.max(1, table.length) - 1) }, target);
       }
       afterEdit();
