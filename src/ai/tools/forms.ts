@@ -277,7 +277,8 @@ function readTextCalls(raw: string, tools: ToolDef[], newId: () => string): Read
   const visible = raw.replace(/<think>[\s\S]*?<\/think>\s*/g, '');
   const wanted: Wanted[] = [];
   const blocks = [...visible.matchAll(/<tool_call>([\s\S]*?)(?:<\/tool_call>|(?=<tool_call>)|$)/g)].map(m => m[1]);
-  if (!blocks.length && /<function=/.test(visible)) blocks.push(visible.slice(visible.search(/<function=/)));
+  // The function form with no <tool_call> tags: every <function=...> is a call of its own.
+  if (!blocks.length) for (const m of visible.matchAll(/<function=[\s\S]*?(?=<function=|$)/g)) blocks.push(m[0]);
   for (const body of blocks) {
     const fn = /<function=/.test(body) ? functionForm(body) : null;
     const call = fn ?? jsonForm(body);

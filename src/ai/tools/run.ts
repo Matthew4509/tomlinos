@@ -131,6 +131,8 @@ export async function runTools(o: RunOptions): Promise<RunResult> {
   const notes: RunNote[] = [];
   const used: string[] = [];
   const done = new Set<string>();
+  /** The look calls in `done`: a change that runs makes what they gave old, so they may be asked again after it. */
+  const looked = new Set<string>();
   const note = (n: RunNote) => {
     notes.push(n);
     o.onNote?.(n);
@@ -264,6 +266,11 @@ export async function runTools(o: RunOptions): Promise<RunResult> {
       if (signal.aborted) return stopped();
       if (p.skip) {
         results.push({ id: p.call.id, name: p.call.name, content: p.skip, isError: !/^Already done/.test(p.skip) });
+        // A change refused before its card is a failed call: a turn of nothing else is a failing turn.
+        if (/^Refused:/.test(p.skip)) {
+          ran++;
+          failures++;
+        }
         if (/^Already done/.test(p.skip)) note({ kind: 'repeat', tool: p.tool.name, words: 'Asked again for the same thing; not run twice.' });
         else if (/at most/.test(p.skip)) note({ kind: 'limit', tool: p.tool.name, words: p.skip });
         continue;
@@ -281,7 +288,15 @@ export async function runTools(o: RunOptions): Promise<RunResult> {
       callsRun++;
       ran++;
       used.push(p.tool.name);
-      if (!p.tool.repeatable) done.add(sameCallKey(p.call.name, p.call.args));
+      if (!p.tool.repeatable) {
+        const key = sameCallKey(p.call.name, p.call.args);
+        done.add(key);
+        if (p.tool.kind !== 'change') looked.add(key);
+      }
+      if (out.ok && p.tool.kind === 'change') {
+        for (const key of looked) done.delete(key);
+        looked.clear();
+      }
       const r = resultText(out, mark, limits.resultLetters - lettersSent);
       lettersSent += r.letters;
       let text = r.text;

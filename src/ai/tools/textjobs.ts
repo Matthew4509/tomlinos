@@ -105,6 +105,18 @@ const notThere = (words: string) => `“${words.length > 60 ? `${words.slice(0, 
 /** A line's own Markdown mark at its start (heading, list), taken off before another is put on. */
 const LINE_MARK = /^(\s*)(#{1,6}\s+|[-*+]\s+|\d{1,3}[.)]\s+)?/;
 
+/** How many asterisks run up to `at` (from the left), and on from `at` (to the right). */
+const starsBefore = (text: string, at: number) => {
+  let i = at;
+  while (i > 0 && text[i - 1] === '*') i--;
+  return at - i;
+};
+const starsAfter = (text: string, at: number) => {
+  let i = at;
+  while (i < text.length && text[i] === '*') i++;
+  return i - at;
+};
+
 /** What a job does to a plain text: the whole text after it, and how many places changed. */
 export function planText(text: string, job: TextJob, markdown: boolean): TextPlan {
   switch (job.op) {
@@ -139,17 +151,35 @@ export function planText(text: string, job: TextJob, markdown: boolean): TextPla
         let after = text;
         let n = 0;
         for (const f of [...found].reverse()) {
-          const already = after.slice(f.start - mark.length, f.start) === mark && after.slice(f.end, f.end + mark.length) === mark;
+          // The asterisks hard against the words each side: 2 or more is bold, an odd run (1 or 3) italic.
+          const [left, right] = [starsBefore(after, f.start), starsAfter(after, f.end)];
+          const already = job.style === 'bold' ? left >= 2 && right >= 2 : left % 2 === 1 && right % 2 === 1;
           if (already) continue;
           after = after.slice(0, f.start) + mark + after.slice(f.start, f.end) + mark + after.slice(f.end);
           n++;
         }
         return { ok: true, after, places: n, ...(n ? {} : { note: 'It was already like that, so nothing changed.' }) };
       }
+      // Normal: the bold and italic marks round the words come off too (up to three asterisks each side).
+      let marked = text;
+      let spans = found;
+      if (job.style === 'normal') {
+        let shift = 0;
+        spans = [];
+        for (const f of found) {
+          const [s, e] = [f.start - shift, f.end - shift];
+          if (s < 0 || e > marked.length || s > e) continue;
+          const k = Math.min(3, starsBefore(marked, s), starsAfter(marked, e));
+          if (k) marked = marked.slice(0, s - k) + marked.slice(s, e) + marked.slice(e + k);
+          shift += 2 * k;
+          spans.push({ start: s - k, end: e - k });
+        }
+      }
       // A line-wide style: each line holding the words, once.
-      const starts = lineStarts(text);
-      const lines = [...new Set(found.map(f => lineOf(starts, f.start)))].sort((a, b) => a - b);
-      const all = text.split('\n');
+      const starts = lineStarts(marked);
+      const lines = [...new Set(spans.map(f => lineOf(starts, f.start)))].sort((a, b) => a - b);
+      const all = marked.split('\n');
+      const was = text.split('\n');
       let n = 0;
       lines.forEach((li, i) => {
         const line = all[li];
@@ -157,7 +187,7 @@ export function planText(text: string, job: TextJob, markdown: boolean): TextPla
         const body = line.slice(lead.length);
         const mark = job.style === 'heading' ? `${'#'.repeat(job.level)} ` : job.style === 'title' ? '# ' : job.style === 'bullet_list' ? '- ' : job.style === 'numbered_list' ? `${i + 1}. ` : '';
         const next = (job.style === 'bullet_list' || job.style === 'numbered_list' ? indent : '') + mark + body;
-        if (next !== line) n++;
+        if (next !== was[li]) n++;
         all[li] = next;
       });
       return { ok: true, after: all.join('\n'), places: n, ...(n ? {} : { note: 'It was already like that, so nothing changed.' }) };

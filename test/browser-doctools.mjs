@@ -318,7 +318,7 @@ await step('Spreadsheet: "add a total row" and a chart: one card, saved, each jo
   await sheet.waitFor({ timeout: 15000 });
   const cards = await ask('add a total row');
   ok(cards.length === 1 && cards[0].length === 2, JSON.stringify(cards));
-  ok(/Type 2 cells in from A5: Total \| =SUM\(B2:B4\)\s+in \/Documents\/budget\.sheet/.test(cards[0][0]), cards[0][0]);
+  ok(/Type 2 cells: A5 “Total”, B5 “=SUM\(B2:B4\)”\s+in \/Documents\/budget\.sheet/.test(cards[0][0]), cards[0][0]);
   ok(/Add a pie chart of A1:B4 titled “Costs”/.test(cards[0][1]), cards[0][1]);
   ok(/B5 now shows|Typed in 2 cells/.test((await allSent()).map(s => s.last).join('\n')), 'the model was told');
   await sheet.locator('.chart-frame').first().waitFor({ timeout: 10000 });

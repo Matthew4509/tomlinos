@@ -3,6 +3,7 @@
 // workbook's own typing, one batch a job; Insert › Chart's own chart) and is one step on its Undo. They work on a
 // workbook open in its window; nothing is saved: the person saves.
 import { plural } from '../../../core/format.ts';
+import { addressOf, parseCellRef } from '../../../apps/sheet/refs.ts';
 import { documentFor, documentForCard, doneWords, openOf, whereOf, named, plainWords } from '../opendoc.ts';
 import type { SheetJob } from '../surfaces.ts';
 import { ToolRefused, type Args, type ToolDef, type ToolGroup } from '../types.ts';
@@ -31,7 +32,13 @@ function jobOf(name: string, args: Args): SheetJob {
 
 function cardWhat(job: SheetJob, places: number): string {
   const on = job.sheet ? ` on the sheet “${job.sheet}”` : '';
-  if (job.op === 'write') return `Type ${plural(places, 'cell')} in from ${job.at.toUpperCase()}${on}: ${short(job.rows.map(r => r.join(' | ')).join(' / '))}`;
+  if (job.op === 'write') {
+    // Each cell by its address, so the card shows where one value ends and the next begins.
+    const at = parseCellRef(job.at.trim().replace(/\$/g, ''));
+    if (!at) return `Type ${plural(places, 'cell')} in from ${job.at.toUpperCase()}${on}: ${short(job.rows.map(r => r.join(' | ')).join(' / '))}`;
+    const cells = job.rows.flatMap((r, i) => r.map((v, j) => `${addressOf(at.col + j, at.row + i)} ${v ? `“${v}”` : 'empty'}`));
+    return `Type ${plural(places, 'cell')}${on}: ${short(cells.join(', '), 120)}`;
+  }
   if (job.op === 'formula') return `Put the formula ${short(job.formula.trim().startsWith('=') ? job.formula.trim() : `=${job.formula.trim()}`)} in ${job.cell.toUpperCase()}${on}`;
   return `Add a ${job.type} chart of ${job.range.toUpperCase()}${job.title ? ` titled “${short(job.title)}”` : ''}${on}`;
 }
@@ -97,7 +104,7 @@ const writeCells = changeTool({
   description: 'Types values into cells from a starting cell, as the person would type them (a value starting with = is a formula): a row a line, cells split by |.',
   parameters: {
     type: 'object',
-    properties: { cell: { type: 'string', description: 'The top-left cell, like A5', maxLength: 12 }, values: { type: 'string', description: 'Like "Total | =SUM(B2:B4)"', maxLength: 50_000 }, sheet: SHEET, path: PATH },
+    properties: { cell: { type: 'string', description: 'The top-left cell, like A5', maxLength: 12 }, values: { type: 'string', description: 'Like "Total | =SUM(B2:B4)"; tabs if a value holds |', maxLength: 50_000 }, sheet: SHEET, path: PATH },
     required: ['cell', 'values'],
   },
 });

@@ -91,7 +91,8 @@ export function writeJob(parts: WriteParts, state: EditorState, job: TextJob): D
     case 'replace': {
       if (!job.find) return { why: 'Say what to find.' };
       if (job.find === job.with) return { why: 'The new words are the same as the old ones.' };
-      const hits = findAll(doc, job.find, { matchCase: job.matchCase, wholeWord: false }, job.all ? MOST_HITS : 1);
+      // Every place, as the Find bar's Replace all does (MOST_HITS is only where marking stops).
+      const hits = findAll(doc, job.find, { matchCase: job.matchCase, wholeWord: false }, job.all ? Number.MAX_SAFE_INTEGER : 1);
       if (!hits.length) return { why: notThere(job.find) };
       return { tr: replaceAll(state, hits, job.with), places: hits.length };
     }
@@ -99,9 +100,11 @@ export function writeJob(parts: WriteParts, state: EditorState, job: TextJob): D
       const targets = job.text.split('\n').map(t => t.trim()).filter(Boolean);
       if (!targets.length) return { why: 'Say which words to format.' };
       const hits: Array<{ from: number; to: number }> = [];
+      let cut = false;
       for (const t of targets) {
         const found = findAll(doc, t, { matchCase: false, wholeWord: false }, job.all ? MOST_HITS : 1);
         if (!found.length) return { why: notThere(t) };
+        if (job.all && found.length >= MOST_HITS) cut = true;
         hits.push(...found);
       }
       hits.sort((a, b) => a.from - b.from);
@@ -134,6 +137,8 @@ export function writeJob(parts: WriteParts, state: EditorState, job: TextJob): D
           if (runOver(hit.from, hit.to, paraCmd(schema, { style, word: null }))) places++;
         }
       }
+      const cutNote = `Only the first ${MOST_HITS.toLocaleString('en-GB')} places of the words were formatted.`;
+      if (cut) return { tr, places, note: places ? cutNote : `${cutNote} They were already like that, so nothing changed.` };
       return places ? { tr, places } : { tr, places: 0, note: 'It was already like that, so nothing changed.' };
     }
     case 'table': {
