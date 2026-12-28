@@ -1239,10 +1239,18 @@ ${text}`;
     renderThread();
     renderControls();
   }, signal);
-  // A paid answer nobody can see any more is stopped when the window closes. Added after live.watch, so this pane
-  // has already left the watchers when it runs; another view still watching shows the answer, so it carries on.
+  // The window closing stops this pane's answer, so the AI is not left busy for the whole desktop: a card waiting
+  // for the person, or a tool run that may ask for one, can only be answered here; an answer from a model on this
+  // computer (built-in or Local runner) has no Stop in the other views; and a paid answer nobody can see any more
+  // costs for nothing. Only a plain Claude or OpenRouter answer that another view is still showing carries on. Added
+  // after live.watch, so this pane has already left the watchers when it runs.
   signal.addEventListener('abort', () => {
-    if (!live.watched && state.k === 'answering' && isCloud(state.agent.id)) state.agent.stop();
+    if (state.k !== 'answering') return;
+    const agent = state.agent;
+    const onlyHere = !!toolCardEl || agent instanceof ToolAgent || isDevice(agent.id) || isHome(agent.id);
+    if (!onlyHere && live.watched) return;
+    state.stopAsked = true;
+    agent.stop();
   }, { once: true });
 
   /**

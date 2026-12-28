@@ -140,3 +140,8 @@ test('CA16: the error is kept on the chat and drawn by renderThread until the ne
   assert.match(pane, /live\.lastError = null;/);
   assert.equal(new LiveChat().lastError, null);
 });
+
+test('CA7: closing the pane stops its answer unless another view shows a plain Claude or OpenRouter answer', () => {
+  assert.match(pane, /const onlyHere = !!toolCardEl \|\| agent instanceof ToolAgent \|\| isDevice\(agent\.id\) \|\| isHome\(agent\.id\);\s+if \(!onlyHere && live\.watched\) return;\s+state\.stopAsked = true;\s+agent\.stop\(\);/);
+  assert.ok(!/if \(!live\.watched && state\.k === 'answering' && isCloud\(state\.agent\.id\)\) state\.agent\.stop\(\);/.test(pane), 'not only an unwatched paid answer');
+});
