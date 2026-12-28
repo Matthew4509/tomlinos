@@ -37,7 +37,22 @@ export interface ModelList {
   owner: boolean;
   /** Bytes free on the server, when it says. */
   free: number | null;
+  /** Why the server's list could not be had (it is there, but timed out, was locked or failed): no models are listed. */
+  problem?: string;
 }
+
+/**
+ * Answers in a row in which the owner's Save held no more bytes: then it is given up as stalled. Not three: a piece can
+ * rightly add nothing, when the server checks a whole file it already held against its pin (a save started again after
+ * a file went missing checks every file still there, one big file an answer), or a first try at a file Hugging Face
+ * did not give. So the bound is the most files a model has, and a server that never gets further is still not asked
+ * for ever.
+ */
+export const SAVE_STALL_ROUNDS = 400;
+export const SAVE_STALLED = 'The server stopped getting further with the save (many tries in a row added nothing), so it was paused. "Carry on saving" tries again from where it stopped.';
+
+/** The server has no models.php (an older one) or no such list: only then do the models folder's own list stand in. */
+const noSuchService = (error: unknown) => (error as { status?: unknown })?.status === 404;
 
 export async function listModels(api: ServiceApi | null): Promise<ModelList> {
   if (api) {
@@ -48,8 +63,13 @@ export async function listModels(api: ServiceApi | null): Promise<ModelList> {
         models: r.models.filter(m => !m.retired && BUILT_IN_MODELS.some(b => b.id === m.id)),
         retired: r.models.filter(m => m.retired).map(m => ({ id: m.id, name: m.name, bytes: m.bytes })),
       };
-    } catch {
-      // An older server without models.php, or none reachable: what the models folder says.
+    } catch (error) {
+      // Only an older server without models.php falls back to what the models folder says. Anything else (no answer,
+      // the screen locked, a server fault) is said, not passed off as "an older server" with every model marked saved.
+      if (!noSuchService(error)) {
+        if ((error as Error)?.name === 'AbortError') throw error;
+        return { models: [], retired: [], owner: false, free: null, problem: error instanceof Error && error.message ? error.message : 'the server did not answer' };
+      }
     }
   }
   try {
@@ -67,6 +87,8 @@ export async function listModels(api: ServiceApi | null): Promise<ModelList> {
  * owner's password and code) goes with the first piece only: the server asks for it to start a save, not to carry one on.
  */
 export async function saveModel(api: ServiceApi, id: string, onProgress: (have: number, total: number) => void, stop: () => boolean, who: Identity | null = null): Promise<boolean> {
+  let last: number | null = null;
+  let still = 0;
   for (let first = true; ; first = false) {
     const r = await api.call<{ saved: boolean; have?: number; total?: number }>('piece', { body: { id, ...(first ? who : null) } });
     if (typeof r.have === 'number' && typeof r.total === 'number') onProgress(r.have, r.total);
@@ -75,6 +97,11 @@ export async function saveModel(api: ServiceApi, id: string, onProgress: (have: 
       return true;
     }
     if (stop()) return false;
+    // A server that keeps answering "not saved" without holding more is not asked again and again.
+    const have = typeof r.have === 'number' ? r.have : null;
+    still = have !== null && have !== last ? 0 : still + 1;
+    last = have;
+    if (still >= SAVE_STALL_ROUNDS) throw new Error(SAVE_STALLED);
   }
 }
 

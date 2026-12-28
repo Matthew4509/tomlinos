@@ -31,6 +31,9 @@ export const MAX_FILES = 400;
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 /** One request's share of a file sent to the server (a host's post_max_size is often only 8 MB). */
 export const SERVER_PIECE_BYTES = 4 * 1024 * 1024;
+/** Answers in a row that took no more of the file: then the copy onto the server is given up as stalled. */
+export const STALL_ROUNDS = 3;
+export const STALLED = 'The server stopped taking the model\'s files (three tries in a row added nothing), so the copy onto this TOMLIN OS stopped. Try again later: it carries on from where it stopped.';
 
 /** The file names an MLC model has. Nothing else is read from a drive, or put where WebLLM looks. */
 const MODEL_FILE = /^(?:mlc-chat-config\.json|(?:tensor|ndarray)-cache(?:-b16)?\.json|tokenizer\.json|tokenizer\.model|tokenizer_config\.json|merges\.txt|vocab\.json|added_tokens\.json|special_tokens_map\.json|params_shard_\d{1,5}\.bin)$/;
@@ -92,36 +95,36 @@ export function filesFromPins(pins: Array<{ kind: string; path: string; size: nu
  */
 export function checkManifest(raw: unknown, known: KnownModel[], pins: ModelFile[] | null): { manifest: Manifest; model: KnownModel } | { problem: string } {
   const no = (problem: string) => ({ problem });
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return no('its checksum list is not one TOMLIN OS wrote');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return no('The checksum list on the drive is not one TOMLIN OS wrote');
   const m = raw as Record<string, unknown>;
-  if (m.tomlinosModel !== 1) return no('its checksum list is not one this version of TOMLIN OS reads');
+  if (m.tomlinosModel !== 1) return no('The checksum list on the drive is not one this version of TOMLIN OS reads');
   const model = typeof m.id === 'string' ? known.find(k => k.id === m.id) : undefined;
-  if (!model) return no(`it holds a model this TOMLIN OS does not know (${String(m.id).slice(0, 80)})`);
-  if (m.lib !== model.lib) return no(`its program is not ${model.name}'s`);
-  if (!Array.isArray(m.files) || !m.files.length || m.files.length > MAX_FILES) return no('its checksum list has no files, or far too many');
+  if (!model) return no(`The drive holds a model this TOMLIN OS does not know (${String(m.id).slice(0, 80)})`);
+  if (m.lib !== model.lib) return no(`The saved model's program is not ${model.name}'s`);
+  if (!Array.isArray(m.files) || !m.files.length || m.files.length > MAX_FILES) return no('The checksum list on the drive has no files, or far too many');
   const files: ModelFile[] = [];
   const seen = new Set<string>();
   let total = 0;
   for (const f of m.files as unknown[]) {
-    if (!f || typeof f !== 'object') return no('its checksum list is damaged');
+    if (!f || typeof f !== 'object') return no('The checksum list on the drive is damaged');
     const { name, kind, size, sha256 } = f as Record<string, unknown>;
     const why = modelFileProblem(name, kind, model.lib);
     if (why) return no(`“${String(name).slice(0, 80)}” cannot be loaded: ${why}`);
     const n = name as string;
     // Drives formatted FAT or exFAT, and Windows, see names in any case as the same file.
-    if (seen.has(n.toLowerCase())) return no(`“${n}” is listed twice`);
+    if (seen.has(n.toLowerCase())) return no(`“${n}” is listed twice in the checksum list`);
     seen.add(n.toLowerCase());
     if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0 || size > (small(n) ? MAX_SMALL_BYTES : MAX_FILE_BYTES)) return no(`“${n}” has a size no such file has`);
     if (typeof sha256 !== 'string' || !SHA.test(sha256)) return no(`“${n}” has no proper checksum`);
     total += size;
     files.push({ kind: kind as 'model' | 'lib', name: n, size, sha256 });
   }
-  if (total > MAX_TOTAL_BYTES) return no('its files add up to more than any model TOMLIN OS runs');
+  if (total > MAX_TOTAL_BYTES) return no('The files on the drive add up to more than any model TOMLIN OS runs');
   const libs = files.filter(f => f.kind === 'lib');
-  if (libs.length !== 1) return no('it does not hold the model\'s program exactly once');
+  if (libs.length !== 1) return no('The drive does not hold the model\'s program exactly once');
   if (!model.libSha256) return no(`${model.name}'s program has no checksum to check it against, so it is not loaded`);
-  if (libs[0].sha256 !== model.libSha256) return no(`its program is not the version ${model.name} is pinned to`);
-  if (!files.some(f => f.name === 'mlc-chat-config.json')) return no('it has no mlc-chat-config.json');
+  if (libs[0].sha256 !== model.libSha256) return no(`The saved model's program is not the version ${model.name} is pinned to`);
+  if (!files.some(f => f.name === 'mlc-chat-config.json')) return no('The model on the drive has no mlc-chat-config.json');
   if (pins) {
     for (const f of files) {
       const pin = pins.find(p => p.kind === f.kind && p.name === f.name);
@@ -129,9 +132,9 @@ export function checkManifest(raw: unknown, known: KnownModel[], pins: ModelFile
       if (pin.size !== f.size || pin.sha256 !== f.sha256) return no(`“${f.name}” is not the version of ${model.name} this TOMLIN OS is pinned to`);
     }
     const lacking = pins.find(p => !files.some(f => f.kind === p.kind && f.name === p.name));
-    if (lacking) return no(`it lacks “${lacking.name}”`);
+    if (lacking) return no(`The model on the drive lacks “${lacking.name}”`);
   } else if (!files.some(f => f.name === 'tensor-cache.json')) {
-    return no('it has no tensor-cache.json');
+    return no('The model on the drive has no tensor-cache.json');
   }
   return { manifest: { tomlinosModel: 1, id: model.id, lib: model.lib, files }, model };
 }
@@ -149,21 +152,21 @@ export function checkModelLists(manifest: Manifest, configText: string, tensorTe
     config = JSON.parse(configText);
     tensor = tensorText === null ? null : JSON.parse(tensorText);
   } catch {
-    return 'a list inside the model is not readable';
+    return 'A list inside the model is not readable';
   }
   const tok = (config as { tokenizer_files?: unknown })?.tokenizer_files;
   if (tok !== undefined) {
-    if (!Array.isArray(tok)) return 'its mlc-chat-config.json is damaged';
-    for (const t of tok) if (typeof t !== 'string' || !byName.has(t)) return `it lacks the tokenizer file “${String(t).slice(0, 80)}”`;
+    if (!Array.isArray(tok)) return 'The model\'s mlc-chat-config.json is damaged';
+    for (const t of tok) if (typeof t !== 'string' || !byName.has(t)) return `The model on the drive lacks the tokenizer file “${String(t).slice(0, 80)}”`;
   }
   if (tensor === null) return null;
   const records = (tensor as { records?: unknown })?.records;
-  if (!Array.isArray(records)) return 'its tensor-cache.json is damaged';
+  if (!Array.isArray(records)) return 'The model\'s tensor-cache.json is damaged';
   const named = new Set<string>();
   for (const r of records) {
     const path = (r as { dataPath?: unknown })?.dataPath;
     const bytes = (r as { nbytes?: unknown })?.nbytes;
-    if (typeof path !== 'string' || !byName.has(path)) return `it lacks “${String(path).slice(0, 80)}”`;
+    if (typeof path !== 'string' || !byName.has(path)) return `The model on the drive lacks “${String(path).slice(0, 80)}”`;
     if (typeof bytes === 'number' && byName.get(path)!.size !== bytes) return `“${path}” is not the size the model's list says`;
     named.add(path);
   }
@@ -336,9 +339,9 @@ async function findModelFolder(folder: DriveFolder): Promise<DriveFolder> {
     if (e.kind !== 'folder' || driveNameProblem(e.name)) continue;
     const sub = await folder.folder(e.name);
     if (sub && (await sub.file(MANIFEST))) found.push(sub);
-    if (found.length > 1) throw new Error('this folder holds more than one saved model: pick the folder of the one to load');
+    if (found.length > 1) throw new Error('This folder holds more than one saved model: pick the folder of the one to load');
   }
-  if (!found.length) throw new Error(`there is no ${MANIFEST} (the checksum list a saved model has) in this folder or the folders in it`);
+  if (!found.length) throw new Error(`There is no ${MANIFEST} (the checksum list a saved model has) in this folder or the folders in it`);
   return found[0];
 }
 
@@ -384,7 +387,10 @@ export interface Loaded {
   folder: DriveFolder;
 }
 
-/** Text with the reason a drive's model was refused: nothing was put in this browser. */
+/**
+ * The reason a drive's model was refused, as a whole sentence without its full stop ("The checksum list on the drive
+ * is damaged", "“tokenizer.json” is not on the drive"): nothing was put in this browser.
+ */
 export class DriveRefused extends Error {}
 
 /**
@@ -400,12 +406,12 @@ export async function loadModelFromDrive(o: LoadOptions): Promise<Loaded | 'stop
   };
   const folder = await findModelFolder(o.folder).catch(error => refuse((error as Error).message));
   const listFile = (await folder.file(MANIFEST))!;
-  if (listFile.size > MAX_MANIFEST_BYTES) refuse('its checksum list is far too big');
+  if (listFile.size > MAX_MANIFEST_BYTES) refuse('The checksum list on the drive is far too big');
   let raw: unknown;
   try {
     raw = JSON.parse(await listFile.text());
   } catch {
-    refuse('its checksum list is not readable');
+    refuse('The checksum list on the drive is not readable');
   }
   const named = raw && typeof raw === 'object' ? (raw as { id?: unknown }).id : undefined;
   const pins = typeof named === 'string' && o.known.some(k => k.id === named) ? await o.pinsFor(named) : null;
@@ -439,6 +445,8 @@ export async function loadModelFromDrive(o: LoadOptions): Promise<Loaded | 'stop
     if (why) refuse(why);
   }
   // Pass 2: into WebLLM's caches, each file checked again on the way (a drive could change between the passes).
+  // Only the addresses this load filled from empty are taken out again when it stops or fails: a copy this browser
+  // already held stays (it may be the working copy of this very model, gigabytes to fetch again).
   const put: Array<{ cache: Cache; url: string }> = [];
   const undo = async () => {
     for (const p of put) await p.cache.delete(p.url).catch(() => false);
@@ -467,7 +475,8 @@ export async function loadModelFromDrive(o: LoadOptions): Promise<Loaded | 'stop
           controller.enqueue(chunk);
         },
       }));
-      put.push({ cache, url: spot.url });
+      // A put whose stream fails stores nothing (the copy there before, if any, stays as it was).
+      if (!(await cache.match(spot.url))) put.push({ cache, url: spot.url });
       try {
         await cache.put(spot.url, new Response(body, { headers: { 'Content-Type': typeOf(f.name), 'Content-Length': String(f.size) } }));
       } catch (error) {
@@ -477,7 +486,11 @@ export async function loadModelFromDrive(o: LoadOptions): Promise<Loaded | 'stop
         }
         throw error;
       }
-      if (n !== f.size || sha.hex() !== f.sha256) refuse(`“${f.name}” on the drive changed while it was being loaded`);
+      if (n !== f.size || sha.hex() !== f.sha256) {
+        // What went in is not the checked file, and it took the place of any copy there before: it goes either way.
+        await cache.delete(spot.url).catch(() => false);
+        refuse(`“${f.name}” on the drive changed while it was being loaded`);
+      }
     }
   } catch (error) {
     await undo();
@@ -503,8 +516,10 @@ export async function copyToServer(api: ServiceApi, loaded: Loaded, who: Identit
     const file = mine ? await loaded.folder.file(mine.name) : null;
     if (!file || file.size !== f.size) throw new Error(`“${f.path}” is not on the drive at its size, so the copy onto this TOMLIN OS stopped`);
     let at = f.have;
+    let still = 0;
     for (;;) {
       if (signal.aborted) return false;
+      if (still >= STALL_ROUNDS) throw new Error(STALLED);
       const piece = file.slice(at, Math.min(f.size, at + SERVER_PIECE_BYTES));
       let r: { saved: boolean; have: number };
       try {
@@ -515,8 +530,11 @@ export async function copyToServer(api: ServiceApi, loaded: Loaded, who: Identit
         if ((error as { status?: number }).status !== 409 || typeof have !== 'number' || have === at) throw error;
         r = { saved: false, have };
       }
-      done += r.have - at;
-      at = r.have;
+      // A server that keeps answering "not saved" without taking more is not asked again and again.
+      const have = typeof r.have === 'number' && Number.isSafeInteger(r.have) ? r.have : at;
+      still = r.saved || have !== at ? 0 : still + 1;
+      done += have - at;
+      at = have;
       onProgress(done, total, `Copying ${f.path} onto this TOMLIN OS`);
       if (r.saved) return true;
       if (at >= f.size) break;

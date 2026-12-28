@@ -9,7 +9,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Sha256 } from '../src/core/sha256.ts';
 import { driveNameProblem, folderFromFiles, type DriveFolder, type DriveWritable } from '../src/shell/drive.ts';
 import {
-  cacheSpot, checkManifest, checkModelLists, DriveRefused, loadModelFromDrive, MANIFEST, modelFileProblem, moveInBrowser, saveModelToDrive, webllmBase,
+  cacheSpot, checkManifest, checkModelLists, copyToServer, DriveRefused, loadModelFromDrive, MANIFEST, modelFileProblem, moveInBrowser, saveModelToDrive, STALLED, webllmBase,
   type KnownModel, type ModelFile, type Sources,
 } from '../src/apps/assistant/drivemodel.ts';
 
@@ -333,4 +333,65 @@ test('a folder upload (Firefox, Safari) reads as a read-only folder; the model f
   const into = await sourcesWith({}, MODEL);
   const loaded = await loadModelFromDrive({ folder, known: KNOWN, pinsFor: async () => null, onProgress: () => undefined, signal: never, sources: into.src });
   assert.ok(loaded !== 'stopped' && loaded.manifest.files.length === 6);
+});
+
+test('a stopped or refused load leaves a copy this browser already held; only what it filled from empty is taken out', async () => {
+  const { src } = await sourcesWith(FILES, MODEL);
+  const drive = standInFolder();
+  assert.equal(await saveModelToDrive({ model: MODEL, folder: drive.folder, pins: PINS, replace: noAsk, onProgress: () => undefined, signal: never, sources: src }), 'saved');
+  // This browser already holds a working copy of the config and the first shard (the same model).
+  const into = await sourcesWith({ 'mlc-chat-config.json': config, 'params_shard_0.bin': shard0 }, MODEL);
+  const halt = new AbortController();
+  const loaded = await loadModelFromDrive({ folder: drive.folder, known: KNOWN, pinsFor: async () => PINS, signal: halt.signal, sources: into.src,
+    onProgress: (_d, _t, words) => {
+      if (words.startsWith('Copying params_shard_1.bin')) halt.abort();
+    } });
+  assert.equal(loaded, 'stopped');
+  const held = [...into.all.entries()].flatMap(([c, m]) => [...m.keys()].map(u => `${c} ${u.split('/').pop()}`)).sort();
+  assert.deepEqual(held, ['webllm/config mlc-chat-config.json', 'webllm/model params_shard_0.bin'], 'the copies held before stay; the ones this load put in are gone');
+  const spot = cacheSpot(MODEL, fileOf('params_shard_0.bin'), ORIGIN);
+  assert.equal(sha(into.all.get(spot.cache)!.get(spot.url)!.bytes), sha(shard0), 'and they are whole');
+});
+
+test('a refusal reads as a whole sentence after "Not loaded from the drive:"', async () => {
+  const drive = standInFolder();
+  const empty = await sourcesWith({}, MODEL);
+  const reason = await loadModelFromDrive({ folder: drive.folder, known: KNOWN, pinsFor: async () => PINS, onProgress: () => undefined, signal: never, sources: empty.src })
+    .then(() => '', (e: Error) => (e instanceof DriveRefused ? e.message : 'not a refusal'));
+  assert.match(reason, /^There is no tomlinos-model\.json/);
+  const refusals = [null, { ...manifestOf(), id: 'someone/Evil-7B' }, { ...manifestOf(), lib: 'other.wasm' }, manifestOf(PINS.filter(f => f.kind !== 'lib')), manifestOf(PINS.filter(f => f.name !== 'params_shard_1.bin'))]
+    .map(raw => checkManifest(raw, KNOWN, PINS)).map(r => ('problem' in r ? r.problem : ''));
+  for (const r of refusals) assert.match(r, /^(The |“)/, `begins as a sentence: ${r}`);
+  assert.match(checkModelLists({ tomlinosModel: 1, id: ID, lib: LIB, files: PINS }, '{', null) ?? '', /^A list inside the model/);
+});
+
+test('the copy onto this TOMLIN OS stops, in words, when the server takes nothing three times in a row', async () => {
+  const drive = standInFolder();
+  const { src } = await sourcesWith(FILES, MODEL);
+  await saveModelToDrive({ model: MODEL, folder: drive.folder, pins: PINS, replace: noAsk, onProgress: () => undefined, signal: never, sources: src });
+  const loaded = await loadModelFromDrive({ folder: drive.folder, known: KNOWN, pinsFor: async () => PINS, onProgress: () => undefined, signal: never, sources: (await sourcesWith({}, MODEL)).src });
+  assert.ok(loaded !== 'stopped');
+  const plan = PINS.map(f => ({ kind: f.kind, path: f.name, size: f.size, have: 0 }));
+  let puts = 0;
+  const stuck = {
+    call: async () => ({ saved: false, files: plan }),
+    sendBytes: async () => {
+      puts++;
+      return { saved: false, have: 0 };
+    },
+  } as unknown as Parameters<typeof copyToServer>[0];
+  await assert.rejects(copyToServer(stuck, loaded as Exclude<typeof loaded, 'stopped'>, null, () => undefined, never), (e: Error) => e.message === STALLED);
+  assert.equal(puts, 3, 'asked three times, then given up');
+  // A server that takes every piece is never cut short.
+  const held = new Map<string, number>();
+  const good = {
+    call: async () => ({ saved: false, files: plan }),
+    sendBytes: async (_op: string, q: Record<string, string>, bytes: Blob) => {
+      const have = Number(q.at) + bytes.size;
+      held.set(q.path, have);
+      const whole = PINS.every(f => (held.get(f.name) ?? -1) >= f.size);
+      return { saved: whole, have };
+    },
+  } as unknown as Parameters<typeof copyToServer>[0];
+  assert.equal(await copyToServer(good, loaded as Exclude<typeof loaded, 'stopped'>, null, () => undefined, never), true);
 });
