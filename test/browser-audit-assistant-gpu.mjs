@@ -271,7 +271,7 @@ if (MODE === 'save' || MODE === 'all') {
   });
   await step('save: Settings › AI > Save to this TOMLIN OS fetches the pinned model and its program, with progress', async () => {
     const ai = await openSettingsAi();
-    const said = ai.locator('p.hint[role=status]').first();
+    const said = ai.locator('p.ai-save-text');
     const t0 = Date.now();
     const saveBtn = ai.getByRole('button', { name: /Save to this TOMLIN OS|Carry on saving/ });
     const already = (await api('list')).body.models.find(m => m.id === MODEL);
@@ -313,8 +313,8 @@ if (MODE === 'remove' || MODE === 'all') {
     await ai.getByRole('button', { name: 'Remove from this TOMLIN OS' }).click();
     await page.locator('.dialog').getByLabel('Your password').fill(PASS);
     await page.locator('.dialog').getByRole('button', { name: 'Remove', exact: true }).click();
-    await ai.locator('p.hint[role=status]', { hasText: /removed|could not/ }).first().waitFor({ timeout: 120000 });
-    const said = await ai.locator('p.hint[role=status]').first().innerText();
+    await ai.locator('p.ai-save-text', { hasText: /removed|could not/ }).waitFor({ timeout: 120000 });
+    const said = await ai.locator('p.ai-save-text').innerText();
     const left = walk(MODELS);
     note('said', said);
     note('freed', `${GB(before)} -> ${GB(folderBytes(MODELS))}`);

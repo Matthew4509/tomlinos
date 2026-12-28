@@ -763,7 +763,7 @@ await step('Settings › AI: the owner saves a model to this TOMLIN OS in pieces
   await page.locator('.dialog').getByLabel('Your password').fill(PASS);
   await page.locator('.dialog').getByRole('button', { name: 'Save', exact: true }).click();
   // The save line: "Starting the save...", "Saving ... of ...", then how it ended.
-  const said = ai.locator('p.hint[role=status]').first();
+  const said = ai.locator('p.ai-save-text');
   await said.filter({ hasText: /^(?!Starting|Saving)\S/ }).waitFor({ timeout: 60000 });
   ok((await said.innerText()).startsWith('Qwen 3.5 0.8B is saved on this TOMLIN OS'), await said.innerText());
   await source.filter({ hasText: /^Saved on this TOMLIN OS/ }).waitFor({ timeout: 10000 });

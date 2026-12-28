@@ -42,7 +42,7 @@ export function aiSettings(shell: Shell, signal: AbortSignal): HTMLElement {
   const stopSaveBtn = h('button', { type: 'button', class: 'btn', hidden: true }, 'Stop saving');
   const removeBtn = h('button', { type: 'button', class: 'btn danger' }, 'Remove from this TOMLIN OS');
   const saveBar = h('progress', { class: 'ai-progress', max: 1, value: 0, hidden: true });
-  const saveText = h('p', { class: 'hint', role: 'status' });
+  const saveText = h('p', { class: 'hint ai-save-text', role: 'status' });
   const waitLine = h('p', { class: 'hint', hidden: true });
   const retiredBox = h('div', {});
   const ownerBox = h('div', { hidden: true },

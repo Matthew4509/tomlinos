@@ -170,7 +170,7 @@ await step('Settings › AI: Save, Stop saving after the first piece (paused, no
   await ai.getByRole('button', { name: 'Save to this TOMLIN OS' }).click();
   await page.locator('.dialog').getByLabel('Your password').fill(PASS);
   await page.locator('.dialog').getByRole('button', { name: 'Save', exact: true }).click();
-  const said = ai.locator('p.hint[role=status]').first();
+  const said = ai.locator('p.ai-save-text');
   // On a timeout, say what the status line showed instead (an error from the server reads there).
   const until = async (re, timeout) => {
     try {
