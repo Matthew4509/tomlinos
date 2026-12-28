@@ -493,3 +493,23 @@ test('a run: "a 100 x 50 plate with four 6 mm holes 10 mm in": open_app cad, the
   assert.equal(w.steps(), 1, 'the whole plate is one Undo step');
   assert.match(r.notes.find(n => n.tool === 'drawing_info')!.words, /It is in millimetres/);
 });
+
+test('cad_dimension: a size with no centre is the newest circle of that size; none of that size is refused, never 0,0', async () => {
+  const w = cadWindow();
+  const { ctx } = await desktop([w.surface]);
+  const got = await card(ctx(), ['cad_circle', { x: 30, y: 20, diameter: 8 }], ['cad_circle', { x: 70, y: 20, diameter: 12 }], ['cad_dimension', { kind: 'diameter', diameter: 8 }]);
+  assert.match(got.lines[2].what, /diameter of the circle at 30, 20 \(Ø8 mm\)/);
+  const last = await change('cad_dimension', { kind: 'radius', radius: 6 }, ctx());
+  assert.match(last.line.what, /radius of the circle at 70, 20 \(R6 mm\)/, 'the newest circle in the drawing, of that size');
+  await refused(tool('cad_dimension').describe!(argsOf('cad_dimension', { kind: 'diameter', diameter: 5 }), ctx()), /not 5 mm across: give x and y/);
+  const at = await change('cad_dimension', { kind: 'diameter', x: 1, y: 2, diameter: 5 }, ctx());
+  assert.match(at.line.what, /circle at 1, 2 \(Ø5 mm\)/, 'x and y given: used as they are');
+});
+
+test('drawing_info: items counted on each layer in one pass', () => {
+  const w = cadWindow();
+  w.surface.apply({ op: 'circles', circles: [{ x: 0, y: 0, r: 1 }, { x: 5, y: 0, r: 1 }] }, {});
+  const info = w.surface.info();
+  assert.equal(info.layers.reduce((n, l) => n + l.items, 0), 2);
+  assert.equal(info.layers.find(l => l.name === w.d().current)!.items, 2);
+});

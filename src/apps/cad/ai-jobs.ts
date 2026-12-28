@@ -232,11 +232,15 @@ export function itemLine(e: Ent, d: Drawing): string {
 
 export function cadInfo(d: Drawing, saved: boolean, undo: number): CadInfo {
   const counts = new Map<string, number>();
-  for (const e of d.ents) counts.set(TYPE_NAMES[e.type], (counts.get(TYPE_NAMES[e.type]) ?? 0) + 1);
+  const onLayer = new Map<string, number>();
+  for (const e of d.ents) {
+    counts.set(TYPE_NAMES[e.type], (counts.get(TYPE_NAMES[e.type]) ?? 0) + 1);
+    onLayer.set(e.layer, (onLayer.get(e.layer) ?? 0) + 1);
+  }
   const b = boxOfShapes(d.ents);
   return {
     units: d.units,
-    layers: d.layers.map(l => ({ name: l.name, colour: colourName(l.colour), lineType: l.lineType, on: l.on, locked: l.locked, items: d.ents.filter(e => e.layer === l.name).length })),
+    layers: d.layers.map(l => ({ name: l.name, colour: colourName(l.colour), lineType: l.lineType, on: l.on, locked: l.locked, items: onLayer.get(l.name) ?? 0 })),
     current: d.current,
     counts: [...counts].map(([type, n]) => ({ type, n })),
     items: d.ents.length,

@@ -547,3 +547,34 @@ test('run: after Not now, a model that asks only for more changes is told so and
   const r = await run(scripted([call('make_folder', { path: '/Documents/A' }), call('make_folder', { path: '/Documents/B' }), 'Fine.']), async () => false);
   assert.deepEqual([r.ended, r.text, r.cards.length], ['answered', 'Fine.', 1]);
 });
+
+test('run: a look asked again after a change that ran is run again, so the model sees the text as it is now', async () => {
+  const seen: Step[][] = [];
+  const r = await run(scripted([
+    call('read_file', { path: '/Documents/notes.txt' }),
+    call('create_file', { path: '/Documents/new.txt', text: 'hi' }),
+    call('read_file', { path: '/Documents/notes.txt' }),
+    call('read_file', { path: '/Documents/notes.txt' }),
+    'Done.',
+  ], seen));
+  assert.deepEqual(r.used, ['read_file', 'create_file', 'read_file'], 'the read after the change runs; a fourth, with nothing changed between, does not');
+  assert.equal(r.ended, 'circling');
+});
+
+test('run: turns of nothing but changes refused before their card count as failing turns', async () => {
+  const r = await run(scripted([
+    call('create_file', { path: '/System/a.txt', text: 'x' }),
+    call('create_file', { path: '/System/a.txt', text: 'x' }),
+    call('create_file', { path: '/System/a.txt', text: 'x' }),
+    'I cannot write there.',
+  ]));
+  assert.deepEqual(r.cards, []);
+  assert.equal(r.ended, 'failing', 'stopped after three refused turns, not at the round limit');
+  assert.equal(r.text, 'I cannot write there.');
+});
+
+test('text route: the function form with no <tool_call> tags gives every function as a call', () => {
+  const two = readText('<function=list_apps>\n</function>\n<function=read_file>\n<parameter=path>\n/Documents/notes.txt\n</parameter>\n</function>\n<function=list_files>\n<parameter=folder>\n/Documents\n</parameter>\n</function>', TOOLS, newId);
+  assert.equal(two.broken, null);
+  assert.deepEqual(two.calls.map(c => [c.name, c.args]), [['list_apps', {}], ['read_file', { path: '/Documents/notes.txt' }], ['list_files', { folder: '/Documents' }]]);
+});

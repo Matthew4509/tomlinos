@@ -400,7 +400,7 @@ test('Spreadsheet: write_cells, add_formula and add_chart are each one Undo step
   // "Add a total row": two cells in one job, one Undo.
   const total = await change('write_cells', { cell: 'A5', values: 'Total | =SUM(B2:B4)' }, ctx());
   assert.equal(total.ok, true, total.words);
-  assert.equal(total.line.what, 'Type 2 cells in from A5: Total | =SUM(B2:B4)');
+  assert.equal(total.line.what, 'Type 2 cells: A5 “Total”, B5 “=SUM(B2:B4)”');
   assert.equal(s.wb.display(0, 0, 4), 'Total');
   assert.equal(s.wb.display(0, 1, 4), '750');
   assert.ok(s.changes() > 0, 'the window is told (redraw, unsaved)');
@@ -540,4 +540,34 @@ test('a document\'s own words outside the fence (its name, a sheet\'s name) are 
   const sh = await desktop([s.surface]);
   const cells = await tool('read_cells').run({ range: 'A1' }, sh.ctx());
   assert.ok(!/<tool_call>/.test(cells.words), cells.words);
+});
+
+test('plain text: italic on bold words wraps them; bold on italic words too; normal takes bold and italic off', () => {
+  const f = (text: string, words: string, style: 'bold' | 'italic' | 'normal', all = false) => planText(text, { op: 'format', text: words, style, level: 1, all }, true);
+  assert.deepEqual(f('a **total** here', 'total', 'italic'), { ok: true, after: 'a ***total*** here', places: 1 });
+  assert.deepEqual(f('a ***total*** here', 'total', 'italic'), { ok: true, after: 'a ***total*** here', places: 0, note: 'It was already like that, so nothing changed.' });
+  assert.deepEqual(f('a *total* here', 'total', 'italic'), { ok: true, after: 'a *total* here', places: 0, note: 'It was already like that, so nothing changed.' });
+  assert.deepEqual(f('a *total* here', 'total', 'bold'), { ok: true, after: 'a ***total*** here', places: 1 });
+  assert.deepEqual(f('a **total** and *x* and ***y***', 'total\nx\ny', 'normal'), { ok: true, after: 'a total and x and y', places: 1 });
+  assert.deepEqual(f('**one**\n# *two*', 'one\ntwo', 'normal'), { ok: true, after: 'one\ntwo', places: 2 });
+  assert.deepEqual(f('plain', 'plain', 'normal'), { ok: true, after: 'plain', places: 0, note: 'It was already like that, so nothing changed.' });
+});
+
+test('Write: replace every place, past the 5,000 Find marks; formatting past them says only the first were done', async () => {
+  const w = await writeDoc(Array.from({ length: 5001 }, () => 'ab').join(' '));
+  const swap = w.surface.plan({ op: 'replace', find: 'ab', with: 'cd', all: true, matchCase: false });
+  assert.deepEqual(swap, { ok: true, places: 5001 });
+  const bold = w.surface.plan({ op: 'format', text: 'ab', style: 'bold', level: 1, all: true });
+  assert.ok(bold.ok && bold.places === 5000 && /first 5,000 places/.test(bold.note ?? ''), JSON.stringify(bold));
+});
+
+test('Spreadsheet: the card names each cell, so a value holding | (given by tabs) shows whole', async () => {
+  assert.deepEqual(cellRows('Total\ta|b'), [['Total', 'a|b']]);
+  const s = sheetDoc();
+  const { ctx } = await desktop([s.surface]);
+  const got = await change('write_cells', { cell: 'C2', values: 'Note\ta|b\nx\t' }, ctx());
+  assert.equal(got.ok, true, got.words);
+  assert.equal(got.line.what, 'Type 4 cells: C2 “Note”, D2 “a|b”, C3 “x”, D3 empty');
+  assert.equal(s.wb.display(0, 3, 1), 'a|b');
+  assert.match(tool('write_cells').parameters.properties.values.description!, /tabs if a value holds \|/);
 });

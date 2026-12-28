@@ -266,7 +266,15 @@ function jobOf(name: string, args: Args, doc: CadSurface, card: Card): Planned {
       if (kind === 'radius' || kind === 'diameter') {
         let c: Circ | null;
         if (has(args, 'diameter') || has(args, 'radius')) {
-          c = { x: len(args, 'x', k, 0), y: len(args, 'y', k, 0), r: has(args, 'diameter') ? len(args, 'diameter', k) / 2 : len(args, 'radius', k) };
+          const r = has(args, 'diameter') ? len(args, 'diameter', k) / 2 : len(args, 'radius', k);
+          if (!(r > 0) || has(args, 'x', 'y')) c = { x: len(args, 'x', k, 0), y: len(args, 'y', k, 0), r };
+          else {
+            // A size and no centre: the newest circle of that size this card draws, or the newest in the drawing.
+            const near = (a: number) => Math.abs(a - r) <= 1e-6 * Math.max(1, r);
+            const last = doc.lastCircle();
+            c = [...card.circles].reverse().find(o => near(o.r)) ?? (last && near(last.r) ? last : null);
+            if (!c) throw new ToolRefused(`The newest circle is not ${show(2 * r, u)} ${uw} across: give x and y, the centre of the circle to dimension.`);
+          }
         } else c = card.circles.at(-1) ?? doc.lastCircle();
         if (!c || !(c.r > 0)) throw new ToolRefused('There is no circle to dimension: give x y and its diameter (or radius), or draw it first with cad_circle.');
         const at = angle(args, 'angle', 45);
