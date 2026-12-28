@@ -13,7 +13,7 @@
 //   - Stop (the signal) ends the run wherever it is: the model's turn, a card waiting, between two calls;
 //   - what came from files goes back fenced as data (fence.ts), and no more than LIMITS.resultLetters in one answer;
 //     a picture (view_image) goes labelled as data (forms.ts pictureLabel), at most LIMITS.pictures in one answer.
-import { fenced, FENCE_RULE, newMark } from './fence.ts';
+import { defuse, fenced, FENCE_RULE, newMark } from './fence.ts';
 import type { Call, ReadTurn, Step } from './forms.ts';
 import { sameCallKey } from './schema.ts';
 import { chosenDoc, named, workedOn } from './opendoc.ts';
@@ -93,8 +93,25 @@ export const TOOL_RULES = [
   FENCE_RULE,
   'Tools for documents, spreadsheets, PDFs, pictures, drawings and saving come while such a file is open; if you need one you do not have, call use_tools.',
   'To work on a file that is not open, open it first with open_file_in, then change it. A change stays unsaved unless its result says it was saved or you use save_file.',
+  'The person\'s question ends with a line saying which files are open now, the one in front first: work on those, without asking which file, unless the question names another.',
   'When you have what you need, answer in plain words.',
 ].join(' ');
+
+/** At most this many open files are named on the Open now line. */
+const OPEN_NAMED = 6;
+
+/**
+ * The line that ends the question: the files open now in their apps, the one in front first (ToolHost.documents),
+ * so a model works on what the person is looking at rather than asking which file. Names are the person's own words,
+ * so they are defused like any file text. '' when the host cannot say.
+ */
+export function openNowLine(docs: readonly DocSurface[] | undefined, title: (app: string) => string): string {
+  if (!docs) return '';
+  if (!docs.length) return '(Open now: no file is open in an app.)';
+  const named = docs.slice(0, OPEN_NAMED).map((d, i) => `${defuse(d.name()).slice(0, 120)} in ${title(d.app)}${i === 0 ? ' (in front)' : ''}`);
+  const more = docs.length > OPEN_NAMED ? `, and ${docs.length - OPEN_NAMED} more` : '';
+  return `(Open now: ${named.join('; ')}${more}.)`;
+}
 
 const isAbort = (e: unknown) => (e as Error)?.name === 'AbortError';
 
@@ -127,7 +144,10 @@ export async function runTools(o: RunOptions): Promise<RunResult> {
   const { signal } = o.ctx;
   const mark = o.mark ?? newMark();
   const system = `${o.system}\n\n${TOOL_RULES}`;
-  const steps: Step[] = [...o.history, { kind: 'user', text: o.question }];
+  // Said in the question, not the rules, so the start of every request stays the same (a runner reads it from cache).
+  const titleOf = (app: string) => o.ctx.host.apps().find(a => a.id === app)?.title ?? app;
+  const open = openNowLine(o.ctx.host.documents?.(), titleOf);
+  const steps: Step[] = [...o.history, { kind: 'user', text: open ? `${o.question}\n\n${open}` : o.question }];
   const notes: RunNote[] = [];
   const used: string[] = [];
   const done = new Set<string>();

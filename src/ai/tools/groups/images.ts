@@ -319,7 +319,7 @@ const MOST_PIXELS = 50_000_000;
 
 const newCanvas: ToolDef = {
   name: 'new_canvas', group: 'New picture', kind: 'change',
-  description: 'Opens a new blank picture in Photo Editor to draw on: width and height in pixels (800 × 600 when not given), and a background colour (white when not given).',
+  description: 'A new blank picture in Photo Editor: width and height in pixels (800 × 600 if not given), background colour (white). Only for a new picture, never for a CAD drawing or a document.',
   parameters: {
     type: 'object',
     properties: {
