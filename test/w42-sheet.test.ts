@@ -46,3 +46,44 @@ test('W42-1: an .xlsx with 25,000 merged blocks opens with 20,000 and says the r
   assert.equal(back.sheets[0].merges.length, 20_000);
   assert.match(JSON.stringify(report), /5,000 merged blocks/);
 });
+
+const withPivot = () => {
+  const wb = new Workbook();
+  put(wb, { A1: 'Region', B1: 'Amount', A2: 'North', B2: '1', A3: 'South', B3: '2', D1: 'noted' });
+  wb.setNote(0, 3, 0, 'my note');
+  wb.addSheet();
+  const p = wb.addPivot(1, 'Sheet1!$A$1:$B$3', { col: 0, row: 0 });
+  wb.setPivot(1, p, { rows: [0], values: [{ field: 1, agg: 'sum' }] });
+  return wb;
+};
+const refused = (go: () => void) => assert.throws(go, /part of the PivotTable “PivotTable1”, which writes its own cells/);
+
+test('W42-2: pasting a cell with a note onto a PivotTable is refused, and nothing lands there', () => {
+  const wb = withPivot();
+  const before = JSON.stringify([...wb.sheets[1].cells]);
+  refused(() => wb.copyBlock(1, { c0: 3, r0: 0, c1: 3, r1: 0 }, { col: 0, row: 1 }, { fromSheet: 0 }));
+  refused(() => wb.copyBlock(1, { c0: 3, r0: 0, c1: 3, r1: 0 }, { col: 0, row: 1 }, { fromSheet: 0, cut: true }));
+  // Paste special: values, formats, transposed.
+  refused(() => wb.copyBlock(1, { c0: 3, r0: 0, c1: 3, r1: 0 }, { col: 1, row: 2 }, { fromSheet: 0, what: 'values' }));
+  refused(() => wb.copyBlock(1, { c0: 3, r0: 0, c1: 3, r1: 0 }, { col: 0, row: 0 }, { fromSheet: 0, what: 'formats' }));
+  // A block that only reaches into the report from outside it.
+  refused(() => wb.copyBlock(1, { c0: 0, r0: 0, c1: 3, r1: 0 }, { col: 1, row: 3 }, { fromSheet: 0, transpose: true }));
+  assert.equal(JSON.stringify([...wb.sheets[1].cells]), before);
+  assert.equal(wb.sheets[1].cells.get(keyOf(0, 1))?.n, undefined);
+});
+
+test('W42-2: text from another program, copied cells from another window, and a fill are refused on a PivotTable', () => {
+  const wb = withPivot();
+  const before = JSON.stringify([...wb.sheets[1].cells]);
+  refused(() => wb.importText(1, 0, 1, 'a\tb', '\t'));
+  refused(() => wb.pasteCells(1, { col: 1, row: 1 }, wb.copiedCells(0, { c0: 3, r0: 0, c1: 3, r1: 0 })!));
+  wb.setInput(1, 5, 0, '7');
+  refused(() => wb.fill(1, { c0: 5, r0: 0, c1: 5, r1: 0 }, { c0: 0, r0: 0, c1: 5, r1: 0 }));
+  wb.setInput(1, 5, 0, '');
+  assert.equal(JSON.stringify([...wb.sheets[1].cells]), before);
+  // Beside the report, a paste still works.
+  wb.copyBlock(1, { c0: 3, r0: 0, c1: 3, r1: 0 }, { col: 4, row: 1 }, { fromSheet: 0 });
+  assert.equal(wb.sheets[1].cells.get(keyOf(4, 1))?.n, 'my note');
+  // Typing says the same.
+  refused(() => wb.setInput(1, 0, 1, 'x'));
+});

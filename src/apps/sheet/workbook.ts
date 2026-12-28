@@ -255,6 +255,10 @@ export interface Found {
 
 export const overlaps = (a: Range, b: Range): boolean => a.c0 <= b.c1 && b.c0 <= a.c1 && a.r0 <= b.r1 && b.r0 <= a.r1;
 
+/** Why a PivotTable's cells cannot be typed, pasted or filled into ("type", "paste", "fill"). */
+const pivotLocked = (p: Pivot, doing: string, some = false): CellLocked =>
+  new CellLocked(`${some ? 'Some of these cells are' : 'This cell is'} part of the PivotTable “${p.name}”, which writes its own cells. Change it with the PivotTable Fields pane, or delete the PivotTable (PivotTable Analyze > Delete) to ${doing} here.`);
+
 /** A Find pattern, read: whether a text matches it, and the text with each match replaced. */
 export interface FindPattern {
   test(text: string): boolean;
@@ -785,7 +789,7 @@ export class Workbook {
       throw new SyntaxProblem('That is past the edge of the sheet.');
     }
     const pivot = this.pivotAt(s, col, row);
-    if (pivot) throw new CellLocked(`This cell is part of the PivotTable “${pivot.name}”, which writes its own cells. Change it with the PivotTable Fields pane, or delete the PivotTable (PivotTable Analyze > Delete) to type here.`);
+    if (pivot) throw pivotLocked(pivot, 'type');
     const entry = parseEntry(input, this.dateOrder);
     const old = this.sheets[s].cells.get(keyOf(col, row));
     let after: Cell | undefined = entry.cell ? { ...entry.cell } : undefined;
@@ -1270,6 +1274,19 @@ export class Workbook {
     return null;
   }
 
+  /**
+   * Refuses a paste or fill whose cells run into a PivotTable's report: Refresh would write over them, a note included.
+   * `cells` past the sheet's edge are cut to it.
+   */
+  refusePivotCells(s: number, cells: Range, doing: string): void {
+    const r = { c0: cells.c0, r0: cells.r0, c1: Math.min(cells.c1, MAX_COLS - 1), r1: Math.min(cells.r1, MAX_ROWS - 1) };
+    if (r.c1 < r.c0 || r.r1 < r.r0) return;
+    for (const p of this.sheets[s]?.pivots ?? []) {
+      const top = { c0: p.at.col, r0: p.at.row, c1: p.at.col, r1: p.at.row };
+      if (overlaps(top, r) || (p.last && overlaps(p.last, r))) throw pivotLocked(p, doing, true);
+    }
+  }
+
   /** The cells a formula stands for (a range, a name for one, part of a table), or null. */
   refBox(s: number, formula: string): { s: number; range: Range } | null {
     const tree = this.calc.parsed(formula.replace(/^=/, ''));
@@ -1499,6 +1516,7 @@ export class Workbook {
     if (!height) return;
     const [outW, outH] = opts.transpose ? [height, width] : [width, height];
     if (dest.col + outW > MAX_COLS || dest.row + outH > MAX_ROWS) throw new SyntaxProblem('That does not fit on the sheet.');
+    this.refusePivotCells(s, { c0: dest.col, r0: dest.row, c1: dest.col + outW - 1, r1: dest.row + outH - 1 }, 'paste');
     this.assertChangeable(width * height * (opts.cut ? 2 : 1));
     const grabbed: Array<{ dc: number; dr: number; sc: number; sr: number; cell?: Cell; value: Value }> = [];
     for (let dr = 0; dr < height; dr++) {
@@ -1587,6 +1605,7 @@ export class Workbook {
     const down = target.r1 > src.r1 || target.r0 < src.r0;
     const right = target.c1 > src.c1 || target.c0 < src.c0;
     if (down && right) return;
+    this.refusePivotCells(s, target, 'fill');
     this.assertChangeable((target.c1 - target.c0 + 1) * (target.r1 - target.r0 + 1));
     let created = 0;
     const put = (col: number, row: number, after: Cell | undefined) => {
@@ -3114,6 +3133,7 @@ export class Workbook {
     this.useDates();
     const split = splitDelimited(textIn, delimiter);
     const table = split.rows;
+    this.refusePivotCells(s, { c0: col, r0: row, c1: col + Math.max(1, split.widest) - 1, r1: row + Math.max(1, split.rowCount) - 1 }, 'paste');
     this.lastCut = { rows: Math.max(0, row + split.rowCount - MAX_ROWS), cols: Math.max(0, col + split.widest - MAX_COLS) };
     const changes: Change[] = [];
     let created = 0;
@@ -3294,6 +3314,7 @@ export class Workbook {
   /** Puts copied cells down with their top-left corner at `dest` (one Undo step); relative references shift, as in a paste. */
   pasteCells(s: number, dest: { col: number; row: number }, copied: CopiedCells): void {
     if (dest.col + copied.width > MAX_COLS || dest.row + copied.height > MAX_ROWS) throw new SyntaxProblem('That does not fit on the sheet.');
+    this.refusePivotCells(s, { c0: dest.col, r0: dest.row, c1: dest.col + copied.width - 1, r1: dest.row + copied.height - 1 }, 'paste');
     this.assertChangeable(copied.width * copied.height);
     const byPlace = new Map(copied.cells.map(x => [x.dr * copied.width + x.dc, x]));
     const changes: Change[] = [];
