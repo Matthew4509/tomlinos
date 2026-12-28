@@ -6,6 +6,7 @@ import { FolderDamaged, FsError, type Entry, type FileSystem } from '../fs/fs.ts
 import { jsonFile, type JsonFile } from './jsonfile.ts';
 import { baseName, joinPath, parentPath, splitPath } from '../fs/names.ts';
 import { newKey, StoreError } from '../store/store.ts';
+import { serverDate } from '../net/fetchjson.ts';
 
 export const TRASH_DIR = '/System/Trash';
 const META_PATH = '/System/trash.json';
@@ -99,17 +100,23 @@ export function isStorageFull(error: unknown): boolean {
 export interface RecycleBinOptions {
   /** Told, in words for the person, when the bin's own folder was damaged and has been mended (see mendNote). */
   onMended?: (words: string) => void;
+  /** The server's time now (ms since 1970), or null when it cannot be read; by default from its answer's Date header. */
+  serverNow?: () => Promise<number | null>;
 }
+
+const serverNow = async (): Promise<number | null> => clearingNow(await serverDate())?.getTime() ?? null;
 
 export class RecycleBin {
   private fs: FileSystem;
   private onMended: ((words: string) => void) | undefined;
+  private serverNow: () => Promise<number | null>;
   /** What the last mend of the bin's folder said, for the Recycle Bin window to show; null when none was needed. */
   mendNote: string | null = null;
 
   constructor(fs: FileSystem, options: RecycleBinOptions = {}) {
     this.fs = fs;
     this.onMended = options.onMended;
+    this.serverNow = options.serverNow ?? serverNow;
     this.meta = jsonFile<Meta>(fs, META_PATH, cleanMeta, () => ({ v: 1, items: [] }), { mend: mendMeta });
   }
 
@@ -393,6 +400,8 @@ export class RecycleBin {
    * The items the automatic clearing would destroy at this cutoff (ms since 1970): deleted before it, and also first
    * seen here (see Meta.seen) before it, because the "deleted" time comes from the clock of the device that binned the
    * item, which may have been behind. Items not seen before are noted now and kept. Two requests when nothing is new.
+   * "Seen" is the server's time, as the cutoff is: this device's clock, a month slow, would note an item as seen a month
+   * ago and clear it at once. When the server's time cannot be read, the new items are not noted, so none of them goes.
    */
   async dueBefore(cutoff: number): Promise<string[]> {
     const slots = await this.slotFolders();
@@ -400,8 +409,8 @@ export class RecycleBin {
     const meta = await this.readMeta();
     let seen = meta.seen ?? {};
     const unseen = slots.filter(s => typeof seen[s.name] !== 'number').map(s => s.name);
-    if (unseen.length) {
-      const now = Date.now();
+    const now = unseen.length ? await this.serverNow() : null;
+    if (unseen.length && now !== null) {
       const there = new Set(slots.map(s => s.name));
       try {
         const written = await this.meta.change(m => {
@@ -418,6 +427,7 @@ export class RecycleBin {
         for (const k of unseen) seen[k] ??= now;
       }
     }
+    // Not noted (the server's time unread): those items have no seen time, so none of them goes this time.
     const due = (slot: Entry) => (meta.items.find(i => i.slot === slot.name)?.deleted ?? slot.modified) < cutoff && (seen[slot.name] ?? Infinity) < cutoff;
     return slots.filter(due).map(s => s.name);
   }

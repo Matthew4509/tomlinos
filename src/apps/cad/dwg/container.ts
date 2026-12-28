@@ -188,6 +188,8 @@ function readR2004(bytes: Uint8Array, ver: V, name: string): DwgParts {
     if (s.size > MAX_SECTION_BYTES) throw new DwgProblem(`its ${secName.replace('AcDb:', '')} section says it holds ${s.size.toLocaleString('en-GB')} bytes, more than CAD Draft opens (damaged, or far too big)`);
     const what = secName.replace('AcDb:', '');
     if (s.maxSize > MAX_PAGE_BYTES) throw new DwgProblem(`its ${what} section has pages bigger than a real drawing's (damaged)`);
+    // Its pages together must be able to hold what it says it holds, so a small file cannot claim a huge section.
+    if (s.size > s.pages.length * s.maxSize) throw new DwgProblem(`its ${what} section says it holds more than its pages do (damaged)`);
     // Checked before anything is unpacked: each page's place in the section, and that no two overlap.
     for (const pg of s.pages) if (pg.start >= s.size) throw new DwgProblem(`a page of its ${what} section lies outside its section (damaged)`);
     checkNoOverlap(s.pages.map(pg => [pg.start, Math.min(s.maxSize, s.size - pg.start)]), what);
@@ -338,6 +340,8 @@ function readR2007(bytes: Uint8Array, name: string): DwgParts {
       if (pg.uncomp > s.maxSize || pg.offset + pg.uncomp > s.size || pg.comp > pg.uncomp + 0x10000) throw new DwgProblem('a page of it is bigger than its section (damaged)');
     }
     checkNoOverlap(s.pages.map(pg => [pg.offset, pg.uncomp]), what);
+    // Its pages together must be able to hold what it says it holds, so a small file cannot claim a huge section.
+    if (s.size > s.pages.reduce((n, pg) => n + pg.uncomp, 0)) throw new DwgProblem(`its ${what} section says it holds more than its pages do (damaged)`);
     const out = new Uint8Array(s.size);
     for (const pg of s.pages) {
       if (used.has(pg.id)) throw new DwgProblem('it uses one page in two places (damaged: its section map loops)');

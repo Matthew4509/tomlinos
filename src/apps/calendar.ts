@@ -767,7 +767,7 @@ export const calendarApp: AppDef = {
             saved = edited && now ? { ...now, ...changes } : typed;
             if (saved.endDate === undefined) delete saved.endDate;
             return [...list.filter(x => x.uid !== typed.uid), saved];
-          }, [saveBtn, del], side))) return;
+          }, [saveBtn, del, cancel], side))) return;
           // The form was closed meanwhile (Cancel): what is shown now stays, with the saved event in it.
           if (signal.aborted) return redrawBehind();
           // Saving stays on the day shown, unless the event (or the showing) was moved off it.

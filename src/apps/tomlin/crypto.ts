@@ -132,7 +132,9 @@ export async function linkKeys(priv: CryptoKey, otherPub: string, root: Uint8Arr
 
 /** The browser's first message. `priv` is kept (in memory only) for reading the home PC's answer. */
 export async function webAsk(c: CodeKeys, name: string): Promise<{ ask: LinkAsk; priv: CryptoKey }> {
-  const pair = await crypto.subtle.generateKey(ECDH, true, ['deriveBits']);
+  // Not extractable: only the public half is ever exported (a public key always can be), and the private half lives in
+  // memory for this one linking, never stored, so no key kept by an older version depends on it.
+  const pair = await crypto.subtle.generateKey(ECDH, false, ['deriveBits']);
   const pub = b64url(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)));
   const base = { pub, nonce: b64url(crypto.getRandomValues(new Uint8Array(16))), name: cleanName(name) || 'TOMLIN OS' };
   return { ask: { v: LINK_VERSION, ...base, mac: b64url(await hmac(c.macKey, `web|${askWords(base)}`)) }, priv: pair.privateKey };

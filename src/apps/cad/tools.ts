@@ -194,10 +194,15 @@ function lineTool(ctx: ToolCtx): Tool {
 
 function polylineTool(ctx: ToolCtx): Tool {
   const pts: Pt[] = [];
-  const finish = (closed: boolean) => {
+  /** Makes the polyline; false (the points kept, to carry on) when there are too few for it. */
+  const finish = (closed: boolean): boolean => {
     if (closed && pts.length > 3 && dist(pts[0], pts[pts.length - 1]) < 1e-9) pts.pop();
-    if (pts.length >= (closed ? 3 : 2)) ctx.add([{ type: 'poly', pts: [...pts], bulges: pts.map(() => 0), closed }]);
-    else ctx.problem(closed ? 'A closed polyline needs three points or more.' : 'A polyline needs two points or more.');
+    if (pts.length >= (closed ? 3 : 2)) {
+      ctx.add([{ type: 'poly', pts: [...pts], bulges: pts.map(() => 0), closed }]);
+      return true;
+    }
+    ctx.problem(closed ? 'A closed polyline needs three points or more.' : 'A polyline needs two points or more.');
+    return false;
   };
   const t: Tool = {
     title: 'Polyline',
@@ -211,8 +216,8 @@ function polylineTool(ctx: ToolCtx): Tool {
     },
     word(w) {
       if (w === 'c') {
-        finish(true);
-        t.done = true;
+        // Too few points to close: the tool carries on with them, so another point can be added.
+        if (finish(true)) t.done = true;
         return true;
       }
       if (w === 'u') {
@@ -659,9 +664,12 @@ function splineTool(ctx: ToolCtx): Tool {
     },
     word(w) {
       if (w === 'c') {
+        // Too few points to close: the tool carries on with them, so another point can be added.
         if (pts.length < 3) ctx.problem('A closed curve needs three points or more.');
-        else ctx.add([{ type: 'spline', fit: [...pts], closed: true }]);
-        t.done = true;
+        else {
+          ctx.add([{ type: 'spline', fit: [...pts], closed: true }]);
+          t.done = true;
+        }
         return true;
       }
       if (w === 'u') {

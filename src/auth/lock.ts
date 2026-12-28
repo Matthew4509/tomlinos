@@ -28,6 +28,8 @@ const NO_SERVER = "This desktop's server cannot be reached, so the screen cannot
 
 /** The Reader (a book, a page at a time), shown in a frame by the reader screensaver. */
 export const READER_PATH = 'reader/index.html';
+/** How long locking waits for settings still being written before it tells the server. */
+const FLUSH_WAIT_MS = 3000;
 /** The reader's sign-in, when the look is not custom: what reading sites say. */
 const READER_WORDS: LockWords = { title: 'Log in', user: 'Username', pass: 'Password', button: 'Log in' };
 
@@ -163,8 +165,13 @@ export class LockScreen {
     this.o.shell.lockChanged.emit(true);
     this.drawSaver(saver ?? settings.saver, locking);
     if (locking) {
-      // A setting changed just before (the screensaver itself, often) is written first: once locked, the server refuses it.
-      await this.o.shell.session.flushWaiting().catch(() => undefined);
+      // Remembered in this browser first, so a reload while the connection is slow still locks before showing anything
+      // (the server's lock forgets the note once it holds).
+      const user = this.o.user();
+      if (user) await markLockPending(user.id, true, this.look());
+      // A setting changed just before (the screensaver itself, often) is written first, as once locked the server refuses
+      // it; but a stalled connection is not waited on for long, as the session stays open until the server is told.
+      await Promise.race([this.o.shell.session.flushWaiting().catch(() => undefined), new Promise(resolve => setTimeout(resolve, FLUSH_WAIT_MS))]);
       if ((await this.lockServer()) === 'unreached') this.holdLock();
     }
   }
