@@ -80,6 +80,45 @@ function redChoiceOf(code: string, symbol: string): NumberChoice | null {
   return { category: 'number', dec, sep: base === '#,##0', red: true };
 }
 
+/** What the Alignment and Font tabs' boxes say. */
+export interface LookBoxes {
+  hz: string;
+  vt: string;
+  ind: string;
+  wrap: boolean;
+  face: string;
+  weight: string;
+  size: string;
+  under: boolean;
+  strike: boolean;
+  colour: string;
+}
+
+/**
+ * A cell's style with the Alignment and Font boxes in `touched` laid over it, each on its own: ticking Underline over
+ * cells of different looks underlines them and leaves each one's own font, size and colour.
+ */
+export function lookPatch(s: CellStyle, touched: ReadonlySet<string>, v: LookBoxes): CellStyle {
+  const out: CellStyle = { ...s };
+  if (touched.has('hz')) out.al = (v.hz || undefined) as CellStyle['al'];
+  if (touched.has('vt')) out.va = (v.vt || undefined) as CellStyle['va'];
+  if (touched.has('ind')) out.ind = Number(v.ind) > 0 ? Math.min(15, Math.trunc(Number(v.ind))) : undefined;
+  if (touched.has('wrap')) out.wrap = v.wrap || undefined;
+  if (touched.has('face')) out.ff = v.face || undefined;
+  if (touched.has('weight')) {
+    out.b = v.weight.includes('b') || undefined;
+    out.i = v.weight.includes('i') || undefined;
+  }
+  if (touched.has('size')) {
+    const fs = Number(v.size);
+    out.fs = fs === STANDARD_SIZE ? undefined : fs;
+  }
+  if (touched.has('under')) out.u = v.under || undefined;
+  if (touched.has('strike')) out.st = v.strike || undefined;
+  if (touched.has('colour')) out.color = v.colour || undefined;
+  return out;
+}
+
 export async function formatCellsDialog(ctx: SheetContext, tools: FormatTools, first: Tab = 'number'): Promise<void> {
   const { shell, wb, grid } = ctx;
   if (!grid.commit()) return;
@@ -162,10 +201,11 @@ export async function formatCellsDialog(ctx: SheetContext, tools: FormatTools, f
   const ind = h('input', { type: 'number', class: 'field cf-n', min: 0, max: 15, value: String(own.ind ?? 0), 'aria-label': 'Indent' });
   const wrap = h('input', { type: 'checkbox' });
   wrap.checked = !!own.wrap;
-  on(hz, 'change', touch('align'), sig);
-  on(vt, 'change', touch('align'), sig);
-  on(ind, 'input', touch('align'), sig);
-  on(wrap, 'change', touch('align'), sig);
+  // Each box is marked on its own when changed, so only it is written to the cells (lookPatch).
+  on(hz, 'change', touch('hz'), sig);
+  on(vt, 'change', touch('vt'), sig);
+  on(ind, 'input', touch('ind'), sig);
+  on(wrap, 'change', touch('wrap'), sig);
 
   // ---- Font ----
   const face = h('select', { class: 'field', size: 8, 'aria-label': 'Font' }, h('option', { value: '' }, 'Standard'), ...FONT_FACES.map(f => h('option', { value: f.name }, f.name)));
@@ -180,9 +220,12 @@ export async function formatCellsDialog(ctx: SheetContext, tools: FormatTools, f
   strike.checked = !!own.st;
   const colour = h('select', { class: 'field', 'aria-label': 'Colour' }, h('option', { value: '' }, 'Automatic (black)'), ...tools.palette.map(([n, hex]) => h('option', { value: hex }, n)));
   colour.value = own.color && tools.palette.some(p => p[1] === own.color) ? own.color : '';
-  for (const el of [face, weight, size, colour]) on(el, 'change', touch('font'), sig);
-  on(under, 'change', touch('font'), sig);
-  on(strike, 'change', touch('font'), sig);
+  on(face, 'change', touch('face'), sig);
+  on(weight, 'change', touch('weight'), sig);
+  on(size, 'change', touch('size'), sig);
+  on(colour, 'change', touch('colour'), sig);
+  on(under, 'change', touch('under'), sig);
+  on(strike, 'change', touch('strike'), sig);
 
   // ---- Border ----
   const lineSel = h('select', { class: 'field', 'aria-label': 'Line style' }, h('option', { value: 'thin' }, 'Thin'), h('option', { value: 'medium' }, 'Medium'), h('option', { value: 'thick' }, 'Thick'), h('option', { value: 'double' }, 'Double'));
@@ -238,11 +281,10 @@ export async function formatCellsDialog(ctx: SheetContext, tools: FormatTools, f
       const n = numberStyle();
       if (n) out = { ...out, ...n };
     }
-    if (touched.has('align')) out = { ...out, al: (hz.value || undefined) as CellStyle['al'], va: (vt.value || undefined) as CellStyle['va'], ind: Number(ind.value) > 0 ? Math.min(15, Math.trunc(Number(ind.value))) : undefined, wrap: wrap.checked || undefined };
-    if (touched.has('font')) {
-      const fs = Number(size.value);
-      out = { ...out, ff: face.value || undefined, b: weight.value.includes('b') || undefined, i: weight.value.includes('i') || undefined, fs: fs === STANDARD_SIZE ? undefined : fs, u: under.checked || undefined, st: strike.checked || undefined, color: colour.value || undefined };
-    }
+    out = lookPatch(out, touched, {
+      hz: hz.value, vt: vt.value, ind: ind.value, wrap: wrap.checked,
+      face: face.value, weight: weight.value, size: size.value, under: under.checked, strike: strike.checked, colour: colour.value,
+    });
     if (touched.has('fill')) out = { ...out, fill: fill ?? undefined };
     return out;
   };

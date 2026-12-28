@@ -193,3 +193,16 @@ test('charts and colour scales saved here reopen with nothing said lost (CB126, 
   assert.equal(back.sheets[0].charts.length, 7);
   assert.deepEqual(report.dropped, []);
 });
+
+test('Format Cells over cells with different looks changes only the boxes that were changed (CB135)', async () => {
+  const { lookPatch } = await import('../src/apps/sheet/format-ui.ts');
+  // The screen opened on a plain cell; only Underline was ticked.
+  const shown = { hz: '', vt: '', ind: '0', wrap: false, face: '', weight: '', size: '11', under: true, strike: false, colour: '' };
+  const bigRed = { ff: 'Georgia', fs: 16, b: true, i: true, color: '#c00000', al: 'r' as const, wrap: true, ind: 2 };
+  assert.deepEqual(lookPatch(bigRed, new Set(['under']), shown), { ...bigRed, u: true });
+  // An alignment change moves the alignment only, not the cell's wrap or indent.
+  assert.deepEqual(lookPatch(bigRed, new Set(['hz']), { ...shown, hz: 'c' }), { ...bigRed, al: 'c' });
+  // Each box changed is written, as before.
+  const all = new Set(['hz', 'vt', 'ind', 'wrap', 'face', 'weight', 'size', 'under', 'strike', 'colour']);
+  assert.deepEqual(lookPatch(bigRed, all, { ...shown, under: false }), { ff: undefined, fs: undefined, b: undefined, i: undefined, color: undefined, al: undefined, va: undefined, wrap: undefined, ind: undefined, u: undefined, st: undefined });
+});
