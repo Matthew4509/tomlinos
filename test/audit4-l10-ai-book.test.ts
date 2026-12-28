@@ -200,12 +200,16 @@ test('AI4-P1-4 (sibling): a model list that cannot be kept on disk is still used
 });
 
 // ---- AI4-P1-8 --------------------------------------------------------------------------------------------------------
+// Days ahead, but inside this month: from the 28th on, four days ahead is next month, kept in another book. Held at the
+// month's last second; in its last 15 minutes no in-month date is far enough ahead, so the test is then not telling.
+const AHEAD = `
+    $ahead = min($now + 4 * 86400, strtotime(gmdate('Y-m-t 23:59:59', $now) . ' UTC'));`;
 test('AI4-P1-8: a set-aside dated days ahead is counted and shown, never a hidden block with $0 shown', { skip }, () => {
-  const r = phpRun(`$now = time();
-    $ahead = ai_reserve($d, 'u1', 100, 900000, $now + 4 * 86400);
+  const r = phpRun(`$now = time();${AHEAD}
+    $set = ai_reserve($d, 'u1', 100, 900000, $ahead);
     $shownBefore = ai_ledger_total(ai_ledger_read($d, 'u1', ai_month($now)));
     $b = ai_reserve($d, 'u1', 100, 200000, $now);
-    echo json_encode(['ahead' => $ahead !== null, 'now' => $b !== null, 'shownBefore' => $shownBefore, 'shown' => ai_ledger_total(ai_ledger_read($d, 'u1', ai_month($now)))]);`);
+    echo json_encode(['ahead' => $set !== null, 'now' => $b !== null, 'shownBefore' => $shownBefore, 'shown' => ai_ledger_total(ai_ledger_read($d, 'u1', ai_month($now)))]);`);
   assert.ok(r.ahead);
   // It is taken as a request that died (dated where no running request can be): counted at the most it could have
   // cost, and shown so, as any other set-aside that was never booked.
@@ -215,8 +219,8 @@ test('AI4-P1-8: a set-aside dated days ahead is counted and shown, never a hidde
 });
 
 test('AI4-P1-8: with room under the cap, a question is still taken beside a set-aside dated ahead', { skip }, () => {
-  const r = phpRun(`$now = time();
-    ai_reserve($d, 'u1', 500, 900000, $now + 4 * 86400);
+  const r = phpRun(`$now = time();${AHEAD}
+    ai_reserve($d, 'u1', 500, 900000, $ahead);
     $b = ai_reserve($d, 'u1', 500, 200000, $now);
     $l = ai_ledger_read($d, 'u1', ai_month($now));
     echo json_encode(['now' => $b !== null, 'shown' => ai_ledger_total($l)]);`);
@@ -225,8 +229,8 @@ test('AI4-P1-8: with room under the cap, a question is still taken beside a set-
 });
 
 test('AI4-P1-8 (siblings): a book rebuilt from its day log counts a set-aside dated ahead the same way', { skip }, () => {
-  const r = phpRun(`$now = time();
-    ai_reserve($d, 'u1', 500, 900000, $now + 4 * 86400);
+  const r = phpRun(`$now = time();${AHEAD}
+    ai_reserve($d, 'u1', 500, 900000, $ahead);
     $path = ai_user_file($d, 'u1', 'cost-' . ai_month($now));
     $l = ai_ledger_rebuild($path);
     file_put_contents($path, '[]');
