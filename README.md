@@ -29,6 +29,8 @@ Put TOMLIN OS on your web hosting (in the cloud) and open your private desktop f
 it: there is nothing to install on the computer you sit at. The **Assistant** helps with tasks across the apps. It makes
 and saves files and folders, edits text in Light Notes, Write and the Spreadsheet, draws parts in CAD Draft, draws in the
 Photo Editor, and writes code in Light Code, up to small games in one web page. It asks on a card before each change.
+Each question tells it which files are open in their apps, the one in front first, so it works on what you are looking
+at; a window it opens that the Assistant would cover is put side by side with it.
 
 ![Assistant](docs/screenshots/assistant.png)
 
@@ -40,13 +42,13 @@ Where the AI runs, by choice:
 - **A Local runner**: llama-server on a PC of yours (at home or on your network) for bigger models such as Qwen4 35B-A3B.
 
 **Find AI models** (Settings › AI) recommends models for the computer you are on, lists the most popular and those
-made to use tools, and puts the three models tested below at the top for a Local runner. **Pin** the AI you prefer
-(on the Assistant's toolbar) and it is chosen first on every computer you sign in from; a smaller computer that cannot
-run it uses another for that visit and keeps your pin.
+made to use tools, and puts Qwen4, Qwen3.6 and LFM2.5 from the tests below at the top for a Local runner. **Pin**
+the AI you prefer (on the Assistant's toolbar) and it is chosen first on every computer you sign in from; a smaller
+computer that cannot run it uses another for that visit and keeps your pin.
 
 ### Speed on a processor only
 
-Measured on 28 Dec 2026 with the Local runner and no graphics card, on an HP Z240 workstation: Xeon E3-1240 v6
+Measured on 28 and 29 Dec 2026 with the Local runner and no graphics card, on an HP Z240 workstation: Xeon E3-1240 v6
 (4 cores, 8 threads, 3.7 GHz), 32 GB DDR4-2400, models read from a hard disk, Windows 11 Pro, llama.cpp llama-server
 b12977 with 6 threads and a 16k context. Each figure is the average over all the turns of the test tasks.
 
@@ -57,6 +59,7 @@ b12977 with 6 threads and a 16k context. Each figure is the average over all the
 | Qwen4 35B-A3B UD-Q2_K_XL | 5.3 | 19.8 | 8 |
 | Qwen3.6 35B-A3B UD-Q3_K_XL | 4.4 | 24.6 | 8 |
 | LFM2.5 24B-A2B Q4_K_M | 6.9 | 36.8 | 4 |
+| Qwen3-Coder 30B-A3B UD-Q4_K_XL | 1.9 | 12.6 | 4 (6 with the open files named) |
 
 The tasks were making and copying files, three CAD Draft and Photo Editor drawings, and one job each in Write, the
 Spreadsheet and the Photo Editor. On this PC a task took from 18 seconds to about 7 minutes. A graphics card should
