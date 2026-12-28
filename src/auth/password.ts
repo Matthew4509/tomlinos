@@ -24,9 +24,13 @@ function randomBelow(n: number): number {
   }
 }
 
-/** Four words and a two-digit number, like "harbour-kettle-maple-violet-47": easy to type, hard to guess. */
+/** How many words a suggested password has: six of the 160, and the number, give about 50 bits (it can be the password
+ *  that wraps the file key, so it must stand up to guessing away from the server). */
+export const SUGGESTED_WORDS = 6;
+
+/** Six words and a two-digit number, like "harbour-kettle-maple-violet-otter-cedar-47": easy to type, hard to guess. */
 export function suggestPassword(): string {
-  const words = Array.from({ length: 4 }, () => WORDS[randomBelow(WORDS.length)]);
+  const words = Array.from({ length: SUGGESTED_WORDS }, () => WORDS[randomBelow(WORDS.length)]);
   return `${words.join('-')}-${10 + randomBelow(90)}`;
 }
 

@@ -21,6 +21,7 @@ import { ChatSession } from './chat/session.ts';
 import { joinPath } from '../fs/names.ts';
 import { dayName, listPads, padLabel, PAD_FOLDER, readPad, savePadFile } from './panel/scratchpad.ts';
 import { newestFirst, savedWhen } from './panel/saved-time.ts';
+import { mayCloseHosted, type HostedAnswer } from './panel/close-hosted.ts';
 import { endsIn, latestRun, standing } from './panel/today.ts';
 import { saveOver } from '../shell/savefile.ts';
 import { andList, clockTime as hoursMinutes, nextFor, parseProjects, PROJECTS_PATH, shortTitle, sortProjects, startOn, type Project } from './projects/data.ts';
@@ -176,6 +177,8 @@ export const panelApp: AppDef = {
       title: string;
       dirty: boolean;
       guard: (() => boolean | Promise<boolean>) | null;
+      save: (() => Promise<boolean>) | null;
+      prepare: (() => void) | null;
     }
     const hosted = new Map<string, Hosted>();
     let padDirty = false;
@@ -187,7 +190,7 @@ export const panelApp: AppDef = {
     function host(appId: string, area: HTMLElement, onTitle: (t: string) => void, onClose: () => void, arg?: string): Hosted {
       const abort = new AbortController();
       signal.addEventListener('abort', () => abort.abort(), { once: true, signal: abort.signal });
-      const entry: Hosted = { area, abort, title: APPS[appId as keyof typeof APPS]?.title ?? appId, dirty: false, guard: null };
+      const entry: Hosted = { area, abort, title: APPS[appId as keyof typeof APPS]?.title ?? appId, dirty: false, guard: null, save: null, prepare: null };
       const handle: AppHandle = {
         id: `${app.id}-in-${++hostCount}`,
         root: area,
@@ -206,6 +209,13 @@ export const panelApp: AppDef = {
         },
         onClose: guard => {
           entry.guard = guard;
+        },
+        // The app's own save and its last step before closing, so closing the section can offer Save as a window does.
+        onSave: save => {
+          entry.save = save;
+        },
+        onClosing: prepare => {
+          entry.prepare = prepare;
         },
         onReopen: () => undefined,
       };
@@ -230,10 +240,29 @@ export const panelApp: AppDef = {
       return entry;
     }
 
+    // Asked before a section's app closes with unsaved work, in the words the shell uses for a window.
+    const askHosted = async (title: string, canSave: boolean, panelCloses: boolean): Promise<HostedAnswer> => {
+      const where = panelCloses ? `“${title}” in the Panel` : `“${title}”`;
+      const lost = panelCloses ? 'If you close the Panel they will be lost.' : 'If you close it they will be lost.';
+      if (!canSave) return (await shell.dialogs.confirm({ title: 'Close without saving?', text: `${where} has changes that are not saved. ${lost}`, ok: 'Close without saving', danger: true, cancel: 'Keep it open' })) ? 'discard' : 'keep';
+      return shell.dialogs.ask<HostedAnswer>({
+        title: 'Save your changes?',
+        text: `${where} has changes that are not saved. Save them before it closes, or close it and they are lost.`,
+        buttons: [
+          { label: 'Save', value: 'save', primary: true },
+          { label: 'Close without saving', value: 'discard', danger: true },
+          { label: 'Keep it open', value: 'keep' },
+        ],
+        cancel: 'keep',
+      });
+    };
+
     async function closeSection(id: string): Promise<boolean> {
       const entry = hosted.get(id);
       if (!entry) return true;
-      if (entry.guard && !(await entry.guard())) return false;
+      if (!(await mayCloseHosted(entry, (title, canSave) => askHosted(title, canSave, false)))) return false;
+      // Closed some other way while the question was open.
+      if (hosted.get(id) !== entry) return true;
       entry.abort.abort();
       entry.area.remove();
       hosted.delete(id);
@@ -271,8 +300,7 @@ export const panelApp: AppDef = {
       for (const [id, entry] of hosted) {
         if (!entry.dirty) continue;
         show(id);
-        if (entry.guard && !(await entry.guard())) return false;
-        if (!entry.guard && !(await shell.dialogs.confirm({ title: 'Close without saving?', text: `“${entry.title}” in the Panel has changes that are not saved. If you close the Panel they will be lost.`, ok: 'Close without saving', danger: true, cancel: 'Keep it open' }))) return false;
+        if (!(await mayCloseHosted(entry, (title, canSave) => askHosted(title, canSave, true)))) return false;
       }
       // A chat message typed but not sent (the Overview's chat, or a chat section): Chat keeps no draft of its own.
       const unsent = [...app.root.querySelectorAll<HTMLTextAreaElement>('textarea.chat-box')].find(box => box.value.trim());
