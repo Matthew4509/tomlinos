@@ -273,3 +273,48 @@ test('a backup kept before places were recorded still goes back, but not after t
     rmSync(moved, { recursive: true, force: true });
   }
 });
+
+/** Every file under a folder, with its bytes: to tell that a refused Go back wrote nothing at all. */
+function snapshot(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const e of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    if (e.isFile()) out[join(e.parentPath, e.name).slice(dir.length)] = readFileSync(join(e.parentPath, e.name), 'latin1');
+  }
+  return out;
+}
+
+test('the cPanel tool refuses, in words and writing nothing, when the web root kept in the backup no longer holds the site (W44-P1-2)', { skip: noPhp }, () => {
+  const f = folders();
+  const away = mkdtempSync(join(tmpdir(), 'tomlinos-web-'));
+  const cpanelTool = 'try { var_export(update_rollback($priv)); } catch (RuntimeException $e) { echo "ERR ", $e->getMessage(); }';
+  try {
+    assert.equal(run(install(zipOf(RELEASE, f.base)), f.priv, f.web).out, '0.2.0');
+    // Only the web root was moved (the private folder stays): the folder kept in the backup holds nothing of the site.
+    const web = join(away, 'public_html');
+    renameSync(f.web, web);
+    const before = { base: snapshot(f.base), away: snapshot(away) };
+    const refused = run(cpanelTool, f.priv, web);
+    assert.match(refused.out, /^ERR The web folder recorded with the kept copy of 0\.1\.0 no longer holds this site: the folder .*public_html is not there\. Go back was not used and nothing was written/);
+    assert.ok(!existsSync(f.web), 'the old web folder is not made again');
+    assert.deepEqual(snapshot(f.base), before.base, 'nothing in the private folder changed, operation.json not written either');
+    assert.deepEqual(snapshot(away), before.away, 'nothing in the live web folder changed');
+
+    // A folder is there again, but none of the site's files are (the site was moved out of it): still not this site.
+    renameSync(web, f.web);
+    rmSync(join(f.web, 'index.html'));
+    rmSync(join(f.web, 'js'), { recursive: true });
+    const again = snapshot(f.base);
+    const missing = run(cpanelTool, f.priv, f.web);
+    assert.match(missing.out, /^ERR The web folder recorded with the kept copy of 0\.1\.0 no longer holds this site: none of the 2 files the update put there is \(.*index\.html should be\)\. Go back was not used and nothing was written/);
+    assert.deepEqual(snapshot(f.base), again, 'nothing written');
+
+    // With one of the site's files there again, the same backup goes back as before, and the missing one is put back too.
+    mkdirSync(join(f.web, 'js'));
+    writeFileSync(join(f.web, 'js', 'x.js'), 'new js');
+    assert.equal(run(cpanelTool, f.priv, f.web).out, "'0.1.0'");
+    assert.equal(readFileSync(join(f.web, 'index.html'), 'utf8'), 'old page');
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+    rmSync(away, { recursive: true, force: true });
+  }
+});
