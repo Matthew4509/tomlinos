@@ -281,13 +281,23 @@ await step('CAD3-P1-2 (rule 6, note): Delete layer on a LOCKED layer is refused 
   };
   await layerDo('Lock');
   await layerDo('Delete');
+  // Refused outright (said in the window, nothing asked), or asked with a word about the lock.
   const d = page.locator('.dialog', { hasText: `Delete the layer ${current}` });
-  await d.waitFor({ timeout: 4000 });
-  const mentionsLock = /locked/i.test(await d.innerText());
-  await d.getByRole('button', { name: 'Delete the layer' }).click();
-  await page.waitForTimeout(300);
-  const after = await said(2);
-  if (/deleted with its 1 item/.test(after) && !mentionsLock) info(`CAD3-P1-2: a locked layer and its item were deleted by Delete layer with no word about the lock (${after})`);
+  await page.waitForTimeout(600);
+  if (await d.count()) {
+    const mentionsLock = /locked/i.test(await d.innerText());
+    await d.getByRole('button', { name: 'Delete the layer' }).click();
+    await page.waitForTimeout(300);
+    const after = await said(2);
+    if (/deleted with its 1 item/.test(after) && !mentionsLock) info(`CAD3-P1-2: a locked layer and its item were deleted by Delete layer with no word about the lock (${after})`);
+  } else {
+    const after = await said(2);
+    ok(/locked/i.test(after) && /kept|unlock/i.test(after), `Delete layer on a locked layer neither asked nor said it was refused: "${after}"`);
+    await W().locator('.cbar-title[data-menu="Layer"]').click();
+    const still = await page.locator('.menu').first().locator('.menu-item', { hasText: `${current} (` }).count();
+    await page.keyboard.press('Escape');
+    ok(still === 1, `the locked layer ${current} is gone after a refused Delete layer`);
+  }
   await closeAll();
 });
 
