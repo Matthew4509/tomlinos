@@ -179,7 +179,12 @@ page = await context.newPage();
 await harness(page);
 const pz = () => page.locator('.pz');
 const turnText = () => pz().locator('.pz-turn').innerText();
-const reset = async () => page.evaluate(() => {
+// The last step's window is closed first and its save let finish: a save still under way (a kept copy is written before
+// the save itself, so a step can see its count reached one write early) would otherwise land in the next step's files.
+const reset = async () => page.evaluate(async () => {
+  window.__close?.();
+  window.__close = null;
+  await new Promise(r => setTimeout(r, 150));
   localStorage.clear();
   window.__fail = { read: null, write: false };
   window.__writes = [];
@@ -197,6 +202,8 @@ const endTurn = async () => {
   await pz().getByRole('button', { name: 'End turn' }).click();
 };
 const waitWrites = n => page.waitForFunction(k => window.__writes.length >= k, n);
+/** Waits for `n` writes of the save itself (a kept copy beside it does not count). */
+const waitSaves = n => page.waitForFunction(k => window.__writes.filter(w => w.path === '/System/planetziods.json').length >= k, n);
 
 await step('control: the built game opens in the stand-in window, a turn ends and is saved', async () => {
   await reset();
@@ -274,7 +281,7 @@ await step('GAM3-P0-4: a saved match that could not be READ (server busy) is not
   await page.evaluate(() => (window.__fail.read = null));
   await pz().locator('.pz-turn', { hasText: 'Turn 1' }).waitFor();
   await endTurn();
-  await waitWrites(7);
+  await waitSaves(7);
   const now = await page.evaluate(() => window.__save());
   const anyCopy = await page.evaluate(t => Object.keys(localStorage).some(k => localStorage.getItem(k) === t), kept.text);
   ok(anyCopy || /could not|not read|try again/i.test(setupText), `the turn-7 match was overwritten by the new game (save now turn ${now.turn}), and the menu said nothing of the failed read`);
@@ -300,7 +307,7 @@ await step('GAM3-P0-5: a DAMAGED save (cut short) is kept aside and the person t
   const setupText = await pz().innerText();
   await pz().locator('.pz-setup').getByRole('button', { name: 'New game' }).click();
   await endTurn();
-  await waitWrites(4);
+  await waitSaves(4);
   const anyCopy = await page.evaluate(t => Object.keys(localStorage).some(k => localStorage.getItem(k) === t), half);
   ok(/damaged|could not/i.test(setupText), 'the menu said nothing about the damaged save');
   ok(anyCopy, 'the damaged save was written over with no copy kept');
