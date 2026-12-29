@@ -852,6 +852,8 @@ await step('your own Claude key in Settings › AI: checked before it is kept, n
   const answer = w.locator('.agent-pane .chat-msg.agent').last();
   await answer.locator('.chat-text', { hasText: 'Stand-in Claude heard: Please prune the magnolia' }).waitFor({ timeout: 20000 });
   ok((await answer.locator('.chat-who').innerText()).startsWith('Claude Sonnet 5'), 'the answer names the AI that wrote it');
+  // The words stream in: the answer is done once Stop has gone (the foot says "Writing..." until then).
+  await w.getByRole('button', { name: 'Stop' }).waitFor({ state: 'hidden', timeout: 20000 });
   const foot = await answer.locator('.agent-foot').innerText();
   ok(/^Answered in \d+ s$/.test(foot), 'foot: ' + foot);
   const sent = anthropic.requests.at(-1);
@@ -859,7 +861,8 @@ await step('your own Claude key in Settings › AI: checked before it is kept, n
   eq(sent.auth, null, 'no other credential rode along');
   eq(sent.body.model, 'claude-sonnet-5', 'the chosen model');
   eq(sent.body.stream, true, 'streamed');
-  eq(sent.body.messages, [{ role: 'user', content: 'Please prune the magnolia' }], 'exactly what was typed, nothing else');
+  // What was typed, then the Open now line every question ends with (ai/tools/run.ts openNowLine), and nothing else.
+  eq(sent.body.messages, [{ role: 'user', content: 'Please prune the magnolia\n\n(Open now: no file is open in an app.)' }], 'exactly what was typed, nothing else');
   await shot('chat-claude');
   await closeAll();
 

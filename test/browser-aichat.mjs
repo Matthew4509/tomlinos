@@ -11,6 +11,8 @@ import { startFakeAnthropic, KEY as AI_KEY } from './fake-anthropic.mjs';
 import { MODEL_LIBS } from '../src/apps/assistant/modellibs.ts';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:3043';
+// The line every question to a model ends with when no file is open (ai/tools/run.ts openNowLine).
+const NOTHING_OPEN = '(Open now: no file is open in an app.)';
 const SHOTS = process.argv[3] ?? null;
 const CHROME = process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const PASS = 'orchard-lantern-harbour-58';
@@ -166,7 +168,8 @@ await step('Chat › Agents: the line under the answer says how long it took; Co
   const note = await w.locator('.agent-note').innerText();
   ok(/Connected: Claude/.test(note) && /\(\$0\.0\d{3} of your \$1\.00 limit used this month\)/.test(note), 'note after a paid answer: ' + note);
   await answer.getByRole('button', { name: 'Copy' }).click();
-  eq(await page.evaluate(() => navigator.clipboard.readText()), await answer.locator('.chat-text').innerText(), 'the answer is on the clipboard');
+  // Windows hands the clipboard back with CRLF line ends; the words are what count.
+  eq((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n'), await answer.locator('.chat-text').innerText(), 'the answer is on the clipboard');
   await shot('aichat-answer');
 });
 
@@ -178,7 +181,7 @@ await step('Regenerate asks the same question again and replaces the answer', as
   await w.getByRole('button', { name: 'Stop' }).waitFor({ state: 'hidden', timeout: 20000 });
   await w.locator('.agent-pane .chat-msg.agent .chat-text', { hasText: 'Stand-in Claude heard' }).waitFor({ timeout: 20000 });
   ok(anthropic.requests.length === before + 1, `asked once more (${anthropic.requests.length - before})`);
-  eq(anthropic.requests.at(-1).body.messages, [{ role: 'user', content: 'Tell me about the ISS' }], 'the same question, without the old answer');
+  eq(anthropic.requests.at(-1).body.messages, [{ role: 'user', content: `Tell me about the ISS\n\n${NOTHING_OPEN}` }], 'the same question, without the old answer');
   eq(await w.locator('.agent-pane .chat-msg').count(), 2, 'still one question and one answer');
 });
 
@@ -190,7 +193,7 @@ await step('Edit puts the last question back in the box and takes it (and its an
   await w.getByLabel('Message to the agent').fill('Tell me about the Moon');
   await w.getByLabel('Message to the agent').press('Enter');
   await w.locator('.agent-pane .chat-msg.agent .chat-text', { hasText: 'Stand-in Claude heard: Tell me about the Moon' }).waitFor({ timeout: 20000 });
-  eq(anthropic.requests.at(-1).body.messages, [{ role: 'user', content: 'Tell me about the Moon' }], 'only the edited question was sent');
+  eq(anthropic.requests.at(-1).body.messages, [{ role: 'user', content: `Tell me about the Moon\n\n${NOTHING_OPEN}` }], 'only the edited question was sent');
   // The kept file follows: reopened, the thread holds the edited question only.
   await closeAll();
   const again = await openAgents();
