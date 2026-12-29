@@ -65,7 +65,8 @@ export async function CreateMLCEngine(id, opts) {
       const msgs = req.messages;
       s.asked.push({ messages: msgs, format: req.response_format ?? null });
       const at = msgs.map(own).lastIndexOf(true);
-      const question = String(msgs[at]?.content ?? '').toLowerCase();
+      // The Open now line that ends each question (ai/tools/run.ts openNowLine) is left out, so the echo is the question.
+      const question = String(msgs[at]?.content ?? '').replace(/\\n\\n\\(Open now: [^\\n]*\\)$/, '').toLowerCase();
       const turn = msgs.slice(at + 1).filter(m => m.role === 'assistant').length;
       const table = req.response_format ? GRAMMAR : SCRIPT;
       const key = Object.keys(table).find(k => question.includes(k));

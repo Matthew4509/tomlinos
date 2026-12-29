@@ -74,7 +74,8 @@ const ai = createServer((req, res) => {
       res.on('close', () => clearInterval(t));
       return;
     }
-    delta(`Answer to: ${String(b.messages.at(-1).content).slice(-40)}`);
+    // The Open now line that ends each question (ai/tools/run.ts openNowLine) is left out, so the echo is the question.
+    delta(`Answer to: ${String(b.messages.at(-1).content).replace(/\n\n\(Open now: [^\n]*\)$/, '').slice(-40)}`);
     finish();
   });
 });

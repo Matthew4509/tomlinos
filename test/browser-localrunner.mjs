@@ -169,7 +169,8 @@ await step('Assistant: "Local runner: <model>" in the picker, connected without 
   ok(!(await page.locator('.dialog', { hasText: 'Earlier messages' }).count()), 'no "send earlier messages?" question for a runner at home');
   const sent = lastChat();
   ok(sent.path === '/v1/chat/completions' && sent.body.stream === true, 'streamed request to the runner');
-  ok(sent.body.messages.at(-1).content === 'hello from Assistant', 'the question went');
+  // What was typed, then the Open now line every question ends with (ai/tools/run.ts openNowLine).
+  ok(/^hello from Assistant\n\n\(Open now: [^\n]*\)$/.test(sent.body.messages.at(-1).content), 'the question went: ' + JSON.stringify(sent.body.messages.at(-1).content));
 });
 
 await step('an answer\'s Markdown is shown formatted; markup in it stays as letters; the question stays as typed', async () => {
