@@ -126,6 +126,8 @@ test('H1.1 a real unlock link, mailed while the account was live, used after it 
   for (let i = 0; i < 5; i++) await c.call('login', { name: 'bob', password: WRONG });
   const before = mails().length;
   await c.call('unlock-mail', { name: 'bob' });
+  // The mail is sent after the answer has gone (CC7), so it can land a moment later.
+  for (let waited = 0; mails().length === before && waited < 5000; waited += 50) await new Promise(r => setTimeout(r, 50));
   const sent = mails().slice(before);
   assert.equal(sent.length, 1, 'the unlock link was mailed while bob was live and held');
   const token = /#unlock=([A-Za-z0-9_-]+)/.exec(JSON.parse(sent[0]).text)?.[1] ?? '';
