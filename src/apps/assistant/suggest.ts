@@ -99,20 +99,22 @@ export interface RunnerPick {
   /** Mixture of experts: the parameters used for each word, in billions, and the whole model's. */
   active: number;
   total: number;
-  /** Of the 8 test tasks (files, CAD Draft, Photo Editor, Write, Spreadsheet). */
+  /** Of the 8 test tasks (files, CAD Draft, Photo Editor, Write, Spreadsheet), on the first try. */
+  firstTry: number;
+  /** Of the 8, once the failed ones were run again (the same as firstTry when they were not). */
   passed: number;
   /** Writing speed on a 4-core processor alone, tokens a second. */
   write: number;
 }
 
 /**
- * Tested on 28 Dec 2026 with llama-server b12977 on a processor alone (Xeon E3-1240 v6, 32 GB): each uses only 2-3
+ * Tested on 28 Dec 2026 with llama-server b12977 on a processor alone (Xeon E3-1240 v6, 32 GB at the time): each uses only 2-3
  * billion parameters a word, so it runs at a usable speed without a graphics card.
  */
 export const RUNNER_PICKS: RunnerPick[] = [
-  { name: 'Qwen4 35B-A3B', maker: 'Qwen team, Alibaba Cloud', file: 'Qwen4-35B-A3B-UD-Q2_K_XL', gb: 27.7, active: 3, total: 35, passed: 8, write: 5.3 },
-  { name: 'Qwen3.6 35B-A3B', maker: 'Qwen team, Alibaba Cloud', file: 'Qwen3.6-35B-A3B-UD-Q3_K_XL', gb: 16.8, active: 3, total: 35, passed: 8, write: 4.4 },
-  { name: 'LFM2.5 24B-A2B', maker: 'Liquid AI', file: 'LFM2.5-24B-A2B-Q4_K_M', gb: 14.5, active: 2, total: 24, passed: 4, write: 6.9 },
+  { name: 'Qwen4 35B-A3B', maker: 'Qwen team, Alibaba Cloud', file: 'Qwen4-35B-A3B-UD-Q2_K_XL', gb: 27.7, active: 3, total: 35, firstTry: 5, passed: 8, write: 5.5 },
+  { name: 'Qwen3.6 35B-A3B', maker: 'Qwen team, Alibaba Cloud', file: 'Qwen3.6-35B-A3B-UD-Q3_K_XL', gb: 16.8, active: 3, total: 35, firstTry: 5, passed: 8, write: 4.4 },
+  { name: 'LFM2.5 24B-A2B', maker: 'Liquid AI', file: 'LFM2.5-24B-A2B-Q4_K_M', gb: 14.5, active: 2, total: 24, firstTry: 4, passed: 4, write: 6.9 },
 ];
 
 /** Hugging Face's search for a runner pick's GGUF files (several people upload each; the person picks one). */

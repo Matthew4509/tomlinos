@@ -50,36 +50,41 @@ computer that cannot run it uses another for that visit and keeps your pin.
 
 ### Speed on a processor only
 
-Measured on 28 and 29 Dec 2026 with the Local runner and no graphics card, on an HP Z240 workstation: Xeon E3-1240 v6
-(4 cores, 8 threads, 3.7 GHz), 32 GB DDR4-2400, models read from a hard disk, Windows 11 Pro, llama.cpp llama-server
-b12977 with 6 threads and a 16k context. Each figure is the average over all the turns of the test tasks.
+Measured on 28 and 29 Dec 2026 with the Local runner on the processor alone, on an HP Z240 workstation: Xeon E3-1240 v6
+(4 cores, 8 threads, 3.7 GHz), 32 GB DDR4-2400 at the time, models read from a hard disk, Windows 11 Pro, llama.cpp
+llama-server b12977 with 6 threads and a 16k context. The PC's graphics card then (a Quadro P2000) was not used. Each
+speed is all the tokens over all the time, across the 8 test tasks, taking each task's latest run.
 
 ![AI speed on the processor only](docs/ai-speed.svg)
 
-| Model | Writing, tokens/s | Reading, tokens/s | Test tasks passed (of 8) |
-|---|---|---|---|
-| Qwen4 35B-A3B UD-Q2_K_XL | 5.3 | 19.8 | 8 |
-| Qwen3.6 35B-A3B UD-Q3_K_XL | 4.4 | 24.6 | 8 |
-| LFM2.5 24B-A2B Q4_K_M | 6.9 | 36.8 | 4 |
-| Qwen3-Coder 30B-A3B UD-Q4_K_XL | 1.9 | 12.6 | 4 (6 with the open files named) |
+| Model | Writing, tokens/s | Reading, tokens/s | Tasks passed (of 8), first try | After re-running the failed ones |
+|---|---|---|---|---|
+| Qwen4 35B-A3B UD-Q2_K_XL | 5.5 | 22.6 | 5 | 8 (one task took four tries) |
+| Qwen3.6 35B-A3B UD-Q3_K_XL | 4.4 | 24.5 | 5 | 8 |
+| LFM2.5 24B-A2B Q4_K_M | 6.9 | 36.8 | 4 | not re-run |
+| Qwen3-Coder 30B-A3B UD-Q4_K_XL | 1.8 | 12.6 | 4 | not re-run; 6 in a second run with the open files named |
 
 The tasks were making and copying files, three CAD Draft and Photo Editor drawings, and one job each in Write, the
-Spreadsheet and the Photo Editor. On this PC a task took from 18 seconds to about 7 minutes. Qwen4 also wrote a small
-one-button game in one web page, from one sentence, in 18 minutes on this PC.
+Spreadsheet and the Photo Editor. On this PC a task took from 18 seconds to about 15 minutes. Speeds vary from run to
+run: a later run of the same 8 tasks with Qwen4, straight after a larger model had filled the computer's memory, wrote
+at 2.3 tokens a second. Qwen4 also wrote a small one-button game in one web page, from one sentence, in 18 minutes on
+this PC.
 
 ### Speed with a graphics card
 
-Measured on 29 Dec 2026 on the same PC with an NVIDIA RTX 3060 (12 GB) added, llama.cpp llama-server b13791 (Vulkan
-build), 6 threads and a 16k context, after a first run had loaded the model:
+Measured on 29 Dec 2026 on the same PC, now with an NVIDIA RTX 3060 (12 GB) and 48 GB of DDR4-2400, llama.cpp
+llama-server b13791 (Vulkan build), 6 threads and a 16k context. This was one plain request, not the 8 test tasks: a
+1,695-token question (part of this README to summarise) and an answer of about 300 tokens.
 
-| Model | Writing, tokens/s | Reading, tokens/s |
+| Qwen4 35B-A3B UD-Q2_K_XL with the RTX 3060 | Writing, tokens/s | Reading, tokens/s |
 |---|---|---|
-| Qwen4 35B-A3B UD-Q2_K_XL, processor only | 5.3 | 19.8 |
-| Qwen4 35B-A3B UD-Q2_K_XL, with the RTX 3060 | 7.5 | 223 |
+| First time this request ran, part of the model still on the hard disk | 7.4 | 11.0 |
+| Same request again, model loaded | 7.5 | 223 |
 
-The model (25.8 GB) is larger than the card's 12 GB, so llama-server keeps what fits on the card and the rest in the
-computer's memory. Do not ask it to put every layer on the card (`-ngl 99`): that runs out of card memory. Reading a
-long question gets about ten times faster; writing gets about 40% faster, as most of the model stays in memory.
+The model (27.7 GB) is larger than the card's 12 GB, so llama-server keeps what fits on the card and the rest in the
+computer's memory. Do not ask it to put every layer on the card (`-ngl 99`): that runs out of card memory. Against
+the processor-only figures above, reading was about ten times faster and writing about a third faster, as much of the
+model stays in memory. The test tasks were not run on the card.
 
 ## What's in it
 

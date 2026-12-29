@@ -165,7 +165,7 @@ export const aiModelsApp: AppDef = {
       runnerBox.replaceChildren(...RUNNER_PICKS.map(p => h('div', { class: 'aim-row', role: 'listitem' },
         h('div', { class: 'aim-main' },
           h('strong', {}, `${p.name} by ${p.maker}`, h('span', { class: 'aim-tag' }, 'highly recommended')),
-          h('span', { class: 'aim-meta' }, `mixture of experts: ${p.active}B of ${p.total}B used a word · ${p.file} · ${p.gb} GB · passed ${p.passed} of 8 tests · writes about ${p.write} tokens a second on a processor alone`)),
+          h('span', { class: 'aim-meta' }, `mixture of experts: ${p.active}B of ${p.total}B used a word · ${p.file} · ${p.gb} GB · passed ${p.firstTry} of 8 tests${p.passed > p.firstTry ? ` (${p.passed} once the failed ones were run again)` : ''} · writes about ${p.write} tokens a second on a processor alone`)),
         h('a', { class: 'btn', href: runnerSearch(p), target: '_blank', rel: 'noopener noreferrer', title: 'Opens Hugging Face\'s list of its GGUF files in a new browser tab' }, 'Find the file'))));
     }
 
