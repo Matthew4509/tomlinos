@@ -425,10 +425,12 @@ function store_commit(string $dataDir, array $ops, int $quotaBytes = 0, int $max
     // A save plainly over the quota is refused before anything is written: its temporary files would otherwise take
     // the disk space the quota keeps, and many such saves at once could fill the disk. Only the kept total is read
     // here (no count of every record without the lock); the check under the lock below is still the one that counts.
+    // No total kept yet (a new account) or an unreadable one is taken as nothing used: a save that alone is over the
+    // quota is still refused here, and the rest go on to that check.
     if ($quotaBytes > 0) {
-        $used = store_total_kept($dataDir . '/.usage');
+        $used = max(0, store_total_kept($dataDir . '/.usage'));
         [$delta] = store_commit_growth($dataDir, $final);
-        if ($used >= 0 && $delta > 0 && $used + $delta > $quotaBytes) {
+        if ($delta > 0 && $used + $delta > $quotaBytes) {
             throw new StoreQuota($used, $quotaBytes, $delta);
         }
     }
