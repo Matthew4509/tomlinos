@@ -25,7 +25,7 @@ import { cadIcon, type CadIcon } from './cad/icons.ts';
 import { ICON_STYLES, ICON_STYLE_NAMES, WORKSHOP_FOR_DESKTOP, readIconStyle, workshopIcon, type DesktopIcon, type IconStyle } from './cad/workshop-icons.ts';
 import { decimalComma, parseNumber, parsePoint, parseSize } from './cad/input.ts';
 import {
-  COLOUR_NAMES, CONSTRUCTION, DIMENSIONS, TEXT, isNote, CadProblem, LAYER_COLOURS, LINE_TYPES, TYPE_NAMES, addPreset, changePreset, colourName, describe, hasOwnLayers, outsideWorkpiece, readPresets, readWorkpiece, MAX_PRESETS, type WorkpiecePreset, type LineType, type Workpiece, fmt, newDrawing, ownLook, readTcad, shapeBox, tooBigToSave, writeTcad, type Drawing, type Ent, type Layer, type Shape, type Units,
+  COLOUR_NAMES, CONSTRUCTION, DIMENSIONS, TEXT, isNote, CadProblem, LAYER_COLOURS, LINE_TYPES, TYPE_NAMES, addPreset, changePreset, colourName, describe, hasOwnLayers, outsideWorkpiece, readPresets, readWorkpiece, MAX_PRESETS, type WorkpiecePreset, type LineType, type Workpiece, fmt, newDrawing, ownLook, leftOutWords, readTcad, shapeBox, tooBigToSave, writeTcad, type Drawing, type Ent, type Layer, type Shape, type Units,
 } from './cad/model.ts';
 import { SNAP_NAMES, SNAP_ORDER, findSnaps, type Snap, type SnapMode } from './cad/snap.ts';
 import { HELP, KEYS } from './cad/help.ts';
@@ -222,6 +222,8 @@ export const cadApp: AppDef = {
     let recovered = false;
     /** What was left out when the drawing opened (it then opens as a copy). */
     let leftOutOnOpen = '';
+    /** Whether that is one thing (an item or the photo), for "it" or "them". */
+    let leftOutOne = false;
     /** Layers shown under another name than the file gives them (said once the drawing is open). */
     let renamedOnOpen: string[] = [];
     if (arg) {
@@ -261,15 +263,12 @@ export const cadApp: AppDef = {
         path = arg;
         label = baseName(arg);
         loadedId = entry.id;
-        if (read.skipped || read.damaged) {
+        if (read.skipped || read.damaged || read.photoLost) {
           // Saving over it would lose what was left out: it opens as a copy, and Save asks where.
           path = null;
           loadedId = '';
           folderHint = parentPath(arg);
-          leftOutOnOpen = [
-            read.skipped ? `${read.skipped} item${read.skipped === 1 ? ' is' : 's are'} of a kind this version of CAD Draft does not know` : '',
-            read.damaged ? `${read.damaged} item${read.damaged === 1 ? ' is' : 's are'} damaged (${read.why})` : '',
-          ].filter(Boolean).join('; ');
+          ({ words: leftOutOnOpen, one: leftOutOne } = leftOutWords(read));
         }
         }
       } catch (error) {
@@ -2892,8 +2891,9 @@ export const cadApp: AppDef = {
     }
     if (recovered) say(`Recovered ${label}: a copy kept before it was saved. Save it to keep it (Save asks where).`);
     else if (leftOutOnOpen) {
-      say(`Opened ${label} as a copy: ${leftOutOnOpen}; those were left out. Save asks where, so the file keeps them.`);
-      void shell.dialogs.alert(`Opened ${label} as a copy`, `Some items could not be opened: ${leftOutOnOpen}. They were left out. Saving this copy over the file would lose them, so Save asks for a name (the file itself is not changed).`);
+      const them = leftOutOne ? 'it' : 'them';
+      say(`Opened ${label} as a copy. ${leftOutOnOpen} Save asks where, so the file keeps ${them}.`);
+      void shell.dialogs.alert(`Opened ${label} as a copy`, `${leftOutOnOpen} Saving this copy over the file would lose ${them}, so Save asks for a name (the file itself is not changed).`);
     }
     else if (dxfReport) {
       say(`Opened ${label} (a ${/\.dwg$/i.test(label) ? 'DWG' : 'DXF'}; Save makes a CAD Draft drawing beside it).`);

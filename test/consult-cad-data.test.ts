@@ -53,15 +53,15 @@ const tcad = (photo: unknown) => JSON.stringify({ tomlinCad: 1, units: 'mm', cur
   layers: [{ name: 'Geometry', colour: '#40e0ff', on: true, locked: false, lineType: 'continuous' }],
   items: [{ type: 'line', a: { x: 0, y: 0 }, b: { x: 1, y: 1 }, layer: 'Geometry' }], ...(photo === undefined ? {} : { photo }) });
 
-test('CA116: a photo in the file that cannot be read counts as damaged, so the drawing opens as a copy', () => {
+test('CA116: a photo in the file that cannot be read is left out and said, so the drawing opens as a copy', () => {
   const r = readTcad(tcad({ jpeg: 'not base64!', px: 10, py: 10 }));
   assert.equal(r.drawing.photo, null);
-  assert.equal(r.damaged, 1);
-  assert.match(r.why ?? '', /photo/);
+  assert.equal(r.photoLost, true);
+  assert.equal(r.damaged, 0, 'the photo is not counted as an item');
   assert.equal(r.drawing.ents.length, 1, 'the items still open');
 });
 
 test('CA116: a drawing with no photo is not counted as damaged', () => {
-  assert.equal(readTcad(tcad(undefined)).damaged, 0);
-  assert.equal(readTcad(tcad(null)).damaged, 0);
+  assert.equal(readTcad(tcad(undefined)).photoLost, false);
+  assert.equal(readTcad(tcad(null)).photoLost, false);
 });

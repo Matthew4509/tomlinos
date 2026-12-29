@@ -120,6 +120,22 @@ echo json_encode(['out' => $out, 'reached' => $reached, 'usage' => store_usage($
   assert.equal(r.small, 1, 'a save inside the quota still goes through');
 });
 
+test('a first save over the quota, with no total kept yet, is refused before its temporary files are written (W44-P1-1)', { skip: !hasPhp && 'no PHP' }, () => {
+  // A new account has no saved total: the save alone is over the quota, so it never reaches the lock.
+  const r = php(`$reached = false;
+try {
+  store_commit($d, [$put($key(1), str_repeat('b', 200000))], 100000, 0, static function () use (&$reached): void { $reached = true; });
+  $out = 'saved';
+} catch (StoreQuota $q) {
+  $out = 'quota';
+}
+$ok = store_commit($d, [$put($key(2), str_repeat('c', 20000))], 100000);
+echo json_encode(['out' => $out, 'reached' => $reached, 'small' => count($ok)]);`);
+  assert.equal(r.out, 'quota');
+  assert.equal(r.reached, false, 'refused before the temporaries and the lock');
+  assert.equal(r.small, 1, 'a first save inside the quota still goes through');
+});
+
 test('records, the journal and other data files are synced to the disk before they are renamed into place (CC17)', { skip: !hasPhp && 'no PHP' }, () => {
   const r = php(`$f = $d . '/x.bin';
 $a = file_put_synced($f, str_repeat('z', 300000)) && filesize($f) === 300000;

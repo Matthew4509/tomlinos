@@ -587,10 +587,11 @@ const pt = (v: unknown): Pt => {
 
 /**
  * Reads a .tcad file: the drawing; how many items were of a kind this version does not know (left out); how many
- * were damaged (a number missing or impossible: left out, the rest opened), with the first reason; and a line for each
+ * were damaged (a number missing or impossible: left out, the rest opened), with the first reason; whether the photo
+ * under the drawing could not be read (left out); and a line for each
  * layer shown under another name (its name was another's apart from spaces) or made because the file did not list it.
  */
-export function readTcad(text: string): { drawing: Drawing; skipped: number; damaged: number; why: string | null; renamed: string[] } {
+export function readTcad(text: string): { drawing: Drawing; skipped: number; damaged: number; why: string | null; photoLost: boolean; renamed: string[] } {
   let data: unknown;
   try {
     data = JSON.parse(text);
@@ -796,14 +797,29 @@ export function readTcad(text: string): { drawing: Drawing; skipped: number; dam
     }
     if (typeof st.dp === 'number' && Number.isInteger(st.dp) && st.dp >= 0 && st.dp <= 8) style.dp = st.dp;
   }
-  // A photo the file has but that cannot be read is left out like a damaged item, so the drawing opens as a copy and
-  // the next Save does not write the file again without it.
+  // A photo the file has but that cannot be read is left out (said apart from the items), so the drawing opens as a
+  // copy and the next Save does not write the file again without it.
   const photo = readPhoto(o.photo);
-  if (o.photo != null && !photo) {
-    damaged++;
-    why ??= 'the photo under the drawing is damaged';
-  }
-  return { drawing: { units, layers, current, ents, style, photo, workpiece: readWorkpiece(o.workpiece) }, skipped, damaged, why, renamed };
+  const photoLost = o.photo != null && !photo;
+  return { drawing: { units, layers, current, ents, style, photo, workpiece: readWorkpiece(o.workpiece) }, skipped, damaged, why, photoLost, renamed };
+}
+
+/**
+ * What opening a .tcad left out, in sentences for the "Opened as a copy" message ('' when nothing was), and whether
+ * that is one thing (an item or the photo) or more.
+ */
+export function leftOutWords(read: { skipped: number; damaged: number; why: string | null; photoLost: boolean }): { words: string; one: boolean } {
+  const { skipped, damaged, photoLost } = read;
+  const items = skipped + damaged;
+  const parts = [
+    skipped ? `${skipped} item${skipped === 1 ? ' is' : 's are'} of a kind this version of CAD Draft does not know` : '',
+    damaged ? `${damaged} item${damaged === 1 ? ' is' : 's are'} damaged (${read.why})` : '',
+  ].filter(Boolean).join('; ');
+  const words = [
+    items ? `${items === 1 ? 'An item' : 'Some items'} could not be opened: ${parts}. ${items === 1 ? 'It was' : 'They were'} left out.` : '',
+    photoLost ? 'The photo under the drawing could not be read and was left out.' : '',
+  ].filter(Boolean).join(' ');
+  return { words, one: items + (photoLost ? 1 : 0) === 1 };
 }
 
 export const centreOfBox = (b: Box): Pt => P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);

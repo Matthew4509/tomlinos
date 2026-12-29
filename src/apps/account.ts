@@ -58,11 +58,14 @@ const sectionsOf = (root: HTMLElement) => [...(root.querySelector('.acct-page')?
 const formIn = (section: HTMLElement) => ([...section.children] as HTMLElement[]).find(k => k.classList.contains('acct-form'));
 const headingOf = (section: HTMLElement) => section.querySelector('.set-h')?.textContent ?? '';
 
-/** The forms open in the page's sections, each with where it was. */
+/**
+ * The forms open in the page's sections, each with where it was. New recovery codes on screen are not one: every drawing
+ * shows them afresh while they are not yet kept, so carrying the old panel over would leave it there once they are.
+ */
 export function openForms(root: HTMLElement): OpenForm[] {
   return sectionsOf(root).flatMap((section, at) => {
     const form = formIn(section);
-    return form ? [{ form, at, title: headingOf(section) }] : [];
+    return form && !form.classList.contains('acct-recovery') ? [{ form, at, title: headingOf(section) }] : [];
   });
 }
 
