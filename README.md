@@ -39,7 +39,9 @@ Where the AI runs, by choice:
 - **In your browser**, on your own graphics chip (WebGPU): Qwen 3.5 4B (the default on a computer), Qwen 3.5 0.8B or
   Gemma 2 2B. Nothing you type leaves your device.
 - **Claude or OpenRouter**, with your own key and a monthly spending cap.
-- **A Local runner**: llama-server on a PC of yours (at home or on your network) for bigger models such as Qwen4 35B-A3B.
+- **A Local runner**: llama-server (or Tomlin) for bigger models such as Qwen4 35B-A3B. Your TOMLIN OS server sends
+  it the questions, so it must be on the same computer or home network as the server: it suits a TOMLIN OS you host at
+  home. A TOMLIN OS on web hosting cannot reach a PC in your home.
 
 **Find AI models** (Settings › AI) recommends models for the computer you are on, lists the most popular and those
 made to use tools, and puts Qwen4, Qwen3.6 and LFM2.5 from the tests below at the top for a Local runner. **Pin**
@@ -62,8 +64,22 @@ b12977 with 6 threads and a 16k context. Each figure is the average over all the
 | Qwen3-Coder 30B-A3B UD-Q4_K_XL | 1.9 | 12.6 | 4 (6 with the open files named) |
 
 The tasks were making and copying files, three CAD Draft and Photo Editor drawings, and one job each in Write, the
-Spreadsheet and the Photo Editor. On this PC a task took from 18 seconds to about 7 minutes. A graphics card should
-be faster; that was not measured here. Qwen4 also wrote a small one-button game in one web page, from one sentence, in 18 minutes on this PC.
+Spreadsheet and the Photo Editor. On this PC a task took from 18 seconds to about 7 minutes. Qwen4 also wrote a small
+one-button game in one web page, from one sentence, in 18 minutes on this PC.
+
+### Speed with a graphics card
+
+Measured on 29 Dec 2026 on the same PC with an NVIDIA RTX 3060 (12 GB) added, llama.cpp llama-server b13791 (Vulkan
+build), 6 threads and a 16k context, after a first run had loaded the model:
+
+| Model | Writing, tokens/s | Reading, tokens/s |
+|---|---|---|
+| Qwen4 35B-A3B UD-Q2_K_XL, processor only | 5.3 | 19.8 |
+| Qwen4 35B-A3B UD-Q2_K_XL, with the RTX 3060 | 7.5 | 223 |
+
+The model (25.8 GB) is larger than the card's 12 GB, so llama-server keeps what fits on the card and the rest in the
+computer's memory. Do not ask it to put every layer on the card (`-ngl 99`): that runs out of card memory. Reading a
+long question gets about ten times faster; writing gets about 40% faster, as most of the model stays in memory.
 
 ## What's in it
 
@@ -94,16 +110,20 @@ be faster; that was not measured here. Qwen4 also wrote a small one-button game 
   keys. You can
   delete your own messages (for everyone); the owner can clear General and choose, in Settings, whether messages vanish
   after 3, 7 or 30 days. Each person can also have their AI chats cleared after 3, 7 or 30 days.
-- **AI:** Qwen 3.5 4B (the default on a computer), Qwen 3.5 0.8B or Gemma 2 2B run in the browser
-  on your own graphics chip (WebGPU): nothing you type leaves your device. Chat › Agents also does Summarise, Rewrite and
-  Ask about a file. Optionally, each person can add their own Claude or OpenRouter key (Settings › AI), each with a
-  monthly spending cap. The AI can use tools on your files and apps, and asks on a card before each change (unless you
-  turn on Auto-approve in Settings › AI); with Claude or OpenRouter, what it reads is sent to them. What it changes
-  stays unsaved until you save it, or you let it (a card, or Allow auto-save); before its first save to a file the
-  original is kept beside it as a `.bak`. The built-in models are pinned to fixed versions. A copy saved on your server is checked (SHA-256, a
-  fingerprint of the file) as it is saved; a browser fetching a model from Hugging Face asks for the pinned version but
-  does not check those files' fingerprints itself. The model's program is checked in the browser before it runs. If Hugging Face or GitHub ever drops a pinned version, a model
-  already saved on the server keeps working; otherwise Find AI models searches Hugging Face for another one to use.
+- **AI:** the Assistant and Chat › Agents, with the models listed under
+  [AI from any browser](#ai-from-any-browser-with-nothing-to-install). Chat › Agents also does Summarise, Rewrite and
+  Ask about a file.
+  - **Changes:** it uses tools on your files and apps and asks on a card before each change, unless you turn on
+    Auto-approve in Settings › AI.
+  - **Saving:** what it changes stays unsaved until you save it or let it (a card, or Allow auto-save). Before its first
+    save to a file, the original is kept beside it as a `.bak`.
+  - **Privacy:** with the built-in models nothing you type leaves your device. With Claude or OpenRouter, what it reads
+    is sent to them, and each person's own key has a monthly spending cap.
+  - **Model files:** the built-in models are pinned to fixed versions. A copy saved on your server is checked (SHA-256,
+    a fingerprint of the file) as it is saved, and the model's program is checked in the browser before it runs. A
+    browser fetching a model straight from Hugging Face asks for the pinned version but does not check its fingerprint.
+  - **If a pinned version disappears:** a model already saved on your server keeps working; otherwise Find AI models
+    looks on Hugging Face for another one to use.
 - **Reader:** Sherlock Holmes built in; signed-in people also get the Project Gutenberg library (60,000-odd free
   books, searched on your server) and can save books to their own files.
 - **Games and toys:** a RISC-V Studio with its own RV32I processor and example games.
