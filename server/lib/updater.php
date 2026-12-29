@@ -337,11 +337,7 @@ function update_place(string $from, string $to): bool
  */
 function update_restore(string $backup, ?string $priv = null, ?string $webRoot = null): string
 {
-    $manifest = json_read_loose($backup . '/manifest.json', null);
-    if (!is_array($manifest) || !is_array($manifest['files'] ?? null)) {
-        throw new RuntimeException('The kept copy of the earlier version is damaged (its list of files cannot be read), so it was not used. Put the earlier version back by unzipping it in cPanel.');
-    }
-    $paths = update_restore_paths($manifest, $priv ?? update_private_dir(), $webRoot);
+    [$manifest, $paths] = update_restore_plan($backup, $priv, $webRoot);
     $failed = [];
     foreach ($manifest['files'] as $i => $f) {
         $path = $paths[$i] ?? '';
@@ -373,6 +369,22 @@ function update_restore(string $backup, ?string $priv = null, ?string $webRoot =
     }
 
     return $version;
+}
+
+/**
+ * A backup's list of files and where each goes back to now (update_restore_paths). Reads and writes nothing else, so Go
+ * back can be refused with it before anything is written. Throws RuntimeException when the backup cannot be used.
+ *
+ * @return array{0: array, 1: array<int, string>}
+ */
+function update_restore_plan(string $backup, ?string $priv, ?string $webRoot): array
+{
+    $manifest = json_read_loose($backup . '/manifest.json', null);
+    if (!is_array($manifest) || !is_array($manifest['files'] ?? null)) {
+        throw new RuntimeException('The kept copy of the earlier version is damaged (its list of files cannot be read), so it was not used. Put the earlier version back by unzipping it in cPanel.');
+    }
+
+    return [$manifest, update_restore_paths($manifest, $priv ?? update_private_dir(), $webRoot)];
 }
 
 /** The same place on disk, however the slashes (and, on Windows, the letter case) are written. */
@@ -435,6 +447,43 @@ function update_restore_paths(array $manifest, string $priv, ?string $webRoot): 
     }
 
     return $paths;
+}
+
+/**
+ * Refuses a backup's web root, taken from the backup itself (the cPanel tool gives none), that no longer holds this site:
+ * the folder is gone, or none of the files the update put there is (a site whose web folder was moved, the private
+ * folder not). Written to, it would change a folder the site is no longer served from, leaving the live one on the newer
+ * version while VERSION says the older. One file missing (deleted by hand) is not refused: Go back puts it back. The
+ * files the update took away are not counted. $web null: an older backup, whose web root is known only by its files'
+ * full paths. Checked as a Go back starts (update_rollback), not when one cut off part-way is finished: that one may
+ * already have taken some files away, and was checked when it started; a cut-off install writes where it wrote before.
+ */
+function update_check_web_root(array $manifest, array $paths, string $priv, ?string $web): void
+{
+    $put = [];
+    foreach ($manifest['files'] as $i => $f) {
+        $path = $paths[$i] ?? '';
+        // Saved as "r..": a file the update took away (update_apply_zip). Under the private folder: not the web root's.
+        if ($path !== '' && !str_starts_with((string) ($f['saved'] ?? ''), 'r') && update_rel_path($path, "\0", $priv) === null) {
+            $put[] = $path;
+        }
+    }
+    if (!$put) {
+        return;
+    }
+    if ($web !== null && !is_dir($web)) {
+        $missing = "the folder $web is not there";
+    } else {
+        foreach ($put as $path) {
+            clearstatcache(true, $path);
+            if (is_file($path)) {
+                return;
+            }
+        }
+        $missing = sprintf('none of the %d %s the update put there is (%s should be)', count($put), count($put) === 1 ? 'file' : 'files', $put[0]);
+    }
+    throw new RuntimeException(sprintf('The web folder recorded with the kept copy of %s no longer holds this site: %s. Go back was not used and nothing was written, since it would have changed a folder the site is not in now. Press Go back on the desktop instead (it uses the web folder the site is in now), or put the earlier version back by unzipping it in cPanel.',
+        (string) ($manifest['version'] ?? ''), $missing));
 }
 
 /** A file's place as a backup keeps it: public_html/... under the web root, tomlinos/... under the private folder. */
@@ -795,6 +844,13 @@ function update_rollback(?string $priv = null, ?callable $commit = null, ?string
         update_recover($dir, $priv, $webRoot);
         if (!is_file($dir . '/backup/manifest.json')) {
             return null;
+        }
+        // A backup that cannot go back to the places it would be put (the site or its web folder moved, a damaged list) is
+        // refused here, before operation.json is written: left behind, every later request would try that Go back again.
+        // With no web root given (the cPanel tool), the one kept in the backup must still hold this site.
+        [$manifest, $paths] = update_restore_plan($dir . '/backup', $priv, $webRoot);
+        if ($webRoot === null) {
+            update_check_web_root($manifest, $paths, $priv ?? update_private_dir(), isset($manifest['priv'], $manifest['web']) ? (string) $manifest['web'] : null);
         }
         // $commit (the owner's two-step code used up) only once there is a version to go back to.
         if ($commit !== null) {
