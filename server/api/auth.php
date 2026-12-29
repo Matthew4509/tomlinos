@@ -984,14 +984,45 @@ function auth_op_history(string $dataDir): never
 
 /** The pictures one address may ask for in an hour. */
 const AUTH_CAPTCHA_PER_HOUR = 60;
+/**
+ * The pictures one address may ask for in an hour while signing in there needs one: a brake of their own, so a burst
+ * of other picture requests from a shared connection (an office, a home) never stops the people there signing in,
+ * yet still a brake, since one wrong try is all it takes to need a picture.
+ */
+const AUTH_CAPTCHA_SIGNIN_PER_HOUR = 600;
+
+/** True when a sign-in from this address needs the picture now (auth_captcha_needed, for any name tried from it). */
+function auth_captcha_needed_here(string $dataDir, string $ip): bool
+{
+    if (auth_trusted_ip($ip)) {
+        return false;
+    }
+    $key = auth_throttle_ip($ip);
+    $t = auth_read_throttle(auth_dir($dataDir) . '/throttle.json');
+    $now = time();
+    if (count(array_filter($t['ip'][$key] ?? [], static fn ($at) => $now - $at < 900)) >= 3) {
+        return true;
+    }
+    $tail = '|' . $key;
+    foreach ($t['name'] ?? [] as $k => $n) {
+        if (str_ends_with((string) $k, $tail) && is_array($n) && (int) ($n['count'] ?? 0) >= 1 && $now - (int) ($n['last'] ?? 0) < AUTH_BRAKE_FORGET) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 /** op=captcha */
 function auth_op_captcha(string $dataDir, string $ip): never
 {
     // Anyone may ask for a picture, signed in or not, so each address has a brake of its own (a person who mistypes a
-    // password now and then never comes near it).
+    // password now and then never comes near it). Pictures a sign-in from here needs count against a brake of their
+    // own, so the first brake running out never locks the people at a shared address out of signing in.
     $address = auth_throttle_ip($ip);
-    $wait = rate_take_address($dataDir, $address, 'captcha', AUTH_CAPTCHA_PER_HOUR, 3600);
+    $wait = auth_captcha_needed_here($dataDir, $ip)
+        ? rate_take_address($dataDir, $address, 'captcha-signin', AUTH_CAPTCHA_SIGNIN_PER_HOUR, 3600)
+        : rate_take_address($dataDir, $address, 'captcha', AUTH_CAPTCHA_PER_HOUR, 3600);
     if ($wait > 0) {
         api_fail(429, sprintf('Too many pictures were asked for from this address. Wait %s, then try again.', wait_words($wait)), ['wait' => $wait]);
     }

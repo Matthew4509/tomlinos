@@ -531,6 +531,10 @@ test('the picture check has its own lock: it answers while the accounts lock is 
 });
 
 test('the picture check is rate limited per address: an endless loop of asks is refused in words (CC3)', async () => {
+  // A clean start: wrong tries from the tests before leave this address needing the picture to sign in, and those asks
+  // count against the larger sign-in brake (W44-P1-3), not the plain one this test is about.
+  rmSync(join(data, 'accounts', 'throttle.json'), { force: true });
+  rmSync(join(data, 'accounts', 'rates-address.json'), { force: true });
   const c = new Client();
   let refused: { status: number; json: any } | null = null;
   for (let i = 0; i < 70 && !refused; i++) {
@@ -541,4 +545,17 @@ test('the picture check is rate limited per address: an endless loop of asks is 
   assert.equal(refused.status, 429);
   assert.match(refused.json.error, /Too many pictures were asked for from this address\. Wait /);
   assert.ok(refused.json.wait > 0);
+});
+
+test('a sign-in that needs the picture still gets one after the address used up its plain picture brake (W44-P1-3)', async () => {
+  const c = new Client();
+  // The test above has used up this address's 60 plain pictures for the hour.
+  assert.equal((await c.call('captcha')).status, 429, 'plain asks are still refused');
+  // Someone at the same address mistypes a password: signing in now needs the picture, and it comes.
+  assert.equal((await c.call('login', { name: 'shared-office', password: 'not-it' })).status, 401);
+  const needs = await c.call('login', { name: 'shared-office', password: 'not-it-either' }, false);
+  assert.equal(needs.status, 428, 'the picture is asked for');
+  const pic = await c.call('captcha');
+  assert.equal(pic.status, 200, 'the picture a sign-in needs is not held back by the plain brake');
+  assert.match(pic.json.svg, /^<svg/);
 });
