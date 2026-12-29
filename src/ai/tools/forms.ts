@@ -7,8 +7,7 @@
 //     models are trained on; the function form some write instead is read too);
 //   - grammar: the small browser models answer in JSON held to a schema by WebLLM's grammar ({"answer": ...} or
 //     {"tool": ..., "arguments": {...}}), so the call cannot come out malformed.
-// Which of the last two the browser models use is one switch (browserRoute), until the spike in PLAN.md phase 5 has
-// been run on real models and picks one.
+// Which of the last two the browser models use is one switch (browserRoute), until a test on real models picks one.
 import { checkArgs } from './schema.ts';
 import type { Args, ObjectSchema, ToolDef, ToolPicture } from './types.ts';
 

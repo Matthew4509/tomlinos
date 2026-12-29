@@ -66,7 +66,7 @@ const refused = async (p: Promise<unknown>, words: RegExp) => assert.rejects(p, 
 
 // ---- The groups ---------------------------------------------------------------------------------------------------
 
-test('the groups: Documents, Sheet, PDF and Reader after Apps and Files, looks and changes as PLAN.md lists them', () => {
+test('the groups: Documents, Sheet, PDF and Reader after Apps and Files, looks and changes', () => {
   assert.deepEqual(GROUPS.map(g => g.name), ['Apps', 'Files', 'Documents', 'Sheet', 'PDF and Reader', 'New picture', 'Images', 'CAD', 'Saving', 'More tools', 'Help']);
   const by = (kind: string, group: string) => TOOLS.filter(t => t.kind === kind && t.group === group).map(t => t.name);
   assert.deepEqual(by('look', 'Documents'), ['read_document', 'find_in_document', 'document_outline']);

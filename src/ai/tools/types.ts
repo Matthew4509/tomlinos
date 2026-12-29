@@ -111,7 +111,7 @@ export interface ToolContext {
 export interface ToolDef {
   /** snake_case, unique across every group. */
   name: string;
-  /** The group's name, as the table in PLAN.md has it ("Apps", "Files"). */
+  /** The group's name, as the tool list shows it ("Apps", "Files"). */
   group: string;
   /** look: runs without a card. change: one card per job, pressed by the person. */
   kind: 'look' | 'change';
